@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   Conversation,
   DocumentRecord,
+  Memory,
   Run,
   Skill,
   Snapshot,
@@ -19,6 +20,7 @@ import { createGateway } from '../server/src/gateway/http.ts';
 import { RunService } from '../server/src/gateway/runs.ts';
 import type { SkillLibrary, SkillView } from '../server/src/gateway/skills.ts';
 import { FileStore } from '../server/src/gateway/files.ts';
+import { MemoryStore } from '../server/src/gateway/memories.ts';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
 import { heldDriver } from '../server/test/support/held-driver.ts';
@@ -45,6 +47,7 @@ async function withGateway(
     audit,
     skills,
     files: new FileStore(manager),
+    memories: new MemoryStore(dataRoot),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -204,7 +207,7 @@ test('a run can be cancelled from the chat, and missing features say so instead 
     });
     assert.deepEqual([ended.status, ended.error_code], ['cancelled', 'CANCELLED']);
 
-    for (const action of ['memory.save', 'receipt.history', 'google.state'])
+    for (const action of ['receipt.history', 'google.state'])
       await assert.rejects(() => host.call(action, {}), { code: 'CLOUD_NOT_AVAILABLE' }, action);
     await assert.rejects(() => host.call('session.read', { id: '../../etc' }), { code: 'ACCESS_DENIED' });
     await assert.rejects(() => host.call('run.read', { id: 'run_unknown' }), { code: 'ACCESS_DENIED' });
@@ -288,6 +291,61 @@ test('a drafting task keeps its draft in the Workspace and names its document to
 
     const read = await host.call<{ session: Conversation }>('session.read', { id: task.id });
     assert.deepEqual([read.session.draft, read.session.version], [saved.draft, 2]);
+  });
+});
+
+test('the Memory page and “use my memory” work on the person’s own memories', async () => {
+  await withGateway(async ({ host: make, runtime }) => {
+    const host = make();
+    const saved = await host.call<Memory>('memory.save', {
+      tenant: CLOUD_TENANT,
+      workspace: null,
+      visibility: 'private',
+      title: 'รูปแบบคำตอบ',
+      body: 'ตอบสั้น เป็นข้อ ๆ (ข้อมูลสังเคราะห์)',
+      kind: 'preference',
+      origin: 'chat',
+    });
+    assert.deepEqual([saved.owner_id, saved.origin], ['alice', 'chat']);
+    const listed = (await host.call<Snapshot>('snapshot')).memories;
+    assert.deepEqual(
+      listed.map((m) => [m.title, m.visibility, m.tenant_id]),
+      [['รูปแบบคำตอบ', 'private', CLOUD_TENANT]],
+    );
+    await assert.rejects(
+      () => host.call('memory.save', { title: 'กุญแจ', body: 'api_key = sk-abcdefghijklmnopqrstuvwxyz1234' }),
+      { code: 'SECRET_DETECTED' },
+    );
+
+    // The consent dialog lists what the run will use; the run then gets it from the Gateway.
+    const task = await host.call<Conversation>('session.create', { workspace: null, title: 'ถาม' });
+    const plan = await host.call<{ memories: { title: string }[] }>('context.plan', {
+      message: 'ลาพักร้อนได้กี่วัน',
+      useMemory: true,
+    });
+    assert.deepEqual(
+      plan.memories.map((m) => m.title),
+      ['รูปแบบคำตอบ'],
+    );
+    assert.deepEqual(
+      (await host.call<{ memories: unknown[] }>('context.plan', { message: 'x', useMemory: false })).memories,
+      [],
+    );
+    const run = await host.call<Run>('run.start', {
+      session: task.id,
+      message: 'ลาพักร้อนได้กี่วัน',
+      useMemory: true,
+      providerConsent: 'x',
+    });
+    await until(async () => (runtime.asks.length ? true : undefined));
+    assert.equal((runtime.asks[0].memories as unknown[]).length, 1);
+    runtime.answer(task.id.split('.')[1], 'ลาได้ 10 วัน');
+    await until(async () =>
+      (await host.call<Run>('run.read', { id: run.id })).status === 'running' ? undefined : true,
+    );
+
+    await host.call('memory.delete', { tenant: CLOUD_TENANT, id: saved.id });
+    assert.deepEqual((await host.call<Snapshot>('snapshot')).memories, []);
   });
 });
 

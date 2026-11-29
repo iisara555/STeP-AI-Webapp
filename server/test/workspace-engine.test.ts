@@ -194,6 +194,24 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
   });
 });
 
+test('memories the Gateway chose reach the AI for that run only, as untrusted context', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const first = await manager.ask('alice', w.id, {
+      text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย',
+      memories: [{ title: 'รูปแบบคำตอบ', body: 'ตอบเป็นข้อ ๆ ไม่เกินห้าข้อ (ข้อมูลสังเคราะห์)' }],
+    });
+    assert.equal(first.status, 'review', String(first.code));
+    const sent = provider.requests.at(-1)!;
+    assert.match(sent.prompt + sent.system, /<memory_context>[\s\S]*ไม่เกินห้าข้อ[\s\S]*<\/memory_context>/);
+    assert.deepEqual(first.sources, [], 'a memory is not listed as an organization source');
+
+    await manager.ask('alice', w.id, { text: 'ขออีกสามชื่อ', sessionId: first.sessionId });
+    const next = provider.requests.at(-1)!;
+    assert.doesNotMatch(next.prompt + next.system, /ไม่เกินห้าข้อ/, 'the next run did not ask for memories');
+  });
+});
+
 test('one user’s conversation cannot be continued from another user’s Workspace', async () => {
   await withWorkspaces(async (manager) => {
     const a = await manager.create('alice', { name: 'A' });

@@ -103,7 +103,7 @@ export class RunService {
   async start(
     actor: string,
     workspaceId: string,
-    input: { text: string; sessionId?: string; skill?: string; documentTool?: AskInput['documentTool'] },
+    input: Pick<AskInput, 'text' | 'sessionId' | 'skill' | 'documentTool' | 'memories'>,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
     if (this.activeCount(actor) >= this.quotas.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
@@ -151,7 +151,13 @@ export class RunService {
       .ask(
         actor,
         workspaceId,
-        { text: input.text, sessionId, skill: input.skill, documentTool: input.documentTool },
+        {
+          text: input.text,
+          sessionId,
+          skill: input.skill,
+          documentTool: input.documentTool,
+          memories: input.memories,
+        },
         dispatched,
       )
       .then(

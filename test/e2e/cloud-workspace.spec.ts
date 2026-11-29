@@ -35,7 +35,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // Only what the Gateway serves is offered.
   const tools = page.getByRole('navigation', { name: 'เครื่องมือ' });
   await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
-  for (const hidden of ['ความจำ', 'ตรวจใบเสร็จ'])
+  for (const hidden of ['ตรวจใบเสร็จ'])
     await expect(tools.getByRole('button', { name: new RegExp('^' + hidden) })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'การตั้งค่า', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
@@ -77,7 +77,13 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
     .first()
     .click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole('button', { name: 'บันทึกความจำ' })).toHaveCount(0);
+
+  // An answer can be kept as a memory; it is listed on the Memory page and offered for the next question.
+  await page.getByRole('button', { name: 'บันทึกความจำ' }).first().click();
+  const remember = page.getByRole('dialog');
+  await remember.getByLabel('ชื่อความจำ').fill('ช่องทางติดต่อ HR');
+  await remember.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
+  await expect(remember).toHaveCount(0);
 
   // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
   await page.getByRole('button', { name: 'ใช้เป็นร่าง' }).first().click();
@@ -106,6 +112,8 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // A second question is stopped from the chat while it streams; no answer follows.
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักผ่อนได้กี่วัน');
   await page.getByRole('button', { name: 'ส่งข้อความ' }).click();
+  // The kept preference goes with the question, and the dialog says so before anything is sent.
+  await expect(page.getByRole('dialog').getByText('ความจำ · ช่องทางติดต่อ HR')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   const stop = page.getByRole('button', { name: 'หยุดงาน' });
   await expect(stop).toBeVisible();
@@ -114,6 +122,10 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // The scripted answer would finish within four seconds; after six there is still only the first one.
   await page.waitForTimeout(6000);
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toHaveCount(1);
+
+  await tools.getByRole('button', { name: /^ความจำ/ }).click();
+  await expect(page.getByRole('heading', { name: 'ช่องทางติดต่อ HR' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'แชร์ใน workspace' })).toHaveCount(0);
 
   // The drafting tools are offered too; they prepare a task as on Desktop.
   await tools.getByRole('button', { name: /^เครื่องมือร่างเอกสาร/ }).click();

@@ -9,6 +9,7 @@ import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
+import { SaveMemory, type MemoryStore } from './memories.ts';
 import type { SkillLibrary } from './skills.ts';
 
 export type GatewayOptions = {
@@ -25,11 +26,16 @@ export type GatewayOptions = {
   skills?: SkillLibrary;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
+  /** People's own memories; without it the memory routes answer an empty list and runs use none. */
+  memories?: MemoryStore;
 };
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
 const DRAFT_BODY_LIMIT = 1024 * 1024;
+
+const StartRun = AskInput.omit({ memories: true }).extend({ useMemory: z.boolean().default(false) });
+const RelevantQuery = z.object({ text: z.string().max(20_000) });
 
 const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
 const STATUS: Record<string, number> = {
@@ -46,6 +52,11 @@ const STATUS: Record<string, number> = {
   CONVERSATION_NOT_FOUND: 404,
   SKILL_NOT_FOUND: 404,
   FILE_NOT_FOUND: 404,
+  MEMORY_NOT_FOUND: 404,
+  MEMORY_INVALID: 400,
+  MEMORY_EPHEMERAL: 400,
+  SECRET_DETECTED: 400,
+  MEMORY_LIMIT: 409,
   FILE_EMPTY: 400,
   FILE_NAME_TAKEN: 409,
   FILE_TOO_LARGE: 413,
@@ -74,7 +85,11 @@ const WS = '(ws_[0-9a-f]{32})';
 const RUN = '(run_[0-9a-f]{32})';
 
 export function createGateway(options: GatewayOptions) {
-  const { manager, runs, authenticate, audit, origin, skills, files } = options;
+  const { manager, runs, authenticate, audit, origin, skills, files, memories } = options;
+  const memoryStore = () => {
+    if (!memories) throw new GatewayError('NOT_FOUND');
+    return memories;
+  };
   const fileStore = () => {
     if (!files) throw new GatewayError('NOT_FOUND');
     return files;
@@ -254,10 +269,15 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
-        const input = parseBody(AskInput, await readJson(req));
+        const { useMemory, ...input } = parseBody(StartRun, await readJson(req));
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
+        // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
+        const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
         res.statusCode = 202;
-        return runs.start(who.userId, params[0], input);
+        return runs.start(who.userId, params[0], {
+          ...input,
+          ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
+        });
       },
     ],
     [
@@ -269,6 +289,40 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
+    ],
+    ['GET', /^\/api\/memories$/, async ({ who }) => (memories ? memories.list(who.userId) : [])],
+    [
+      'POST',
+      /^\/api\/memories$/,
+      async ({ req, res, who }) => {
+        const input = parseBody(SaveMemory, await readJson(req));
+        const saved = await memoryStore().save(who.userId, input);
+        // Who and what kind of change only: the audit never holds a memory's title or text.
+        audit({ actor: who.userId, action: input.id ? 'memory.edit' : 'memory.create', outcome: 'saved' });
+        if (!input.id) res.statusCode = 201;
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/memories\/([0-9a-f-]{36})$/,
+      async ({ res, who, params }) => {
+        await memoryStore().remove(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'memory.delete', outcome: 'deleted' });
+        res.statusCode = 204;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/memories\/relevant$/,
+      // What a run would use, so the chat can show it before the person starts: ids and titles only.
+      async ({ req, who }) => {
+        const { text } = parseBody(RelevantQuery, await readJson(req));
+        return (memories ? await memories.relevant(who.userId, text) : []).map(({ id, title }) => ({
+          id,
+          title,
+        }));
+      },
     ],
     [
       'GET',
