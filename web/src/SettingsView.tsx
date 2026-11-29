@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   Brain,
   CheckCircle2,
-  ChevronRight,
   ExternalLink,
   FolderOpen,
   Link2,
@@ -10,13 +9,14 @@ import {
   Pause,
   Play,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Unlink,
-  UserRound,
   Users,
 } from './icons.tsx';
 import type { AiService, Membership } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
-import { Art, Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
+import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
 import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
@@ -145,18 +145,18 @@ export function SettingsView({
       <div className="page-heading">
         <div>
           <h1>การตั้งค่า</h1>
-          <p>ตรวจสถานะและจัดการสิ่งที่แอปเข้าถึงได้</p>
+          <p>จัดการบัญชี บริการที่เชื่อมต่อ และผู้ช่วยของคุณ</p>
         </div>
-        <Art scene="connections" />
       </div>
+      {/* As on Desktop: one row of icon tabs, the open one underlined in yellow. */}
       <div className="settings-layout">
-        <nav className="settings-nav" aria-label="หมวดการตั้งค่า">
+        <div className="settings-tabs" role="tablist" aria-label="หมวดการตั้งค่า">
           {[
-            { key: 'profile', title: 'โปรไฟล์และผู้ช่วย', icon: UserRound },
+            { key: 'profile', title: 'ทั่วไป', icon: SlidersHorizontal },
+            { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles },
             { key: 'account', title: 'บัญชีและองค์กร', icon: Users },
-            { key: 'ai', title: 'เชื่อมต่อ AI', icon: Brain },
             { key: 'google', title: 'Google Workspace', icon: Link2 },
-            { key: 'privacy', title: 'ข้อมูลและความเป็นส่วนตัว', icon: ShieldCheck },
+            { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck },
             { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
             ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
           ]
@@ -166,17 +166,24 @@ export function SettingsView({
             .map((item) => (
               <button
                 key={item.key}
-                className={tab === item.key ? 'nav-active' : ''}
-                aria-current={tab === item.key ? 'page' : undefined}
+                role="tab"
+                id={'settings-tab-' + item.key}
+                aria-controls="settings-panel"
+                aria-selected={tab === item.key}
+                className={tab === item.key ? 'active' : ''}
                 onClick={() => setTab(item.key)}
               >
-                <item.icon size={18} />
+                <item.icon size={15} />
                 {item.title}
-                <ChevronRight size={15} />
               </button>
             ))}
-        </nav>
-        <section className="settings-content">
+        </div>
+        <section
+          className="settings-content"
+          id="settings-panel"
+          role="tabpanel"
+          aria-labelledby={'settings-tab-' + tab}
+        >
           {notice && (
             <p className="success-notice" role="status">
               {notice}
@@ -196,7 +203,7 @@ export function SettingsView({
           )}
           {tab === 'account' && (
             <>
-              <h2>บัญชีและองค์กร</h2>
+              <h2 className="sr-only">บัญชีและองค์กร</h2>
               <div className="settings-card">
                 <div className="account-details">
                   <span className="avatar-badge large" aria-hidden="true">
@@ -239,7 +246,7 @@ export function SettingsView({
           )}
           {tab === 'ai' && (
             <>
-              <h2>เชื่อมต่อ AI</h2>
+              <h2 className="sr-only">เชื่อมต่อ AI</h2>
               <p className="muted">STeP จัดการบริการและวงเงินให้ คุณไม่ต้องตั้งค่า API key เอง</p>
               <FreeTierNote ai={usage?.ai} />
               <div className="settings-card">
@@ -343,7 +350,7 @@ export function SettingsView({
           )}
           {tab === 'google' && (
             <>
-              <h2>Google Workspace</h2>
+              <h2 className="sr-only">Google Workspace</h2>
               <p className="muted">แยกจากการล็อกอินเข้า STeP คุณหยุดหรือยกเลิกสิทธิ์ได้</p>
               <div className="settings-card">
                 <div className="service-status">
@@ -442,7 +449,7 @@ export function SettingsView({
           )}
           {tab === 'privacy' && (
             <>
-              <h2>ข้อมูลและความเป็นส่วนตัว</h2>
+              <h2 className="sr-only">ข้อมูลและความเป็นส่วนตัว</h2>
               <div className="settings-card">
                 <h3>คุณเลือกสิ่งที่แชร์ได้</h3>
                 <ul className="privacy-list">
@@ -488,7 +495,7 @@ export function SettingsView({
           )}
           {tab === 'usage' && (
             <>
-              <h2>ปริมาณการใช้</h2>
+              <h2 className="sr-only">ปริมาณการใช้</h2>
               <div className="usage-grid">
                 <div className="metric">
                   <span>token เดือนนี้</span>

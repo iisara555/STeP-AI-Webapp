@@ -27,6 +27,7 @@ import type {
   SourceRef,
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
+import { ChatAnswer } from './ChatAnswer.tsx';
 import { ApiError, saveBlob } from './host.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import type { ViewProps } from './App.tsx';
@@ -44,6 +45,20 @@ import { cloudMode } from './gateway.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
+/** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
+const QUICK_STARTS = [
+  {
+    label: 'สรุปเอกสาร',
+    request: 'ช่วยสรุปเอกสารที่แนบเป็นประเด็นสำคัญ พร้อมสิ่งที่ต้องทำต่อ',
+    Icon: BookOpen,
+  },
+  { label: 'ร่างเอกสาร', request: 'ช่วยร่างเอกสารให้หน่อย ถามข้อมูลที่จำเป็นก่อนเริ่มร่าง', Icon: FileText },
+  {
+    label: 'ช่วยคิดไอเดีย',
+    request: 'ช่วยคิดไอเดียสำหรับงานนี้ ถามเป้าหมายและข้อจำกัดก่อนเสนอแนวทาง',
+    Icon: Sparkles,
+  },
+];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
 const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
@@ -424,8 +439,8 @@ export function Chat({
   return (
     <div className="chat-layout">
       <div className="conversation-col">
-        {/* The home screen has its own greeting; the bar appears with the task it names. */}
-        {session && (
+        {/* As on Desktop, the bar is there on the home screen too, naming the task once there is one. */}
+        {
           <header className="topbar">
             <div className="topbar-title">
               <span className="topbar-heading">
@@ -502,31 +517,27 @@ export function Chat({
                   </div>
                 </>
               )}
-              <small>{session && <Visibility shared={session.visibility === 'workspace'} />}</small>
+              {session && (
+                // As on Desktop: one plain line under the title, the same words as the task list.
+                <small>
+                  {session.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว'}
+                  {session.draft.trim() ? ' · มีร่าง' : ''}
+                </small>
+              )}
             </div>
             {session && (
               <div className="topbar-actions">
-                <button onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
+                <button className="quiet" onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
                   <FileText size={16} />
                   {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
                 </button>
               </div>
             )}
           </header>
-        )}
+        }
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
-            {home && (
-              <div className="welcome">
-                {/* Same opening as STeP Desktop: a centred greeting and one question, no side art. */}
-                <div className="welcome-intro">
-                  <p className="greet">{greeting}</p>
-                  <h1>เริ่มจากเรื่องไหนดี</h1>
-                </div>
-                {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
-              </div>
-            )}
             {messages.map((m) => (
               <article
                 key={m.id}
@@ -539,10 +550,12 @@ export function Chat({
                       <FileText size={14} />
                       ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
                     </p>
-                    <div className="message-body">
-                      {documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
-                    </div>
+                    <ChatAnswer
+                      text={documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
+                    />
                   </>
+                ) : m.role === 'assistant' ? (
+                  <ChatAnswer text={m.body} />
                 ) : (
                   <div className="message-body">{m.body}</div>
                 )}
@@ -557,25 +570,33 @@ export function Chat({
                   </div>
                 )}
                 {m.role === 'assistant' && (
+                  // As on Desktop: copy and memory are icons; the one action that moves the answer on has a name.
                   <div className="message-actions">
                     <button
+                      className="icon-button"
                       onClick={() => void navigator.clipboard.writeText(m.body).catch(fail)}
                       aria-label="คัดลอกคำตอบ"
+                      title="คัดลอกคำตอบ"
                     >
                       <Copy size={14} />
                     </button>
-                    <button onClick={() => setRemember(m)}>
-                      <Brain size={14} />
-                      บันทึกความจำ
-                    </button>
                     <button
+                      className="message-open"
                       onClick={() => {
                         setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
                         setDraftOpen(true);
                       }}
                     >
                       <FileText size={14} />
-                      ใช้เป็นร่าง
+                      เปิดในผลงาน
+                    </button>
+                    <button
+                      className="icon-button"
+                      onClick={() => setRemember(m)}
+                      aria-label="บันทึกความจำ"
+                      title="บันทึกความจำ"
+                    >
+                      <Brain size={14} />
                     </button>
                   </div>
                 )}
@@ -609,6 +630,13 @@ export function Chat({
             <div ref={bottom} />
           </div>
           <div className="composer-area">
+            {home && (
+              <div className="welcome">
+                {/* Same opening as STeP Desktop: a centred greeting and one question, no side art. */}
+                <p className="welcome-greeting">{greeting}</p>
+                <h1>เริ่มจากเรื่องไหนดี</h1>
+              </div>
+            )}
             <form
               className="composer"
               onSubmit={(e) => {
@@ -627,7 +655,7 @@ export function Chat({
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
-                placeholder="พิมพ์สิ่งที่อยากให้ช่วย…"
+                placeholder="พิมพ์งานที่อยากให้ช่วย"
                 value={text}
                 maxLength={20000}
                 onChange={(e) => setText(e.target.value)}
@@ -640,100 +668,129 @@ export function Chat({
                 rows={1}
               />
               <div className="composer-tools">
-                {!cloud && (
-                  <button
-                    type="button"
-                    className="composer-add"
-                    aria-label={
-                      documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
-                    }
-                    title="เลือกเอกสารให้ AI อ่าน"
-                    onClick={() => setShowFiles((v) => !v)}
-                  >
-                    <Plus size={15} />
-                    {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
-                  </button>
-                )}
-                {session?.visibility !== 'workspace' && (
-                  <label className="pill">
-                    <input
-                      type="checkbox"
-                      checked={useMemory}
-                      onChange={(e) => setUseMemory(e.target.checked)}
-                    />
-                    ใช้ความจำของฉัน
-                  </label>
-                )}
-                <span className="spacer" />
-                {active ? (
-                  <button
-                    type="button"
-                    className="stop"
-                    aria-label="หยุดงาน"
-                    disabled={run?.actor_id !== data.user.id}
-                    onClick={() =>
-                      void host
-                        .call('run.cancel', { tenant, id: run?.id })
-                        .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
-                        .catch(fail)
-                    }
-                  >
-                    <Square size={14} />
-                  </button>
-                ) : (
-                  <button className="send" aria-label="ส่งข้อความ" disabled={!text.trim() || busy}>
-                    {busy ? <Busy label="" /> : <ArrowUp size={17} />}
-                  </button>
-                )}
+                <div className="composer-options">
+                  {!cloud && (
+                    <button
+                      type="button"
+                      className="composer-add"
+                      aria-label={
+                        documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
+                      }
+                      title="เลือกเอกสารให้ AI อ่าน"
+                      onClick={() => setShowFiles((v) => !v)}
+                    >
+                      <Plus size={15} />
+                      {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
+                    </button>
+                  )}
+                  {session?.visibility !== 'workspace' && (
+                    <label className="pill">
+                      <input
+                        type="checkbox"
+                        checked={useMemory}
+                        onChange={(e) => setUseMemory(e.target.checked)}
+                      />
+                      ใช้ความจำของฉัน
+                    </label>
+                  )}
+                </div>
+                <div className="composer-submit">
+                  {active ? (
+                    <button
+                      type="button"
+                      className="stop"
+                      aria-label="หยุดงาน"
+                      disabled={run?.actor_id !== data.user.id}
+                      onClick={() =>
+                        void host
+                          .call('run.cancel', { tenant, id: run?.id })
+                          .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
+                          .catch(fail)
+                      }
+                    >
+                      <Square size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      className="send"
+                      title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
+                      disabled={!text.trim() || busy}
+                    >
+                      {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
+                      ส่งคำขอ
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
-            <p className="composer-note">
-              {!session && workspace
-                ? `ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน ${workspace.name}`
-                : 'ตรวจข้อมูลและร่างก่อนนำไปใช้ · ประวัติเก็บในบัญชี STeP ของคุณ'}
-            </p>
-          </div>
-          {home && (
-            <div className="home-starters">
-              <div className="suggestions-label">
-                <span>
-                  {starterTeam
-                    ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam)
-                    : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
-                </span>
-                <select
-                  aria-label="ตัวอย่างงานตามทีม"
-                  value={starterTeam}
-                  onChange={(e) => setStarterTeam(e.target.value)}
-                >
-                  <option value="">งานทั่วไป</option>
-                  {starterTeams.map((team) => (
-                    <option key={team} value={team}>
-                      ทีม {team.toUpperCase()}
-                    </option>
+            {!session && workspace && (
+              <p className="composer-note">
+                ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
+              </p>
+            )}
+            {home && (
+              <div className="welcome-extras">
+                <div className="welcome-quick-starts" role="group" aria-label="ลองเริ่มจาก">
+                  {QUICK_STARTS.map(({ label, request, Icon }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="quiet"
+                      title={request}
+                      onClick={() => {
+                        setText(request);
+                        composer.current?.focus();
+                      }}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      {label}
+                    </button>
                   ))}
-                </select>
-              </div>
-              <div className="suggestions">
-                {starters.map((starter) => (
-                  <button
-                    key={starter.th}
-                    onClick={() => {
-                      setText(starter.th);
-                      composer.current?.focus();
-                    }}
-                  >
-                    <Sparkles size={16} />
+                </div>
+                <details className="welcome-tools">
+                  <summary>ตัวช่วยเริ่มงาน</summary>
+                  {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
+                  <div className="suggestions-label">
                     <span>
-                      <small className="starter-tag">{starter.tag.th}</small>
-                      {starter.th}
+                      {starterTeam
+                        ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam)
+                        : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
                     </span>
-                    <ChevronRight size={15} />
-                  </button>
-                ))}
+                    <select
+                      aria-label="ตัวอย่างงานตามทีม"
+                      value={starterTeam}
+                      onChange={(e) => setStarterTeam(e.target.value)}
+                    >
+                      <option value="">งานทั่วไป</option>
+                      {starterTeams.map((team) => (
+                        <option key={team} value={team}>
+                          ทีม {team.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="suggestions">
+                    {starters.map((starter) => (
+                      <button
+                        key={starter.th}
+                        onClick={() => {
+                          setText(starter.th);
+                          composer.current?.focus();
+                        }}
+                      >
+                        <Sparkles size={16} />
+                        <span>
+                          <small className="starter-tag">{starter.tag.th}</small>
+                          {starter.th}
+                        </span>
+                        <ChevronRight size={15} />
+                      </button>
+                    ))}
+                  </div>
+                </details>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
       {draftOpen &&

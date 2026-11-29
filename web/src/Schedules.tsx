@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, Edit3, LoaderCircle, Pause, Play, Plus, Power, Trash2 } from './icons.tsx';
+import {
+  ArrowRight,
+  CalendarClock,
+  Edit3,
+  LoaderCircle,
+  Pause,
+  Play,
+  Plus,
+  Power,
+  Trash2,
+} from './icons.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import {
@@ -158,13 +168,17 @@ export function Schedules({
       <div className="page-heading">
         <div>
           <h1>งานตั้งเวลา</h1>
-          <p>ทำบนเซิร์ฟเวอร์ แม้ปิดเบราว์เซอร์ · ผลแต่ละรอบเป็นร่างรอตรวจ</p>
+          <p>ให้ผู้ช่วยทำงานซ้ำตามเวลา ผลเป็นร่างให้คุณตรวจ</p>
         </div>
+      </div>
+      {/* As on Desktop: the main action opens the page, with one line on when the work runs. */}
+      <section className="schedules-intro">
         <button className="primary" disabled={!!busy} onClick={() => setDraft(blank())}>
           <Plus size={17} />
           ตั้งเวลางานใหม่
         </button>
-      </div>
+        <p className="small muted">ทำบนเซิร์ฟเวอร์ แม้ปิดเบราว์เซอร์</p>
+      </section>
       {draft && (
         <ScheduleEditor
           key={draft.id + draft.name + draft.choice.time}
@@ -282,6 +296,7 @@ export function Schedules({
                   <span className="small muted">{template.note}</span>
                   <span className="schedule-template-use" aria-hidden="true">
                     ใช้แม่แบบนี้
+                    <ArrowRight size={13} />
                   </span>
                 </button>
               </li>

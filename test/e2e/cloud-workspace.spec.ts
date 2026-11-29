@@ -38,7 +38,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
 
   // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
-  await tools.getByRole('button', { name: /^ตรวจใบเสร็จ/ }).click();
+  await tools.getByRole('button', { name: /^ผู้ช่วยเบิกจ่าย/ }).click();
   await expect(page.getByText('ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้')).toBeVisible();
   await expect(page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ' })).toBeDisabled();
 
@@ -63,7 +63,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.goto(APP + '/');
 
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(QUESTION);
-  await page.getByRole('button', { name: 'ส่งข้อความ' }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
   const consent = page.getByRole('dialog');
   await expect(consent.getByText(/STeP Cloud Workspace/)).toBeVisible();
   await consent.getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
@@ -88,7 +88,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(remember).toHaveCount(0);
 
   // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
-  await page.getByRole('button', { name: 'ใช้เป็นร่าง' }).first().click();
+  await page.getByRole('button', { name: 'เปิดในผลงาน' }).first().click();
   const pane = page.getByRole('complementary', { name: 'ผลงาน' });
   await expect(pane.getByText('ยังไม่บันทึก', { exact: false })).toBeVisible();
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
@@ -113,7 +113,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
 
   // A second question is stopped from the chat while it streams; no answer follows.
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักผ่อนได้กี่วัน');
-  await page.getByRole('button', { name: 'ส่งข้อความ' }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
   // The kept preference goes with the question, and the dialog says so before anything is sent.
   await expect(page.getByRole('dialog').getByText('ความจำ · ช่องทางติดต่อ HR')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
@@ -131,10 +131,11 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
 
   // Settings has the person's own profile; organization-run sections are not offered.
   await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).first().click();
-  const sections = page.getByRole('navigation', { name: 'หมวดการตั้งค่า' });
-  await expect(
-    sections.getByRole('button', { name: /Google Workspace|เชื่อมต่อ AI|ปริมาณการใช้/ }),
-  ).toHaveCount(0);
+  const sections = page.getByRole('tablist', { name: 'หมวดการตั้งค่า' });
+  await expect(sections.getByRole('tab', { name: 'ทั่วไป' })).toHaveAttribute('aria-selected', 'true');
+  await expect(sections.getByRole('tab', { name: /Google Workspace|เชื่อมต่อ AI|ปริมาณการใช้/ })).toHaveCount(
+    0,
+  );
   await page.getByLabel('ชื่อเรียกของคุณ').fill('พี่ทดสอบ');
   await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
   await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
@@ -163,9 +164,10 @@ test('a scheduled task is saved from a template, runs now on the server and open
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
   await page.goto(APP + '/');
+  // As on Desktop, scheduled tasks sit under the task filter, not in the tools list.
   await page
-    .getByRole('navigation', { name: 'เครื่องมือ' })
-    .getByRole('button', { name: /^งานตั้งเวลา/ })
+    .getByRole('complementary', { name: 'แถบงาน' })
+    .getByRole('button', { name: 'งานตั้งเวลา' })
     .click();
   await expect(page.getByRole('heading', { name: 'งานตั้งเวลา', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /สรุปงานประจำสัปดาห์/ }).click();
