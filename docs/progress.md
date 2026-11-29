@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-11-29 · คำตอบในแชตแสดงแบบ Desktop
+
+- เจ้าของเลือก "แชตแบบ Desktop + Excel": คำตอบของ AI ในแชตใช้ตัวแสดงผลของ Desktop เอง (`harness/desktop/src/chat-markdown.tsx`
+  ผ่าน `web/src/ChatAnswer.tsx`) ได้ Markdown, ตาราง, โค้ดมีสี, กล่องหมายเหตุ, สมการ KaTeX, แผนภาพ Mermaid และกราฟจากบล็อก
+  ` ```chart ` ที่ engine 0.6.48 สั่งให้ AI เขียน ข้อความของพนักงานยังเป็นข้อความล้วน
+- สไตล์คัดลอกจาก Desktop ด้วย `scripts/sync-chat-styles.mjs` ไป `web/src/chat-rich.css` เทสต์ `test/chat-answer.test.ts`
+  ตรวจว่าตรงกับ pin ทุกครั้งที่เลื่อน engine
+- ตัวแสดงผลโหลดเมื่อมีคำตอบแรก ไม่อยู่ใน offline shell ของ service worker (หลาย MB จาก Mermaid) ออฟไลน์จะเห็นข้อความล้วน
+- ตัวอย่าง SVG/HTML ในคำตอบใช้ iframe `data:` แบบ sandbox ถ้า CSP ของ nginx ไม่มี `frame-src data:` จะเห็นเป็นโค้ดอย่างเดียว
+
 ## 2026-11-29 · Cloud Workspace ใช้ engine ของ Desktop v0.6.48
 
 - ย้าย pin ของ `harness/` จาก `desktop-v0.6.47` เป็น `desktop-v0.6.48` ได้ของใหม่ฝั่ง engine: เลือก Skill แยกคำถามหาข้อมูลตรง ๆ

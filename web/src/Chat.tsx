@@ -27,6 +27,7 @@ import type {
   SourceRef,
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
+import { ChatAnswer } from './ChatAnswer.tsx';
 import { ApiError, saveBlob } from './host.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import type { ViewProps } from './App.tsx';
@@ -539,10 +540,12 @@ export function Chat({
                       <FileText size={14} />
                       ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
                     </p>
-                    <div className="message-body">
-                      {documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
-                    </div>
+                    <ChatAnswer
+                      text={documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
+                    />
                   </>
+                ) : m.role === 'assistant' ? (
+                  <ChatAnswer text={m.body} />
                 ) : (
                   <div className="message-body">{m.body}</div>
                 )}
