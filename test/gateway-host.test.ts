@@ -25,6 +25,8 @@ import { MemoryStore } from '../server/src/gateway/memories.ts';
 import { ProfileStore } from '../server/src/gateway/profiles.ts';
 import { ReceiptService } from '../server/src/gateway/receipts.ts';
 import { ScheduleService } from '../server/src/gateway/schedules.ts';
+import { GoogleService } from '../server/src/gateway/google.ts';
+import { MorningBriefService } from '../server/src/gateway/morning-brief.ts';
 import { createServer, type Server } from 'node:http';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
@@ -39,6 +41,7 @@ async function withGateway(
   }) => Promise<void>,
   skills?: SkillLibrary,
   receipts?: { ocrUrl: string; aiUrl: string },
+  googleFetch?: typeof fetch,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-web-gateway-'));
   const runtime = heldDriver();
@@ -59,7 +62,19 @@ async function withGateway(
     pollMs: 5,
   });
   await schedules.start();
+  const google = googleFetch
+    ? new GoogleService({
+        dataRoot,
+        clientId: 'synthetic-client',
+        clientSecret: 'synthetic-secret',
+        redirectUri: 'http://127.0.0.1/gateway/api/google/callback',
+        tokenKey: Buffer.alloc(32, 3),
+        audit,
+        fetch: googleFetch,
+      })
+    : undefined;
   const server = createGateway({
+    ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
     manager,
     runs,
     schedules,
@@ -234,7 +249,7 @@ test('a run can be cancelled from the chat, and missing features say so instead 
     });
     assert.deepEqual([ended.status, ended.error_code], ['cancelled', 'CANCELLED']);
 
-    for (const action of ['google.state'])
+    for (const action of ['workspace.share', 'admin.invite'])
       await assert.rejects(() => host.call(action, {}), { code: 'CLOUD_NOT_AVAILABLE' }, action);
     await assert.rejects(() => host.call('session.read', { id: '../../etc' }), { code: 'ACCESS_DENIED' });
     await assert.rejects(() => host.call('run.read', { id: 'run_unknown' }), { code: 'ACCESS_DENIED' });
@@ -541,6 +556,69 @@ test('the scheduled tasks page saves a task in the home Workspace, runs it and o
     );
     await h.call('schedule.delete', { id: saved.id });
     assert.deepEqual((await h.call<Listed>('schedule.list')).tasks, []);
+  });
+});
+
+test('Settings connects Google read-only through the Gateway, and the morning brief reads today', async () => {
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const fakeGoogle = (async (input: string | URL) => {
+    const url = String(input);
+    if (url === 'https://oauth2.googleapis.com/token')
+      return json({
+        access_token: 'access-1',
+        refresh_token: 'synthetic-refresh',
+        expires_in: 3600,
+        scope:
+          'openid https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly',
+        id_token: [
+          'e30',
+          Buffer.from(
+            JSON.stringify({ aud: 'synthetic-client', email: 'alice@step.example', email_verified: true }),
+          ).toString('base64url'),
+          'sig',
+        ].join('.'),
+      });
+    if (url.includes('/calendar/v3/calendars/primary/events')) return json({ items: [] });
+    return json({});
+  }) as typeof fetch;
+  await withGateway(
+    async ({ baseUrl, host }) => {
+      const h = host();
+      assert.deepEqual(await h.call('google.state'), { configured: true, status: 'none', services: [] });
+      const { url } = await h.call<{ url: string }>('google.connect', { services: ['calendar-read'] });
+      const consent = new URL(url);
+      assert.equal(consent.origin, 'https://accounts.google.com');
+      assert.match(consent.searchParams.get('scope') ?? '', /calendar\.events\.readonly/);
+      const back = await fetch(
+        `${baseUrl}/api/google/callback?state=${consent.searchParams.get('state')}&code=synthetic-code`,
+        { redirect: 'manual' },
+      );
+      assert.equal(back.status, 303);
+      assert.match(back.headers.get('location') ?? '', /\/settings\?tab=google&google=connected$/);
+      assert.equal((await h.call<{ status: string }>('google.state')).status, 'ready');
+      const ran = await h.call<{ brief?: { events: unknown[] }; tasks: boolean }>('brief.run', {});
+      assert.deepEqual(ran.brief?.events, []);
+      assert.equal(ran.tasks, false);
+      const saved = await h.call<{ time: string }>('brief.settings', { time: '07:30' });
+      assert.equal(saved.time, '07:30');
+      await h.call('google.control', { state: 'disconnect' });
+      assert.equal((await h.call<{ status: string }>('google.state')).status, 'none');
+      await assert.rejects(h.call('brief.run', {}), { code: 'GOOGLE_NOT_CONNECTED' });
+    },
+    undefined,
+    undefined,
+    fakeGoogle,
+  );
+});
+
+test('without a Google client the Gateway says Google is off, and the brief is not offered', async () => {
+  await withGateway(async ({ host }) => {
+    const h = host();
+    assert.deepEqual(await h.call('google.state'), { configured: false, status: 'none', services: [] });
+    await assert.rejects(h.call('google.connect', { services: ['calendar-read'] }), {
+      code: 'GOOGLE_NOT_CONFIGURED',
+    });
   });
 });
 

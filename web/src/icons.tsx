@@ -4,6 +4,7 @@ import {
   Blocks as StillBlocks,
   BookOpen as StillBookOpen,
   CalendarClock as StillCalendarClock,
+  CalendarDays as StillCalendarDays,
   Brain as StillBrain,
   Check as StillCheck,
   CheckCircle2 as StillCheckCircle2,
@@ -22,7 +23,9 @@ import {
   History as StillHistory,
   Image as StillImage,
   Info as StillInfo,
+  Lightbulb as StillLightbulb,
   Link2 as StillLink2,
+  ListChecks as StillListChecks,
   List as StillList,
   LogOut as StillLogOut,
   Megaphone as StillMegaphone,
@@ -42,6 +45,7 @@ import {
   Share2 as StillShare2,
   ShieldCheck as StillShieldCheck,
   SlidersHorizontal as StillSlidersHorizontal,
+  Sun as StillSun,
   Sparkles as StillSparkles,
   Square as StillSquare,
   Table as StillTable,
@@ -50,6 +54,7 @@ import {
   Upload as StillUpload,
   UserRound as StillUserRound,
   Users as StillUsers,
+  Video as StillVideo,
   X as StillX,
 } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useRef } from 'react';
@@ -140,6 +145,7 @@ export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse'
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
 export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
+export const CalendarDays = /* @__PURE__ */ animated(StillCalendarDays, 'CalendarDays', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
 export const ExternalLink = /* @__PURE__ */ animated(StillExternalLink, 'ExternalLink', 'right');
 export const FileImage = /* @__PURE__ */ animated(StillFileImage, 'FileImage', 'document');
@@ -149,8 +155,10 @@ export const Heading2 = /* @__PURE__ */ animated(StillHeading2, 'Heading2', 'pul
 export const History = /* @__PURE__ */ animated(StillHistory, 'History', 'refresh');
 export const Image = /* @__PURE__ */ animated(StillImage, 'Image', 'document');
 export const Info = /* @__PURE__ */ animated(StillInfo, 'Info', 'pulse');
+export const Lightbulb = /* @__PURE__ */ animated(StillLightbulb, 'Lightbulb', 'pulse');
 export const Link2 = /* @__PURE__ */ animated(StillLink2, 'Link2', 'turn');
 export const List = /* @__PURE__ */ animated(StillList, 'List', 'pulse');
+export const ListChecks = /* @__PURE__ */ animated(StillListChecks, 'ListChecks', 'pulse');
 export const LogOut = /* @__PURE__ */ animated(StillLogOut, 'LogOut', 'right');
 export const Megaphone = /* @__PURE__ */ animated(StillMegaphone, 'Megaphone', 'document');
 export const Menu = /* @__PURE__ */ animated(StillMenu, 'Menu', 'pulse');
@@ -173,6 +181,7 @@ export const SlidersHorizontal = /* @__PURE__ */ animated(
   'SlidersHorizontal',
   'turn',
 );
+export const Sun = /* @__PURE__ */ animated(StillSun, 'Sun', 'turn');
 export const Sparkles = /* @__PURE__ */ animated(StillSparkles, 'Sparkles', 'pulse');
 export const Square = /* @__PURE__ */ animated(StillSquare, 'Square', 'pulse');
 export const Table = /* @__PURE__ */ animated(StillTable, 'Table', 'pulse');
@@ -181,4 +190,5 @@ export const Unlink = /* @__PURE__ */ animated(StillUnlink, 'Unlink', 'turn');
 export const Upload = /* @__PURE__ */ animated(StillUpload, 'Upload', 'up');
 export const UserRound = /* @__PURE__ */ animated(StillUserRound, 'UserRound', 'pulse');
 export const Users = /* @__PURE__ */ animated(StillUsers, 'Users', 'pulse');
+export const Video = /* @__PURE__ */ animated(StillVideo, 'Video', 'pulse');
 export const X = /* @__PURE__ */ animated(StillX, 'X', 'add');

@@ -1,0 +1,140 @@
+/* สรุปเช้านี้, from STeP Desktop's desktop/src/styles/chat.css (v0.6.47). Links that open Google get the button look. */
+.morning-brief {
+  margin: 0 0 var(--space-4);
+  padding: var(--pad-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  display: grid;
+  gap: var(--space-2);
+  text-align: left;
+}
+.morning-brief header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.morning-brief h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  font-size: var(--text-md);
+}
+.morning-brief h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: var(--space-1) 0;
+  font-size: var(--text-base);
+  color: var(--muted);
+}
+.morning-brief p {
+  margin: 0;
+}
+.morning-brief ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.morning-brief li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.morning-brief li.conflict .morning-brief-time {
+  color: var(--danger);
+}
+.morning-brief-time {
+  min-width: 92px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.morning-brief-what {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.morning-brief-what small {
+  color: var(--muted);
+}
+.morning-brief .badge {
+  font-size: var(--text-xs);
+  padding: var(--pad-tag);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.morning-brief .badge.warn {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+.morning-brief-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.morning-brief-remember,
+.morning-brief-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+}
+.morning-brief-settings {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+}
+.morning-brief-settings .google-subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1-5);
+}
+.morning-brief-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin: var(--space-3) 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.morning-brief-settings label.morning-brief-toggle,
+.morning-brief-settings label.morning-brief-time-setting {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.morning-brief-time-setting input {
+  width: 110px;
+}
+.morning-brief a.button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text);
+  text-decoration: none;
+  line-height: 1.5;
+}
+.morning-brief a.button.small {
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-xs);
+}
+.morning-brief a.button:hover {
+  background: var(--hover);
+}

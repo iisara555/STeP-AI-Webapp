@@ -14,6 +14,8 @@ import { runPreferences, type ProfileStore } from './profiles.ts';
 import type { SkillLibrary } from './skills.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
+import { GoogleServices, type GoogleService } from './google.ts';
+import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -37,6 +39,9 @@ export type GatewayOptions = {
   receipts?: ReceiptService;
   /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
   schedules?: ScheduleService;
+  /** People's own Google accounts, read-only; without it Google is "not set up here". */
+  google?: GoogleService;
+  morningBrief?: MorningBriefService;
 };
 
 const BODY_LIMIT = 64 * 1024;
@@ -95,6 +100,20 @@ const STATUS: Record<string, number> = {
   SCHEDULE_LIMIT: 409,
   CRON_INVALID: 400,
   PRIVACY_REVIEW_REQUIRED: 400,
+  GOOGLE_NOT_CONFIGURED: 404,
+  GOOGLE_NOT_CONNECTED: 409,
+  GOOGLE_PAUSED: 409,
+  GOOGLE_REAUTH_REQUIRED: 409,
+  GOOGLE_SCOPE_MISSING: 409,
+  GOOGLE_ACCOUNT_MISMATCH: 409,
+  GOOGLE_LOGIN_FAILED: 400,
+  GOOGLE_OPERATION_UNSUPPORTED: 400,
+  INVALID_GOOGLE_INPUT: 400,
+  GOOGLE_POLICY_BLOCKED: 403,
+  GOOGLE_RATE_LIMIT: 429,
+  GOOGLE_BUSY: 503,
+  GOOGLE_SERVICE_ERROR: 502,
+  GOOGLE_RESULT_TOO_LARGE: 502,
   DRAFT_CONFLICT: 409,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
@@ -131,7 +150,17 @@ export function createGateway(options: GatewayOptions) {
     profiles,
     receipts,
     schedules,
+    google,
+    morningBrief,
   } = options;
+  const googleService = () => {
+    if (!google) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
+    return google;
+  };
+  const briefService = () => {
+    if (!morningBrief) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
+    return morningBrief;
+  };
   const scheduleService = () => {
     if (!schedules) throw new GatewayError('NOT_FOUND');
     return schedules;
@@ -428,6 +457,52 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/schedules/${TASK}/cancel$`),
       async ({ who, params }) => scheduleService().cancel(who.userId, params[0]),
     ],
+    [
+      'GET',
+      /^\/api\/google$/,
+      async ({ who }) => ({
+        configured: Boolean(google),
+        ...(google ? await google.state(who.userId) : { status: 'none', services: [] }),
+      }),
+    ],
+    [
+      'POST',
+      /^\/api\/google\/connect$/,
+      async ({ req, who }) => {
+        const { services } = parseBody(z.object({ services: GoogleServices }), await readJson(req));
+        return googleService().begin(who.userId, who.email, [...new Set(services)]);
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/google$/,
+      async ({ req, who }) => {
+        const { state } = parseBody(
+          z.object({ state: z.enum(['ready', 'paused', 'disconnect']) }),
+          await readJson(req),
+        );
+        return googleService().control(who.userId, state);
+      },
+    ],
+    ['GET', /^\/api\/brief$/, async ({ who }) => briefService().state(who.userId)],
+    [
+      'POST',
+      /^\/api\/brief\/run$/,
+      async ({ req, who }) => {
+        const { remember } = parseBody(
+          z.object({ remember: z.boolean().default(false) }),
+          await readJson(req),
+        );
+        return briefService().run(who.userId, remember);
+      },
+    ],
+    ['POST', /^\/api\/brief\/dismiss$/, async ({ who }) => briefService().dismiss(who.userId)],
+    [
+      'PUT',
+      /^\/api\/brief$/,
+      async ({ req, who }) =>
+        briefService().settings(who.userId, parseBody(BriefSettings, await readJson(req))),
+    ],
     ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],
     [
       'PUT',
@@ -496,6 +571,19 @@ export function createGateway(options: GatewayOptions) {
     const url = new URL(req.url ?? '/', 'http://gateway');
     try {
       if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { ok: true });
+      // Google sends the person's browser back here from its consent page: no credential comes with it, so the
+      // one-time state ties it to who started. Either way the browser goes back to the app's Google settings.
+      if (req.method === 'GET' && url.pathname === '/api/google/callback') {
+        let result = 'connected';
+        try {
+          await googleService().callback(url.searchParams);
+        } catch (error) {
+          result = error instanceof GatewayError ? error.code : 'GOOGLE_LOGIN_FAILED';
+        }
+        res.statusCode = 303;
+        res.setHeader('Location', `${origin ?? ''}/settings?tab=google&google=${encodeURIComponent(result)}`);
+        return res.end();
+      }
       const requestOrigin = req.headers.origin;
       if (requestOrigin !== undefined) {
         if (!origin || requestOrigin !== origin) throw new GatewayError('ORIGIN_DENIED');
