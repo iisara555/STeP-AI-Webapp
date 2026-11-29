@@ -3,6 +3,7 @@ import {
   ArrowUp as StillArrowUp,
   Blocks as StillBlocks,
   BookOpen as StillBookOpen,
+  CalendarClock as StillCalendarClock,
   Brain as StillBrain,
   Check as StillCheck,
   CheckCircle2 as StillCheckCircle2,
@@ -31,6 +32,7 @@ import {
   Pause as StillPause,
   Play as StillPlay,
   Plus as StillPlus,
+  Power as StillPower,
   Receipt as StillReceipt,
   RefreshCw as StillRefreshCw,
   RotateCw as StillRotateCw,
@@ -137,6 +139,7 @@ export const ChevronUp = /* @__PURE__ */ animated(StillChevronUp, 'ChevronUp', '
 export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse');
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
+export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
 export const ExternalLink = /* @__PURE__ */ animated(StillExternalLink, 'ExternalLink', 'right');
 export const FileImage = /* @__PURE__ */ animated(StillFileImage, 'FileImage', 'document');
@@ -156,6 +159,7 @@ export const PanelLeft = /* @__PURE__ */ animated(StillPanelLeft, 'PanelLeft', '
 export const Pause = /* @__PURE__ */ animated(StillPause, 'Pause', 'pulse');
 export const Play = /* @__PURE__ */ animated(StillPlay, 'Play', 'pulse');
 export const Plus = /* @__PURE__ */ animated(StillPlus, 'Plus', 'add');
+export const Power = /* @__PURE__ */ animated(StillPower, 'Power', 'pulse');
 export const Receipt = /* @__PURE__ */ animated(StillReceipt, 'Receipt', 'document');
 export const RefreshCw = /* @__PURE__ */ animated(StillRefreshCw, 'RefreshCw', 'refresh');
 export const RotateCw = /* @__PURE__ */ animated(StillRotateCw, 'RotateCw', 'refresh');

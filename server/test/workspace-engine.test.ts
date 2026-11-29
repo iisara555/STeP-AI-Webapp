@@ -150,6 +150,26 @@ test('a conversation survives a stop and continues after resume; the token never
   });
 });
 
+test('a scheduled task drafts in a fresh conversation named after it, filed under งานตั้งเวลา', async () => {
+  await withWorkspaces(async (manager) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const { sessionId } = await manager.newConversation('alice', w.id);
+    const done = await manager.ask('alice', w.id, {
+      text: 'ร่างสรุปงานที่ต้องทำวันนี้ (ข้อมูลสังเคราะห์)',
+      sessionId,
+      scheduled: { title: 'สรุปงานเช้า' },
+    });
+    assert.equal(done.status, 'review', String(done.code));
+    const listed = (await manager.conversations('alice', w.id)).find((c) => c.id === sessionId);
+    assert.equal(listed?.title, 'สรุปงานเช้า');
+    // A conversation that already has messages is never taken over by a schedule.
+    await assert.rejects(
+      manager.ask('alice', w.id, { text: 'อีกครั้ง', sessionId, scheduled: { title: 'ซ้ำ' } }),
+      /INVALID_INPUT/,
+    );
+  });
+});
+
 test('a drafting page’s document is drafted, kept with its conversation and saved only on the latest revision', async () => {
   await withWorkspaces(async (manager, _provider) => {
     const w = await manager.create('alice', { name: 'A' });

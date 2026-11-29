@@ -512,6 +512,31 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    PRIVACY_REVIEW_REQUIRED: {
+      title: 'งานนี้มีข้อมูลที่อาจเป็นข้อมูลส่วนบุคคล',
+      detail:
+        'งานตั้งเวลาเก็บชื่องานและคำสั่งไว้ทำซ้ำ จึงต้องไม่มีชื่อคน เบอร์โทร อีเมล หรือเลขประจำตัว แก้แล้วบันทึกใหม่',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    CRON_INVALID: {
+      title: 'เวลาที่ตั้งยังไม่ครบ',
+      detail: 'เลือกวันและเวลาให้ครบ แล้วบันทึกอีกครั้ง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    SCHEDULE_LIMIT: {
+      title: 'งานตั้งเวลาครบ 50 งานแล้ว',
+      detail: 'ลบงานที่ไม่ใช้แล้วก่อน จึงจะเพิ่มงานใหม่ได้',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    SCHEDULE_NOT_FOUND: {
+      title: 'ไม่พบงานตั้งเวลานี้',
+      detail: 'งานนี้อาจถูกลบไปแล้ว โหลดหน้าใหม่เพื่อดูรายการล่าสุด',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     NETWORK_ERROR: {
       title: 'เชื่อมต่อไม่สำเร็จ',
       detail: 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',

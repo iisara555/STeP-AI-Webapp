@@ -4,6 +4,7 @@ export const pagePaths = {
   documents: '/documents',
   memory: '/memory',
   receipt: '/receipt',
+  schedules: '/schedules',
   settings: '/settings',
   'document-tools': '/document-tools',
   media: '/media',

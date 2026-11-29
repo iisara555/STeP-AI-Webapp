@@ -2,6 +2,7 @@
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
 import { processDriver } from '../workspace/process-driver.ts';
 import { fileAudit } from './audit.ts';
@@ -15,6 +16,8 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
+import { ScheduleService } from './schedules.ts';
+import { runPreferences } from './profiles.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -92,6 +95,23 @@ if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
   console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
   process.exit(2);
 }
+const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
+const profiles = new ProfileStore(dataRoot);
+// Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
+const privacy = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
+);
+const schedules = new ScheduleService({
+  dataRoot,
+  runs,
+  workspace: (actor, workspaceId) => manager.get(actor, workspaceId),
+  privacy: (text) => privacy.evaluatePrivacyGate(text),
+  invited: async (email) => (await invited()).has(email),
+  remember: (userId, email) => emails.set(userId, email),
+  preferences: async (userId) => runPreferences(await profiles.get(userId)),
+  audit,
+});
+await schedules.start();
 const server = createGateway({
   manager,
   runs,
@@ -107,7 +127,8 @@ const server = createGateway({
   skills: skillLibrary(),
   // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
   memories: new MemoryStore(dataRoot),
-  profiles: new ProfileStore(dataRoot),
+  profiles,
+  schedules,
   files: new FileStore(manager, {
     fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
     userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
@@ -117,7 +138,7 @@ const server = createGateway({
       clientId: env('STEP_GOOGLE_CLIENT_ID'),
       domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
       // One email per line; read on every request so removing a line revokes access without a restart.
-      invited: async () => list(await readFile(invitesFile, 'utf8').catch(() => '')),
+      invited,
       admins: list(process.env.STEP_ADMINS ?? ''),
     }),
   ),
@@ -131,10 +152,13 @@ server.listen(port, host, () => console.log(`STeP Gateway: http://${host}:${port
 const shutdown = () => {
   clearInterval(sweep);
   server.close();
-  void manager.shutdown().finally(() => {
-    quotaStore.close();
-    process.exit(0);
-  });
+  void schedules
+    .stop()
+    .then(() => manager.shutdown())
+    .finally(() => {
+      quotaStore.close();
+      process.exit(0);
+    });
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

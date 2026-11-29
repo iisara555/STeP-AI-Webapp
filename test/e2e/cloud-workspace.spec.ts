@@ -156,6 +156,33 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   expect(pageErrors).toEqual([]);
 });
 
+test('a scheduled task is saved from a template, runs now on the server and opens as a draft', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await page.goto(APP + '/');
+  await page
+    .getByRole('navigation', { name: 'เครื่องมือ' })
+    .getByRole('button', { name: /^งานตั้งเวลา/ })
+    .click();
+  await expect(page.getByRole('heading', { name: 'งานตั้งเวลา', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: /สรุปงานประจำสัปดาห์/ }).click();
+  const editor = page.getByRole('form', { name: 'งานตั้งเวลาใหม่' });
+  await expect(editor.getByLabel('ชื่องานตั้งเวลา')).toHaveValue('สรุปงานประจำสัปดาห์');
+  await expect(editor.getByText('ทุก ศ. เวลา 16:00 น.')).toBeVisible();
+  await editor.getByRole('button', { name: 'บันทึกและเปิดใช้' }).click();
+  const card = page.getByRole('list', { name: 'งานของฉัน' }).getByRole('listitem');
+  await expect(card.getByText(/รอบถัดไป/)).toBeVisible();
+
+  await card.getByRole('button', { name: 'ทำตอนนี้' }).click();
+  await expect(card.getByText(/ร่างรอตรวจ/)).toBeVisible({ timeout: 20000 });
+  await card.getByRole('button', { name: 'เปิดผล' }).click();
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
 test('without a credential the sign-in screen offers Google’s own button, not the Supabase one', async ({
   page,
 }) => {

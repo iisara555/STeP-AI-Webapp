@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ForwardRefExoticComponent, type RefAt
 import { MotionConfig } from 'motion/react';
 import {
   Blocks,
+  CalendarClock,
   Brain,
   FileText,
   FolderOpen,
@@ -23,6 +24,7 @@ import { useReducedMotion } from './reduced-motion.ts';
 import { pageAvailable } from './gateway.ts';
 import { BlocksIcon } from './animated-icons/blocks.tsx';
 import { BrainIcon } from './animated-icons/brain.tsx';
+import { CalendarClockIcon } from './animated-icons/calendar-clock.tsx';
 import { FileTextIcon } from './animated-icons/file-text.tsx';
 import { FolderOpenIcon } from './animated-icons/folder-open.tsx';
 import { HistoryIcon } from './animated-icons/history.tsx';
@@ -43,6 +45,7 @@ const allTools: { id: Page; label: string; icon: LucideIcon; motion: AnimatedIco
   { id: 'documents', label: 'เอกสาร', icon: FolderOpen, motion: FolderOpenIcon },
   { id: 'memory', label: 'ความจำ', icon: Brain, motion: BrainIcon },
   { id: 'history', label: 'ค้นงานเก่า', icon: HistoryStill, motion: HistoryIcon },
+  { id: 'schedules', label: 'งานตั้งเวลา', icon: CalendarClock, motion: CalendarClockIcon },
   { id: 'receipt', label: 'ตรวจใบเสร็จ AFP', icon: Receipt, motion: ReceiptIcon, beta: true },
 ];
 /** The tools this build serves; Cloud Workspace mode shows only what the Gateway supports (gateway.ts). */

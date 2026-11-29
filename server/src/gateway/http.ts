@@ -13,6 +13,7 @@ import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import type { SkillLibrary } from './skills.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
+import { SaveTask, type ScheduleService } from './schedules.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -34,6 +35,8 @@ export type GatewayOptions = {
   profiles?: ProfileStore;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
+  /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
+  schedules?: ScheduleService;
 };
 
 const BODY_LIMIT = 64 * 1024;
@@ -51,7 +54,7 @@ const SaveProfile = z.object({
   interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
   language_style: z.enum(['standard', 'northern-thai']).default('standard'),
 });
-const StartRun = AskInput.omit({ memories: true, preferences: true }).extend({
+const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true }).extend({
   useMemory: z.boolean().default(false),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
@@ -88,6 +91,10 @@ const STATUS: Record<string, number> = {
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
   RECEIPT_OCR_UNAVAILABLE: 503,
+  SCHEDULE_NOT_FOUND: 404,
+  SCHEDULE_LIMIT: 409,
+  CRON_INVALID: 400,
+  PRIVACY_REVIEW_REQUIRED: 400,
   DRAFT_CONFLICT: 409,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
@@ -108,10 +115,27 @@ type Context = { req: IncomingMessage; res: ServerResponse; who: Identity; param
 type Route = [method: string, pattern: RegExp, handler: (ctx: Context) => Promise<unknown>];
 
 const WS = '(ws_[0-9a-f]{32})';
+const TASK = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 const RUN = '(run_[0-9a-f]{32})';
 
 export function createGateway(options: GatewayOptions) {
-  const { manager, runs, authenticate, audit, origin, skills, files, memories, profiles, receipts } = options;
+  const {
+    manager,
+    runs,
+    authenticate,
+    audit,
+    origin,
+    skills,
+    files,
+    memories,
+    profiles,
+    receipts,
+    schedules,
+  } = options;
+  const scheduleService = () => {
+    if (!schedules) throw new GatewayError('NOT_FOUND');
+    return schedules;
+  };
   const receiptService = () => {
     if (!receipts) throw new GatewayError('NOT_FOUND');
     return receipts;
@@ -365,6 +389,44 @@ export function createGateway(options: GatewayOptions) {
         });
         return saved;
       },
+    ],
+    [
+      'GET',
+      /^\/api\/schedules$/,
+      async ({ who }) => (schedules ? schedules.list(who.userId) : { tasks: [], runs: [] }),
+    ],
+    [
+      'POST',
+      /^\/api\/schedules$/,
+      // A new task, or an edit when the body names one; what it asks is kept, never written to the audit.
+      async ({ req, res, who }) => {
+        const input = parseBody(SaveTask, await readJson(req));
+        const saved = await scheduleService().save(who.userId, who.email, input);
+        if (!input.id) res.statusCode = 201;
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/schedules/${TASK}$`),
+      async ({ res, who, params }) => {
+        await scheduleService().remove(who.userId, params[0]);
+        res.statusCode = 204;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/schedules/${TASK}/run$`),
+      async ({ res, who, params }) => {
+        const run = await scheduleService().runNow(who.userId, params[0]);
+        res.statusCode = 202;
+        return run;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/schedules/${TASK}/cancel$`),
+      async ({ who, params }) => scheduleService().cancel(who.userId, params[0]),
     ],
     ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],
     [

@@ -24,6 +24,7 @@ import { FileStore } from '../server/src/gateway/files.ts';
 import { MemoryStore } from '../server/src/gateway/memories.ts';
 import { ProfileStore } from '../server/src/gateway/profiles.ts';
 import { ReceiptService } from '../server/src/gateway/receipts.ts';
+import { ScheduleService } from '../server/src/gateway/schedules.ts';
 import { createServer, type Server } from 'node:http';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
@@ -45,9 +46,23 @@ async function withGateway(
   const authenticate: Authenticator = async (header) =>
     header === 'Bearer alice' ? { userId: 'alice', email: 'alice@step.example', admin: false } : null;
   const audit = () => {};
+  const runs = new RunService(manager, audit);
+  const schedules = new ScheduleService({
+    dataRoot,
+    runs,
+    workspace: (actor, id) => manager.get(actor, id),
+    privacy: (text) => ({ action: 'pass', containsPersonalData: false, redactedText: text }),
+    invited: async () => true,
+    remember: () => {},
+    audit,
+    tickMs: 3_600_000,
+    pollMs: 5,
+  });
+  await schedules.start();
   const server = createGateway({
     manager,
-    runs: new RunService(manager, audit),
+    runs,
+    schedules,
     authenticate,
     audit,
     skills,
@@ -76,6 +91,7 @@ async function withGateway(
         }),
     });
   } finally {
+    await schedules.stop();
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     await manager.shutdown();
@@ -494,6 +510,38 @@ test('the receipt page checks a receipt through the Gateway: prepared copy, read
   } finally {
     for (const server of [ocr, ai]) await new Promise((done) => server.close(done));
   }
+});
+
+test('the scheduled tasks page saves a task in the home Workspace, runs it and opens its draft', async () => {
+  await withGateway(async ({ host, runtime }) => {
+    const h = host();
+    await h.call('snapshot');
+    const saved = await h.call<{ id: string; workspaceId: string; running: boolean }>('schedule.save', {
+      name: 'สรุปงานเช้า',
+      query: 'ร่างสรุปงานที่ต้องทำวันนี้ (ข้อมูลสังเคราะห์)',
+      schedule: '30 1 * * 1-5',
+      enabled: true,
+    });
+    assert.match(saved.workspaceId, /^ws_[0-9a-f]{32}$/);
+    await assert.rejects(h.call('schedule.run', { id: 'not-a-task' }), { code: 'ACCESS_DENIED' });
+    await h.call('schedule.run', { id: saved.id });
+    const asked = await until(async () => runtime.asks[0]);
+    assert.deepEqual(asked.scheduled, { title: 'สรุปงานเช้า' });
+    runtime.answer(String(asked.sessionId), 'ร่างสรุป');
+    type Listed = { tasks: { running: boolean }[]; runs: { status: string; conversation?: string }[] };
+    const listed = await until(async () => {
+      const next = await h.call<Listed>('schedule.list');
+      return next.runs[0]?.status === 'review' ? next : undefined;
+    });
+    assert.equal(listed.tasks[0].running, false);
+    const snapshot = await h.call<{ sessions: { id: string }[] }>('snapshot');
+    assert.ok(
+      snapshot.sessions.some((s) => s.id === listed.runs[0].conversation),
+      'the draft opens from the page',
+    );
+    await h.call('schedule.delete', { id: saved.id });
+    assert.deepEqual((await h.call<Listed>('schedule.list')).tasks, []);
+  });
 });
 
 test('a credential the Gateway refuses signs the tab out', async () => {
