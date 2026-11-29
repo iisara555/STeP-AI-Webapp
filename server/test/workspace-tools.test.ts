@@ -308,3 +308,73 @@ test('the Gateway switch STEP_WORKSPACE_TOOLS=0 reaches the runtime; nothing els
     else process.env.STEP_WORKSPACE_TOOLS = before;
   }
 });
+
+// Synthetic workbook only. Excel and CSV files read as STeP Desktop 0.6.48 attaches them: exact column totals from the
+// host, the "รวม" row and SUM subtotal left out, identifier columns never summed, every row privacy-checked.
+test('Excel and CSV files come with Desktop’s host totals, without counting the total row twice', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-workspace-sheets-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('งบโครงการ');
+  sheet.addRow(['สรุปงบประมาณโครงการ ปี 2569']);
+  sheet.addRow(['รหัสโครงการ', 'โครงการ', 'งบประมาณ']);
+  sheet.addRow([1100100001, 'อบรมผู้ประกอบการ', 1_200_000]);
+  sheet.addRow([1100100002, 'จัดงานแสดงสินค้า', 800_000]);
+  sheet.addRow([1100100003, 'บ่มเพาะสตาร์ทอัพ', 2_500_000]);
+  sheet.addRow(['', 'รวม', { formula: 'SUM(C3:C5)', result: 4_500_000 }]);
+  await book.xlsx.writeFile(join(files, 'budget.xlsx'));
+  const secret = new ExcelJS.Workbook();
+  const rows = secret.addWorksheet('a');
+  rows.addRow(['ชื่อ', 'งบประมาณ']);
+  for (let i = 0; i < 150; i++) rows.addRow([i === 140 ? 'secret' : `คน ${i}`, i]);
+  await secret.xlsx.writeFile(join(files, 'hidden.xlsx'));
+  await writeFile(join(files, 'items.csv'), 'รายการ,จำนวนเงิน\nก,100\nข,250\nรวม,350\n');
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const host = workspaceToolsHost(
+    {
+      query: 'q',
+      request: 'q',
+      sessionId: 's',
+      team: 'cc',
+      connection: {} as any,
+      contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+      signal: controller.signal,
+      cancel() {},
+      activity() {},
+      search: async () => '',
+    },
+    engine.harness,
+    {
+      filesDir: files,
+      privacy: (text) => ({
+        action: text.includes('secret') ? 'block-external' : 'pass',
+        redactedText: text,
+      }),
+    },
+  );
+  const run = (input: string) => host.execute({ tool: 'files', input }, controller.signal) as Promise<any>;
+  try {
+    const xlsx = await run('budget.xlsx');
+    assert.match(xlsx.text, /## ชีต: งบโครงการ/);
+    assert.match(xlsx.text, /หัวเรื่องชีต: สรุปงบประมาณโครงการ ปี 2569/);
+    // 1,200,000 + 800,000 + 2,500,000, not doubled by the SUM row; the project codes are not a column total.
+    assert.match(xlsx.text, /\| งบประมาณ \| 3 \| 4,500,000 \|/);
+    assert.match(xlsx.text, /ข้ามแถวสรุป\/สูตรรวม 1 แถว/);
+    assert.doesNotMatch(xlsx.text, /\| รหัสโครงการ \| \d/);
+    // A row the AI would not even see in the preview still has to pass the privacy check.
+    await assert.rejects(() => run('hidden.xlsx'), /PRIVACY_REVIEW_REQUIRED/);
+    const csv = await run('items.csv');
+    assert.match(csv.text, /^รายการ,จำนวนเงิน/);
+    assert.match(csv.text, /\| จำนวนเงิน \| 2 \| 350 \|/);
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
