@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   Conversation,
   DocumentRecord,
+  Memory,
   Run,
   Skill,
   Snapshot,
@@ -36,11 +37,12 @@ export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'documents',
   'document-tools',
   'media',
+  'memory',
 ]);
 
 export const pageAvailable = (page: Page) => !gatewayConfig() || GATEWAY_PAGES.has(page);
 
-/** Memory and choosing documents for one question are not in Cloud Workspace yet; their controls are hidden there. */
+/** Choosing documents for one question and shared Workspace memories are not in Cloud Workspace; hidden there. */
 export const cloudMode = () => Boolean(gatewayConfig());
 
 /** The one organization a Cloud Workspace user belongs to; the Gateway checks membership itself. */
@@ -339,9 +341,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   async function snapshot(): Promise<Snapshot> {
     const me = await whoAmI();
-    const [list, skills] = await Promise.all([
+    const [list, skills, memories] = await Promise.all([
       request<GatewayWorkspace[]>('GET', '/api/workspaces'),
       request<Skill[]>('GET', '/api/skills'),
+      request<Memory[]>('GET', '/api/memories'),
     ]);
     const home = list[0]?.id;
     const sessions: Conversation[] = [];
@@ -392,7 +395,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           description: '',
         })),
       sessions,
-      memories: [],
+      memories,
       documents: home
         ? (await request<GatewayFile[]>('GET', `/api/workspaces/${home}/files`)).map((file) =>
             documentRecord(home, me.userId, file),
@@ -512,15 +515,31 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               .slice(0, 50);
           }
           case 'context.plan':
-            // Only the request and STeP's own documents reach the AI: no memory, files or Google yet.
+            // The request, STeP's own documents and, when asked, the person's memories that apply; no Google yet.
             return {
               provider: 'AI ขององค์กร ผ่าน STeP Cloud Workspace',
               providerConsent: 'cloud-workspace',
               documents: [],
-              memories: [],
+              memories: input.useMemory
+                ? await request<{ id: string; title: string }[]>('POST', '/api/memories/relevant', {
+                    text: String(input.message ?? ''),
+                  })
+                : [],
               google: false,
               profile: false,
             };
+          case 'memory.save':
+            return request<Memory>('POST', '/api/memories', {
+              ...(typeof input.id === 'string' && input.id ? { id: input.id } : {}),
+              title: String(input.title ?? ''),
+              body: String(input.body ?? ''),
+              kind: input.kind ?? 'preference',
+              ...(typeof input.ttlDays === 'number' ? { ttlDays: input.ttlDays } : {}),
+              origin: input.origin === 'chat' ? 'chat' : 'manual',
+            });
+          case 'memory.delete':
+            await request('DELETE', `/api/memories/${encodeURIComponent(String(input.id ?? ''))}`);
+            return { ok: true };
           case 'session.draft': {
             const { workspaceId, sessionId } = splitConversation(input.id);
             const saved = await request<GatewayDraft>(
@@ -549,6 +568,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               sessionId,
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
               ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
+              useMemory: input.useMemory === true,
             });
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);

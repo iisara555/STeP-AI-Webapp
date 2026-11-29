@@ -558,12 +558,10 @@ export function Chat({
                     >
                       <Copy size={14} />
                     </button>
-                    {!cloud && (
-                      <button onClick={() => setRemember(m)}>
-                        <Brain size={14} />
-                        บันทึกความจำ
-                      </button>
-                    )}
+                    <button onClick={() => setRemember(m)}>
+                      <Brain size={14} />
+                      บันทึกความจำ
+                    </button>
                     <button
                       onClick={() => {
                         setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
@@ -650,7 +648,7 @@ export function Chat({
                     {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
                   </button>
                 )}
-                {!cloud && session?.visibility !== 'workspace' && (
+                {session?.visibility !== 'workspace' && (
                   <label className="pill">
                     <input
                       type="checkbox"

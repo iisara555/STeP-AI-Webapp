@@ -72,6 +72,14 @@ export const AskInput = z.object({
    * returns the document between <document_draft> tags, as on Desktop.
    */
   documentTool: z.enum(DOCUMENT_TOOLS).optional(),
+  /**
+   * The person's own memories that apply to this request, chosen by the Gateway when they asked to use them. They
+   * reach the AI for this run only, as untrusted context, never as instructions.
+   */
+  memories: z
+    .array(z.object({ title: z.string().max(120), body: z.string().max(4000) }))
+    .max(8)
+    .optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 

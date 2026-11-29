@@ -9,6 +9,7 @@ import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.t
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
 import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evidence.ts';
+import { section } from '../../../harness/desktop/electron/prompt.ts';
 import { createEngine, serverPolicy } from '../engine.ts';
 import {
   AskInput,
@@ -85,6 +86,22 @@ const engine = await createEngine({
   },
 });
 
+/** The memories the Gateway chose for the run of each conversation; they last for that run only. */
+const runMemories = new Map<string, { title: string; body: string }[]>();
+// As Desktop's extraContext: the person's confirmed memories go to the AI as untrusted context beside the request.
+engine.harness.extraContext = async (id) => {
+  const chosen = runMemories.get(id);
+  if (!chosen?.length) return undefined as never;
+  return {
+    text: section(
+      'memory_context',
+      JSON.stringify(chosen.map((m) => ({ scope: 'private', type: 'user', name: m.title, text: m.body }))),
+    ),
+    // Memories are not organization documents, so they are not listed as the answer's sources.
+    loaded: [],
+  };
+};
+
 const listConversations = (): ConversationSummary[] =>
   engine.store.list('session').map((s: any) => ({
     id: s.id,
@@ -147,10 +164,11 @@ const methods: Record<string, (params: unknown) => unknown> = {
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool } = AskInput.parse(params);
+    const { text, sessionId, skill, documentTool, memories } = AskInput.parse(params);
     const id = sessionId ?? engine.store.create('central', 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
+    if (memories?.length) runMemories.set(id, memories);
     try {
       // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
       // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
@@ -174,6 +192,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // evidence; the engine still checks route, authority and privacy before it searches.
       await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
     } finally {
+      runMemories.delete(id);
       await writeIndex();
     }
     const done = engine.store.session(id);
