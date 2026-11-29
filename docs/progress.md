@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-11-29 · ตรวจใบเสร็จใน Cloud Workspace ด้วย Typhoon OCR
+
+- เจ้าของเลือกให้ :8444 อ่านใบเสร็จด้วย Typhoon OCR บน ik-node-01: Gateway ส่งใบเสร็จให้ OCR (`deploy/thai-ocr/`, 127.0.0.1:8766)
+  แล้วให้ AI ขององค์กรจัดกลุ่มข้อความเป็นผลตรวจแบบเดียวกับเว็บ Supabase ไม่ส่งภาพให้ AI ลายเซ็นจึงต้องตรวจจากต้นฉบับเอง
+  รายละเอียดใน [`docs/receipts.md`](receipts.md) เว็บ Supabase หลัก (:8443) ไม่ได้แตะ
+- รอ: ติดตั้ง OCR บน ik-node-01 และตั้ง `STEP_OCR_URL` หลัง merge แล้วลองกับใบเสร็จจริงหนึ่งใบ
+
 ## 2026-11-23 · ค้นเว็บด้วย SearXNG ขององค์กรใน Cloud Workspace
 
 - เจ้าของขอให้ติดตั้ง SearXNG บน ik-node-01 และต่อเข้าเว็บทดลอง :8444: `server/src/web-search/` มีตัวกลางที่ทุก runtime ใช้ร่วมกัน

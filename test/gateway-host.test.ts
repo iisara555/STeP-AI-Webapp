@@ -23,6 +23,8 @@ import type { SkillLibrary, SkillView } from '../server/src/gateway/skills.ts';
 import { FileStore } from '../server/src/gateway/files.ts';
 import { MemoryStore } from '../server/src/gateway/memories.ts';
 import { ProfileStore } from '../server/src/gateway/profiles.ts';
+import { ReceiptService } from '../server/src/gateway/receipts.ts';
+import { createServer, type Server } from 'node:http';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
 import { heldDriver } from '../server/test/support/held-driver.ts';
@@ -35,6 +37,7 @@ async function withGateway(
     host: (who?: string, onUnauthorized?: () => void) => ReturnType<typeof gatewayHost>;
   }) => Promise<void>,
   skills?: SkillLibrary,
+  receipts?: { ocrUrl: string; aiUrl: string },
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-web-gateway-'));
   const runtime = heldDriver();
@@ -51,6 +54,11 @@ async function withGateway(
     files: new FileStore(manager),
     memories: new MemoryStore(dataRoot),
     profiles: new ProfileStore(dataRoot),
+    receipts: new ReceiptService({
+      dataRoot,
+      ocrUrl: receipts?.ocrUrl,
+      ai: () => ({ baseUrl: `${receipts?.aiUrl ?? 'http://127.0.0.1:9'}/v1`, model: 'step-chat' }),
+    }),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -210,7 +218,7 @@ test('a run can be cancelled from the chat, and missing features say so instead 
     });
     assert.deepEqual([ended.status, ended.error_code], ['cancelled', 'CANCELLED']);
 
-    for (const action of ['receipt.history', 'google.state'])
+    for (const action of ['google.state'])
       await assert.rejects(() => host.call(action, {}), { code: 'CLOUD_NOT_AVAILABLE' }, action);
     await assert.rejects(() => host.call('session.read', { id: '../../etc' }), { code: 'ACCESS_DENIED' });
     await assert.rejects(() => host.call('run.read', { id: 'run_unknown' }), { code: 'ACCESS_DENIED' });
@@ -395,6 +403,97 @@ test('the Documents page keeps files in the home Workspace: upload, list, downlo
       /FILE_UNSUPPORTED/,
     );
   });
+});
+
+async function serve(handler: (body: Buffer, url: string) => unknown): Promise<[Server, string]> {
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(handler(Buffer.concat(chunks), req.url ?? '')));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  return [server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`];
+}
+
+test('the receipt page checks a receipt through the Gateway: prepared copy, reading, history and review', async () => {
+  const sent: Buffer[] = [];
+  const [ocr, ocrUrl] = await serve((body, url) => {
+    sent.push(body);
+    assert.equal(url, '/api/ocr?filename=receipt.jpg');
+    return { ok: true, result: { engine: 'Typhoon', pages: [{ lines: [{ text: 'บิลเงินสด ร้านทดสอบ' }] }] } };
+  });
+  const answer = {
+    document_type: 'cash_bill',
+    complete: 'complete',
+    signature: 'present',
+    checks: [{ field: 'ชื่อผู้ขาย', status: 'found', value: 'ร้านทดสอบ', evidence: 'ร้านทดสอบ' }],
+    next_steps: [],
+    warnings: [],
+  };
+  const [ai, aiUrl] = await serve(() => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
+  try {
+    await withGateway(
+      async ({ host: make }) => {
+        const host = make();
+        assert.deepEqual(await host.call('receipt.status'), { available: true });
+        const original = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'บิล.jpg', {
+          type: 'image/jpeg',
+        });
+        const doc = await uploadFile(host, CLOUD_TENANT, null, 'private', original);
+        // The prepared copy stays in the tab: it is not stored beside the original.
+        const copy = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 9, 9])], 'บิล.jpg', {
+          type: 'image/jpeg',
+        });
+        await uploadFile(host, CLOUD_TENANT, null, 'private', copy, doc.id);
+        assert.deepEqual(
+          (await host.call<Snapshot>('snapshot')).documents.map((d) => d.name),
+          ['บิล.jpg'],
+        );
+
+        const run = await host.call<Run>('run.start', {
+          tenant: CLOUD_TENANT,
+          document: doc.id,
+          kind: 'receipt',
+          requestId: crypto.randomUUID(),
+          consent: true,
+        });
+        assert.deepEqual([run.kind, run.status, run.document_id], ['receipt', 'running', doc.id]);
+        const done = await until(async () => {
+          const value = await host.call<Run>('run.read', { tenant: CLOUD_TENANT, id: run.id });
+          return value.status === 'running' ? undefined : value;
+        });
+        assert.equal(done.status, 'completed', done.error_code ?? '');
+        assert.deepEqual([...sent[0]], [0xff, 0xd8, 0xff, 0xdb, 9, 9], 'the OCR read the prepared copy');
+        const receipt = (done.result as { receipt: any }).receipt;
+        assert.equal(receipt.signature, 'uncertain');
+
+        const history = await host.call<Run[]>('receipt.history', { tenant: CLOUD_TENANT });
+        assert.deepEqual(
+          history.map((r) => [r.id, r.document_id, r.status]),
+          [[run.id, doc.id, 'completed']],
+        );
+        assert.equal(await host.call('receipt.read-review', { tenant: CLOUD_TENANT, id: run.id }), null);
+        await host.call('receipt.review', {
+          tenant: CLOUD_TENANT,
+          id: run.id,
+          document: doc.id,
+          result: receipt,
+          sourceConfirmed: true,
+        });
+        const review = await host.call<{ review: any; reviewed_at: string }>('receipt.read-review', {
+          tenant: CLOUD_TENANT,
+          id: run.id,
+        });
+        assert.equal(review.review.checks[0].value, 'ร้านทดสอบ');
+        assert.ok(review.reviewed_at);
+      },
+      undefined,
+      { ocrUrl, aiUrl },
+    );
+  } finally {
+    for (const server of [ocr, ai]) await new Promise((done) => server.close(done));
+  }
 });
 
 test('a credential the Gateway refuses signs the tab out', async () => {

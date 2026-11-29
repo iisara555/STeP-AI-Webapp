@@ -11,6 +11,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { ReceiptService } from '../../src/gateway/receipts.ts';
 import type {
   AskResult,
   ConversationMessage,
@@ -121,4 +122,9 @@ createGateway({
   files: new FileStore(manager),
   memories: new MemoryStore(dataRoot),
   profiles: new ProfileStore(dataRoot),
+  // No OCR service here: the receipt page says it is not running instead of starting a check.
+  receipts: new ReceiptService({
+    dataRoot,
+    ai: () => ({ baseUrl: 'http://127.0.0.1:9/v1', model: 'synthetic' }),
+  }),
 }).listen(E2E_GATEWAY_PORT, '127.0.0.1');

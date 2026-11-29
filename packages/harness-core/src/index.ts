@@ -481,6 +481,37 @@ export function errorView(code: string): ErrorView {
       action: 'ดูเอกสาร',
       retry: false,
     },
+    RECEIPT_OCR_UNAVAILABLE: {
+      title: 'ยังอ่านใบเสร็จบนเซิร์ฟเวอร์นี้ไม่ได้',
+      detail:
+        'ตัวอ่านภาษาไทย (Typhoon OCR) ยังไม่เปิดหรือไม่ตอบ ใบเสร็จของคุณยังเก็บไว้ในเอกสาร แจ้งผู้ดูแลแล้วลองใหม่',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    RECEIPT_OCR_FAILED: {
+      title: 'อ่านใบเสร็จไม่สำเร็จ',
+      detail: 'ลองถ่ายใหม่ให้เห็นทั้งใบและตัวอักษรชัด หรือใช้ไฟล์ PDF',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    RECEIPT_UNREADABLE: {
+      title: 'ไม่พบข้อความในใบเสร็จ',
+      detail: 'ภาพอาจมืด เบลอ หรือกลับด้าน หมุนภาพหรือถ่ายใหม่แล้วลองอีกครั้ง',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    RECEIPT_AI_INVALID: {
+      title: 'AI จัดกลุ่มข้อมูลใบเสร็จไม่สำเร็จ',
+      detail: 'อ่านข้อความได้แล้ว แต่ผลที่ได้ไม่ครบรูปแบบ ลองอีกครั้ง',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    RECEIPT_ALREADY_RUNNING: {
+      title: 'กำลังตรวจใบเสร็จอีกใบอยู่',
+      detail: 'ตรวจได้ครั้งละหนึ่งใบ รอใบเดิมเสร็จก่อน',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     NETWORK_ERROR: {
       title: 'เชื่อมต่อไม่สำเร็จ',
       detail: 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',

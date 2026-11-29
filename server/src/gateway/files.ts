@@ -4,7 +4,7 @@
 // per person across all of their Workspaces.
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { link, lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -154,6 +154,13 @@ export class FileStore {
     const path = await this.plainFile(actor, workspaceId, name);
     const info = await lstat(path);
     return { stream: createReadStream(path), bytes: info.size, mime: mimeOf(name) };
+  }
+
+  /** The whole file, for a check that reads it (a receipt); FILE_TOO_LARGE above `limit`. */
+  async read(actor: string, workspaceId: string, name: string, limit: number): Promise<Buffer> {
+    const path = await this.plainFile(actor, workspaceId, name);
+    if ((await lstat(path)).size > limit) throw new GatewayError('FILE_TOO_LARGE');
+    return readFile(path);
   }
 
   async remove(actor: string, workspaceId: string, name: string) {

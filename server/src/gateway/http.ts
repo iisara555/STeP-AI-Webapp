@@ -12,6 +12,7 @@ import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import type { SkillLibrary } from './skills.ts';
+import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -31,6 +32,8 @@ export type GatewayOptions = {
   memories?: MemoryStore;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
+  /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
+  receipts?: ReceiptService;
 };
 
 const BODY_LIMIT = 64 * 1024;
@@ -52,6 +55,9 @@ const StartRun = AskInput.omit({ memories: true, preferences: true }).extend({
   useMemory: z.boolean().default(false),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
+/** A receipt result is small; this leaves room for Thai text in every field. */
+const REVIEW_BODY_LIMIT = 256 * 1024;
+const RCPT = '(rcpt_[0-9a-f]{32})';
 
 const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
 const STATUS: Record<string, number> = {
@@ -78,6 +84,10 @@ const STATUS: Record<string, number> = {
   FILE_TOO_LARGE: 413,
   FILE_UNSUPPORTED: 415,
   STORAGE_FULL: 507,
+  RECEIPT_NOT_FOUND: 404,
+  RECEIPT_NOT_DONE: 409,
+  RECEIPT_ALREADY_RUNNING: 409,
+  RECEIPT_OCR_UNAVAILABLE: 503,
   DRAFT_CONFLICT: 409,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
@@ -101,7 +111,11 @@ const WS = '(ws_[0-9a-f]{32})';
 const RUN = '(run_[0-9a-f]{32})';
 
 export function createGateway(options: GatewayOptions) {
-  const { manager, runs, authenticate, audit, origin, skills, files, memories, profiles } = options;
+  const { manager, runs, authenticate, audit, origin, skills, files, memories, profiles, receipts } = options;
+  const receiptService = () => {
+    if (!receipts) throw new GatewayError('NOT_FOUND');
+    return receipts;
+  };
   const memoryStore = () => {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
@@ -308,6 +322,50 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
     ],
+    // Whether receipts can be checked here, so the web can say so before anyone uploads one.
+    ['GET', /^\/api\/receipts\/status$/, async () => ({ available: Boolean(receipts?.available) })],
+    ['GET', /^\/api\/receipts$/, async ({ who }) => (receipts ? receipts.list(who.userId) : [])],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/receipts$`),
+      async ({ req, res, who, params }) => {
+        const service = receiptService();
+        const name = new URL(req.url ?? '/', 'http://gateway').searchParams.get('file') ?? '';
+        if (!name || name.length > 400) throw new GatewayError('INVALID_INPUT');
+        // The receipt must be one of this Workspace's files. The body, when there is one, is the web's prepared
+        // copy of it (straightened, sized for reading); without one the stored file itself is read.
+        const original = await fileStore().read(who.userId, params[0], name, RECEIPT_MAX_BYTES);
+        const prepared = await readBytes(req, RECEIPT_MAX_BYTES);
+        const check = await service.start(who.userId, params[0], name, prepared.length ? prepared : original);
+        // Who and where only: the audit never holds the receipt, its name or what was read from it.
+        audit({ actor: who.userId, action: 'receipt.start', workspaceId: params[0], outcome: 'accepted' });
+        res.statusCode = 202;
+        return check;
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/receipts/${RCPT}$`),
+      async ({ who, params }) => receiptService().get(who.userId, params[0]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/receipts/${RCPT}/review$`),
+      async ({ req, who, params }) => {
+        const { result } = parseBody(
+          z.object({ result: z.unknown() }),
+          await readJson(req, REVIEW_BODY_LIMIT),
+        );
+        const saved = await receiptService().review(who.userId, params[0], result);
+        audit({
+          actor: who.userId,
+          action: 'receipt.review',
+          workspaceId: saved.workspaceId,
+          outcome: 'saved',
+        });
+        return saved;
+      },
+    ],
     ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],
     [
       'PUT',
@@ -463,6 +521,18 @@ async function readJson(req: IncomingMessage, limit = BODY_LIMIT) {
   } catch {
     throw new GatewayError('INVALID_JSON');
   }
+}
+
+/** A raw request body up to `limit` bytes; an empty body is an empty array. */
+async function readBytes(req: IncomingMessage, limit: number) {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new GatewayError('FILE_TOO_LARGE');
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 function parseBody<T>(schema: z.ZodType<T>, value: unknown): T {

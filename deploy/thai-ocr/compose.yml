@@ -1,0 +1,27 @@
+# The organization's Thai OCR for Cloud Workspace receipts (docs/receipts.md). Loopback only, never public:
+# the Gateway is the one caller and checks who is signed in. Copy this folder to the server (for example
+# ~/step-thai-ocr), run fetch-models.sh models, then `docker compose up -d --build --wait`.
+name: step-thai-ocr
+services:
+  ocr:
+    build: .
+    image: step-thai-ocr:65f9288
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8766:8765'
+    environment:
+      STEP_TYPHOON_THREADS: ${STEP_OCR_THREADS:-8}
+    volumes:
+      - ${STEP_OCR_MODELS:-./models}:/opt/typhoon/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m,uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 128
+    mem_limit: 4g
+    cpus: ${STEP_OCR_THREADS:-8}
+    # The service logs the route only, never a file name or what it read.
+    logging:
+      driver: json-file
+      options: { max-size: '1m', max-file: '3' }

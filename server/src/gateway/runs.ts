@@ -171,6 +171,23 @@ export class RunService {
     return this.view(run);
   }
 
+  /**
+   * Counts one of the person's runs today for work outside a conversation (a receipt check), with the same daily
+   * limit as chat; QUOTA_DAILY_RUNS when none is left.
+   */
+  reserveDaily(actor: string) {
+    const day = this.day();
+    if (this.quotaStore) {
+      if (!this.quotaStore.reserve(actor, day, this.quotas.runsPerUserPerDay))
+        throw new GatewayError('QUOTA_DAILY_RUNS');
+      return;
+    }
+    const key = `${actor}:${day}`;
+    const used = this.daily.get(key) ?? 0;
+    if (used >= this.quotas.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
+    this.daily.set(key, used + 1);
+  }
+
   get(actor: string, workspaceId: string, runId: string): Run {
     return this.view(this.owned(actor, workspaceId, runId));
   }
