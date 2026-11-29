@@ -120,7 +120,8 @@
 .morning-brief-time-setting span {
   white-space: nowrap;
 }
-.morning-brief-time-setting input {
+/* Beats the global `input:not([type='checkbox'])...` width: 100%, which pushed the box past the card. */
+.morning-brief-settings label.morning-brief-time-setting input {
   flex: none;
   width: 110px;
 }
