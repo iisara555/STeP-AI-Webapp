@@ -18,6 +18,8 @@ import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
 import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
+import { GoogleService } from './google.ts';
+import { MorningBriefService } from './morning-brief.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -112,6 +114,26 @@ const schedules = new ScheduleService({
   audit,
 });
 await schedules.start();
+// People's own Google accounts, read-only (docs/google.md). Unset client id = Google is not offered here.
+const googleClientId = process.env.STEP_GOOGLE_WORKSPACE_CLIENT_ID || undefined;
+const google = googleClientId
+  ? new GoogleService({
+      dataRoot,
+      clientId: googleClientId,
+      clientSecret: env('STEP_GOOGLE_WORKSPACE_CLIENT_SECRET'),
+      redirectUri:
+        process.env.STEP_GOOGLE_REDIRECT_URI || `${env('STEP_APP_ORIGIN')}/gateway/api/google/callback`,
+      tokenKey: (() => {
+        const key = Buffer.from(env('STEP_GOOGLE_TOKEN_KEY'), 'base64');
+        if (key.length !== 32) {
+          console.error('STEP_GOOGLE_TOKEN_KEY ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
+          process.exit(2);
+        }
+        return key;
+      })(),
+      audit,
+    })
+  : undefined;
 const server = createGateway({
   manager,
   runs,
@@ -129,6 +151,7 @@ const server = createGateway({
   memories: new MemoryStore(dataRoot),
   profiles,
   schedules,
+  ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
   files: new FileStore(manager, {
     fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
     userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,

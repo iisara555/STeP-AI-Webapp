@@ -649,6 +649,26 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...draftFields(saved),
             } satisfies Conversation;
           }
+          case 'google.state':
+            return request('GET', '/api/google');
+          case 'google.connect':
+            return request<{ url: string }>('POST', '/api/google/connect', {
+              services: Array.isArray(input.services) ? input.services : [],
+            });
+          case 'google.control':
+            return request('PUT', '/api/google', { state: input.state });
+          case 'brief.state':
+            return request('GET', '/api/brief');
+          case 'brief.run':
+            return request('POST', '/api/brief/run', { remember: input.remember === true });
+          case 'brief.dismiss':
+            return request('POST', '/api/brief/dismiss');
+          case 'brief.settings':
+            return request('PUT', '/api/brief', {
+              ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
+              ...(typeof input.time === 'string' ? { time: input.time } : {}),
+              ...(input.remembered === false ? { remembered: false } : {}),
+            });
           case 'schedule.list': {
             const listed = await request<{ tasks: ScheduledTask[]; runs: GatewayScheduledRun[] }>(
               'GET',

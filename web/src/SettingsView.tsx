@@ -21,11 +21,17 @@ import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
+import { MorningBriefSettings } from './MorningBrief.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'privacy']);
-type GoogleState = { status: string; services: string[] };
+const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy']);
+type GoogleState = { status: string; services: string[]; configured?: boolean };
+/** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
+const CLOUD_GOOGLE: [string, string][] = [
+  ['calendar-read', 'อ่านนัดหมายใน Google Calendar'],
+  ['tasks-read', 'อ่านงานใน Google Tasks'],
+];
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
   visibleBytes: number;
@@ -70,7 +76,10 @@ export function SettingsView({
     setTab(initialTab === 'team' && !admin ? 'account' : initialTab);
   }, [initialTab, admin]);
   const load = async () => {
-    if (cloud) return;
+    if (cloud) {
+      setGoogle(await host.call<GoogleState>('google.state'));
+      return;
+    }
     const [g, u] = await Promise.all([
       host.call<GoogleState>('google.state', { tenant }),
       host.call<Usage>('usage', { tenant }),
@@ -94,7 +103,7 @@ export function SettingsView({
     try {
       const result = await host.call<{ url: string }>('google.connect', {
         tenant,
-        services: ['calendar-read', 'drive-selected'],
+        services: cloud ? CLOUD_GOOGLE.map(([id]) => id) : ['calendar-read', 'drive-selected'],
       });
       if (host.demo) {
         await load();
@@ -144,7 +153,9 @@ export function SettingsView({
             { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
             ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
           ]
-            .filter((item) => !cloud || CLOUD_TABS.has(item.key))
+            .filter(
+              (item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)),
+            )
             .map((item) => (
               <button
                 key={item.key}
@@ -345,14 +356,25 @@ export function SettingsView({
                   </span>
                 </div>
                 <ul className="plain-list">
-                  <li>
-                    <CheckCircle2 size={17} />
-                    อ่านนัดหมายใน Google Calendar
-                  </li>
-                  <li>
-                    <CheckCircle2 size={17} />
-                    อ่านไฟล์ Drive ที่คุณเลือกให้แอปเข้าถึง
-                  </li>
+                  {cloud ? (
+                    CLOUD_GOOGLE.map(([id, label]) => (
+                      <li key={id}>
+                        <CheckCircle2 size={17} />
+                        {label}
+                      </li>
+                    ))
+                  ) : (
+                    <>
+                      <li>
+                        <CheckCircle2 size={17} />
+                        อ่านนัดหมายใน Google Calendar
+                      </li>
+                      <li>
+                        <CheckCircle2 size={17} />
+                        อ่านไฟล์ Drive ที่คุณเลือกให้แอปเข้าถึง
+                      </li>
+                    </>
+                  )}
                 </ul>
                 <p className="small muted">
                   การอ่านไม่อนุญาตให้ส่งอีเมล แก้ปฏิทิน หรือแชร์ไฟล์ สิทธิ์ยังขึ้นกับนโยบายบัญชี Google
@@ -386,6 +408,7 @@ export function SettingsView({
                 </div>
                 {busy && <Busy label="กำลังตรวจการเชื่อมต่อ" />}
               </div>
+              {cloud && google?.status === 'ready' && <MorningBriefSettings host={host} onError={fail} />}
             </>
           )}
           {tab === 'privacy' && (

@@ -28,23 +28,39 @@ export class UserJsonFile<T> {
   }
 
   change<R>(userId: string, edit: (value: T) => R): Promise<R> {
+    return this.queue(userId, async () => {
+      const value = await this.read(userId);
+      const result = edit(value);
+      await this.write(userId, value);
+      return result;
+    });
+  }
+
+  /** Replaces the person's file with `value`, in turn with their other changes. */
+  put(userId: string, value: T): Promise<void> {
+    return this.queue(userId, () => this.write(userId, value));
+  }
+
+  /** Deletes the person's file, in turn with their other changes. */
+  remove(userId: string): Promise<void> {
+    return this.queue(userId, () => rm(this.path(userId), { force: true }));
+  }
+
+  private async write(userId: string, value: T) {
+    const file = this.path(userId);
+    await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+      await rename(temp, file);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+
+  private queue<R>(userId: string, work: () => Promise<R>): Promise<R> {
     const previous = this.queues.get(userId) ?? Promise.resolve();
-    const next = previous
-      .catch(() => {})
-      .then(async () => {
-        const value = await this.read(userId);
-        const result = edit(value);
-        const file = this.path(userId);
-        await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
-        const temp = `${file}.${randomUUID()}.tmp`;
-        try {
-          await writeFile(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
-          await rename(temp, file);
-        } finally {
-          await rm(temp, { force: true });
-        }
-        return result;
-      });
+    const next = previous.catch(() => {}).then(work);
     this.queues.set(userId, next);
     next
       .finally(() => {

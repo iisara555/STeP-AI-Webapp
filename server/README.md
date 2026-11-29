@@ -92,6 +92,16 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   และไม่ทำซ้ำ (เหมือน Desktop) ไม่ต้องตั้ง environment เพิ่ม
 - หน้าเว็บ "งานตั้งเวลา" (`web/src/Schedules.tsx`) มีเฉพาะโหมด Cloud Workspace เว็บ Supabase ไม่แสดง
 
+## เชื่อม Google และสรุปเช้านี้ (2026-11-29)
+
+`src/gateway/google.ts` เก็บสิทธิ์ Google อ่านอย่างเดียวของแต่ละคน `src/gateway/morning-brief.ts` ทำการ์ด "สรุปเช้านี้" ของ Desktop
+วิธีตั้งใน Google Cloud และข้อควรระวังอยู่ใน [`docs/google.md`](../docs/google.md)
+
+- route: `GET /api/google`, `POST /api/google/connect` (`{services}`), `PUT /api/google` (`{state: ready|paused|disconnect}`),
+  `GET /api/google/callback` (สาธารณะ ผูกด้วย `state` ครั้งเดียว), `GET /api/brief`, `POST /api/brief/run`, `POST /api/brief/dismiss`,
+  `PUT /api/brief`
+- เปิดด้วย `STEP_GOOGLE_WORKSPACE_CLIENT_ID`, `STEP_GOOGLE_WORKSPACE_CLIENT_SECRET`, `STEP_GOOGLE_TOKEN_KEY` ไม่ตั้ง = ปิด
+
 ## Gateway (ระยะ 3a)
 
 `src/gateway/` เป็นทางเข้าเดียวของ Browser สู่ Cloud Workspace ตาม ADR 0001 §3 Browser ไม่เห็น port ของ runtime, IPC,

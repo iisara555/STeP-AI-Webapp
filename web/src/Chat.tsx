@@ -41,6 +41,7 @@ import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/sr
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { DraftBook } from './drafts.ts';
 import { cloudMode } from './gateway.ts';
+import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
@@ -519,6 +520,7 @@ export function Chat({
                   <p className="greet">{greeting}</p>
                   <h1>เริ่มจากเรื่องไหนดี</h1>
                 </div>
+                {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
               </div>
             )}
             {messages.map((m) => (

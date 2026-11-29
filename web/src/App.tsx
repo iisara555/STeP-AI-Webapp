@@ -174,13 +174,20 @@ export function App() {
       setAuthReady(true);
     };
     sync();
+    // Back from Google's consent screen (the Gateway's callback redirects here with the result).
+    if (authEntry.pathname === '/settings' && authEntry.searchParams.has('google')) {
+      const result = authEntry.searchParams.get('google') || '';
+      navigate('/settings', true);
+      if (result !== 'connected')
+        setError(new ApiError(/^[A-Z_]{3,60}$/.test(result) ? result : 'GOOGLE_LOGIN_FAILED'));
+    }
     const timer = setInterval(sync, 30_000);
     window.addEventListener(CREDENTIAL_EVENT, sync);
     return () => {
       clearInterval(timer);
       window.removeEventListener(CREDENTIAL_EVENT, sync);
     };
-  }, [demo, applyIdentity]);
+  }, [demo, applyIdentity, authEntry]);
   useEffect(() => {
     if (demo) {
       setSignedIn(true);
