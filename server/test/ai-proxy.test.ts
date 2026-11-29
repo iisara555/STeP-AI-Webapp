@@ -221,8 +221,13 @@ test('a streamed answer passes through unchanged and the organization key, model
     );
     assert.equal(totals.org.usd, 0.0123);
     assert.equal(totals.departments.get('it')?.usd, 0.0123);
+    // The totals count the request before its line is appended to the month's file, so wait for the line.
     const line = JSON.parse(
-      (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8')).trim(),
+      await until(
+        async () =>
+          (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8').catch(() => '')).trim(),
+        (text) => text.length > 0,
+      ),
     );
     assert.equal(line.email, 'staff@step.example');
     assert.equal(line.inputTokens, 2000);
@@ -554,10 +559,16 @@ test('task routing: text goes to the default model on its own FP8 providers, a p
       (v) => v.org.requests === 3,
     );
     assert.equal(totals.org.requests, 3);
-    const lines = (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8'))
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l).model);
+    // The totals count a request before its line is appended to the month's file, so wait for the third line.
+    const lines = await until(
+      async () =>
+        (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l).model),
+      (models) => models.length === 3,
+    );
     assert.deepEqual(lines.sort(), ['step-chat', 'step-long', 'step-vision']);
   } finally {
     await t.close();
