@@ -3,6 +3,7 @@
 // be granted explicitly, never by being in the same tenant.
 import {
   AskInput,
+  DraftEdit,
   newWorkspaceId,
   ProviderGrant,
   parse,
@@ -12,6 +13,7 @@ import {
   type AskResult,
   type ConversationMessage,
   type ConversationSummary,
+  type DraftState,
   SessionRef,
   type RuntimeDriver,
   type RuntimeEvent,
@@ -214,6 +216,16 @@ export class RuntimeManager {
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+  }
+
+  async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draft', ref));
+  }
+
+  async saveDraft(actor: string, workspaceId: string, edit: DraftEdit): Promise<DraftState> {
+    const checked = parse(DraftEdit, edit, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('saveDraft', checked));
   }
 
   /** Cancels a running answer. A stopped runtime has nothing running, so there is nothing to cancel. */

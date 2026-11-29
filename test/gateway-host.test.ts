@@ -204,7 +204,7 @@ test('a run can be cancelled from the chat, and missing features say so instead 
     });
     assert.deepEqual([ended.status, ended.error_code], ['cancelled', 'CANCELLED']);
 
-    for (const action of ['memory.save', 'receipt.history', 'google.state', 'session.draft'])
+    for (const action of ['memory.save', 'receipt.history', 'google.state'])
       await assert.rejects(() => host.call(action, {}), { code: 'CLOUD_NOT_AVAILABLE' }, action);
     await assert.rejects(() => host.call('session.read', { id: '../../etc' }), { code: 'ACCESS_DENIED' });
     await assert.rejects(() => host.call('run.read', { id: 'run_unknown' }), { code: 'ACCESS_DENIED' });
@@ -252,6 +252,43 @@ test('the Skills page reads the organization Skills and a chosen Skill goes with
       return current.status === 'running' ? undefined : current;
     });
   }, library);
+});
+
+test('a drafting task keeps its draft in the Workspace and names its document tool to the run', async () => {
+  await withGateway(async ({ host: make, runtime }) => {
+    const host = make();
+    // As the drafting page prepares a TOR: a new task, its form as the first draft, then the request.
+    const task = await host.call<Conversation>('session.create', { workspace: null, title: 'ร่าง TOR' });
+    assert.deepEqual([task.version, task.draft], [1, '']);
+    const saved = await host.call<Conversation>('session.draft', {
+      tenant: CLOUD_TENANT,
+      id: task.id,
+      version: task.version,
+      draft: 'ชื่อโครงการ: จ้างทำความสะอาด (ข้อมูลสังเคราะห์)',
+    });
+    assert.deepEqual([saved.id, saved.tenant_id, saved.version], [task.id, CLOUD_TENANT, 2]);
+    // A save made on an older version reads as the web's own conflict, so the chat says what to do.
+    await assert.rejects(
+      () => host.call('session.draft', { tenant: CLOUD_TENANT, id: task.id, version: 1, draft: 'เก่า' }),
+      { code: 'VERSION_CONFLICT' },
+    );
+
+    const run = await host.call<Run>('run.start', {
+      session: task.id,
+      message: 'ช่วยร่าง TOR จากข้อมูลนี้',
+      documentTool: 'tor',
+      providerConsent: 'x',
+    });
+    await until(async () => (runtime.asks.length ? true : undefined));
+    assert.equal(runtime.asks[0].documentTool, 'tor');
+    runtime.answer(task.id.split('.')[1], '<document_draft>\nTOR\n</document_draft>');
+    await until(async () =>
+      (await host.call<Run>('run.read', { id: run.id })).status === 'running' ? undefined : true,
+    );
+
+    const read = await host.call<{ session: Conversation }>('session.read', { id: task.id });
+    assert.deepEqual([read.session.draft, read.session.version], [saved.draft, 2]);
+  });
 });
 
 test('the Documents page keeps files in the home Workspace: upload, list, download and delete', async () => {

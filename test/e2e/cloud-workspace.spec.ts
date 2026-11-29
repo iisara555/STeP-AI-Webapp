@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import JSZip from 'jszip';
 
 // Cloud Workspace mode (ADR 0001 phase 3b) in the real screens: playwright.config.ts serves the app built for the
 // Gateway on :5175 next to a test Gateway whose runtime streams a scripted answer. No AI provider or Google service.
@@ -33,7 +35,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // Only what the Gateway serves is offered.
   const tools = page.getByRole('navigation', { name: 'เครื่องมือ' });
   await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
-  for (const hidden of ['ความจำ', 'ตรวจใบเสร็จ', 'เครื่องมือร่างเอกสาร', 'สื่อภายใน'])
+  for (const hidden of ['ความจำ', 'ตรวจใบเสร็จ'])
     await expect(tools.getByRole('button', { name: new RegExp('^' + hidden) })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'การตั้งค่า', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
@@ -75,8 +77,31 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
     .first()
     .click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole('button', { name: 'ใช้เป็นร่าง' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'บันทึกความจำ' })).toHaveCount(0);
+
+  // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
+  await page.getByRole('button', { name: 'ใช้เป็นร่าง' }).first().click();
+  const pane = page.getByRole('complementary', { name: 'ผลงาน' });
+  await expect(pane.getByText('ยังไม่บันทึก', { exact: false })).toBeVisible();
+  await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
+  await page.reload();
+  await page
+    .getByRole('button', { name: new RegExp(QUESTION) })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'เปิดร่าง' }).click();
+  await expect(pane.getByRole('textbox')).toHaveValue(/คำตอบสังเคราะห์/);
+  const download = page.waitForEvent('download');
+  await pane.getByRole('button', { name: 'ส่งออก', exact: true }).click();
+  // A Word file built in the browser from the saved draft. (With every request routed, Chromium may not keep the
+  // file name of a blob download, so its content is checked instead.)
+  const archive = await JSZip.loadAsync(await readFile((await (await download).path())!));
+  // Thai word breaks for Word are zero-width spaces between words.
+  expect((await archive.file('word/document.xml')!.async('string')).replace(/\u200b/g, '')).toContain(
+    'คำตอบสังเคราะห์',
+  );
+  await page.getByRole('button', { name: 'ปิดร่าง' }).click();
 
   // A second question is stopped from the chat while it streams; no answer follows.
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักผ่อนได้กี่วัน');
@@ -89,6 +114,19 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // The scripted answer would finish within four seconds; after six there is still only the first one.
   await page.waitForTimeout(6000);
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toHaveCount(1);
+
+  // The drafting tools are offered too; they prepare a task as on Desktop.
+  await tools.getByRole('button', { name: /^เครื่องมือร่างเอกสาร/ }).click();
+  await expect(page.getByRole('heading', { name: 'เครื่องมือร่างเอกสาร' })).toBeVisible();
+  const form = page.locator('form').first();
+  await form.getByRole('textbox').first().fill('จ้างทำความสะอาดอาคาร (ข้อมูลสังเคราะห์)');
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  // The form becomes the new task's saved draft, ready beside the chat as on Desktop.
+  await expect(pane.getByRole('textbox')).toHaveValue(/จ้างทำความสะอาดอาคาร/);
+  await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'ปิดร่าง' }).click();
+  await tools.getByRole('button', { name: /^สื่อภายใน/ }).click();
+  await expect(page.getByRole('heading', { name: /สื่อภายใน/ }).first()).toBeVisible();
 
   expect(external, 'nothing left the machine').toEqual([]);
   expect(pageErrors).toEqual([]);

@@ -23,7 +23,10 @@ const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
 
 function scriptedDriver(): RuntimeDriver {
-  const conversations = new Map<string, { title: string; messages: ConversationMessage[] }>();
+  const conversations = new Map<
+    string,
+    { title: string; messages: ConversationMessage[]; draft: string; revision: number }
+  >();
   const running = new Map<string, () => void>();
   let next = 0;
   return {
@@ -40,12 +43,22 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'connect') return { ok: true };
           if (method === 'newConversation') {
             const sessionId = `e2e${++next}`;
-            conversations.set(sessionId, { title: '', messages: [] });
+            conversations.set(sessionId, { title: '', messages: [], draft: '', revision: 0 });
             return { sessionId };
           }
           if (method === 'conversations')
             return [...conversations].map(([id, c]) => ({ id, title: c.title, status: 'review' }));
           if (method === 'messages') return conversations.get(params.sessionId)?.messages ?? [];
+          if (method === 'draft' || method === 'saveDraft') {
+            const conversation = conversations.get(params.sessionId);
+            if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
+            if (method === 'saveDraft') {
+              if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
+              conversation.draft = params.text;
+              conversation.revision++;
+            }
+            return { text: conversation.draft, revision: conversation.revision };
+          }
           if (method === 'cancel') {
             running.get(params.sessionId)?.();
             return { ok: true };

@@ -520,6 +520,43 @@ test('documents are kept in the owner’s Workspace files folder, safely named, 
   );
 });
 
+test('a conversation’s draft is read and saved on its latest revision; drafting runs name their document tool', async () => {
+  await withGateway(async ({ call, runtime, audit }) => {
+    const ws = (await (await call('alice', '/api/workspaces', post({ name: 'งาน' }))).json()).id;
+    const { sessionId } = await (await call('alice', `/api/workspaces/${ws}/conversations`, post({}))).json();
+    const draft = `/api/workspaces/${ws}/conversations/${sessionId}/draft`;
+    const put = (body: unknown) => ({ method: 'PUT', body: JSON.stringify(body) });
+
+    assert.deepEqual(await (await call('alice', draft)).json(), { text: '', revision: 0 });
+    const text = 'บันทึกข้อความ '.repeat(8000); // ~100k characters: past the usual 64 KB body limit
+    const saved = await call('alice', draft, put({ text, revision: 0 }));
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).revision, 1);
+    const stale = await call('alice', draft, put({ text: 'เก่า', revision: 0 }));
+    assert.deepEqual([stale.status, await stale.json()], [409, { code: 'DRAFT_CONFLICT' }]);
+    assert.equal((await call('alice', draft, put({ text: 'x'.repeat(200_001), revision: 1 }))).status, 400);
+    assert.equal((await call('alice', draft, put({ text: 'ok' }))).status, 400);
+    // Someone else's Workspace, or a conversation that does not exist, has no draft to read or write.
+    assert.equal((await call('bob', draft)).status, 404);
+    assert.equal((await call('bob', draft, put({ text: 'x', revision: 1 }))).status, 404);
+    assert.equal((await call('alice', `/api/workspaces/${ws}/conversations/nope/draft`)).status, 404);
+    const lines = JSON.stringify(audit.filter((entry) => entry.action === 'draft.save'));
+    assert.ok(lines.includes('saved') && !lines.includes('บันทึก'), 'the audit names no draft text');
+
+    const runs = `/api/workspaces/${ws}/runs`;
+    assert.equal(
+      (await call('alice', runs, post({ text: 'ร่าง', sessionId, documentTool: 'fax' }))).status,
+      400,
+    );
+    assert.equal(
+      (await call('alice', runs, post({ text: 'ร่าง', sessionId, documentTool: 'memo' }))).status,
+      202,
+    );
+    await until(async () => (runtime.asks.length ? true : undefined));
+    assert.equal(runtime.asks[0].documentTool, 'memo');
+  });
+});
+
 test('safe file names keep Thai text and drop separators, control characters and leading dots', () => {
   assert.equal(safeFileName('บันทึก ข้อความ.docx'), 'บันทึก ข้อความ.docx');
   assert.equal(safeFileName('a/b\\c.pdf'), 'a_b_c.pdf');

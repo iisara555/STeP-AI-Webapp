@@ -11,6 +11,7 @@ import type {
   Workspace,
 } from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, type Host } from './host.ts';
+import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
 
 export type GatewayConfig = { baseUrl: string; clientId: string };
@@ -27,11 +28,19 @@ export function gatewayConfig(): GatewayConfig | null {
  * Pages the Gateway can serve today. Memory, receipts, forms and Google come with the server's tool host
  * (ADR 0001 phases 4–5); until then they are hidden rather than shown broken.
  */
-export const GATEWAY_PAGES: ReadonlySet<Page> = new Set(['chat', 'history', 'help', 'skills', 'documents']);
+export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
+  'chat',
+  'history',
+  'help',
+  'skills',
+  'documents',
+  'document-tools',
+  'media',
+]);
 
 export const pageAvailable = (page: Page) => !gatewayConfig() || GATEWAY_PAGES.has(page);
 
-/** Memory, attached documents and saved drafts are not in Cloud Workspace yet; their controls are hidden there. */
+/** Memory and choosing documents for one question are not in Cloud Workspace yet; their controls are hidden there. */
 export const cloudMode = () => Boolean(gatewayConfig());
 
 /** The one organization a Cloud Workspace user belongs to; the Gateway checks membership itself. */
@@ -92,6 +101,10 @@ type GatewayRun = {
 };
 type Finished = { answer?: string; sources: string[] };
 type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string };
+type GatewayDraft = { text: string; revision: number; documentTool?: string };
+
+/** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
+const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
 
 export type GatewayHostOptions = GatewayConfig & {
   /** The current Google ID token, or null when the tab has none. */
@@ -148,7 +161,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   /** One authenticated call; a refused credential signs the tab out, other refusals become the Gateway's code. */
   async function gatewayFetch(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     body?: { json: unknown } | { file: Blob },
     timeoutMs = 25_000,
@@ -177,12 +190,18 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     }
     if (!response.ok) {
       const result = await response.json().catch(() => ({ code: 'SERVER_ERROR' }));
-      throw new ApiError(typeof result.code === 'string' ? result.code : 'SERVER_ERROR');
+      const code = typeof result.code === 'string' ? result.code : 'SERVER_ERROR';
+      // A draft saved meanwhile in another tab reads as the web's own edit conflict.
+      throw new ApiError(code === 'DRAFT_CONFLICT' ? 'VERSION_CONFLICT' : code);
     }
     return response;
   }
 
-  async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async function request<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
     const response = await gatewayFetch(method, path, body === undefined ? undefined : { json: body });
     if (response.status === 204) return undefined as T;
     return (await response.json().catch(() => {
@@ -453,10 +472,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'session.read': {
             const { workspaceId, sessionId } = splitConversation(input.id);
-            const [rows, runs, list] = await Promise.all([
+            const [rows, runs, list, draft] = await Promise.all([
               messages(workspaceId, sessionId),
               request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`),
               request<GatewayWorkspace[]>('GET', '/api/workspaces'),
+              request<GatewayDraft>('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`),
             ]);
             const mine = runs.filter((run) => run.sessionId === sessionId).reverse();
             for (const run of mine) runWorkspace.set(run.id, workspaceId);
@@ -473,11 +493,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 workspace_id: list[0]?.id === workspaceId ? null : workspaceId,
                 visibility: 'private',
                 title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
-                version: 1,
-                draft: '',
+                ...draftFields(draft),
               } satisfies Conversation,
               messages: rows,
-              runs: await Promise.all(mine.map((run) => toRun(run))),
+              // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
+              runs: await Promise.all(
+                mine.map(async (run) => ({
+                  ...(await toRun(run)),
+                  document_tool: draft.documentTool ?? null,
+                })),
+              ),
             };
           }
           case 'session.search': {
@@ -496,12 +521,34 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               google: false,
               profile: false,
             };
+          case 'session.draft': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const saved = await request<GatewayDraft>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`,
+              { text: String(input.draft ?? ''), revision: Math.max(0, Number(input.version) - 1) },
+            );
+            const [conversations, list] = await Promise.all([
+              request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
+              request<GatewayWorkspace[]>('GET', '/api/workspaces'),
+            ]);
+            return {
+              id: String(input.id),
+              tenant_id: CLOUD_TENANT,
+              owner_id: '',
+              workspace_id: list[0]?.id === workspaceId ? null : workspaceId,
+              visibility: 'private',
+              title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
+              ...draftFields(saved),
+            } satisfies Conversation;
+          }
           case 'run.start': {
             const { workspaceId, sessionId } = splitConversation(input.session);
             const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
               text: String(input.message ?? ''),
               sessionId,
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
+              ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
             });
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);

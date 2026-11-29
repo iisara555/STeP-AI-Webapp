@@ -3,7 +3,7 @@
 // identity, and a Workspace or run is found only under its owner.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { AskInput, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
+import { AskInput, DRAFT_MAX, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -28,6 +28,10 @@ export type GatewayOptions = {
 };
 
 const BODY_LIMIT = 64 * 1024;
+/** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
+const DRAFT_BODY_LIMIT = 1024 * 1024;
+
+const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
 const STATUS: Record<string, number> = {
   INVALID_ID: 400,
   INVALID_NAME: 400,
@@ -47,6 +51,8 @@ const STATUS: Record<string, number> = {
   FILE_TOO_LARGE: 413,
   FILE_UNSUPPORTED: 415,
   STORAGE_FULL: 507,
+  DRAFT_CONFLICT: 409,
+  INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
   RUN_NOT_ACTIVE: 409,
   RUNTIME_NOT_RUNNING: 409,
@@ -175,6 +181,26 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
+      async ({ who, params }) => manager.draft(who.userId, params[0], params[1]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
+      async ({ req, who, params }) => {
+        const { text, revision } = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
+        const saved = await manager.saveDraft(who.userId, params[0], {
+          sessionId: params[1],
+          text,
+          revision,
+        });
+        // Who and where only: the audit never holds the draft.
+        audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/files$`),
       async ({ who, params }) => (files ? files.list(who.userId, params[0]) : []),
     ],
@@ -274,7 +300,7 @@ export function createGateway(options: GatewayOptions) {
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
         res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
         res.setHeader('Access-Control-Max-Age', '600');
         return send(res, 204);
@@ -340,13 +366,13 @@ function send(res: ServerResponse, status: number, body?: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
 }
 
-async function readJson(req: IncomingMessage) {
+async function readJson(req: IncomingMessage, limit = BODY_LIMIT) {
   if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) throw new GatewayError('INVALID_JSON');
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > BODY_LIMIT) throw new GatewayError('BODY_TOO_LARGE');
+    if (size > limit) throw new GatewayError('BODY_TOO_LARGE');
     chunks.push(chunk);
   }
   try {

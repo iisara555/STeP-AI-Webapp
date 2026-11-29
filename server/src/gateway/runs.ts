@@ -2,7 +2,7 @@
 // it: closing the browser ends only the event stream, the runtime keeps working, and a client that comes back
 // replays what it missed from the Workspace's feed and can still cancel.
 import { randomUUID } from 'node:crypto';
-import type { AskResult, RuntimeEvent } from '../workspace/contract.ts';
+import type { AskInput, AskResult, RuntimeEvent } from '../workspace/contract.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { QuotaStore } from './quota-store.ts';
@@ -103,7 +103,7 @@ export class RunService {
   async start(
     actor: string,
     workspaceId: string,
-    input: { text: string; sessionId?: string; skill?: string },
+    input: { text: string; sessionId?: string; skill?: string; documentTool?: AskInput['documentTool'] },
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
     if (this.activeCount(actor) >= this.quotas.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
@@ -148,7 +148,12 @@ export class RunService {
 
     // Deliberately not awaited: the run outlives the request that started it.
     void this.manager
-      .ask(actor, workspaceId, { text: input.text, sessionId, skill: input.skill }, dispatched)
+      .ask(
+        actor,
+        workspaceId,
+        { text: input.text, sessionId, skill: input.skill, documentTool: input.documentTool },
+        dispatched,
+      )
       .then(
         (result) => this.finish(run, feed, result),
         (error) => {

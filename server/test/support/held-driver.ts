@@ -14,6 +14,7 @@ import type {
  */
 export function heldDriver() {
   const conversations = new Map<string, ConversationMessage[]>();
+  const drafts = new Map<string, { text: string; revision: number }>();
   const pending = new Map<string, (result: AskResult) => void>();
   /** Answers given before the runtime received the question; delivered as soon as it does. */
   const early = new Map<string, AskResult>();
@@ -67,6 +68,15 @@ export function heldDriver() {
             return { ok: true };
           }
           if (method === 'messages') return conversations.get(params.sessionId) ?? [];
+          if (method === 'draft' || method === 'saveDraft') {
+            if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            const draft = drafts.get(params.sessionId) ?? { text: '', revision: 0 };
+            if (method === 'draft') return draft;
+            if (params.revision !== draft.revision) throw new Error('DRAFT_CONFLICT');
+            const saved = { text: params.text, revision: draft.revision + 1 };
+            drafts.set(params.sessionId, saved);
+            return saved;
+          }
           if (method === 'conversations')
             return [...conversations.keys()].map((id) => ({ id, title: '', status: 'review' }));
           throw new Error('UNKNOWN_METHOD');

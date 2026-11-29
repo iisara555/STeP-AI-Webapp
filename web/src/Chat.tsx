@@ -499,7 +499,7 @@ export function Chat({
               )}
               <small>{session && <Visibility shared={session.visibility === 'workspace'} />}</small>
             </div>
-            {session && !cloud && (
+            {session && (
               <div className="topbar-actions">
                 <button onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
                   <FileText size={16} />
@@ -559,22 +559,20 @@ export function Chat({
                       <Copy size={14} />
                     </button>
                     {!cloud && (
-                      <>
-                        <button onClick={() => setRemember(m)}>
-                          <Brain size={14} />
-                          บันทึกความจำ
-                        </button>
-                        <button
-                          onClick={() => {
-                            setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
-                            setDraftOpen(true);
-                          }}
-                        >
-                          <FileText size={14} />
-                          ใช้เป็นร่าง
-                        </button>
-                      </>
+                      <button onClick={() => setRemember(m)}>
+                        <Brain size={14} />
+                        บันทึกความจำ
+                      </button>
                     )}
+                    <button
+                      onClick={() => {
+                        setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
+                        setDraftOpen(true);
+                      }}
+                    >
+                      <FileText size={14} />
+                      ใช้เป็นร่าง
+                    </button>
                   </div>
                 )}
               </article>
