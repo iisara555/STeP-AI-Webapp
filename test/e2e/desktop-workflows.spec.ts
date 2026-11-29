@@ -28,7 +28,7 @@ test('document form creates an editable private draft and waits for AI consent',
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(/USER_INPUT/);
   const draft = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
   await expect(draft).toHaveValue(/โครงการสังเคราะห์/);
-  await expect(page.getByRole('button', { name: 'ใช้เป็นร่าง' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'เปิดในผลงาน' })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await draft.fill(
     '# บันทึกข้อความ\n\nเรื่อง ทดสอบ\n\n## หัวเรื่อง\n\n- ข้อแรก\n\n| รายการ | จำนวน |\n| --- | --- |\n| ทดสอบ | 2 |',
@@ -82,7 +82,7 @@ test('document form creates an editable private draft and waits for AI consent',
     ).toEqual([]);
   }
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await expect(
     page.getByRole('dialog').getByRole('heading', { name: 'ข้อมูลที่จะให้ AI อ่าน' }),
   ).toBeVisible();
@@ -97,7 +97,7 @@ test('a drafted document lands in the workbench while the review stays in the co
   await page.getByRole('textbox', { name: 'เรื่อง', exact: true }).fill('โครงการสังเคราะห์');
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('ผลตรวจตัวอย่าง', { exact: false })).toBeVisible();
@@ -107,7 +107,7 @@ test('a drafted document lands in the workbench while the review stays in the co
   // As in Desktop, a later question is answered as chat and leaves the draft alone.
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักร้อนสะสมได้กี่วัน');
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('นี่คือคำตอบตัวอย่าง', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toHaveCount(1);

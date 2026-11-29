@@ -63,7 +63,7 @@ import { useReducedMotion } from './reduced-motion.ts';
 
 export type { LucideIcon, LucideProps } from 'lucide-react';
 // A loading indicator follows real work, rather than the interaction animation below.
-export { LoaderCircle } from 'lucide-react';
+export { ArrowRight, LoaderCircle } from 'lucide-react';
 
 // Shared with Desktop (desktop/src/icons.tsx). Individual CSS transforms compose with stateful ones.
 const movements = {
