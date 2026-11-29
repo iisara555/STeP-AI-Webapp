@@ -2945,6 +2945,16 @@ summary {
     min-height: 40px;
   }
 }
+/* iOS zooms the page in when a text field under 16px gets focus, and does not zoom back out. Only on iOS
+   (-webkit-touch-callout is WebKit-on-iOS only), so desktop sizes stay as in Desktop. !important because
+   several fields (search, composer, pills, selects) set a smaller size with a more specific selector. */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;
