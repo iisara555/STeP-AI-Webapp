@@ -117,7 +117,11 @@
   gap: var(--space-2);
   margin: 0;
 }
+.morning-brief-time-setting span {
+  white-space: nowrap;
+}
 .morning-brief-time-setting input {
+  flex: none;
   width: 110px;
 }
 .morning-brief a.button {
