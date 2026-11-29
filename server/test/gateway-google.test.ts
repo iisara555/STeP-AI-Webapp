@@ -377,7 +377,9 @@ test('a run reads Google only when the person allowed it for that request, and o
     });
     await assert.rejects(runtime.host('readFile', { path: '/etc/passwd' }), { code: 'TOOL_UNAVAILABLE' });
     runtime.answer(allowed.sessionId, 'วันนี้ไม่มีนัด');
-    await new Promise((done) => setTimeout(done, 20));
+    // Wait for the run to finish, not for a fixed time: CI machines can be slower.
+    while (runs.googleRun('alice', ws.id, allowed.sessionId))
+      await new Promise((done) => setTimeout(done, 5));
     // The OK ended with that request.
     await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
 
