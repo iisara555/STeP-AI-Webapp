@@ -96,6 +96,11 @@ export const AskInput = z.object({
       languageStyle: z.enum(['standard', 'northern-thai']),
     })
     .optional(),
+  /**
+   * A scheduled task's run, set only by the Gateway's scheduler: a new conversation named after the task, drafted as
+   * Desktop's scheduled tasks are (draft only, organization documents allowed).
+   */
+  scheduled: z.object({ title: z.string().trim().min(1).max(120) }).optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 

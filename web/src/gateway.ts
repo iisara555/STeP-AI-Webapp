@@ -41,9 +41,13 @@ export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'memory',
   'settings',
   'receipt',
+  'schedules',
 ]);
+/** Pages only the Gateway can serve: scheduled tasks need a server that keeps time. */
+const CLOUD_ONLY_PAGES: ReadonlySet<Page> = new Set(['schedules']);
 
-export const pageAvailable = (page: Page) => !gatewayConfig() || GATEWAY_PAGES.has(page);
+export const pageAvailable = (page: Page) =>
+  gatewayConfig() ? GATEWAY_PAGES.has(page) : !CLOUD_ONLY_PAGES.has(page);
 
 /** Choosing documents for one question and shared Workspace memories are not in Cloud Workspace; hidden there. */
 export const cloudMode = () => Boolean(gatewayConfig());
@@ -124,6 +128,35 @@ const RECEIPT_STATUS: Record<GatewayReceipt['status'], Run['status']> = {
   failed: 'failed',
 };
 const isReceiptId = (id: string) => /^rcpt_[0-9a-f]{32}$/.test(id);
+
+/** A scheduled task ("งานตั้งเวลา") as the Gateway keeps it; its cron is in UTC, as on Desktop. */
+export type ScheduledTask = {
+  id: string;
+  name: string;
+  query: string;
+  schedule: string;
+  enabled: boolean;
+  workspaceId: string;
+  at: string;
+  nextAt: number;
+  running: boolean;
+};
+/** One run of a task; `conversation` is the web's id of the conversation holding its draft. */
+export type ScheduledRun = {
+  id: string;
+  taskId: string;
+  status: 'running' | 'review' | 'error' | 'cancelled' | 'interrupted';
+  at: string;
+  code?: string;
+  conversation?: string;
+};
+type GatewayScheduledRun = Omit<ScheduledRun, 'conversation'> & {
+  workspaceId: string;
+  runId?: string;
+  sessionId?: string;
+};
+const isTaskId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 
 /** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
 const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
@@ -615,6 +648,41 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
               ...draftFields(saved),
             } satisfies Conversation;
+          }
+          case 'schedule.list': {
+            const listed = await request<{ tasks: ScheduledTask[]; runs: GatewayScheduledRun[] }>(
+              'GET',
+              '/api/schedules',
+            );
+            return {
+              tasks: listed.tasks,
+              runs: listed.runs.map(({ workspaceId, sessionId, runId: _runId, ...run }): ScheduledRun => ({
+                ...run,
+                ...(sessionId ? { conversation: conversationId(workspaceId, sessionId) } : {}),
+              })),
+            };
+          }
+          case 'schedule.save':
+            return request<ScheduledTask>('POST', '/api/schedules', {
+              ...(isTaskId(input.id) ? { id: input.id } : {}),
+              name: String(input.name ?? ''),
+              query: String(input.query ?? ''),
+              schedule: String(input.schedule ?? ''),
+              enabled: input.enabled !== false,
+              workspaceId: typeof input.workspace === 'string' ? input.workspace : await homeWorkspace(),
+            });
+          case 'schedule.delete':
+          case 'schedule.run':
+          case 'schedule.cancel': {
+            if (!isTaskId(input.id)) throw new ApiError('ACCESS_DENIED');
+            if (action === 'schedule.delete') {
+              await request('DELETE', `/api/schedules/${input.id}`);
+              return { ok: true };
+            }
+            return request(
+              'POST',
+              `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
+            );
           }
           case 'receipt.status':
             return request<{ available: boolean }>('GET', '/api/receipts/status');

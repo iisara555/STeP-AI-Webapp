@@ -12,6 +12,7 @@ import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
+import { ScheduleService } from '../../src/gateway/schedules.ts';
 import type {
   AskResult,
   ConversationMessage,
@@ -111,10 +112,25 @@ const authenticate: Authenticator = async (header) => {
     : null;
 };
 const audit = () => {};
+const runs = new RunService(manager, audit);
+// Desktop's own privacy gate from the pinned harness, as main.ts loads it.
+const privacy = await import('../../../harness/src/modules/privacy/index.js');
+const schedules = new ScheduleService({
+  dataRoot,
+  runs,
+  workspace: (actor, id) => manager.get(actor, id),
+  privacy: (text) => privacy.evaluatePrivacyGate(text),
+  invited: async () => true,
+  remember: () => {},
+  audit,
+  pollMs: 200,
+});
+await schedules.start();
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   manager,
-  runs: new RunService(manager, audit),
+  runs,
+  schedules,
   authenticate,
   audit,
   origin: ORIGIN,

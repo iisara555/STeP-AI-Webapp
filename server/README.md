@@ -77,6 +77,21 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   `GET /api/receipts`, `GET /api/receipts/:id`, `PUT /api/receipts/:id/review`
 - เปิดด้วย `STEP_OCR_URL=http://127.0.0.1:8766` ใน environment ของ Gateway (รับเฉพาะ loopback) ไม่ตั้ง = หน้าตรวจใบเสร็จบอกว่ายังไม่เปิด
 
+## งานตั้งเวลา (2026-11-29)
+
+`src/gateway/schedules.ts` ทำ "งานตั้งเวลา" ของ Desktop บน Gateway: คนตั้งชื่องาน สิ่งที่ให้ผู้ช่วยร่าง และเวลา (cron 5 ช่องแบบ UTC
+แบบเดียวกับ Desktop) แล้ว Gateway เริ่มงานใน Workspace ของเขาเองเมื่อถึงเวลา แม้ไม่มีใครเปิดเบราว์เซอร์ ผลแต่ละรอบเป็นร่างรอตรวจ
+ในบทสนทนาใหม่ชื่อเดียวกับงาน (โครงการ "งานตั้งเวลา", `draftOnly` + `allowKnowledge` เหมือน Desktop)
+
+- route: `GET /api/schedules`, `POST /api/schedules` (ใหม่หรือแก้เมื่อมี `id`), `DELETE /api/schedules/:id`,
+  `POST /api/schedules/:id/run` (ทำตอนนี้), `POST /api/schedules/:id/cancel` (หยุดรอบนี้)
+- เก็บที่ `<STEP_DATA_ROOT>/users/<id>/schedules.json` (0600 นอกทุก Workspace) คนละ 50 งาน ประวัติ 200 รอบ ตรวจทุก 15 วินาที
+- ชื่องานและคำสั่งผ่าน privacy gate ของ Desktop ก่อนบันทึก (ต้องไม่มีข้อมูลส่วนบุคคล) audit มีแค่ใคร ทำอะไร ผลเป็นอย่างไร
+- ทุกรอบนับโควตาเดียวกับงานในแชต (งานพร้อมกัน 2 งาน, 300 งานต่อวัน) คนที่ถูกเอาออกจาก invite list งานจะไม่ทำ (`INVITE_REQUIRED`)
+- Gateway ปิดอยู่ตอนถึงเวลา: เปิดใหม่ภายใน 12 ชั่วโมงทำให้หนึ่งรอบ เกินนั้นข้ามไปรอบถัดไป รอบที่ถูกตัดกลางคันเป็น "หยุดระหว่างทำ"
+  และไม่ทำซ้ำ (เหมือน Desktop) ไม่ต้องตั้ง environment เพิ่ม
+- หน้าเว็บ "งานตั้งเวลา" (`web/src/Schedules.tsx`) มีเฉพาะโหมด Cloud Workspace เว็บ Supabase ไม่แสดง
+
 ## Gateway (ระยะ 3a)
 
 `src/gateway/` เป็นทางเข้าเดียวของ Browser สู่ Cloud Workspace ตาม ADR 0001 §3 Browser ไม่เห็น port ของ runtime, IPC,

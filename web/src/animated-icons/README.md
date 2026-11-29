@@ -5,6 +5,7 @@ The folded sidebar's icons, shared with the Desktop app (`desktop/src/animated-i
 
 - `blocks`, `file-text`, `message-square`, `plus`, `receipt`, `search`, `sliders-horizontal` and `megaphone` are
   copied unchanged from Desktop. `megaphone` is Desktop's own drawing in the same shape (lucide-animated has none).
+- `calendar-clock` (the scheduled tasks page) is Desktop's own drawing too, copied unchanged from Desktop v0.6.47.
 - `brain`, `folder-open` and `history` come from [lucide-animated](https://lucide-animated.com)
   (github.com/pqoqubbw/icons at `4662fff2b60fdcf4751b32013606756caf7c4c26`) with the same two edits Desktop made:
   the `"use client"` line and the `cn()` helper are removed.

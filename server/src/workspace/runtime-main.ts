@@ -177,7 +177,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool, memories, preferences } = AskInput.parse(params);
+    const { text, sessionId, skill, documentTool, memories, preferences, scheduled } = AskInput.parse(params);
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
     const settings: Record<string, unknown> = { ...engine.store.settings() };
@@ -185,6 +185,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
     engine.store.put('settings', 'main', { ...settings, ...(preferences ?? {}) });
     const id = sessionId ?? engine.store.create('central', 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (scheduled) {
+      // A scheduled task always gets a conversation of its own (the Gateway opens it), named as Desktop names it.
+      const session = engine.store.session(id);
+      if (session.messages?.length) throw new Error('INVALID_INPUT');
+      session.title = scheduled.title;
+      session.project = 'งานตั้งเวลา';
+      engine.store.save(session);
+    }
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
     if (memories?.length) runMemories.set(id, memories);
     try {
@@ -193,19 +201,25 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // anything else as an edit, as on Desktop. Every other conversation is chat.
       const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
       const run = () =>
-        drafting
-          ? engine.work.run(
-              id,
-              text,
-              '',
-              true,
-              skill,
-              'draft',
-              undefined,
-              [],
-              documentTool ? { documentTool } : {},
-            )
-          : engine.work.run(id, text, '', true, skill, 'chat');
+        scheduled
+          ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
+            engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
+              draftOnly: true,
+              allowKnowledge: true,
+            })
+          : drafting
+            ? engine.work.run(
+                id,
+                text,
+                '',
+                true,
+                skill,
+                'draft',
+                undefined,
+                [],
+                documentTool ? { documentTool } : {},
+              )
+            : engine.work.run(id, text, '', true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());

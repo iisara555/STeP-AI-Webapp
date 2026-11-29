@@ -45,6 +45,7 @@ const SkillsHub = lazy(() => import('./SkillsHub.tsx').then((m) => ({ default: m
 const DocumentTools = lazy(() => import('./DocumentTools.tsx').then((m) => ({ default: m.DocumentTools })));
 const MediaStudio = lazy(() => import('./MediaStudio.tsx').then((m) => ({ default: m.MediaStudio })));
 const Help = lazy(() => import('./Help.tsx').then((m) => ({ default: m.Help })));
+const Schedules = lazy(() => import('./Schedules.tsx').then((m) => ({ default: m.Schedules })));
 const History = lazy(() => import('./History.tsx').then((m) => ({ default: m.History })));
 export interface ViewProps {
   host: Host;
@@ -63,6 +64,7 @@ const titles: Record<Exclude<Page, 'chat'>, string> = {
   memory: 'ความจำ',
   history: 'ค้นงานเก่า',
   receipt: 'ตรวจใบเสร็จ AFP',
+  schedules: 'งานตั้งเวลา',
   settings: 'การตั้งค่า',
   help: 'คู่มือและความสามารถ',
 };
@@ -682,6 +684,15 @@ export function App() {
               {page === 'documents' && <Documents {...props} />}
               {page === 'memory' && <Memories {...props} />}
               {page === 'receipt' && <ReceiptView {...props} />}
+              {page === 'schedules' && (
+                <Schedules
+                  {...props}
+                  onOpen={(s) => {
+                    setSession(s);
+                    changePage('chat');
+                  }}
+                />
+              )}
               {page === 'settings' && (
                 <SettingsView
                   {...props}
