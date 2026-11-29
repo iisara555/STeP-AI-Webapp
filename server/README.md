@@ -3,7 +3,7 @@
 ระยะ 2 ของ [ADR 0001](../docs/adr/0001-server-engine-direction.md) เป็น headless spike
 พิสูจน์ว่า `WorkService` ของ Desktop รันบน Node ได้โดยไม่ต้องมี Electron และไม่ต้อง copy โค้ด engine
 
-- engine มาจาก submodule `harness/` ที่ล็อกไว้ที่ `desktop-v0.6.20` (`npm run check:engine-pin` ตรวจว่าเป็น release tag)
+- engine มาจาก submodule `harness/` ที่ล็อกไว้ที่ `desktop-v0.6.47` (`npm run check:engine-pin` ตรวจว่าเป็น release tag)
 - `src/engine.ts` สร้าง engine ของผู้ใช้ 1 คน มีโฟลเดอร์ของตัวเอง (`<data>/users/<id>/workspace.sqlite`, สิทธิ์ 0700)
   ใช้ `serverPolicy()`: เปิด privacy check, ปิด tool loop, shell, sandbox, MCP, Copilot, Vault, autopilot และ staff Skills โดยปริยาย
   (Cloud Workspace เปิด tool loop แบบอ่านอย่างเดียวด้วย `serverPolicy({ workspaceTools: true })` ดูหัวข้อด้านล่าง)

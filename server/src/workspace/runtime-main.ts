@@ -24,6 +24,7 @@ import {
 } from './contract.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
+import { answeredStatus } from './ask-outcome.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -218,11 +219,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
     const proposal =
       (done.proposals?.length ?? 0) > proposalsBefore ? proposalReply(done.proposals.at(-1)) : undefined;
     const answer = proposal ?? done.messages.filter((m) => m.role === 'assistant').at(-1)?.text;
+    const status = answeredStatus(done);
     return {
       sessionId: id,
-      status: done.status,
+      status,
       ...(answer ? { answer } : {}),
-      ...(done.status === 'review' ? {} : { code: done.runs?.at(-1)?.code || 'RUN_FAILED' }),
+      ...(status === 'review' ? {} : { code: done.runs?.at(-1)?.code || 'RUN_FAILED' }),
       sources: done.loadedContext ?? [],
     };
   },

@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-11-29 · Cloud Workspace ใช้ engine ของ Desktop v0.6.47
+
+- เจ้าของขอให้ :8444 เหมือน Desktop ล่าสุด: ย้าย pin ของ `harness/` จาก `desktop-v0.6.20` (2026-10-22) เป็น `desktop-v0.6.47`
+  (2026-11-28) ได้ router, Skill, การร่างเอกสารและการตรวจคำตอบรุ่นล่าสุด และคัดลอก `theme.css` ของ Desktop มาด้วย (`scripts/sync-theme.mjs`)
+- ค่าเริ่มต้นใหม่ของ Desktop ที่ server ใช้ตาม: ถามกลับในแชตเมื่อคำขอกำกวม (`chatClarification`), แบ่งงานร่างให้หลาย agent
+  (`coordinator`) และตรวจคำตอบตามเกณฑ์ Skill (`skillReview`) คำถามกลับของ router นับเป็นคำตอบ ไม่ใช่งานล้มเหลว
+  (`server/src/workspace/ask-outcome.ts`)
+- รอ: deploy แล้วถามชุดเดิมบน :8444 กับ Qwen เพราะ `coordinator` และ `skillReview` เรียก AI เพิ่ม อาจตอบช้าลงบน CPU
+
 ## 2026-11-29 · ตรวจใบเสร็จใน Cloud Workspace ด้วย Typhoon OCR
 
 - เจ้าของเลือกให้ :8444 อ่านใบเสร็จด้วย Typhoon OCR บน ik-node-01: Gateway ส่งใบเสร็จให้ OCR (`deploy/thai-ocr/`, 127.0.0.1:8766)
