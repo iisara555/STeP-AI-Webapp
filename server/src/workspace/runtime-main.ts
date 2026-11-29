@@ -25,6 +25,7 @@ import {
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
+import { withGoogle } from '../google-tool.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -54,6 +55,15 @@ if (process.env.STEP_SYNTHETIC_PROVIDER === '1') {
   syntheticBaseUrl = `http://127.0.0.1:${address.port}/v1`;
 }
 const reply = (message: RuntimeReply) => send!(message);
+/** Requests this runtime makes of the Manager (HostCalls in contract.ts), answered by nonce. */
+const hostPending = new Map<number, { done: (value: unknown) => void; fail: (error: Error) => void }>();
+let hostNonce = 0;
+const hostCall = (method: string, params: unknown) =>
+  new Promise<unknown>((done, fail) => {
+    const nonce = ++hostNonce;
+    hostPending.set(nonce, { done, fail });
+    reply({ type: 'host', nonce, method, params });
+  });
 const FORWARDED = new Set(['delta', 'discard', 'activity', 'status']);
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
@@ -177,7 +187,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool, memories, preferences, scheduled } = AskInput.parse(params);
+    const { text, sessionId, skill, documentTool, memories, preferences, scheduled, google } =
+      AskInput.parse(params);
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
     const settings: Record<string, unknown> = { ...engine.store.settings() };
@@ -222,7 +233,15 @@ const methods: Record<string, (params: unknown) => unknown> = {
             : engine.work.run(id, text, '', true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
-      await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
+      // With the person's OK for this request, the run may read their Google through the Gateway (google-tool.ts);
+      // such a question is about their own data, so it does not go web-first.
+      if (google)
+        await withGoogle(
+          google,
+          (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+          run,
+        );
+      else await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
     } finally {
       runMemories.delete(id);
       await writeIndex();
@@ -284,7 +303,15 @@ const methods: Record<string, (params: unknown) => unknown> = {
   conversations: listConversations,
 };
 
-process.on('message', async ({ nonce, method, params }: RuntimeRequest) => {
+process.on('message', async (message: RuntimeRequest) => {
+  if (message.type === 'response') {
+    const pending = hostPending.get(message.nonce);
+    hostPending.delete(message.nonce);
+    if (message.ok) pending?.done(message.result);
+    else pending?.fail(new Error(message.code));
+    return;
+  }
+  const { nonce, method, params } = message;
   const handler = Object.hasOwn(methods, method) ? methods[method] : undefined;
   try {
     if (!handler) throw new Error('UNKNOWN_METHOD');

@@ -31,6 +31,8 @@ type GoogleState = { status: string; services: string[]; configured?: boolean };
 const CLOUD_GOOGLE: [string, string][] = [
   ['calendar-read', 'อ่านนัดหมายใน Google Calendar'],
   ['tasks-read', 'อ่านงานใน Google Tasks'],
+  ['gmail-read', 'อ่านอีเมลใน Gmail'],
+  ['drive-read', 'อ่านไฟล์ใน Google Drive'],
 ];
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
@@ -67,6 +69,8 @@ export function SettingsView({
     [busy, setBusy] = useState(false),
     [inviting, setInviting] = useState(false),
     [disconnect, setDisconnect] = useState(false),
+    /** Cloud Workspace: the Google services to ask for on the next connect. */
+    [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
@@ -77,7 +81,10 @@ export function SettingsView({
   }, [initialTab, admin]);
   const load = async () => {
     if (cloud) {
-      setGoogle(await host.call<GoogleState>('google.state'));
+      const next = await host.call<GoogleState>('google.state');
+      setGoogle(next);
+      // Connecting again asks for what was allowed before.
+      if (next.services?.length) setChosen(next.services);
       return;
     }
     const [g, u] = await Promise.all([
@@ -103,7 +110,7 @@ export function SettingsView({
     try {
       const result = await host.call<{ url: string }>('google.connect', {
         tenant,
-        services: cloud ? CLOUD_GOOGLE.map(([id]) => id) : ['calendar-read', 'drive-selected'],
+        services: cloud ? chosen : ['calendar-read', 'drive-selected'],
       });
       if (host.demo) {
         await load();
@@ -357,12 +364,34 @@ export function SettingsView({
                 </div>
                 <ul className="plain-list">
                   {cloud ? (
-                    CLOUD_GOOGLE.map(([id, label]) => (
-                      <li key={id}>
-                        <CheckCircle2 size={17} />
-                        {label}
-                      </li>
-                    ))
+                    // Before connecting the person picks what to allow (Gmail and Drive are off unless picked);
+                    // after, the list is what Google actually granted.
+                    CLOUD_GOOGLE.map(([id, label]) =>
+                      google && google.status !== 'none' ? (
+                        google.services?.includes(id) && (
+                          <li key={id}>
+                            <CheckCircle2 size={17} />
+                            {label}
+                          </li>
+                        )
+                      ) : (
+                        <li key={id}>
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={chosen.includes(id)}
+                              disabled={chosen.length === 1 && chosen.includes(id)}
+                              onChange={(e) =>
+                                setChosen((old) =>
+                                  e.target.checked ? [...old, id] : old.filter((value) => value !== id),
+                                )
+                              }
+                            />
+                            {label}
+                          </label>
+                        </li>
+                      ),
+                    )
                   ) : (
                     <>
                       <li>

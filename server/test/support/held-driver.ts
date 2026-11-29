@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type {
   AskResult,
   ConversationMessage,
+  HostHandler,
   RuntimeDriver,
   RuntimeEvent,
 } from '../../src/workspace/contract.ts';
@@ -32,6 +33,8 @@ export function heldDriver() {
   const cancels: string[] = [];
   /** Every question the runtime received, as the Manager sent it. */
   const asks: Record<string, unknown>[] = [];
+  /** The Manager's answerer of the latest runtime, for a test to make the runtime's own requests (HostCalls). */
+  let host: HostHandler | undefined;
   let next = 0;
   const driver: RuntimeDriver = {
     async start() {
@@ -40,6 +43,7 @@ export function heldDriver() {
         health: async () => ({ ok: true, workspaceId: '' }),
         onExit: (listener) => void (exit = listener),
         onEvent: (listener) => void listeners.add(listener),
+        serve: (handler) => void (host = handler),
         stop: async () => exit(0),
         call: (async (method: string, params: any) => {
           if (method === 'connect') return { ok: true };
@@ -90,6 +94,11 @@ export function heldDriver() {
     asks,
     say(sessionId: string, text: string) {
       for (const listener of listeners) listener({ sessionId, type: 'delta', text });
+    },
+    /** As the runtime would: a request to the Manager during a run, such as a Google read. */
+    host(method: string, params: unknown) {
+      if (!host) throw new Error('no runtime is serving');
+      return host(method, params);
     },
     answer(sessionId: string, text: string) {
       this.say(sessionId, text);

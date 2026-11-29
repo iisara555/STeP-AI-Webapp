@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
-import { GoogleService } from '../src/gateway/google.ts';
+import { GoogleService, type CloudGoogleService } from '../src/gateway/google.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
 import { RunService } from '../src/gateway/runs.ts';
@@ -96,7 +96,10 @@ async function setup(google = fakeGoogle(), now = { value: Date.UTC(2026, 10, 30
 }
 
 /** Connects alice as Google would after she agrees, returning the state from the consent URL. */
-async function connect(service: GoogleService, services = ['calendar-read', 'tasks-read'] as const) {
+async function connect(
+  service: GoogleService,
+  services: readonly CloudGoogleService[] = ['calendar-read', 'tasks-read'],
+) {
   const { url } = service.begin('alice', 'alice@step.example', [...services]);
   const state = new URL(url).searchParams.get('state')!;
   await service.callback(new URLSearchParams({ state, code: 'synthetic-code' }));
@@ -321,6 +324,123 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
   } finally {
     server.close();
     await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a run reads Google only when the person allowed it for that request, and only through the Gateway', async () => {
+  const { dataRoot, service, audit } = await setup();
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+    bob: { userId: 'bob', email: 'bob@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const server = createGateway({ manager, runs, authenticate, audit: (e) => audit.push(e), google: service });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const events = {
+    calendarId: 'primary',
+    timeMin: '2026-11-30T00:00:00+07:00',
+    timeMax: '2026-11-30T23:59:59+07:00',
+  };
+  try {
+    const ws = await (await call('alice', 'POST', '/api/workspaces', { name: 'งาน' })).json();
+    // Not connected yet: asking for Google is refused before any run starts.
+    assert.equal(
+      (await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'นัดวันนี้', useGoogle: true }))
+        .status,
+      409,
+    );
+    await connect(service, ['calendar-read']);
+
+    const allowed = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'นัดวันนี้', useGoogle: true })
+    ).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    const asked = runtime.asks.at(-1)!;
+    assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
+    const read = (sessionId: string, operation = 'calendar.events', params: unknown = events) =>
+      runtime.host('googleRead', { sessionId, operation, params });
+    assert.deepEqual(await read(allowed.sessionId), { items: [] });
+    await assert.rejects(read(allowed.sessionId, 'gmail.list', {}), { code: 'GOOGLE_SCOPE_MISSING' });
+    await assert.rejects(read(allowed.sessionId, 'calendar.createEvent', {}), {
+      code: 'GOOGLE_OPERATION_UNSUPPORTED',
+    });
+    await assert.rejects(runtime.host('readFile', { path: '/etc/passwd' }), { code: 'TOOL_UNAVAILABLE' });
+    runtime.answer(allowed.sessionId, 'วันนี้ไม่มีนัด');
+    await new Promise((done) => setTimeout(done, 20));
+    // The OK ended with that request.
+    await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    // A request without the OK carries no grant, and its runtime cannot read on its own.
+    const plain = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, {
+        text: 'ทั่วไป',
+        sessionId: allowed.sessionId,
+      })
+    ).json();
+    while (runtime.asks.length < 2) await new Promise((done) => setTimeout(done, 5));
+    assert.equal(runtime.asks.at(-1)!.google, undefined);
+    await assert.rejects(read(plain.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+    runtime.answer(plain.sessionId, 'ตอบ');
+
+    const reads = audit.filter((e) => e.action === 'google.read');
+    assert.deepEqual(
+      reads.map((e) => [e.outcome, e.code]),
+      [
+        ['read', undefined],
+        ['failed', 'GOOGLE_SCOPE_MISSING'],
+        ['failed', 'GOOGLE_OPERATION_UNSUPPORTED'],
+      ],
+    );
+    assert.ok(!JSON.stringify(audit).includes('primary'), 'no read details in the audit');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a Gmail message reaches the run as its decoded text, as on Desktop', async () => {
+  const body = Buffer.from('สวัสดีครับ (สังเคราะห์)').toString('base64url');
+  const google = fakeGoogle({
+    scope:
+      'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly',
+  });
+  const base = google.fetcher;
+  google.fetcher = (async (input: string | URL, init?: RequestInit) =>
+    String(input).startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages/m1')
+      ? new Response(
+          JSON.stringify({
+            id: 'm1',
+            payload: {
+              mimeType: 'text/plain',
+              headers: [{ name: 'Subject', value: 'นัดประชุม' }],
+              body: { data: body, size: 40 },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      : base(input, init)) as typeof fetch;
+  const { dataRoot, service } = await setup(google);
+  try {
+    await connect(service, ['gmail-read']);
+    const message = JSON.stringify(
+      await service.read('alice', { operation: 'gmail.get', params: { messageId: 'm1' } }),
+    );
+    assert.match(message, /สวัสดีครับ \(สังเคราะห์\)/);
+    assert.ok(!message.includes(body), 'no raw MIME data');
+  } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }
 });

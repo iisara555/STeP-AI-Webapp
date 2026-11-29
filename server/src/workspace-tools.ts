@@ -13,6 +13,7 @@ import {
 } from '../../harness/desktop/electron/knowledge.ts';
 import { sensitivePath } from '../../harness/desktop/electron/permissions.ts';
 import type { Harness } from '../../harness/desktop/electron/service.ts';
+import { googleInstructions, googleOperations, runGoogle } from './google-tool.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
 export type WorkspaceToolsOptions = {
@@ -58,8 +59,10 @@ export function workspaceInstructions(filesDir: string, privacy: (text: string) 
     }
   };
   visit(filesDir, '', 0);
+  const google = runGoogle();
   return (
     WORKSPACE_INSTRUCTIONS +
+    (google ? googleInstructions(google.grant) : '') +
     (names.length
       ? `\nFiles in this Workspace (read them with files): ${names.join(', ')}.`
       : '\nThis Workspace has no files yet.')
@@ -156,7 +159,14 @@ export function workspaceToolsHost(
     async execute(request, signal) {
       await check();
       if (signal.aborted) throw new Error('CANCELLED');
-      if (!(WORKSPACE_TOOLS as readonly string[]).includes(request.tool) || request.content !== undefined)
+      const google = runGoogle();
+      if (
+        !(
+          (WORKSPACE_TOOLS as readonly string[]).includes(request.tool) ||
+          (google && request.tool === 'google_workspace')
+        ) ||
+        request.content !== undefined
+      )
         throw new Error('TOOL_DENIED');
       const a = request.args || {};
       const target = request.input.trim();
@@ -245,6 +255,22 @@ export function workspaceToolsHost(
           if (!TEXT.has(extname(actual).toLowerCase())) throw new Error('ATTACH_UNSUPPORTED');
           return { path: within, ...page(reviewed(await readText(actual)), a.offset) };
         }
+        case 'google_workspace': {
+          // Only with the person's OK for this request (runGoogle); the Gateway checks it again and makes the read.
+          if (!google) throw new Error('TOOL_DENIED');
+          if (a.action === 'list')
+            return { account: google.grant.account, operations: googleOperations(google.grant) };
+          if (
+            a.body !== undefined ||
+            (a.params !== undefined && (typeof a.params !== 'object' || Array.isArray(a.params)))
+          )
+            throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
+          if (!googleOperations(google.grant).some((op) => op.operation === target))
+            throw new Error(
+              /^[a-z]+\./.test(target) ? 'GOOGLE_SCOPE_MISSING' : 'GOOGLE_OPERATION_UNSUPPORTED',
+            );
+          return { operation: target, data: await google.read(target, a.params as Record<string, unknown>) };
+        }
         case 'doc_outline':
         case 'doc_section': {
           const { actual, within } = await inside(options.filesDir, target);
@@ -281,7 +307,9 @@ export function workspaceToolsHost(
           ? 'กำลังอ่านขั้นตอนของ Skill'
           : tool === 'reference'
             ? 'กำลังอ่านเอกสาร STeP'
-            : 'กำลังอ่านไฟล์ใน Workspace',
+            : tool === 'google_workspace'
+              ? 'กำลังอ่านข้อมูล Google'
+              : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

@@ -101,6 +101,20 @@ export const AskInput = z.object({
    * Desktop's scheduled tasks are (draft only, organization documents allowed).
    */
   scheduled: z.object({ title: z.string().trim().min(1).max(120) }).optional(),
+  /**
+   * The person allowed this one request to read their own Google, read-only, set only by the Gateway from their
+   * connection. The run then has a google_workspace tool whose reads the Gateway makes for it (HostCalls.googleRead);
+   * no Google token ever reaches the runtime. As Desktop's per-request Google approval, it ends with the run.
+   */
+  google: z
+    .object({
+      account: z.string().max(200),
+      services: z
+        .array(z.enum(['calendar-read', 'tasks-read', 'gmail-read', 'drive-read']))
+        .min(1)
+        .max(4),
+    })
+    .optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 
@@ -161,6 +175,20 @@ export type RuntimeCalls = {
   saveDraft: { params: DraftEdit; result: DraftState };
 };
 
+/** Requests a runtime makes of the Manager during a run, over the same private channel. */
+export const HostCalls = {
+  googleRead: z.object({
+    sessionId: z.string().min(1).max(200),
+    operation: z.string().min(1).max(80),
+    params: z.record(z.string(), z.unknown()).optional(),
+  }),
+};
+export type HostCall = {
+  [M in keyof typeof HostCalls]: { method: M; params: z.infer<(typeof HostCalls)[M]> };
+}[keyof typeof HostCalls];
+/** Answers a runtime's request for its Workspace; the Manager adds whose Workspace it is. */
+export type HostHandler = (method: string, params: unknown) => Promise<unknown>;
+
 export type RuntimeHandle = {
   pid?: number;
   health(timeoutMs?: number): Promise<RuntimeHealth>;
@@ -173,6 +201,8 @@ export type RuntimeHandle = {
   onExit(listener: (code: number | null) => void): void;
   /** Progress events of runs inside this runtime. */
   onEvent?(listener: (event: RuntimeEvent) => void): void;
+  /** Answers the runtime's own requests (HostCalls); a driver without it refuses them. */
+  serve?(handler: HostHandler): void;
 };
 
 /** Docker, Podman or a systemd sandbox can replace the process driver without changing the contract. */

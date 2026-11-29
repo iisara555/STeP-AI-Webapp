@@ -52,6 +52,10 @@ type Plan = {
   documents: { id: string; name: string }[];
   memories: { id: string; title: string }[];
   google: boolean;
+  /** Cloud Workspace: reading Google is offered for this request but not needed to start. */
+  googleOptional?: boolean;
+  /** The Google services the person connected, as the dialog names them. */
+  googleLabel?: string;
   /** True when the employee's own name and answer style travel with the request. */
   profile?: boolean;
 };
@@ -899,7 +903,9 @@ export function Chat({
                 checked={googleConsent}
                 onChange={(e) => setGoogleConsent(e.target.checked)}
               />
-              อ่าน Google Calendar ของฉันตามช่วงเวลาที่ถาม
+              {plan.googleOptional
+                ? `ให้ AI อ่าน Google ของฉันสำหรับคำขอนี้ (${plan.googleLabel})`
+                : 'อ่าน Google Calendar ของฉันตามช่วงเวลาที่ถาม'}
             </label>
           )}
           <FreeTierNote ai={data.ai} />
@@ -908,7 +914,7 @@ export function Chat({
             <button onClick={() => setPlan(null)}>กลับไปแก้ข้อความ</button>
             <button
               className="primary"
-              disabled={busy || (plan.google && !googleConsent)}
+              disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
               onClick={() => void submit()}
             >
               {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}

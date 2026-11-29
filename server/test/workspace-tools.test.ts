@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
 import { workspaceInstructions, workspaceToolsHost } from '../src/workspace-tools.ts';
 import { runtimeEnv } from '../src/workspace/process-driver.ts';
+import { withGoogle } from '../src/google-tool.ts';
 
 const tool = (name: string, input: string, args?: Record<string, unknown>) =>
   '```step-tool\n' + JSON.stringify({ tool: name, input, ...(args ? { args } : {}) }) + '\n```';
@@ -68,6 +69,92 @@ test('a Workspace run reads a STeP document and its own file on the server, then
     assert.ok(used.some((t) => t.tool === 'reference' && t.ok));
     assert.ok(used.some((t) => t.tool === 'files' && t.ok));
     assert.ok(prompts.some((prompt) => prompt.includes('0994000423179')));
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Synthetic provider and synthetic Google: nothing leaves the process.
+test('with the person’s OK for the request, the AI reads their Google through the Gateway; without it there is no Google tool', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-workspace-google-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const systems: string[] = [];
+  const prompts: string[] = [];
+  let step = 0;
+  const runtime: Runtime = async () => ({
+    adapter: {
+      run: async (prompt: string, _connection: unknown, context: any) => {
+        systems.push(context.system || '');
+        prompts.push(prompt);
+        if (!context.system?.includes('google_workspace')) return 'อ่าน Google ไม่ได้ในคำขอนี้';
+        step++;
+        if (step === 1)
+          return tool('google_workspace', 'calendar.events', {
+            params: {
+              calendarId: 'primary',
+              timeMin: '2026-11-30T00:00:00+07:00',
+              timeMax: '2026-11-30T23:59:59+07:00',
+            },
+          });
+        if (step === 2) return tool('google_workspace', 'gmail.list');
+        assert.match(prompt, /ประชุมทีม \(สังเคราะห์\)/);
+        return 'วันนี้มีประชุมทีม 10:00';
+      },
+    } as any,
+    context: { cwd: files, env: {} },
+  });
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: { filesDir: files },
+    publicSearch: async () => '',
+  });
+  engine.store.put('connection', 'central', {
+    id: 'central',
+    provider: 'compatible',
+    mode: 'api',
+    ready: true,
+  });
+  const reads: { operation: string; params?: Record<string, unknown> }[] = [];
+  try {
+    const session = engine.store.create('central', 'cc');
+    await withGoogle(
+      { account: 'alice@step.example', services: ['calendar-read'] },
+      async (operation, params) => {
+        reads.push({ operation, params });
+        return {
+          items: [{ summary: 'ประชุมทีม (สังเคราะห์)', start: { dateTime: '2026-11-30T10:00:00+07:00' } }],
+        };
+      },
+      () => engine.work.run(session.id, 'วันนี้ฉันมีนัดอะไรบ้าง', '', true, undefined, 'chat'),
+    );
+    const done = engine.store.session(session.id);
+    assert.equal(done.status, 'review', JSON.stringify(done.runs?.at(-1)));
+    assert.match(done.messages.at(-1)?.text || '', /ประชุมทีม/);
+    assert.deepEqual(reads, [
+      {
+        operation: 'calendar.events',
+        params: {
+          calendarId: 'primary',
+          timeMin: '2026-11-30T00:00:00+07:00',
+          timeMax: '2026-11-30T23:59:59+07:00',
+        },
+      },
+    ]);
+    const used = done.runs?.at(-1)?.steps?.flatMap((step) => step.tools || []) || [];
+    assert.ok(used.some((t) => t.tool === 'google_workspace' && t.ok));
+    // Gmail was not allowed: the tool refuses it without asking the Gateway.
+    assert.ok(used.some((t) => t.tool === 'google_workspace' && !t.ok));
+    assert.ok(systems.some((text) => /google_workspace: the employee allowed .*\(Calendar\)/.test(text)));
+
+    // The next request, without the OK, has no Google tool at all.
+    systems.length = 0;
+    await engine.work.run(session.id, 'แล้วพรุ่งนี้ล่ะ', '', true, undefined, 'chat');
+    assert.ok(systems.length && systems.every((text) => !text.includes('google_workspace')));
+    assert.equal(reads.length, 1);
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });

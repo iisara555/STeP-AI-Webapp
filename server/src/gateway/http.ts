@@ -3,7 +3,8 @@
 // identity, and a Workspace or run is found only under its owner.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { AskInput, DRAFT_MAX, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
+import { AskInput, DRAFT_MAX, HostCalls, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
+import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -59,8 +60,10 @@ const SaveProfile = z.object({
   interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
   language_style: z.enum(['standard', 'northern-thai']).default('standard'),
 });
-const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true }).extend({
+const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
+  /** The person's OK, in the consent dialog, for this request to read their own Google (read only). */
+  useGoogle: z.boolean().default(false),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
 /** A receipt result is small; this leaves room for Thai text in every field. */
@@ -112,6 +115,7 @@ const STATUS: Record<string, number> = {
   GOOGLE_POLICY_BLOCKED: 403,
   GOOGLE_RATE_LIMIT: 429,
   GOOGLE_BUSY: 503,
+  GOOGLE_NOT_ALLOWED: 403,
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
   DRAFT_CONFLICT: 409,
@@ -153,6 +157,33 @@ export function createGateway(options: GatewayOptions) {
     google,
     morningBrief,
   } = options;
+  // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
+  // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
+  manager.host = async (ownerId, workspaceId, method, params) => {
+    if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
+    const read = HostCalls.googleRead.safeParse(params);
+    if (!read.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    const runId = runs.googleRun(ownerId, workspaceId, read.data.sessionId);
+    if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    try {
+      const data = await googleService().read(ownerId, {
+        operation: read.data.operation as GoogleRequest['operation'],
+        ...(read.data.params ? { params: read.data.params } : {}),
+      });
+      audit({ actor: ownerId, action: 'google.read', workspaceId, runId, outcome: 'read' });
+      return data;
+    } catch (error) {
+      audit({
+        actor: ownerId,
+        action: 'google.read',
+        workspaceId,
+        runId,
+        outcome: 'failed',
+        code: codeOf(error),
+      });
+      throw error;
+    }
+  };
   const googleService = () => {
     if (!google) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
     return google;
@@ -352,8 +383,11 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
-        const { useMemory, ...input } = parseBody(StartRun, await readJson(req));
+        const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
+        // The run may read only what the person's connection allows, and only while it is on.
+        const connection = useGoogle ? await googleService().connection(who.userId) : null;
+        if (useGoogle && !connection) throw new GatewayError('GOOGLE_NOT_CONNECTED');
         // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
         const preferences = runPreferences((await profiles?.get(who.userId)) ?? null);
@@ -362,6 +396,7 @@ export function createGateway(options: GatewayOptions) {
           ...input,
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
           ...(preferences ? { preferences } : {}),
+          ...(connection ? { google: { account: connection.email, services: connection.services } } : {}),
         });
       },
     ],

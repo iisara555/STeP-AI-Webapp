@@ -20,6 +20,8 @@ const TOKEN = 'synthetic-token-for-tests';
 async function syntheticProvider() {
   const requests: { authorization?: string; prompt: string; system: string }[] = [];
   let hold: Promise<void> | undefined;
+  /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
+  let script: ((system: string, prompt: string) => string | undefined) | undefined;
   const server = createServer(async (req: IncomingMessage, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -34,9 +36,15 @@ async function syntheticProvider() {
     const drafting = messages.some(
       (m) => m.role === 'system' && m.content.includes('<document_tool_contract>'),
     );
-    const content = drafting
-      ? '<document_draft>\n# บันทึกข้อความ\n\nเรื่อง ขอใช้ห้องประชุม (ข้อมูลสังเคราะห์)\n</document_draft>\n<document_review>\nตรวจวันที่ก่อนส่ง\n</document_review>'
-      : 'คำตอบทดสอบ';
+    const scripted = script?.(
+      messages.find((m) => m.role === 'system')?.content ?? '',
+      messages.find((m) => m.role === 'user')?.content ?? '',
+    );
+    const content = scripted
+      ? scripted
+      : drafting
+        ? '<document_draft>\n# บันทึกข้อความ\n\nเรื่อง ขอใช้ห้องประชุม (ข้อมูลสังเคราะห์)\n</document_draft>\n<document_review>\nตรวจวันที่ก่อนส่ง\n</document_review>'
+        : 'คำตอบทดสอบ';
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
     res.end('data: [DONE]\n\n');
@@ -48,6 +56,9 @@ async function syntheticProvider() {
     baseUrl: `http://127.0.0.1:${port}/v1`,
     hold(until: Promise<void>) {
       hold = until;
+    },
+    script(answer: typeof script) {
+      script = answer;
     },
     close: () => new Promise((done) => server.close(done)),
   };
@@ -290,5 +301,53 @@ test('a runtime with work in flight is not stopped as idle', async () => {
 
     clock.now += 2 * 60 * 60_000;
     assert.deepEqual(await manager.sweepIdle(), [w.id]);
+  });
+});
+
+test('a run the person allowed Google asks the Manager for each read over the private channel; the runtime holds no token', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Google' });
+    const calls: { ownerId: string; workspaceId: string; method: string; params: any }[] = [];
+    manager.host = async (ownerId, workspaceId, method, params) => {
+      calls.push({ ownerId, workspaceId, method, params });
+      return { items: [{ summary: 'ประชุมทีม (สังเคราะห์)' }] };
+    };
+    provider.script((system, prompt) =>
+      !system.includes('google_workspace')
+        ? undefined
+        : prompt.includes('ประชุมทีม (สังเคราะห์)')
+          ? 'วันนี้มีประชุมทีม'
+          : '```step-tool\n' +
+            JSON.stringify({
+              tool: 'google_workspace',
+              input: 'calendar.events',
+              args: {
+                params: {
+                  calendarId: 'primary',
+                  timeMin: '2026-11-30T00:00:00+07:00',
+                  timeMax: '2026-11-30T23:59:59+07:00',
+                },
+              },
+            }) +
+            '\n```',
+    );
+    const result = await manager.ask('alice', w.id, {
+      text: 'วันนี้ฉันมีนัดอะไรบ้าง',
+      google: { account: 'alice@step.example', services: ['calendar-read'] },
+    });
+    assert.equal(result.status, 'review', String(result.code));
+    assert.equal(result.answer, 'วันนี้มีประชุมทีม');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].ownerId, 'alice');
+    assert.equal(calls[0].workspaceId, w.id);
+    assert.equal(calls[0].method, 'googleRead');
+    assert.equal(calls[0].params.sessionId, result.sessionId);
+    assert.equal(calls[0].params.operation, 'calendar.events');
+
+    // The next request of the same conversation, without the OK, has no Google tool and reads nothing.
+    const next = await manager.ask('alice', w.id, { text: 'ขอบคุณ', sessionId: result.sessionId });
+    assert.equal(next.answer, 'คำตอบทดสอบ');
+    assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));
+    assert.equal(calls.length, 1);
   });
 });

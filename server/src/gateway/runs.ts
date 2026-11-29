@@ -20,7 +20,7 @@ export type Run = {
   finishedAt?: string;
 };
 
-type OwnedRun = Run & { ownerId: string; dispatched: Promise<void> };
+type OwnedRun = Run & { ownerId: string; dispatched: Promise<void>; google?: boolean };
 
 export type FeedEvent = {
   id: number;
@@ -105,7 +105,7 @@ export class RunService {
     workspaceId: string,
     input: Pick<
       AskInput,
-      'text' | 'sessionId' | 'skill' | 'documentTool' | 'memories' | 'preferences' | 'scheduled'
+      'text' | 'sessionId' | 'skill' | 'documentTool' | 'memories' | 'preferences' | 'scheduled' | 'google'
     >,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
@@ -141,6 +141,7 @@ export class RunService {
       status: 'running',
       startedAt: new Date(this.now()).toISOString(),
       dispatched: new Promise((done) => (dispatched = done)),
+      ...(input.google ? { google: true } : {}),
     };
     this.runs.set(run.id, run);
     this.active.set(key, run.id);
@@ -162,6 +163,7 @@ export class RunService {
           memories: input.memories,
           preferences: input.preferences,
           scheduled: input.scheduled,
+          google: input.google,
         },
         dispatched,
       )
@@ -190,6 +192,16 @@ export class RunService {
     const used = this.daily.get(key) ?? 0;
     if (used >= this.quotas.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
     this.daily.set(key, used + 1);
+  }
+
+  /**
+   * The conversation's running run, when the person allowed it to read their Google. A runtime's Google read is made
+   * only then: the OK covers that one request, as on Desktop, and ends with it.
+   */
+  googleRun(actor: string, workspaceId: string, sessionId: string) {
+    const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));
+    const run = runId ? this.runs.get(runId) : undefined;
+    return run?.google && run.status === 'running' && run.ownerId === actor ? run.id : undefined;
   }
 
   get(actor: string, workspaceId: string, runId: string): Run {

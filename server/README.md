@@ -101,6 +101,9 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   `GET /api/google/callback` (สาธารณะ ผูกด้วย `state` ครั้งเดียว), `GET /api/brief`, `POST /api/brief/run`, `POST /api/brief/dismiss`,
   `PUT /api/brief`
 - เปิดด้วย `STEP_GOOGLE_WORKSPACE_CLIENT_ID`, `STEP_GOOGLE_WORKSPACE_CLIENT_SECRET`, `STEP_GOOGLE_TOKEN_KEY` ไม่ตั้ง = ปิด
+- อ่าน Google ในแชต: `POST /api/workspaces/:ws/runs` รับ `useGoogle` (คนติ๊กอนุญาตสำหรับคำขอนี้) งานได้ grant `{account, services}`
+  แล้วเครื่องมือ `google_workspace` ใน runtime (`src/google-tool.ts`) ขอ Gateway อ่านแทนทางช่อง IPC (`HostCalls.googleRead`) Gateway
+  อ่านเฉพาะงานที่กำลังทำและได้รับอนุญาต (`RunService.googleRun`) ไม่มี token ไปที่ runtime
 
 ## Gateway (ระยะ 3a)
 

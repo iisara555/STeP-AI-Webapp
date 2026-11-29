@@ -53,6 +53,13 @@ export const pageAvailable = (page: Page) =>
 export const cloudMode = () => Boolean(gatewayConfig());
 
 /** The one organization a Cloud Workspace user belongs to; the Gateway checks membership itself. */
+/** The Google a person allowed, as the consent dialog names it. */
+const GOOGLE_LABELS: Record<string, string> = {
+  'calendar-read': 'Calendar',
+  'tasks-read': 'Tasks',
+  'gmail-read': 'Gmail',
+  'drive-read': 'Drive',
+};
 export const CLOUD_TENANT = 'cloud';
 
 const CREDENTIAL_KEY = 'step-gateway-credential';
@@ -597,8 +604,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               .filter((s) => s.title.toLowerCase().includes(query))
               .slice(0, 50);
           }
-          case 'context.plan':
-            // The request, STeP's own documents and, when asked, the person's memories that apply; no Google yet.
+          case 'context.plan': {
+            // The request, STeP's own documents, when asked the person's memories that apply, and their Google when
+            // it is connected: reading it is offered, never required, and only for this request.
+            const google = await request<{ status?: string; services?: string[] }>(
+              'GET',
+              '/api/google',
+            ).catch(() => null);
+            const googleServices = google?.status === 'ready' ? (google.services ?? []) : [];
             return {
               provider: 'AI ขององค์กร ผ่าน STeP Cloud Workspace',
               providerConsent: 'cloud-workspace',
@@ -608,10 +621,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                     text: String(input.message ?? ''),
                   })
                 : [],
-              google: false,
+              google: googleServices.length > 0,
+              googleOptional: true,
+              googleLabel: googleServices.map((s) => GOOGLE_LABELS[s] ?? s).join(', '),
               // The saved profile goes with every run, as Desktop's settings do.
               profile: Boolean(await request<MemberProfile | null>('GET', '/api/profile')),
             };
+          }
           case 'profile.save': {
             const { tenant: _tenant, ...profile } = input;
             return request<MemberProfile>('PUT', '/api/profile', profile);
@@ -740,6 +756,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
               ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
               useMemory: input.useMemory === true,
+              useGoogle: input.googleConsent === true,
             });
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);

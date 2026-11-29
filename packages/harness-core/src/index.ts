@@ -481,6 +481,12 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    GOOGLE_NOT_ALLOWED: {
+      title: 'คำขอนี้ไม่ได้อนุญาตให้อ่าน Google',
+      detail: 'ติ๊ก “ให้ AI อ่าน Google ของฉัน” ในหน้าต่างก่อนเริ่มงาน แล้วส่งใหม่',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     GOOGLE_BUSY: {
       title: 'มีคนกำลังเชื่อม Google พร้อมกันมาก',
       detail: 'รอสักครู่แล้วลองเชื่อมต่ออีกครั้ง',

@@ -5,7 +5,8 @@
 - เจ้าของเลือก "ทำ Google บน :8444": หน้าตั้งค่ามีหมวด Google Workspace (อ่าน Calendar และ Tasks อย่างเดียว) และหน้าแชตมีการ์ด
   "สรุปเช้านี้" แบบ Desktop v0.6.47 token อยู่บน Gateway เข้ารหัส ไม่ถึงเบราว์เซอร์หรือ AI วิธีตั้งค่าใน `docs/google.md`
 - ต้องให้ผู้ดูแลตั้ง OAuth client ใน Google Cloud และ environment บน ik-node-01 ก่อน ไม่ตั้ง = ไม่แสดงอะไร
-- ยังไม่มี: อ่าน Gmail, Drive และ Calendar จากในแชต (PR ถัดไป)
+- อ่าน Google ในแชต (Calendar, Tasks, Gmail, Drive อ่านอย่างเดียว): คนติ๊กอนุญาตในหน้าต่างก่อนเริ่มงานทีละคำขอ แบบ Desktop
+  Gateway อ่านแทน AI ด้วย token ของคนนั้น ต้องเปิด Gmail/Drive API และ scope เพิ่มใน Google Cloud ก่อน (ดู `docs/google.md`)
 
 ## 2026-11-29 · งานตั้งเวลาใน Cloud Workspace
 

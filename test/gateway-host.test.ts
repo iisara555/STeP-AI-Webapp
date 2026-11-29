@@ -583,9 +583,11 @@ test('Settings connects Google read-only through the Gateway, and the morning br
     return json({});
   }) as typeof fetch;
   await withGateway(
-    async ({ baseUrl, host }) => {
+    async ({ baseUrl, host, runtime }) => {
       const h = host();
       assert.deepEqual(await h.call('google.state'), { configured: true, status: 'none', services: [] });
+      type GooglePlan = { google: boolean; googleOptional?: boolean; googleLabel?: string };
+      assert.equal((await h.call<GooglePlan>('context.plan', { message: 'นัดวันนี้' })).google, false);
       const { url } = await h.call<{ url: string }>('google.connect', { services: ['calendar-read'] });
       const consent = new URL(url);
       assert.equal(consent.origin, 'https://accounts.google.com');
@@ -597,6 +599,19 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       assert.equal(back.status, 303);
       assert.match(back.headers.get('location') ?? '', /\/settings\?tab=google&google=connected$/);
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'ready');
+      // The consent dialog offers reading Google for the request; ticked, the run carries the grant.
+      const plan = await h.call<GooglePlan>('context.plan', { message: 'นัดวันนี้' });
+      assert.deepEqual([plan.google, plan.googleOptional, plan.googleLabel], [true, true, 'Calendar']);
+      const task = await h.call<{ id: string }>('session.create', {
+        tenant: CLOUD_TENANT,
+        workspace: null,
+        visibility: 'private',
+        title: 'นัด',
+      });
+      await h.call('run.start', { session: task.id, message: 'นัดวันนี้', googleConsent: true });
+      const asked = await until(async () => runtime.asks.at(-1));
+      assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
+      runtime.answer(String(asked.sessionId), 'ไม่มีนัด');
       const ran = await h.call<{ brief?: { events: unknown[] }; tasks: boolean }>('brief.run', {});
       assert.deepEqual(ran.brief?.events, []);
       assert.equal(ran.tasks, false);
