@@ -22,10 +22,11 @@ import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
+import { CloudMembers, CloudUsage } from './CloudUsage.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy']);
+const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
 /** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
 const CLOUD_GOOGLE: [string, string][] = [
@@ -493,7 +494,19 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'usage' && (
+          {cloud && tab === 'usage' && (
+            <>
+              <h2 className="sr-only">ปริมาณการใช้</h2>
+              <CloudUsage host={host} onError={fail} />
+            </>
+          )}
+          {cloud && tab === 'team' && admin && (
+            <>
+              <h2 className="sr-only">จัดการสมาชิก</h2>
+              <CloudMembers host={host} onError={fail} />
+            </>
+          )}
+          {!cloud && tab === 'usage' && (
             <>
               <h2 className="sr-only">ปริมาณการใช้</h2>
               <div className="usage-grid">
@@ -526,7 +539,7 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'team' && admin && (
+          {!cloud && tab === 'team' && admin && (
             <>
               <div className="section-heading">
                 <h2>จัดการสมาชิก</h2>

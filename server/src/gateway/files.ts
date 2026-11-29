@@ -85,6 +85,15 @@ export class FileStore {
     private readonly limits: FileLimits = DEFAULT_FILE_LIMITS,
   ) {}
 
+  /** Bytes this person's uploads take across all of their Workspaces, and the limits they count against. */
+  async usage(actor: string) {
+    const used = (await Promise.all((await this.manager.allFilesDirs(actor)).map(folderBytes))).reduce(
+      (sum, bytes) => sum + bytes,
+      0,
+    );
+    return { usedBytes: used, limitBytes: this.limits.userBytes, fileLimitBytes: this.limits.fileBytes };
+  }
+
   async list(actor: string, workspaceId: string): Promise<StoredFile[]> {
     const dir = await this.manager.filesDir(actor, workspaceId);
     let entries;
@@ -120,10 +129,7 @@ export class FileStore {
     const declared = Number(body.headers['content-length'] ?? NaN);
     if (Number.isFinite(declared) && declared > this.limits.fileBytes)
       throw new GatewayError('FILE_TOO_LARGE');
-    const used = (await Promise.all((await this.manager.allFilesDirs(actor)).map(folderBytes))).reduce(
-      (sum, bytes) => sum + bytes,
-      0,
-    );
+    const { usedBytes: used } = await this.usage(actor);
     const room = Math.min(this.limits.fileBytes, this.limits.userBytes - used);
     if (room <= 0) throw new GatewayError('STORAGE_FULL');
 

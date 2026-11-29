@@ -1,0 +1,179 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AuditEntry } from '../src/gateway/audit.ts';
+import type { Authenticator, Identity } from '../src/gateway/auth.ts';
+import { createGateway } from '../src/gateway/http.ts';
+import { FileStore } from '../src/gateway/files.ts';
+import { fileInvites } from '../src/gateway/invites.ts';
+import { QuotaStore } from '../src/gateway/quota-store.ts';
+import { DEFAULT_QUOTAS, RunService } from '../src/gateway/runs.ts';
+import { RuntimeManager } from '../src/workspace/manager.ts';
+import { heldDriver } from './support/held-driver.ts';
+
+const PEOPLE: Record<string, Identity> = {
+  alice: { userId: 'g1', email: 'alice@step.example', admin: false },
+  root: { userId: 'g9', email: 'root@step.example', admin: true },
+};
+
+async function withMembers(
+  fn: (g: {
+    call: (who: string, path: string, init?: RequestInit) => Promise<Response>;
+    invitesFile: string;
+    accounts: QuotaStore;
+    audit: AuditEntry[];
+  }) => Promise<void>,
+) {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-members-'));
+  const invitesFile = join(dataRoot, 'invites.txt');
+  await writeFile(invitesFile, 'root@step.example\nalice@step.example\nbob@step.example\n', { mode: 0o600 });
+  const invites = fileInvites(invitesFile, new Set(['step.example']));
+  const accounts = new QuotaStore(':memory:');
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const audit: AuditEntry[] = [];
+  const record = (entry: AuditEntry) => void audit.push(entry);
+  // The same rule as main.ts: only invited people get an identity.
+  const authenticate: Authenticator = async (header) => {
+    const who = PEOPLE[header?.replace(/^Bearer /, '') ?? ''];
+    return who && (await invites.list()).has(who.email) ? who : null;
+  };
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, record, DEFAULT_QUOTAS, Date.now, accounts),
+    authenticate,
+    audit: record,
+    heartbeatMs: 60_000,
+    files: new FileStore(manager, { fileBytes: 1024, userBytes: 4096 }),
+    accounts,
+    invites,
+    admins: new Set(['root@step.example']),
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, path: string, init: RequestInit = {}) =>
+    fetch(url + path, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${who}`,
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+      },
+    });
+  try {
+    await fn({ call, invitesFile, accounts, audit });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await manager.shutdown();
+    accounts.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+}
+
+test('each person sees their own counts against their limits', async () => {
+  await withMembers(async ({ call }) => {
+    const created = await call('alice', '/api/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'งาน' }),
+    });
+    const { id } = (await created.json()) as { id: string };
+    const upload = await call('alice', `/api/workspaces/${id}/files?name=a.txt`, {
+      method: 'POST',
+      body: 'สวัสดี',
+    });
+    assert.equal(upload.status, 201);
+    const usage = (await (await call('alice', '/api/usage')).json()) as any;
+    assert.equal(usage.files.usedBytes, Buffer.byteLength('สวัสดี'));
+    assert.equal(usage.files.limitBytes, 4096);
+    assert.deepEqual(usage.runs, {
+      today: 0,
+      perDay: DEFAULT_QUOTAS.runsPerUserPerDay,
+      active: 0,
+      activeLimit: DEFAULT_QUOTAS.activeRunsPerUser,
+    });
+    assert.deepEqual(usage.workspaces, { count: 1, limit: DEFAULT_QUOTAS.workspacesPerUser });
+  });
+});
+
+test('only an administrator sees members and changes invites', async () => {
+  await withMembers(async ({ call }) => {
+    assert.equal((await call('alice', '/api/admin/members')).status, 403);
+    const add = await call('alice', '/api/admin/invites', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'carol@step.example' }),
+    });
+    assert.equal(add.status, 403);
+    assert.equal(
+      (await call('alice', '/api/admin/invites/bob%40step.example', { method: 'DELETE' })).status,
+      403,
+    );
+  });
+});
+
+test('the member list shows counts by email, and nothing for someone not signed in yet', async () => {
+  await withMembers(async ({ call, accounts }) => {
+    const today = new Date().toISOString().slice(0, 10);
+    accounts.seen('g1', 'alice@step.example', `${today}T01:00:00.000Z`);
+    accounts.reserve('g1', today, 300);
+    accounts.reserve('g1', today, 300);
+    const body = (await (await call('root', '/api/admin/members')).json()) as any;
+    assert.equal(body.editable, true);
+    assert.deepEqual(
+      body.members.map((m: any) => m.email),
+      ['alice@step.example', 'bob@step.example', 'root@step.example'],
+    );
+    const alice = body.members[0];
+    assert.equal(alice.runs.today, 2);
+    assert.equal(alice.runsRecent, 2);
+    assert.equal(alice.files.usedBytes, 0);
+    assert.equal(alice.lastSeen, `${today}T01:00:00.000Z`);
+    assert.equal(body.members[1].runs, undefined);
+    assert.equal(body.members[2].admin, true);
+    assert.equal(body.members[2].you, true);
+    // Counts only: no Workspace or file names anywhere in the answer.
+    assert.doesNotMatch(JSON.stringify(body), /"name"/);
+  });
+});
+
+test('invites are added and removed in the shared file, which keeps its other lines and private mode', async () => {
+  await withMembers(async ({ call, invitesFile, audit }) => {
+    const add = (email: string) =>
+      call('root', '/api/admin/invites', { method: 'POST', body: JSON.stringify({ email }) });
+    assert.equal((await add('Carol@STEP.example ')).status, 200);
+    assert.equal((await add('carol@step.example')).status, 200);
+    assert.equal(
+      await readFile(invitesFile, 'utf8'),
+      'root@step.example\nalice@step.example\nbob@step.example\ncarol@step.example\n',
+    );
+    assert.equal((await add('eve@gmail.com')).status, 400);
+    assert.equal((await add('not an email')).status, 400);
+
+    assert.equal(
+      (await call('root', '/api/admin/invites/bob%40step.example', { method: 'DELETE' })).status,
+      200,
+    );
+    assert.equal(
+      await readFile(invitesFile, 'utf8'),
+      'root@step.example\nalice@step.example\ncarol@step.example\n',
+    );
+    assert.equal((await stat(invitesFile)).mode & 0o777, 0o600);
+    // An administrator, the caller included, cannot be removed from the page.
+    assert.equal(
+      (await call('root', '/api/admin/invites/root%40step.example', { method: 'DELETE' })).status,
+      409,
+    );
+    assert.deepEqual(
+      audit.filter((e) => e.action.startsWith('invite.')).map((e) => e.action),
+      ['invite.add', 'invite.add', 'invite.remove'],
+    );
+    // Removing someone signs them out on their next request.
+    assert.equal(
+      (await call('root', '/api/admin/invites/alice%40step.example', { method: 'DELETE' })).status,
+      200,
+    );
+    assert.equal((await call('alice', '/api/usage')).status, 401);
+  });
+});

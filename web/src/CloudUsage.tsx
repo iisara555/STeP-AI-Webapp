@@ -1,0 +1,178 @@
+// Cloud Workspace: each person's own usage against their limits, and the administrator's member list with invites.
+// Counts and sizes only; the Gateway never sends file, Workspace or conversation names here.
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Host } from './host.ts';
+import { number } from './components.tsx';
+
+/** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
+const bytes = (n: number) => {
+  const mb = n / 1048576;
+  return mb >= 1024
+    ? `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(mb / 1024)} GB`
+    : `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(mb)} MB`;
+};
+
+type Usage = {
+  files: { usedBytes: number; limitBytes: number; fileLimitBytes: number } | null;
+  runs: { today: number; perDay: number; active: number; activeLimit: number };
+  workspaces: { count: number; limit: number };
+};
+type Member = Partial<Usage> & {
+  email: string;
+  admin: boolean;
+  you: boolean;
+  lastSeen?: string;
+  runsRecent?: number;
+};
+type Members = { recentDays: number; editable: boolean; members: Member[] };
+
+const when = (iso: string) =>
+  new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+
+function Bar({ used, limit }: { used: number; limit: number }) {
+  const share = limit > 0 ? Math.min(1, used / limit) : 0;
+  return (
+    <span className={'usage-bar' + (share >= 0.9 ? ' full' : '')} aria-hidden="true">
+      <span style={{ width: `${Math.max(share * 100, used > 0 ? 2 : 0)}%` }} />
+    </span>
+  );
+}
+
+export function CloudUsage({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
+  const [usage, setUsage] = useState<Usage | null>(null);
+  useEffect(() => {
+    void host.call<Usage>('cloud.usage').then(setUsage, onError);
+  }, [host]);
+  if (!usage) return <p className="muted">กำลังโหลด…</p>;
+  return (
+    <div className="usage-grid">
+      {usage.files && (
+        <div className="metric">
+          <span>พื้นที่ไฟล์</span>
+          <strong>
+            {bytes(usage.files.usedBytes)} / {bytes(usage.files.limitBytes)}
+          </strong>
+          <Bar used={usage.files.usedBytes} limit={usage.files.limitBytes} />
+          <small>ไฟล์ละไม่เกิน {bytes(usage.files.fileLimitBytes)}</small>
+        </div>
+      )}
+      <div className="metric">
+        <span>ใช้ AI วันนี้</span>
+        <strong>
+          {number(usage.runs.today)} / {number(usage.runs.perDay)} ครั้ง
+        </strong>
+        <Bar used={usage.runs.today} limit={usage.runs.perDay} />
+        <small>ทำพร้อมกันได้ {number(usage.runs.activeLimit)} งาน · เริ่มนับใหม่ 07:00 น.</small>
+      </div>
+      <div className="metric">
+        <span>พื้นที่ทำงาน</span>
+        <strong>
+          {number(usage.workspaces.count)} / {number(usage.workspaces.limit)}
+        </strong>
+        <Bar used={usage.workspaces.count} limit={usage.workspaces.limit} />
+        <small>รวมพื้นที่ส่วนตัว</small>
+      </div>
+    </div>
+  );
+}
+
+export function CloudMembers({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
+  const [data, setData] = useState<Members | null>(null);
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState('');
+  const load = () => host.call<Members>('cloud.members').then(setData, onError);
+  useEffect(() => {
+    void load();
+  }, [host]);
+  const change = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await action();
+      await load();
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+      setRemoving('');
+    }
+  };
+  const invite = (event: FormEvent) => {
+    event.preventDefault();
+    const next = email.trim();
+    if (!next) return;
+    void change(async () => {
+      await host.call('cloud.invite', { email: next });
+      setEmail('');
+    });
+  };
+  if (!data) return <p className="muted">กำลังโหลด…</p>;
+  return (
+    <>
+      {data.editable && (
+        <form className="invite-form" onSubmit={invite}>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="ชื่อ@step.cmu.ac.th"
+            aria-label="อีเมลพนักงานที่จะเชิญ"
+            autoComplete="off"
+            required
+          />
+          <button className="primary" disabled={busy || !email.trim()}>
+            เชิญ
+          </button>
+        </form>
+      )}
+      <p className="muted">
+        เข้าได้ทันทีเมื่อล็อกอินด้วยบัญชีนี้ ไม่ส่งอีเมลอัตโนมัติ เอาออกแล้วเข้าไม่ได้ตั้งแต่คำขอถัดไป
+      </p>
+      <div className="settings-card member-list cloud-members">
+        {data.members.map((m) => (
+          <div key={m.email}>
+            <div>
+              <strong>{m.email}</strong>
+              {m.runs ? (
+                <p>
+                  {m.files && (
+                    <>
+                      ไฟล์ {bytes(m.files.usedBytes)} / {bytes(m.files.limitBytes)} ·{' '}
+                    </>
+                  )}
+                  วันนี้ {number(m.runs.today)}/{number(m.runs.perDay)} ครั้ง · {data.recentDays} วัน{' '}
+                  {number(m.runsRecent ?? 0)} ครั้ง
+                  {m.lastSeen && <> · ล่าสุด {when(m.lastSeen)}</>}
+                </p>
+              ) : (
+                <p>ยังไม่เคยเข้าใช้</p>
+              )}
+            </div>
+            {m.admin ? (
+              <span className="badge">ผู้ดูแล</span>
+            ) : removing === m.email ? (
+              <span className="member-confirm">
+                <button
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void change(() => host.call('cloud.uninvite', { email: m.email }))}
+                >
+                  ยืนยันเอาออก
+                </button>
+                <button className="quiet" disabled={busy} onClick={() => setRemoving('')}>
+                  ยกเลิก
+                </button>
+              </span>
+            ) : (
+              data.editable && (
+                <button className="quiet" disabled={busy} onClick={() => setRemoving(m.email)}>
+                  เอาออก
+                </button>
+              )
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}

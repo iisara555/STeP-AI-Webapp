@@ -466,7 +466,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         },
       ],
       memberships: [
-        { tenant_id: CLOUD_TENANT, user_id: me.userId, role: 'member', active: true, email: me.email },
+        {
+          tenant_id: CLOUD_TENANT,
+          user_id: me.userId,
+          // STEP_ADMINS on the Gateway: the member page shows only for them, and the Gateway checks again.
+          role: me.admin ? 'admin' : 'member',
+          active: true,
+          email: me.email,
+        },
       ],
       workspaces: list
         .filter((ws) => ws.id !== home)
@@ -665,6 +672,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...draftFields(saved),
             } satisfies Conversation;
           }
+          case 'cloud.usage':
+            return request('GET', '/api/usage');
+          case 'cloud.members':
+            return request('GET', '/api/admin/members');
+          case 'cloud.invite':
+            return request('POST', '/api/admin/invites', { email: String(input.email ?? '') });
+          case 'cloud.uninvite':
+            return request('DELETE', `/api/admin/invites/${encodeURIComponent(String(input.email ?? ''))}`);
           case 'google.state':
             return request('GET', '/api/google');
           case 'google.connect':

@@ -1,10 +1,19 @@
 // Runs per user per day that survive a Gateway restart (from the Cloud Workspace migration branch, PR #66).
-// Stores only the opaque user id, the UTC day and a count; never an email, a prompt or an answer.
+// daily_usage stores only the opaque user id, the UTC day and a count. accounts keeps each signed-in person's email
+// and when they were last seen, so the administrator's member list can show usage by email. Never a prompt or answer.
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Days of counts kept; older rows are removed when a new day starts. */
 const KEEP_DAYS = 35;
+
+export type AccountUsage = {
+  userId: string;
+  email: string;
+  lastSeen: string;
+  runsToday: number;
+  runsRecent: number;
+};
 
 export class QuotaStore {
   private readonly db: DatabaseSync;
@@ -20,7 +29,45 @@ export class QuotaStore {
         day TEXT NOT NULL,
         runs INTEGER NOT NULL,
         PRIMARY KEY (user_id, day)
+      );
+      CREATE TABLE IF NOT EXISTS accounts (
+        user_id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        last_seen TEXT NOT NULL
       )`);
+  }
+
+  /** Records that this person used the Gateway now; the caller decides how often. */
+  seen(userId: string, email: string, at: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO accounts (user_id, email, last_seen) VALUES (?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET email = excluded.email, last_seen = excluded.last_seen`,
+      )
+      .run(userId, email, at);
+  }
+
+  /** Everyone who has signed in, with their runs today and over the last `days` UTC days (today included). */
+  accounts(today: string, days: number): AccountUsage[] {
+    const first = new Date(Date.parse(`${today}T00:00:00Z`) - (days - 1) * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    return this.db
+      .prepare(
+        `SELECT a.user_id, a.email, a.last_seen,
+          COALESCE(SUM(CASE WHEN d.day = ? THEN d.runs END), 0) AS today,
+          COALESCE(SUM(CASE WHEN d.day >= ? THEN d.runs END), 0) AS recent
+        FROM accounts a LEFT JOIN daily_usage d ON d.user_id = a.user_id
+        GROUP BY a.user_id ORDER BY a.email`,
+      )
+      .all(today, first)
+      .map((row) => ({
+        userId: String(row.user_id),
+        email: String(row.email),
+        lastSeen: String(row.last_seen),
+        runsToday: Number(row.today),
+        runsRecent: Number(row.recent),
+      }));
   }
 
   /** Runs counted for this user on this UTC day (`YYYY-MM-DD`). */

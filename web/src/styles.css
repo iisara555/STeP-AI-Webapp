@@ -3194,3 +3194,38 @@ summary {
   width: fit-content;
   color-scheme: light;
 }
+/* Cloud Workspace usage: a thin bar under each number, amber when nearly full. */
+.usage-bar {
+  display: block;
+  height: 4px;
+  margin: var(--space-1) 0;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text);
+}
+.usage-bar.full > span {
+  background: var(--warn);
+}
+.invite-form {
+  display: flex;
+  gap: var(--space-2);
+  max-width: 520px;
+  margin-bottom: var(--space-2);
+}
+.invite-form input {
+  flex: 1;
+  min-width: 0;
+}
+.cloud-members p {
+  overflow-wrap: anywhere;
+}
+.member-confirm {
+  display: flex;
+  gap: var(--space-2);
+}

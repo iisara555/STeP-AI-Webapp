@@ -17,6 +17,8 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
+import type { InviteList } from './invites.ts';
+import type { AccountUsage } from './quota-store.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -43,7 +45,17 @@ export type GatewayOptions = {
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
   morningBrief?: MorningBriefService;
+  /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
+  accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  /** The invite list the administrator manages; without it invites can only be changed on the server. */
+  invites?: InviteList;
+  /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
+  admins?: Set<string>;
 };
+
+const InviteBody = z.object({ email: z.string().max(254) });
+/** Days counted in the member page's "recent" column. */
+const RECENT_DAYS = 30;
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
@@ -78,6 +90,8 @@ const STATUS: Record<string, number> = {
   INVALID_JSON: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  INVITE_INVALID: 400,
+  INVITE_PROTECTED: 409,
   ORIGIN_DENIED: 403,
   NOT_FOUND: 404,
   WORKSPACE_NOT_FOUND: 404,
@@ -156,7 +170,10 @@ export function createGateway(options: GatewayOptions) {
     schedules,
     google,
     morningBrief,
+    accounts,
+    invites,
   } = options;
+  const admins = options.admins ?? new Set<string>();
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
   // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
@@ -220,8 +237,96 @@ export function createGateway(options: GatewayOptions) {
   const now = options.now ?? Date.now;
   const startedAt = now();
 
+  const inviteList = () => {
+    if (!invites) throw new GatewayError('NOT_FOUND');
+    return invites;
+  };
+  const adminOnly = (who: Identity) => {
+    if (!who.admin) throw new GatewayError('FORBIDDEN');
+  };
+  /** One person's numbers against their limits: counts and sizes only, never a name of a file or Workspace. */
+  const usageOf = async (userId: string) => {
+    const [stored, workspaces] = await Promise.all([
+      files ? files.usage(userId) : null,
+      manager.list(userId).catch(() => []),
+    ]);
+    const run = runs.usage(userId);
+    return {
+      files: stored,
+      runs: {
+        today: run.today,
+        perDay: run.quotas.runsPerUserPerDay,
+        active: run.active,
+        activeLimit: run.quotas.activeRunsPerUser,
+      },
+      workspaces: { count: workspaces.length, limit: run.quotas.workspacesPerUser },
+    };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    [
+      'GET',
+      /^\/api\/admin\/members$/,
+      // Invited people with their usage counts; someone who has not signed in yet has no numbers.
+      async ({ who }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const seen = new Map((accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email, a]));
+        const invited = [...(invites ? await invites.list() : new Set<string>())].sort();
+        return {
+          recentDays: RECENT_DAYS,
+          editable: Boolean(invites),
+          members: await Promise.all(
+            invited.map(async (email) => {
+              const account = seen.get(email);
+              return {
+                email,
+                admin: admins.has(email),
+                you: email === who.email,
+                ...(account
+                  ? {
+                      lastSeen: account.lastSeen,
+                      runsRecent: account.runsRecent,
+                      ...(await usageOf(account.userId)),
+                    }
+                  : {}),
+              };
+            }),
+          ),
+        };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/invites$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const { email } = parseBody(InviteBody, await readJson(req));
+        await inviteList().add(email);
+        audit({ actor: who.userId, action: 'invite.add', outcome: 'done' });
+        return { ok: true };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/invites\/([^/]{3,254})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        let email: string;
+        try {
+          email = decodeURIComponent(params[0]).toLowerCase();
+        } catch {
+          throw new GatewayError('INVITE_INVALID');
+        }
+        // An administrator stays invited, so no one can lock the organization out from this page.
+        if (admins.has(email) || email === who.email) throw new GatewayError('INVITE_PROTECTED');
+        await inviteList().remove(email);
+        audit({ actor: who.userId, action: 'invite.remove', outcome: 'done' });
+        return { ok: true };
+      },
+    ],
     ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
     // The same list for every invited person: organization Skills only, no one's data.
     ['GET', /^\/api\/skills$/, async () => (skills ? skills.list() : [])],

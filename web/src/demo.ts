@@ -427,6 +427,34 @@ export function demoHost(): Host {
               cost: 0,
               truncated: false,
             };
+          // Cloud Workspace's usage and member pages, with made-up numbers.
+          case 'cloud.usage':
+            return {
+              files: { usedBytes: 940_000, limitBytes: 1_073_741_824, fileLimitBytes: 26_214_400 },
+              runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
+              workspaces: { count: 2, limit: 10 },
+            };
+          case 'cloud.members':
+            return {
+              recentDays: 30,
+              editable: true,
+              members: [
+                {
+                  email: 'demo@step.example',
+                  admin: true,
+                  you: true,
+                  lastSeen: new Date().toISOString(),
+                  runsRecent: 42,
+                  files: { usedBytes: 940_000, limitBytes: 1_073_741_824, fileLimitBytes: 26_214_400 },
+                  runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
+                  workspaces: { count: 2, limit: 10 },
+                },
+                { email: 'staff@step.example', admin: false, you: false },
+              ],
+            };
+          case 'cloud.invite':
+          case 'cloud.uninvite':
+            return { ok: true };
           case 'admin.members':
             return { members: data.memberships, invites: [] };
           case 'admin.invite':

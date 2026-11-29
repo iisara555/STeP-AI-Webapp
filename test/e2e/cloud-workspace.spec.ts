@@ -129,13 +129,17 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByRole('heading', { name: 'ช่องทางติดต่อ HR' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'แชร์ใน workspace' })).toHaveCount(0);
 
-  // Settings has the person's own profile; organization-run sections are not offered.
+  // Settings has the person's own profile and usage; organization-run sections are not offered.
   await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).first().click();
   const sections = page.getByRole('tablist', { name: 'หมวดการตั้งค่า' });
   await expect(sections.getByRole('tab', { name: 'ทั่วไป' })).toHaveAttribute('aria-selected', 'true');
-  await expect(sections.getByRole('tab', { name: /Google Workspace|เชื่อมต่อ AI|ปริมาณการใช้/ })).toHaveCount(
+  await expect(sections.getByRole('tab', { name: /Google Workspace|เชื่อมต่อ AI|จัดการสมาชิก/ })).toHaveCount(
     0,
   );
+  await sections.getByRole('tab', { name: 'ปริมาณการใช้' }).click();
+  await expect(page.getByText('ใช้ AI วันนี้')).toBeVisible();
+  await expect(page.getByText(/\/ 300 ครั้ง/)).toBeVisible();
+  await sections.getByRole('tab', { name: 'ทั่วไป' }).click();
   await page.getByLabel('ชื่อเรียกของคุณ').fill('พี่ทดสอบ');
   await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
   await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
