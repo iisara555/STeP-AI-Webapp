@@ -80,6 +80,22 @@ export const AskInput = z.object({
     .array(z.object({ title: z.string().max(120), body: z.string().max(4000) }))
     .max(8)
     .optional(),
+  /**
+   * The person's own profile, in the names of Desktop's settings: what to call them and how to talk. The Gateway
+   * sends it from the profile they saved; it shapes wording only, below every organization rule.
+   */
+  preferences: z
+    .object({
+      userName: z.string().max(60),
+      assistant: z.string().max(60),
+      team: z.string().max(20),
+      personality: z.enum(['coworker', 'professional', 'concise', 'custom']),
+      assistantTone: z.string().max(300),
+      chatLanguage: z.enum(['auto', 'th', 'en']),
+      interactionStyle: z.enum(['standard', 'witty', 'ob-oon']),
+      languageStyle: z.enum(['standard', 'northern-thai']),
+    })
+    .optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 

@@ -10,6 +10,7 @@ import { RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
+import { ProfileStore } from '../../src/gateway/profiles.ts';
 import type {
   AskResult,
   ConversationMessage,
@@ -119,4 +120,5 @@ createGateway({
   skills: skillLibrary(),
   files: new FileStore(manager),
   memories: new MemoryStore(dataRoot),
+  profiles: new ProfileStore(dataRoot),
 }).listen(E2E_GATEWAY_PORT, '127.0.0.1');

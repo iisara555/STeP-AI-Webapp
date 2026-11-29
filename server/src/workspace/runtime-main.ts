@@ -86,6 +86,18 @@ const engine = await createEngine({
   },
 });
 
+/** Desktop settings that come from the person's profile on each run. */
+const PREFERENCE_KEYS = [
+  'userName',
+  'assistant',
+  'team',
+  'personality',
+  'assistantTone',
+  'chatLanguage',
+  'interactionStyle',
+  'languageStyle',
+] as const;
+
 /** The memories the Gateway chose for the run of each conversation; they last for that run only. */
 const runMemories = new Map<string, { title: string; body: string }[]>();
 // As Desktop's extraContext: the person's confirmed memories go to the AI as untrusted context beside the request.
@@ -164,7 +176,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool, memories } = AskInput.parse(params);
+    const { text, sessionId, skill, documentTool, memories, preferences } = AskInput.parse(params);
+    // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
+    // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
+    const settings: Record<string, unknown> = { ...engine.store.settings() };
+    for (const key of PREFERENCE_KEYS) delete settings[key];
+    engine.store.put('settings', 'main', { ...settings, ...(preferences ?? {}) });
     const id = sessionId ?? engine.store.create('central', 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;

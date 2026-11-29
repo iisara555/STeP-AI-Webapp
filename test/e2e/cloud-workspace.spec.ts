@@ -37,7 +37,6 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
   for (const hidden of ['ตรวจใบเสร็จ'])
     await expect(tools.getByRole('button', { name: new RegExp('^' + hidden) })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'การตั้งค่า', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
 
   // The organization's Skills come from the Gateway, with their details.
@@ -126,6 +125,16 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await tools.getByRole('button', { name: /^ความจำ/ }).click();
   await expect(page.getByRole('heading', { name: 'ช่องทางติดต่อ HR' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'แชร์ใน workspace' })).toHaveCount(0);
+
+  // Settings has the person's own profile; organization-run sections are not offered.
+  await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).first().click();
+  const sections = page.getByRole('navigation', { name: 'หมวดการตั้งค่า' });
+  await expect(
+    sections.getByRole('button', { name: /Google Workspace|เชื่อมต่อ AI|ปริมาณการใช้/ }),
+  ).toHaveCount(0);
+  await page.getByLabel('ชื่อเรียกของคุณ').fill('พี่ทดสอบ');
+  await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
+  await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
 
   // The drafting tools are offered too; they prepare a task as on Desktop.
   await tools.getByRole('button', { name: /^เครื่องมือร่างเอกสาร/ }).click();

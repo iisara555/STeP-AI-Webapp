@@ -20,6 +20,11 @@ import { Art, Busy, FreeTierNote, Modal, bytes, number } from './components.tsx'
 import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
+import { cloudMode } from './gateway.ts';
+
+/** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
+const cloud = cloudMode();
+const CLOUD_TABS = new Set(['profile', 'account', 'privacy']);
 type GoogleState = { status: string; services: string[] };
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
@@ -46,7 +51,9 @@ export function SettingsView({
   theme: Theme;
   onTheme: (theme: Theme) => void;
 }) {
-  const [tab, setTab] = useState(initialTab || 'profile'),
+  const [tab, setTab] = useState(
+      initialTab && (!cloud || CLOUD_TABS.has(initialTab)) ? initialTab : 'profile',
+    ),
     [google, setGoogle] = useState<GoogleState | null>(null),
     [usage, setUsage] = useState<Usage | null>(null),
     [members, setMembers] = useState<Membership[]>([]),
@@ -59,9 +66,11 @@ export function SettingsView({
     org = data.tenants.find((t) => t.id === tenant)!,
     admin = own?.role === 'owner' || own?.role === 'admin';
   useEffect(() => {
-    if (initialTab) setTab(initialTab === 'team' && !admin ? 'account' : initialTab);
+    if (!initialTab || (cloud && !CLOUD_TABS.has(initialTab))) return;
+    setTab(initialTab === 'team' && !admin ? 'account' : initialTab);
   }, [initialTab, admin]);
   const load = async () => {
+    if (cloud) return;
     const [g, u] = await Promise.all([
       host.call<GoogleState>('google.state', { tenant }),
       host.call<Usage>('usage', { tenant }),
@@ -134,18 +143,20 @@ export function SettingsView({
             { key: 'privacy', title: 'ข้อมูลและความเป็นส่วนตัว', icon: ShieldCheck },
             { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
             ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
-          ].map((item) => (
-            <button
-              key={item.key}
-              className={tab === item.key ? 'nav-active' : ''}
-              aria-current={tab === item.key ? 'page' : undefined}
-              onClick={() => setTab(item.key)}
-            >
-              <item.icon size={18} />
-              {item.title}
-              <ChevronRight size={15} />
-            </button>
-          ))}
+          ]
+            .filter((item) => !cloud || CLOUD_TABS.has(item.key))
+            .map((item) => (
+              <button
+                key={item.key}
+                className={tab === item.key ? 'nav-active' : ''}
+                aria-current={tab === item.key ? 'page' : undefined}
+                onClick={() => setTab(item.key)}
+              >
+                <item.icon size={18} />
+                {item.title}
+                <ChevronRight size={15} />
+              </button>
+            ))}
         </nav>
         <section className="settings-content">
           {notice && (
@@ -385,11 +396,19 @@ export function SettingsView({
                 <ul className="privacy-list">
                   <li>
                     <strong>ความจำส่วนตัว</strong>
-                    <p>เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ไม่ใช้ในบทสนทนาที่แชร์โดยอัตโนมัติ</p>
+                    <p>
+                      {cloud
+                        ? 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ใช้ในงานเมื่อเลือก “ใช้ความจำของฉัน” เท่านั้น'
+                        : 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ไม่ใช้ในบทสนทนาที่แชร์โดยอัตโนมัติ'}
+                    </p>
                   </li>
                   <li>
                     <strong>เอกสารและบทสนทนา</strong>
-                    <p>เริ่มเป็นส่วนตัว เลือกแชร์ใน workspace ก่อนเพิ่มข้อมูลให้ทีม</p>
+                    <p>
+                      {cloud
+                        ? 'อยู่ใน Workspace ของคุณคนเดียว คนอื่นในองค์กรเปิดไม่ได้'
+                        : 'เริ่มเป็นส่วนตัว เลือกแชร์ใน workspace ก่อนเพิ่มข้อมูลให้ทีม'}
+                    </p>
                   </li>
                   <li>
                     <strong>การใช้ AI</strong>
@@ -408,7 +427,7 @@ export function SettingsView({
                     <strong>การดูแลระบบ</strong>
                     <p>
                       ผู้ดูแลสมาชิกไม่มีสิทธิ์เปิดเนื้อหาส่วนตัวผ่านแอปโดยอัตโนมัติ
-                      ผู้ถือสิทธิ์ดูแลฐานข้อมูลยังมีอำนาจทางเทคนิค
+                      {cloud ? 'ผู้ดูแลเครื่องเซิร์ฟเวอร์' : 'ผู้ถือสิทธิ์ดูแลฐานข้อมูล'}ยังมีอำนาจทางเทคนิค
                     </p>
                   </li>
                 </ul>

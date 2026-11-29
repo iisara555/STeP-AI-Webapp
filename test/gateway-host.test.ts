@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   Conversation,
   DocumentRecord,
+  MemberProfile,
   Memory,
   Run,
   Skill,
@@ -21,6 +22,7 @@ import { RunService } from '../server/src/gateway/runs.ts';
 import type { SkillLibrary, SkillView } from '../server/src/gateway/skills.ts';
 import { FileStore } from '../server/src/gateway/files.ts';
 import { MemoryStore } from '../server/src/gateway/memories.ts';
+import { ProfileStore } from '../server/src/gateway/profiles.ts';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
 import { heldDriver } from '../server/test/support/held-driver.ts';
@@ -48,6 +50,7 @@ async function withGateway(
     skills,
     files: new FileStore(manager),
     memories: new MemoryStore(dataRoot),
+    profiles: new ProfileStore(dataRoot),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -346,6 +349,26 @@ test('the Memory page and “use my memory” work on the person’s own memorie
 
     await host.call('memory.delete', { tenant: CLOUD_TENANT, id: saved.id });
     assert.deepEqual((await host.call<Snapshot>('snapshot')).memories, []);
+  });
+});
+
+test('Settings saves the person’s profile, which the chat then says it will use', async () => {
+  await withGateway(async ({ host: make }) => {
+    const host = make();
+    assert.equal((await host.call<{ profile: boolean }>('context.plan', { message: 'x' })).profile, false);
+    const saved = await host.call<MemberProfile>('profile.save', {
+      tenant: CLOUD_TENANT,
+      display_name: 'พี่เอ',
+      team: 'hd',
+      personality: 'professional',
+    });
+    assert.deepEqual([saved.tenant_id, saved.display_name], [CLOUD_TENANT, 'พี่เอ']);
+    const snapshot = await host.call<Snapshot>('snapshot');
+    assert.deepEqual(
+      snapshot.profiles?.map((p) => [p.tenant_id, p.display_name, p.personality]),
+      [[CLOUD_TENANT, 'พี่เอ', 'professional']],
+    );
+    assert.equal((await host.call<{ profile: boolean }>('context.plan', { message: 'x' })).profile, true);
   });
 });
 
