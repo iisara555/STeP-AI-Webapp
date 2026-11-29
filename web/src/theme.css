@@ -19,6 +19,7 @@
   --hover: rgba(35, 31, 32, 0.05);
   --text: #231f20;
   --muted: #645e5f;
+  --placeholder: #6e696a;
   --accent: #ffc709;
   --on-accent: #231f20;
   --accent-ink: #7a5b00;
@@ -64,6 +65,7 @@
   --hover: rgba(244, 241, 234, 0.06);
   --text: #f4f1ea;
   --muted: #ada6a0;
+  --placeholder: #948e89;
   --accent: #ffc709;
   --on-accent: #231f20;
   --accent-ink: #ffc709;
@@ -102,6 +104,7 @@
     --hover: rgba(244, 241, 234, 0.06);
     --text: #f4f1ea;
     --muted: #ada6a0;
+    --placeholder: #948e89;
     --accent: #ffc709;
     --on-accent: #231f20;
     --accent-ink: #ffc709;
@@ -163,10 +166,24 @@
   --space-12: 48px;
   --space-14: 56px;
   --space-16: 64px;
+  /* Padding tiers: every tag, small control, control and card uses one of these four. */
+  --pad-tag: var(--space-0-5) var(--space-2);
+  --pad-control-sm: var(--space-1) var(--space-2-5);
+  --pad-control: var(--space-2) var(--space-3);
+  --pad-card: var(--space-3) var(--space-3-5);
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-pill: 999px;
+  /* Motion: a press answers fast, colour and small parts change at the base pace, surfaces and bars settle slowly. */
+  --motion-fast: 120ms;
+  --motion: 160ms;
+  --motion-slow: 240ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --font-ui: 'Noto Sans Thai Looped', 'Leelawadee UI', 'Thonburi', system-ui, sans-serif;
+}
+:root[data-font-style='loopless'] {
+  --font-ui: 'Noto Sans Thai', 'Leelawadee UI', 'Thonburi', system-ui, sans-serif;
 }
