@@ -12,11 +12,13 @@ import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evi
 import { createEngine, serverPolicy } from '../engine.ts';
 import {
   AskInput,
+  DraftEdit,
   ProviderGrant,
   SessionRef,
   type AskResult,
   type ConversationMessage,
   type ConversationSummary,
+  type DraftState,
   type RuntimeEvent,
 } from './contract.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
@@ -103,6 +105,22 @@ const writeIndex = () => {
   return indexing;
 };
 
+/** A proposed document as the web reads a drafting answer: the document, then its review notes, in their tags. */
+const proposalReply = (proposal?: { text?: string; review?: string }) =>
+  proposal?.text
+    ? `<document_draft>\n${proposal.text}\n</document_draft>` +
+      (proposal.review ? `\n<document_review>\n${proposal.review}\n</document_review>` : '')
+    : undefined;
+
+const draftState = (sessionId: string): DraftState => {
+  const session = engine.store.session(sessionId);
+  return {
+    text: session.draft || '',
+    revision: Number(session.revision) || 0,
+    ...(session.documentTool ? { documentTool: session.documentTool } : {}),
+  };
+};
+
 const methods: Record<string, (params: unknown) => unknown> = {
   health: () => ({
     ok: true,
@@ -129,11 +147,29 @@ const methods: Record<string, (params: unknown) => unknown> = {
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill } = AskInput.parse(params);
+    const { text, sessionId, skill, documentTool } = AskInput.parse(params);
     const id = sessionId ?? engine.store.create('central', 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
+    const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
     try {
-      const run = () => engine.work.run(id, text, '', true, skill, 'chat');
+      // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
+      // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
+      // anything else as an edit, as on Desktop. Every other conversation is chat.
+      const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
+      const run = () =>
+        drafting
+          ? engine.work.run(
+              id,
+              text,
+              '',
+              true,
+              skill,
+              'draft',
+              undefined,
+              [],
+              documentTool ? { documentTool } : {},
+            )
+          : engine.work.run(id, text, '', true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
@@ -141,7 +177,11 @@ const methods: Record<string, (params: unknown) => unknown> = {
       await writeIndex();
     }
     const done = engine.store.session(id);
-    const answer = done.messages.filter((m) => m.role === 'assistant').at(-1)?.text;
+    // A drafting run's reply is the proposed document itself (between <document_draft> tags), which the web stages
+    // for review; the engine's own chat line is only a summary of it.
+    const proposal =
+      (done.proposals?.length ?? 0) > proposalsBefore ? proposalReply(done.proposals.at(-1)) : undefined;
+    const answer = proposal ?? done.messages.filter((m) => m.role === 'assistant').at(-1)?.text;
     return {
       sessionId: id,
       status: done.status,
@@ -164,10 +204,30 @@ const methods: Record<string, (params: unknown) => unknown> = {
   messages(params): ConversationMessage[] {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
-    return engine.store
-      .session(sessionId)
-      .messages.filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m: any) => ({ role: m.role, text: m.text || '', ...(m.at ? { at: m.at } : {}) }));
+    const session = engine.store.session(sessionId);
+    const shown = session.messages.filter((m) => m.role === 'user' || m.role === 'assistant');
+    // Each drafting run left one summary line and one proposal, in order; show the proposal, so a reopened task can
+    // still stage it. Should the two ever disagree, the summaries stay.
+    const summaries = shown.filter((m: any) => m.draftSummary).length;
+    const proposals: any[] = summaries && summaries === session.proposals?.length ? session.proposals : [];
+    let next = 0;
+    return shown.map((m: any) => ({
+      role: m.role,
+      text: (m.draftSummary && proposalReply(proposals[next++])) || m.text || '',
+      ...(m.at ? { at: m.at } : {}),
+    }));
+  },
+  draft(params): DraftState {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    return draftState(sessionId);
+  },
+  saveDraft(params): DraftState {
+    const { sessionId, text, revision } = DraftEdit.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    // The engine refuses an edit made on an older revision (DRAFT_CONFLICT) and keeps the replaced text as a version.
+    engine.store.edit(sessionId, text, revision);
+    return draftState(sessionId);
   },
   conversations: listConversations,
 };

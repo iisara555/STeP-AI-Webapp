@@ -55,6 +55,9 @@ export const ProviderGrant = z.object({
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
+/** The document tools of STeP Desktop that the web offers (harness/desktop/src/document-tools.ts). */
+export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes'] as const;
+
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   /** Continue this conversation of the Workspace; a new one is created when absent. */
@@ -64,8 +67,27 @@ export const AskInput = z.object({
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,80}$/)
     .optional(),
+  /**
+   * A drafting page's document (TOR, memo…): the run revises this conversation's draft with that tool's Skill and
+   * returns the document between <document_draft> tags, as on Desktop.
+   */
+  documentTool: z.enum(DOCUMENT_TOOLS).optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
+
+/** Longest draft kept, as in the Supabase web. */
+export const DRAFT_MAX = 200_000;
+
+/** A conversation's working document. `revision` goes up by one with every saved change. */
+export type DraftState = { text: string; revision: number; documentTool?: string };
+
+export const DraftEdit = z.object({
+  sessionId: z.string().min(1).max(200),
+  text: z.string().max(DRAFT_MAX),
+  /** The revision the edit was made on; a newer saved revision refuses it with DRAFT_CONFLICT. */
+  revision: z.number().int().min(0),
+});
+export type DraftEdit = z.infer<typeof DraftEdit>;
 
 export type AskResult = {
   sessionId: string;
@@ -106,6 +128,8 @@ export type RuntimeCalls = {
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };
   messages: { params: SessionRef; result: ConversationMessage[] };
+  draft: { params: SessionRef; result: DraftState };
+  saveDraft: { params: DraftEdit; result: DraftState };
 };
 
 export type RuntimeHandle = {

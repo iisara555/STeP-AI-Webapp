@@ -30,8 +30,15 @@ async function syntheticProvider() {
       system: messages.find((m) => m.role === 'system')?.content ?? '',
     });
     await hold;
+    // A drafting run is answered as Desktop's document contract asks: the document, then the review notes.
+    const drafting = messages.some(
+      (m) => m.role === 'system' && m.content.includes('<document_tool_contract>'),
+    );
+    const content = drafting
+      ? '<document_draft>\n# บันทึกข้อความ\n\nเรื่อง ขอใช้ห้องประชุม (ข้อมูลสังเคราะห์)\n</document_draft>\n<document_review>\nตรวจวันที่ก่อนส่ง\n</document_review>'
+      : 'คำตอบทดสอบ';
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'คำตอบทดสอบ' } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -140,6 +147,50 @@ test('a conversation survives a stop and continues after resume; the token never
     assert.equal((await manager.get('alice', w.id)).state, 'stopped');
     const db = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
     assert.equal(db.includes(TOKEN), false, 'token written to workspace.sqlite');
+  });
+});
+
+test('a drafting page’s document is drafted, kept with its conversation and saved only on the latest revision', async () => {
+  await withWorkspaces(async (manager, _provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const { sessionId } = await manager.newConversation('alice', w.id);
+    assert.deepEqual(await manager.draft('alice', w.id, sessionId), { text: '', revision: 0 });
+
+    // The drafting page hands over its form as the first draft, then asks for the document.
+    const start = await manager.saveDraft('alice', w.id, {
+      sessionId,
+      text: 'เรื่อง ขอใช้ห้องประชุม',
+      revision: 0,
+    });
+    assert.equal(start.revision, 1);
+    const drafted = await manager.ask('alice', w.id, {
+      text: 'ช่วยร่างบันทึกข้อความขอใช้ห้องประชุม',
+      sessionId,
+      skill: 'thai-official-documents',
+      documentTool: 'memo',
+    });
+    assert.equal(drafted.status, 'review', String(drafted.code));
+    // The reply is the proposed document itself, which the web stages for review, not the engine's summary line.
+    assert.match(drafted.answer ?? '', /<document_draft>[\s\S]*บันทึกข้อความ[\s\S]*<\/document_draft>/);
+    assert.match(drafted.answer ?? '', /<document_review>[\s\S]*ตรวจวันที่ก่อนส่ง[\s\S]*<\/document_review>/);
+    const shown = await manager.messages('alice', w.id, sessionId);
+    assert.equal(shown.at(-1)?.text, drafted.answer, 'a reopened task still shows the proposed document');
+    assert.equal((await manager.draft('alice', w.id, sessionId)).documentTool, 'memo');
+
+    // Saving on the revision it was read at works; an edit made on an older one is refused, not merged.
+    const saved = await manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับแก้ไข', revision: 1 });
+    assert.deepEqual(saved, { text: 'ฉบับแก้ไข', revision: 2, documentTool: 'memo' });
+    await assert.rejects(
+      manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับเก่า', revision: 1 }),
+      /DRAFT_CONFLICT/,
+    );
+    await manager.stop('alice', w.id);
+    assert.equal(
+      (await manager.draft('alice', w.id, sessionId)).text,
+      'ฉบับแก้ไข',
+      'the draft survives a stop',
+    );
+    await assert.rejects(manager.draft('alice', w.id, 'no-such-conversation'), /CONVERSATION_NOT_FOUND/);
   });
 });
 
