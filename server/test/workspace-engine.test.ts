@@ -212,6 +212,32 @@ test('memories the Gateway chose reach the AI for that run only, as untrusted co
   });
 });
 
+test('the person’s profile words the answer as Desktop’s settings do, and a cleared one stops applying', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const preferences = {
+      userName: 'พี่เอ',
+      assistant: 'น้องสเต็ป',
+      team: 'hd',
+      personality: 'concise' as const,
+      assistantTone: '',
+      chatLanguage: 'th' as const,
+      interactionStyle: 'witty' as const,
+      languageStyle: 'standard' as const,
+    };
+    const first = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย', preferences });
+    assert.equal(first.status, 'review', String(first.code));
+    const sent = provider.requests.at(-1)!;
+    assert.match(sent.system + sent.prompt, /Address the user as "พี่เอ"/);
+    assert.match(sent.system + sent.prompt, /Your name is "น้องสเต็ป"/);
+    assert.match(sent.system + sent.prompt, /"Witty" interaction style/);
+
+    await manager.ask('alice', w.id, { text: 'ขออีกสามชื่อ', sessionId: first.sessionId });
+    const next = provider.requests.at(-1)!;
+    assert.doesNotMatch(next.system + next.prompt, /พี่เอ|น้องสเต็ป|"Witty"/);
+  });
+});
+
 test('one user’s conversation cannot be continued from another user’s Workspace', async () => {
   await withWorkspaces(async (manager) => {
     const a = await manager.create('alice', { name: 'A' });

@@ -9,6 +9,7 @@ import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { FileStore, safeFileName, type FileLimits } from '../src/gateway/files.ts';
 import { MemoryStore } from '../src/gateway/memories.ts';
+import { ProfileStore } from '../src/gateway/profiles.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
 import { skillLibrary, type SkillLibrary } from '../src/gateway/skills.ts';
 import { DEFAULT_QUOTAS, RunService, type Quotas } from '../src/gateway/runs.ts';
@@ -58,6 +59,7 @@ async function withGateway(
     skills,
     files: fileLimits ? new FileStore(manager, fileLimits) : undefined,
     memories: new MemoryStore(dataRoot),
+    profiles: new ProfileStore(dataRoot),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -639,6 +641,55 @@ test('memories are each person’s own, checked before saving, and reach a run o
     const lines = JSON.stringify(audit.filter((entry) => String(entry.action).startsWith('memory.')));
     assert.match(lines, /memory\.create[\s\S]*memory\.edit[\s\S]*memory\.delete/);
     assert.ok(!lines.includes('คำตอบ') && !lines.includes('อาคาร'), 'the audit names no memory text');
+  });
+});
+
+test('the profile is each person’s own and goes with their runs in Desktop’s setting names', async () => {
+  await withGateway(async ({ call, runtime, audit }) => {
+    const put = (body: unknown) => ({ method: 'PUT', body: JSON.stringify(body) });
+    assert.equal(await (await call('alice', '/api/profile')).json(), null);
+    const ws = (await (await call('alice', '/api/workspaces', post({ name: 'งาน' }))).json()).id;
+    const runs = `/api/workspaces/${ws}/runs`;
+    // Before a profile is saved, a run uses Desktop's defaults.
+    assert.equal((await call('alice', runs, post({ text: 'สวัสดี' }))).status, 202);
+    await until(async () => (runtime.asks.length ? true : undefined));
+    assert.equal(runtime.asks[0].preferences, undefined);
+
+    const saved = await call(
+      'alice',
+      '/api/profile',
+      put({ display_name: 'พี่เอ', team: 'hd', personality: 'concise', chat_language: 'th', avatar: '../x' }),
+    );
+    assert.equal(saved.status, 200);
+    const profile = await saved.json();
+    assert.deepEqual(
+      [profile.user_id, profile.display_name, profile.team, profile.avatar, profile.personality],
+      ['alice', 'พี่เอ', 'hd', '', 'concise'],
+      'unknown choices fall back to their default',
+    );
+    assert.equal(
+      (await call('alice', '/api/profile', put({ assistant_tone: 'password: hunter2hunter2' }))).status,
+      400,
+    );
+    assert.equal(await (await call('bob', '/api/profile')).json(), null, 'nobody else sees it');
+
+    assert.equal(
+      (await call('alice', runs, post({ text: 'อีกเรื่อง', preferences: { userName: 'ปลอม' } }))).status,
+      202,
+    );
+    await until(async () => (runtime.asks.length === 2 ? true : undefined));
+    assert.deepEqual(runtime.asks[1].preferences, {
+      userName: 'พี่เอ',
+      assistant: '',
+      team: 'hd',
+      personality: 'concise',
+      assistantTone: '',
+      chatLanguage: 'th',
+      interactionStyle: 'standard',
+      languageStyle: 'standard',
+    });
+    const lines = JSON.stringify(audit.filter((entry) => entry.action === 'profile.save'));
+    assert.ok(lines.includes('saved') && !lines.includes('พี่เอ'), 'the audit names no profile text');
   });
 });
 

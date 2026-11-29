@@ -10,6 +10,7 @@ import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
+import { runPreferences, type ProfileStore } from './profiles.ts';
 import type { SkillLibrary } from './skills.ts';
 
 export type GatewayOptions = {
@@ -28,13 +29,28 @@ export type GatewayOptions = {
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
   memories?: MemoryStore;
+  /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
+  profiles?: ProfileStore;
 };
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
 const DRAFT_BODY_LIMIT = 1024 * 1024;
 
-const StartRun = AskInput.omit({ memories: true }).extend({ useMemory: z.boolean().default(false) });
+const SaveProfile = z.object({
+  display_name: z.string().max(60).default(''),
+  team: z.string().max(20).default(''),
+  avatar: z.string().max(20).default(''),
+  assistant_name: z.string().max(60).default(''),
+  chat_language: z.enum(['auto', 'th', 'en']).default('auto'),
+  personality: z.enum(['coworker', 'professional', 'concise', 'custom']).default('coworker'),
+  assistant_tone: z.string().max(300).default(''),
+  interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
+  language_style: z.enum(['standard', 'northern-thai']).default('standard'),
+});
+const StartRun = AskInput.omit({ memories: true, preferences: true }).extend({
+  useMemory: z.boolean().default(false),
+});
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
 
 const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
@@ -85,7 +101,7 @@ const WS = '(ws_[0-9a-f]{32})';
 const RUN = '(run_[0-9a-f]{32})';
 
 export function createGateway(options: GatewayOptions) {
-  const { manager, runs, authenticate, audit, origin, skills, files, memories } = options;
+  const { manager, runs, authenticate, audit, origin, skills, files, memories, profiles } = options;
   const memoryStore = () => {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
@@ -273,10 +289,12 @@ export function createGateway(options: GatewayOptions) {
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
+        const preferences = runPreferences((await profiles?.get(who.userId)) ?? null);
         res.statusCode = 202;
         return runs.start(who.userId, params[0], {
           ...input,
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
+          ...(preferences ? { preferences } : {}),
         });
       },
     ],
@@ -289,6 +307,17 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
+    ],
+    ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],
+    [
+      'PUT',
+      /^\/api\/profile$/,
+      async ({ req, who }) => {
+        if (!profiles) throw new GatewayError('NOT_FOUND');
+        const saved = await profiles.save(who.userId, parseBody(SaveProfile, await readJson(req)));
+        audit({ actor: who.userId, action: 'profile.save', outcome: 'saved' });
+        return saved;
+      },
     ],
     ['GET', /^\/api\/memories$/, async ({ who }) => (memories ? memories.list(who.userId) : [])],
     [

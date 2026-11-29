@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   Conversation,
   DocumentRecord,
+  MemberProfile,
   Memory,
   Run,
   Skill,
@@ -38,6 +39,7 @@ export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'document-tools',
   'media',
   'memory',
+  'settings',
 ]);
 
 export const pageAvailable = (page: Page) => !gatewayConfig() || GATEWAY_PAGES.has(page);
@@ -341,10 +343,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   async function snapshot(): Promise<Snapshot> {
     const me = await whoAmI();
-    const [list, skills, memories] = await Promise.all([
+    const [list, skills, memories, profile] = await Promise.all([
       request<GatewayWorkspace[]>('GET', '/api/workspaces'),
       request<Skill[]>('GET', '/api/skills'),
       request<Memory[]>('GET', '/api/memories'),
+      request<MemberProfile | null>('GET', '/api/profile'),
     ]);
     const home = list[0]?.id;
     const sessions: Conversation[] = [];
@@ -402,7 +405,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           )
         : [],
       skills,
-      profiles: [],
+      profiles: profile ? [profile] : [],
     };
   }
 
@@ -526,8 +529,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                   })
                 : [],
               google: false,
-              profile: false,
+              // The saved profile goes with every run, as Desktop's settings do.
+              profile: Boolean(await request<MemberProfile | null>('GET', '/api/profile')),
             };
+          case 'profile.save': {
+            const { tenant: _tenant, ...profile } = input;
+            return request<MemberProfile>('PUT', '/api/profile', profile);
+          }
           case 'memory.save':
             return request<Memory>('POST', '/api/memories', {
               ...(typeof input.id === 'string' && input.id ? { id: input.id } : {}),
