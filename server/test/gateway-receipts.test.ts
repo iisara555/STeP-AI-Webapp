@@ -396,6 +396,8 @@ test('without the OCR service no check starts, and a restart leaves no check run
     );
   } finally {
     await fake.close();
-    await rm(dataRoot, { recursive: true, force: true });
+    // The first Gateway's check was abandoned mid-read, as in a restart; releasing the held OCR lets it write its
+    // file once more after the test, so removal retries until that write is done.
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   }
 });

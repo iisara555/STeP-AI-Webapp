@@ -303,13 +303,14 @@ test('stopping a run cancels it, and removing a task stops its run', async () =>
     const first = await schedules.runNow('alice', saved.id);
     await schedules.cancel('alice', saved.id);
     assert.equal(runs.status.get(first.runId!)!.status, 'cancelled');
-    let history = (await schedules.list('alice')).runs;
-    for (let i = 0; i < 50 && history[0].status === 'running'; i++) {
+    // The outcome is written just before the task stops counting as running: wait for both, not for one.
+    let listed = await schedules.list('alice');
+    for (let i = 0; i < 50 && (listed.runs[0].status === 'running' || listed.tasks[0].running); i++) {
       await tick();
-      history = (await schedules.list('alice')).runs;
+      listed = await schedules.list('alice');
     }
-    assert.equal(history[0].status, 'cancelled');
-    assert.equal((await schedules.list('alice')).tasks[0].running, false);
+    assert.equal(listed.runs[0].status, 'cancelled');
+    assert.equal(listed.tasks[0].running, false);
 
     const second = await schedules.runNow('alice', saved.id);
     await schedules.remove('alice', saved.id);

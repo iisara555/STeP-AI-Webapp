@@ -74,6 +74,8 @@ export class RuntimeManager {
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly grant: NonNullable<RuntimeManagerOptions['grant']>;
+  /** Answers runtimes' requests (HostCalls); set by the Gateway once its services exist. */
+  host?: (ownerId: string, workspaceId: string, method: string, params: unknown) => Promise<unknown>;
 
   constructor({
     dataRoot,
@@ -148,6 +150,12 @@ export class RuntimeManager {
           await handle.stop();
           throw error;
         }
+        // A runtime's own requests are answered for this Workspace's owner only; the Gateway decides each.
+        handle.serve?.((method, params) =>
+          this.host
+            ? this.host(record.ownerId, record.id, method, params)
+            : Promise.reject(new Error('TOOL_UNAVAILABLE')),
+        );
         handle.onEvent?.((event) => {
           for (const listener of this.listeners.get(key) ?? []) listener(event);
         });

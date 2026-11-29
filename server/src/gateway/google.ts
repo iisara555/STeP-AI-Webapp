@@ -9,35 +9,16 @@ import { googleInvocation, type GoogleRequest } from '../../../harness/desktop/e
 import type { Audit } from './audit.ts';
 import { GatewayError } from './runs.ts';
 import { UserJsonFile } from './user-json.ts';
+import { CLOUD_GOOGLE_SERVICES, GOOGLE_READS, type CloudGoogleService } from '../google-reads.ts';
+import { googleMailContent } from '../../../harness/desktop/electron/google-mail.ts';
 
 const AUTH = 'https://www.googleapis.com/auth/';
-/** What a person may let STeP read; nothing here can send, change or share anything at Google. */
-export const CLOUD_GOOGLE_SERVICES = {
-  'calendar-read': ['calendar.calendarlist.readonly', 'calendar.events.readonly'],
-  'tasks-read': ['tasks.readonly'],
-  'gmail-read': ['gmail.readonly'],
-  'drive-read': ['drive.readonly'],
-} as const;
-export type CloudGoogleService = keyof typeof CLOUD_GOOGLE_SERVICES;
+export { CLOUD_GOOGLE_SERVICES, type CloudGoogleService };
 export const GoogleServices = z
   .array(z.enum(Object.keys(CLOUD_GOOGLE_SERVICES) as [CloudGoogleService, ...CloudGoogleService[]]))
   .min(1)
   .max(4);
-
-/** Desktop's read operations, by the service that allows them. */
-const READS: Record<string, CloudGoogleService> = {
-  'calendar.list': 'calendar-read',
-  'calendar.events': 'calendar-read',
-  'tasks.lists': 'tasks-read',
-  'tasks.list': 'tasks-read',
-  'gmail.list': 'gmail-read',
-  'gmail.get': 'gmail-read',
-  'drive.list': 'drive-read',
-  'docs.get': 'drive-read',
-  'sheets.get': 'drive-read',
-  'sheets.values.get': 'drive-read',
-  'slides.get': 'drive-read',
-};
+const READS = GOOGLE_READS;
 
 export type GoogleStatus = 'none' | 'ready' | 'paused' | 'reauth_required';
 export type GoogleState = { status: GoogleStatus; services: CloudGoogleService[]; email?: string };
@@ -217,7 +198,11 @@ export class GoogleService {
   async connection(userId: string) {
     const stored = await this.file.read(userId);
     return stored?.status === 'ready'
-      ? { connectedAt: stored.connectedAt, services: stored.services, email: stored.email }
+      ? {
+          connectedAt: stored.connectedAt,
+          services: stored.services as CloudGoogleService[],
+          email: stored.email,
+        }
       : null;
   }
 
@@ -262,7 +247,9 @@ export class GoogleService {
       const text = await response.text();
       if (text.length > RESULT_LIMIT) throw new GatewayError('GOOGLE_RESULT_TOO_LARGE');
       try {
-        return JSON.parse(text);
+        const data = JSON.parse(text);
+        // As Desktop: a message is decoded to its text first; raw MIME and attachment data never go further.
+        return request.operation === 'gmail.get' ? googleMailContent(data) : data;
       } catch {
         throw new GatewayError('GOOGLE_SERVICE_ERROR');
       }
