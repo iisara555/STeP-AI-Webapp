@@ -8,6 +8,33 @@ export default defineConfig({
     {
       name: 'private-safe-app-shell',
       generateBundle(_, bundle) {
+        // Desktop's answer renderer (Markdown, KaTeX, Mermaid, charts) is several MB of lazy chunks. It loads the first
+        // time an answer is shown and is left out of the offline shell; offline, answers show as plain text.
+        const chunks = Object.values(bundle).filter((c) => c.type === 'chunk');
+        const reach = (from: typeof chunks, skip?: string) => {
+          const seen = new Set<string>();
+          const queue = from.map((c) => c.fileName);
+          while (queue.length) {
+            const name = queue.pop()!;
+            const chunk = bundle[name];
+            if (seen.has(name) || name === skip || chunk?.type !== 'chunk') continue;
+            seen.add(name);
+            queue.push(...chunk.imports, ...chunk.dynamicImports);
+          }
+          return seen;
+        };
+        const renderer = chunks.find((c) => c.name === 'chat-answer-render');
+        const app = reach(
+          chunks.filter((c) => c.isEntry),
+          renderer?.fileName,
+        );
+        const answerOnly = new Set<string>();
+        for (const name of renderer ? reach([renderer]) : [])
+          if (!app.has(name)) {
+            answerOnly.add(name);
+            const chunk = bundle[name];
+            if (chunk.type === 'chunk') chunk.viteMetadata?.importedCss.forEach((css) => answerOnly.add(css));
+          }
         const shell = [
           '/',
           '/index.html',
@@ -21,7 +48,13 @@ export default defineConfig({
           '/step-symbol-mono-white.svg',
           ...Object.keys(bundle)
             // Profile pictures load only when shown; the offline shell does not download all 56.
-            .filter((n) => /\.(js|css|woff2|webp)$/.test(n) && !/(^|\/)avatar-\d+/.test(n))
+            .filter(
+              (n) =>
+                /\.(js|css|woff2|webp)$/.test(n) &&
+                !/(^|\/)avatar-\d+/.test(n) &&
+                !answerOnly.has(n) &&
+                !/(^|\/)KaTeX_/.test(n),
+            )
             .map((n) => '/' + n),
         ];
         const template = readFileSync(new URL('./sw-template.js', import.meta.url), 'utf8');
