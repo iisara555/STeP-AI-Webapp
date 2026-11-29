@@ -165,7 +165,10 @@ async function mountDrafts(page: Page, initialRead: 'normal' | 'delayed' | 'deni
 
 async function editor(page: Page) {
   const field = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
-  if (!(await field.isVisible())) await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  const open = page.getByRole('button', { name: 'เปิดร่าง', exact: true });
+  // After a remount the pane can arrive a moment after the task; wait for one of the two before choosing.
+  await expect(field.or(open).first()).toBeVisible();
+  if (!(await field.isVisible())) await open.click();
   return field;
 }
 

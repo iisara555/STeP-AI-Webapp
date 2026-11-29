@@ -55,19 +55,6 @@ export interface ViewProps {
   refresh: () => Promise<void>;
   fail: (error: unknown) => void;
 }
-/** The page name shown in the title bar; each page states its own purpose under its heading. */
-const titles: Record<Exclude<Page, 'chat'>, string> = {
-  'document-tools': 'เครื่องมือร่างเอกสาร',
-  media: 'สื่อภายใน',
-  skills: 'ศูนย์รวม Skill',
-  documents: 'เอกสาร',
-  memory: 'ความจำ',
-  history: 'ค้นงานเก่า',
-  receipt: 'ตรวจใบเสร็จ AFP',
-  schedules: 'งานตั้งเวลา',
-  settings: 'การตั้งค่า',
-  help: 'คู่มือและความสามารถ',
-};
 /** Cloud Workspace mode (ADR 0001 phase 3b) is chosen at build time; otherwise the app runs on Supabase. */
 const gateway = gatewayConfig();
 const narrow = window.matchMedia('(max-width: 900px)');
@@ -579,7 +566,7 @@ export function App() {
       items: [
         { id: 'new', label: 'เริ่มงานใหม่', hint: mod + 'Alt+N', run: newTask },
         { id: 'palette', label: 'ค้นหางานและคำสั่ง', hint: mod + 'K', run: () => setPalette(true) },
-        { id: 'receipt', label: 'ตรวจใบเสร็จ AFP', run: () => changePage('receipt') },
+        { id: 'receipt', label: 'ผู้ช่วยเบิกจ่าย', run: () => changePage('receipt') },
       ],
     },
     {
@@ -617,7 +604,6 @@ export function App() {
         groups={menu}
         theme={theme}
         onTheme={setTheme}
-        title={page === 'chat' ? session?.title || '' : titles[page]}
         sidebarOpen={fullSidebar}
         onSidebar={toggleSidebar}
         onMobileMenu={() => setMobile(true)}

@@ -240,9 +240,11 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   };
   return (
     <>
-      <div className="receipt-heading">
-        <h1>ตรวจใบเสร็จ AFP</h1>
-        <p>ดูต้นฉบับ แก้ข้อมูลที่อ่านผิด แล้วตรวจยืนยันก่อนใช้ต่อ</p>
+      <div className="page-heading">
+        <div>
+          <h1>ผู้ช่วยเบิกจ่าย</h1>
+          <p>ดูต้นฉบับ แก้ข้อมูลที่อ่านผิด แล้วตรวจยืนยันก่อนใช้ต่อ</p>
+        </div>
       </div>
       <input
         aria-label="เลือกไฟล์อัปโหลด"

@@ -15,7 +15,6 @@ export function TitleBar({
   groups,
   theme,
   onTheme,
-  title,
   sidebarOpen,
   onSidebar,
   onMobileMenu,
@@ -29,7 +28,6 @@ export function TitleBar({
   groups: MenuGroup[];
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  title: string;
   sidebarOpen: boolean;
   onSidebar: () => void;
   onMobileMenu: () => void;
@@ -153,12 +151,10 @@ export function TitleBar({
           </button>
         </div>
       </div>
-      <button className="titlebar-command" onClick={onPalette} title="ค้นหางานและคำสั่ง">
+      {/* As on Desktop: the same quiet search field on every page; the page names itself in its own title bar. */}
+      <button className="titlebar-command" onClick={onPalette} aria-label="ค้นหางานหรือเนื้อหา">
         <Search size={13} aria-hidden="true" />
-        {/* The visible page title is part of the accessible name (WCAG 2.5.3); the purpose follows it. */}
-        {title && <span>{title}</span>}
-        <span className="sr-only">{title ? ' · ' : ''}ค้นหางานและคำสั่ง</span>
-        {!title && <span aria-hidden="true">ค้นหางานและคำสั่ง</span>}
+        <span>ค้นหางานหรือเนื้อหา</span>
         <kbd>{mod}K</kbd>
       </button>
       <div className="titlebar-end">

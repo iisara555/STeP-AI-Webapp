@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
-import { BookOpen, Info, Search } from './icons.tsx';
+import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
 import type { Skill } from '../../packages/harness-core/src/contracts.ts';
-import { Art, Busy, Empty, Modal } from './components.tsx';
+import { Busy, Empty, Modal } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 const scopeText = (value: unknown) => {
   const scope = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
@@ -69,7 +69,6 @@ export function SkillsHub({
           <h1>ศูนย์รวม Skill</h1>
           <p>ค้นหาตามงาน ทีม หรือคำที่ใช้เรียก แล้วตรวจขอบเขตก่อนเริ่ม</p>
         </div>
-        <Art scene="skills" />
       </div>
       <div className="catalog-controls">
         <label className="search">
@@ -98,30 +97,40 @@ export function SkillsHub({
       </div>
       <div className="skill-grid">
         {shown.map((s) => (
-          <article className="skill-card" key={s.id}>
-            <h2>{s.title}</h2>
-            <p>{s.description}</p>
-            <code>/{s.skill_key}</code>
-            <div className="skill-tags">
-              <span className="badge">{s.metadata.webUnsupported ? 'ใช้ใน Desktop' : 'ใช้บนเว็บได้'}</span>
-              <span className="badge">
-                {s.metadata.owner && s.metadata.owner !== 'common'
-                  ? 'ทีม ' + String(s.metadata.owner).toUpperCase()
-                  : 'ใช้ได้ทุกทีม'}
-              </span>
-              {typeof s.metadata.stage === 'string' && (
-                <span className="badge">{s.metadata.stage === 'pilot' ? 'ทดลอง' : s.metadata.stage}</span>
+          // As on Desktop: the command, owner and stage stay in the tooltip, not on the card; the arrow covers the card.
+          <article
+            className="skill-card"
+            key={s.id}
+            title={[
+              '/' + s.skill_key,
+              s.metadata.owner && s.metadata.owner !== 'common'
+                ? 'ทีม ' + String(s.metadata.owner).toUpperCase()
+                : 'ใช้ได้ทุกทีม',
+              typeof s.metadata.stage === 'string' &&
+                (s.metadata.stage === 'pilot' ? 'ทดลอง' : s.metadata.stage),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          >
+            <header>
+              <Blocks size={16} aria-hidden="true" />
+              <h2>{s.title}</h2>
+              <button
+                className="skill-info"
+                onClick={() => void inspect(s)}
+                aria-label={'รายละเอียด ' + s.title}
+                title="รายละเอียด"
+              >
+                <Info size={15} />
+              </button>
+              {!s.metadata.webUnsupported && (
+                <button className="skill-go" aria-label={'ใช้ Skill ' + s.title} onClick={() => onUse(s)}>
+                  <ArrowRight size={15} />
+                </button>
               )}
-            </div>
-            <div className="inline-actions">
-              <button disabled={Boolean(s.metadata.webUnsupported)} onClick={() => onUse(s)}>
-                เริ่มใช้ Skill
-              </button>
-              <button onClick={() => void inspect(s)} aria-label={'รายละเอียด ' + s.title}>
-                <Info size={16} />
-                รายละเอียด
-              </button>
-            </div>
+            </header>
+            <p>{s.description}</p>
+            {Boolean(s.metadata.webUnsupported) && <small className="muted">ใช้ได้ใน STeP Desktop</small>}
           </article>
         ))}
       </div>

@@ -42,14 +42,17 @@ const allTools: { id: Page; label: string; icon: LucideIcon; motion: AnimatedIco
   { id: 'document-tools', label: 'เครื่องมือร่างเอกสาร', icon: FileText, motion: FileTextIcon },
   { id: 'media', label: 'สื่อภายใน', icon: Megaphone, motion: MegaphoneIcon },
   { id: 'skills', label: 'ศูนย์รวม Skill', icon: Blocks, motion: BlocksIcon },
+  { id: 'receipt', label: 'ผู้ช่วยเบิกจ่าย', icon: Receipt, motion: ReceiptIcon, beta: true },
+  // Web-only pages follow Desktop's four tools.
   { id: 'documents', label: 'เอกสาร', icon: FolderOpen, motion: FolderOpenIcon },
   { id: 'memory', label: 'ความจำ', icon: Brain, motion: BrainIcon },
   { id: 'history', label: 'ค้นงานเก่า', icon: HistoryStill, motion: HistoryIcon },
   { id: 'schedules', label: 'งานตั้งเวลา', icon: CalendarClock, motion: CalendarClockIcon },
-  { id: 'receipt', label: 'ตรวจใบเสร็จ AFP', icon: Receipt, motion: ReceiptIcon, beta: true },
 ];
 /** The tools this build serves; Cloud Workspace mode shows only what the Gateway supports (gateway.ts). */
 export const tools = allTools.filter((t) => pageAvailable(t.id));
+/** As on Desktop, scheduled tasks sit under the task filter instead of in the tools list. */
+const listedTools = tools.filter((t) => t.id !== 'schedules');
 const DAY = 86_400_000;
 /** Recency buckets like Desktop, newest first. Tasks without a date stay in the most recent group. */
 export function groupSessions(sessions: Conversation[], now = new Date()) {
@@ -167,6 +170,16 @@ export function Sidebar({
           },
         ]}
       />
+      {pageAvailable('schedules') && (
+        <button
+          className="scheduled-task-link"
+          aria-current={page === 'schedules' ? 'page' : undefined}
+          onClick={() => onPage('schedules')}
+        >
+          <CalendarClock size={16} />
+          งานตั้งเวลา
+        </button>
+      )}
       <div className="sessions">
         {groupSessions(shown).map((group) => (
           <section key={group.label} aria-label={group.label}>
@@ -198,7 +211,7 @@ export function Sidebar({
       </div>
       <div className="tools-group">เครื่องมือ</div>
       <nav className="tools-nav" aria-label="เครื่องมือ">
-        {tools.map((t) => (
+        {listedTools.map((t) => (
           <button
             key={t.id}
             className={page === t.id ? 'nav-active' : ''}
