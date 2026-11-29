@@ -2629,7 +2629,7 @@ summary {
 }
 .login-card > .text-button {
   display: block;
-  width: 100%;
+  width: min(320px, 100%);
 }
 .login-card > small {
   display: block;
@@ -2911,6 +2911,13 @@ summary {
 }
 /* Touch screens: every control is at least 44px tall so it can be hit with a thumb. */
 @media (pointer: coarse) {
+  /* iPhone zooms the page into any field whose text is under 16px, so fields on touch screens never go below it. */
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: max(16px, 1em) !important;
+  }
   button:not(.menu-backdrop):not(.sidebar-scrim),
   select,
   input:not([type='checkbox']):not([type='radio']),
@@ -3176,4 +3183,14 @@ summary {
 }
 .document-export-info p {
   margin: var(--space-0-5) 0;
+}
+/* Google's button is an iframe with a light page inside: matching that scheme keeps its corners transparent
+   on the dark theme (Safari otherwise paints the whole frame white). */
+.google-sign-in {
+  min-height: 44px;
+  margin: var(--space-5) 0 var(--space-3);
+}
+.google-sign-in > div {
+  width: fit-content;
+  color-scheme: light;
 }
