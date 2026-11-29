@@ -6,7 +6,9 @@
   "description": "Runs the pinned Desktop engine without Electron (ADR 0001)",
   "dependencies": {
     "@xmldom/xmldom": "0.8.15",
+    "exceljs": "4.4.0",
     "google-auth-library": "^11.3.1",
+    "jszip": "3.10.2",
     "mdast-util-from-markdown": "2.0.2"
   }
 }

@@ -4,6 +4,7 @@
 import { constants, readdirSync } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { LoopHost } from '../../harness/desktop/electron/tool-loop.ts';
 import { documentSections, type ToolScope } from '../../harness/desktop/electron/tools.ts';
 import {
@@ -13,6 +14,11 @@ import {
 } from '../../harness/desktop/electron/knowledge.ts';
 import { sensitivePath } from '../../harness/desktop/electron/permissions.ts';
 import type { Harness } from '../../harness/desktop/electron/service.ts';
+import { sheetWorker } from '../../harness/desktop/electron/sheets.ts';
+import {
+  enrichDelimitedAttachmentText,
+  formatWorkbookForAttachment,
+} from '../../harness/desktop/electron/spreadsheet-attachment.ts';
 import { googleInstructions, googleOperations, runGoogle } from './google-tool.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
@@ -30,7 +36,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 \`\`\` then stop and wait for <tool_results>.
 - skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md or examples/...md reads one scoped file of that Skill).
 - reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section; args.action=catalog with empty input lists documents).
-- files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files only; the privacy check applies.
+- files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. The privacy check applies.
 - doc_outline(input=DOCX/PDF path in the files folder) and doc_section(input=path,args.index=section index).
 Answers about STeP come from STeP documents: when <organization_knowledge> does not already answer, read the document with reference before answering. When the employee asks about a file (by name, or "the file", "ไฟล์นี้"), read it with files first; never say a file is missing, unattached or empty without a files result. Example: \`\`\`step-tool
 {"tool":"files","input":"notes.md"}
@@ -84,11 +90,22 @@ const TEXT = new Set([
 ]);
 const PAGE = 40_000;
 const MAX_FILE = 1_000_000;
+/** Desktop reads Excel files up to this size (main.ts), in a bounded worker. */
+const MAX_SHEET_FILE = 8_000_000;
+const SHEET_WORKER = fileURLToPath(
+  new URL('../../harness/desktop/electron/sheet-worker.cjs', import.meta.url),
+);
 const blocked = (c: any) =>
   c?.authority?.status !== 'ALLOW' || ['BLOCK', 'ESCALATE', 'UNAVAILABLE', 'CLARIFY'].includes(c?.mode);
 
 /** A path inside `base`, by real path, never a symbolic link, a hard-linked file or a protected location. */
-async function inside(base: string, path: string, kind: 'file' | 'dir' = 'file', label = '/workspace/') {
+async function inside(
+  base: string,
+  path: string,
+  kind: 'file' | 'dir' = 'file',
+  label = '/workspace/',
+  maxBytes = MAX_FILE,
+) {
   const root = await realpath(base);
   const full = resolve(root, path);
   const actual = await realpath(full).catch(() => {
@@ -102,8 +119,17 @@ async function inside(base: string, path: string, kind: 'file' | 'dir' = 'file',
   if (stat.isSymbolicLink()) throw new Error('INVALID_PATH');
   if (kind === 'dir' ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
     throw new Error('INVALID_PATH');
-  if (kind === 'file' && stat.size > MAX_FILE) throw new Error('CONTEXT_LIMIT');
+  if (kind === 'file' && stat.size > maxBytes) throw new Error('CONTEXT_LIMIT');
   return { root, actual, within };
+}
+
+async function readBytes(path: string) {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
+  try {
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
 }
 
 async function readText(path: string) {
@@ -251,9 +277,39 @@ export function workspaceToolsHost(
             };
           }
           if (action !== 'read') throw new Error('INVALID_INPUT');
+          if (extname(target).toLowerCase() === '.xlsx') {
+            // As Desktop 0.6.48 attaches Excel: Desktop's own worker reads the cells, the host computes exact column
+            // totals (summary rows and identifier columns left out), and every row it read passes the privacy check.
+            const { actual, within } = await inside(
+              options.filesDir,
+              target,
+              'file',
+              '/workspace/',
+              MAX_SHEET_FILE,
+            );
+            const extracted = await sheetWorker(
+              await readBytes(actual),
+              { operation: 'sheet_extract' },
+              scope.signal,
+              SHEET_WORKER,
+            ).catch((error: Error) => {
+              throw new Error(error.message === 'CANCELLED' ? 'CANCELLED' : 'ATTACH_UNSUPPORTED');
+            });
+            const { text } = formatWorkbookForAttachment(
+              extracted.sheets || [],
+              150_000,
+              extracted.sheetCount,
+            );
+            if (typeof extracted.fullScanText === 'string' && extracted.fullScanText.trim())
+              reviewed(extracted.fullScanText);
+            return { path: within, ...page(reviewed(text), a.offset) };
+          }
           const { actual, within } = await inside(options.filesDir, target);
-          if (!TEXT.has(extname(actual).toLowerCase())) throw new Error('ATTACH_UNSUPPORTED');
-          return { path: within, ...page(reviewed(await readText(actual)), a.offset) };
+          const extension = extname(actual).toLowerCase();
+          if (!TEXT.has(extension)) throw new Error('ATTACH_UNSUPPORTED');
+          // CSV/TSV get Desktop's host-computed column totals after the masked text.
+          const text = enrichDelimitedAttachmentText(reviewed(await readText(actual)), extension.slice(1));
+          return { path: within, ...page(text, a.offset) };
         }
         case 'google_workspace': {
           // Only with the person's OK for this request (runGoogle); the Gateway checks it again and makes the read.
