@@ -46,11 +46,18 @@ export function signOutOfGoogle() {
   window.google?.accounts.id.disableAutoSelect();
 }
 
+/** The page's own theme (it can differ from the device's when a person picks one). */
+function darkScheme() {
+  return getComputedStyle(document.documentElement).colorScheme.includes('dark');
+}
+
 export function GoogleSignIn({ clientId, onError }: { clientId: string; onError: (error: unknown) => void }) {
   const slot = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let active = true;
+    const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+    let draw: (() => void) | undefined;
     loadGis()
       .then((google) => {
         if (!active || !slot.current) return;
@@ -69,19 +76,26 @@ export function GoogleSignIn({ clientId, onError }: { clientId: string; onError:
             }
           },
         });
-        google.accounts.id.renderButton(slot.current, {
-          theme: 'outline',
-          size: 'large',
-          shape: 'pill',
-          text: 'signin_with',
-          locale: 'th',
-        });
+        draw = () =>
+          slot.current &&
+          google.accounts.id.renderButton(slot.current, {
+            // Google's dark button on the dark theme, so it reads as part of the page, not a white card.
+            theme: darkScheme() ? 'filled_black' : 'outline',
+            size: 'large',
+            shape: 'pill',
+            text: 'signin_with',
+            locale: 'th',
+            width: Math.min(320, slot.current.parentElement?.clientWidth || 320),
+          });
+        draw();
+        scheme.addEventListener('change', draw);
         google.accounts.id.prompt();
         setReady(true);
       })
       .catch((error) => active && onError(error));
     return () => {
       active = false;
+      if (draw) scheme.removeEventListener('change', draw);
     };
   }, [clientId, onError]);
   return (
