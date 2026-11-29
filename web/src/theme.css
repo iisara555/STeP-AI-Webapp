@@ -31,6 +31,7 @@
   --selection: #ffe38a;
   --scroll: #cfcac2;
   --danger: #b3261e;
+  --warn: #b45309;
   /* Task notification dots in the task list (src/task-alerts.ts). Not brand colours: status tones picked to sit with
      STeP Yellow and STeP Dark on the warm surfaces, each at least 3:1 against the task list. Running uses STeP Yellow. */
   --alert-needs-you: #c8372d;
@@ -77,6 +78,7 @@
   --selection: #6b5610;
   --scroll: #4e4745;
   --danger: #f2a197;
+  --warn: #f5b942;
   --alert-needs-you: #ff7a6b;
   --alert-running-ring: #ffc709;
   --alert-done: #5fc48a;
@@ -116,6 +118,7 @@
     --selection: #6b5610;
     --scroll: #4e4745;
     --danger: #f2a197;
+    --warn: #f5b942;
     --alert-needs-you: #ff7a6b;
     --alert-running-ring: #ffc709;
     --alert-done: #5fc48a;
