@@ -27,8 +27,8 @@ export function gatewayConfig(): GatewayConfig | null {
 }
 
 /**
- * Pages the Gateway can serve today. Memory, receipts, forms and Google come with the server's tool host
- * (ADR 0001 phases 4–5); until then they are hidden rather than shown broken.
+ * Pages the Gateway can serve today. Forms and Google come with the server's tool host (ADR 0001 phases 4–5);
+ * until then they are hidden rather than shown broken.
  */
 export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'chat',
@@ -40,6 +40,7 @@ export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'media',
   'memory',
   'settings',
+  'receipt',
 ]);
 
 export const pageAvailable = (page: Page) => !gatewayConfig() || GATEWAY_PAGES.has(page);
@@ -106,6 +107,23 @@ type GatewayRun = {
 type Finished = { answer?: string; sources: string[] };
 type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string };
 type GatewayDraft = { text: string; revision: number; documentTool?: string };
+type GatewayReceipt = {
+  id: string;
+  workspaceId: string;
+  file: string;
+  status: 'running' | 'done' | 'failed';
+  code?: string;
+  startedAt: string;
+  result?: unknown;
+  review?: unknown;
+  reviewedAt?: string;
+};
+const RECEIPT_STATUS: Record<GatewayReceipt['status'], Run['status']> = {
+  running: 'running',
+  done: 'completed',
+  failed: 'failed',
+};
+const isReceiptId = (id: string) => /^rcpt_[0-9a-f]{32}$/.test(id);
 
 /** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
 const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
@@ -151,6 +169,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   const streams = new Map<string, AbortController>();
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
   const pendingUploads = new Map<string, { workspaceId: string; name: string; saved?: DocumentRecord }>();
+  /**
+   * The receipt page's prepared copy of a receipt (straightened and sized for reading), kept in this tab and sent
+   * with the check instead of being stored beside the original: pending path → its original, then original → copy.
+   */
+  const pendingCopies = new Map<string, string>();
+  const preparedCopies = new Map<string, Blob>();
   /** The signed-in employee, as the Gateway sees them; the chat lets only a run's owner stop it. */
   let identity: Promise<{ userId: string; email: string; admin: boolean }> | undefined;
   const whoAmI = () => {
@@ -231,6 +255,22 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       status: 'ready',
       error_code: null,
       created_at: file.modifiedAt,
+    };
+  }
+
+  async function toReceiptRun(check: GatewayReceipt): Promise<Run> {
+    return {
+      id: check.id,
+      tenant_id: CLOUD_TENANT,
+      actor_id: (await whoAmI()).userId,
+      session_id: null,
+      document_id: `${check.workspaceId}/${encodeURIComponent(check.file)}`,
+      kind: 'receipt',
+      status: RECEIPT_STATUS[check.status],
+      error_code: check.code ?? null,
+      partial: '',
+      result: check.result ? { receipt: check.result } : null,
+      created_at: check.startedAt,
     };
   }
 
@@ -424,11 +464,18 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     async signOut() {
       // Stops following runs; the runs themselves go on in their Workspaces.
       for (const controller of streams.values()) controller.abort();
-      for (const map of [streams, runWorkspace, partial, finished]) map.clear();
+      for (const map of [streams, runWorkspace, partial, finished, pendingCopies, preparedCopies])
+        map.clear();
       identity = undefined;
       clearCredential();
     },
     async upload(path: string, file: File) {
+      const original = pendingCopies.get(path);
+      if (original) {
+        pendingCopies.delete(path);
+        preparedCopies.set(original, file);
+        return;
+      }
       const pending = pendingUploads.get(path);
       if (!pending) throw new ApiError('ACCESS_DENIED');
       const response = await gatewayFetch(
@@ -569,7 +616,35 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...draftFields(saved),
             } satisfies Conversation;
           }
+          case 'receipt.status':
+            return request<{ available: boolean }>('GET', '/api/receipts/status');
+          case 'receipt.history':
+            return Promise.all((await request<GatewayReceipt[]>('GET', '/api/receipts')).map(toReceiptRun));
+          case 'receipt.review': {
+            const id = String(input.id ?? '');
+            if (!isReceiptId(id)) throw new ApiError('ACCESS_DENIED');
+            await request('PUT', `/api/receipts/${id}/review`, { result: input.result });
+            return { ok: true };
+          }
+          case 'receipt.read-review': {
+            const id = String(input.id ?? '');
+            if (!isReceiptId(id)) throw new ApiError('ACCESS_DENIED');
+            const check = await request<GatewayReceipt>('GET', `/api/receipts/${id}`);
+            return check.review ? { review: check.review, reviewed_at: check.reviewedAt } : null;
+          }
           case 'run.start': {
+            if (input.kind === 'receipt') {
+              const document = String(input.document ?? '');
+              const { workspaceId, encoded } = splitDocument(document);
+              const copy = preparedCopies.get(document);
+              const response = await gatewayFetch(
+                'POST',
+                `/api/workspaces/${workspaceId}/receipts?file=${encoded}`,
+                copy ? { file: copy } : undefined,
+                120_000,
+              );
+              return toReceiptRun((await response.json()) as GatewayReceipt);
+            }
             const { workspaceId, sessionId } = splitConversation(input.session);
             const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
               text: String(input.message ?? ''),
@@ -583,6 +658,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return toRun(run);
           }
           case 'document.create': {
+            if (input.parent) {
+              // A receipt's prepared copy stays in this tab and goes with the check (see preparedCopies).
+              const original = String(input.parent);
+              splitDocument(original);
+              const path = `copy:${crypto.randomUUID()}`;
+              pendingCopies.set(path, original);
+              return { id: path, object_path: path, status: 'uploading' } as DocumentRecord;
+            }
             // Nothing is stored until the file itself arrives (upload); the Gateway names it safely then.
             const workspaceId = await homeWorkspace();
             const path = `pending:${crypto.randomUUID()}`;
@@ -602,6 +685,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             } satisfies DocumentRecord;
           }
           case 'document.commit': {
+            if (String(input.id).startsWith('copy:')) return { id: String(input.id), status: 'ready' };
             const saved = pendingUploads.get(String(input.id))?.saved;
             if (!saved) throw new ApiError('UPLOAD_FAILED');
             pendingUploads.delete(String(input.id));
@@ -609,6 +693,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'document.delete': {
             const id = String(input.id ?? '');
+            if (id.startsWith('copy:')) {
+              pendingCopies.delete(id);
+              return { ok: true };
+            }
+            preparedCopies.delete(id);
             const pending = pendingUploads.get(id);
             if (pending) {
               pendingUploads.delete(id);
@@ -622,6 +711,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request<Skill>('GET', `/api/skills/${encodeURIComponent(String(input.key ?? ''))}`);
           case 'run.read': {
             const id = String(input.id);
+            if (isReceiptId(id))
+              return toReceiptRun(await request<GatewayReceipt>('GET', `/api/receipts/${id}`));
             const workspaceId = runWorkspace.get(id);
             if (!workspaceId) throw new ApiError('ACCESS_DENIED');
             const run = await request<GatewayRun>('GET', `/api/workspaces/${workspaceId}/runs/${id}`);

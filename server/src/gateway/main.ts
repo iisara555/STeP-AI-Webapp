@@ -14,6 +14,7 @@ import { skillLibrary } from './skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
+import { ReceiptService } from './receipts.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -58,16 +59,17 @@ const runtimeToken = (ownerId: string) => {
   return { token: tokens.sign({ userId: ownerId, email }) };
 };
 
+const grant = (ownerId: string) => ({
+  baseUrl: env('STEP_AI_BASE_URL'),
+  model: env('STEP_AI_MODEL'),
+  ...runtimeToken(ownerId),
+});
 const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
-  grant: (ownerId) => ({
-    baseUrl: env('STEP_AI_BASE_URL'),
-    model: env('STEP_AI_MODEL'),
-    ...runtimeToken(ownerId),
-  }),
+  grant,
 });
 const audit = fileAudit(dataRoot);
 const quotas = {
@@ -83,9 +85,22 @@ function remember(authenticate: Authenticator): Authenticator {
   };
 }
 
+const runs = new RunService(manager, audit, quotas, Date.now, quotaStore);
+// The organization's Thai OCR on this machine (docs/receipts.md); unset means receipts cannot be checked here.
+const ocrUrl = process.env.STEP_OCR_URL || undefined;
+if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
+  console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
+  process.exit(2);
+}
 const server = createGateway({
   manager,
-  runs: new RunService(manager, audit, quotas, Date.now, quotaStore),
+  runs,
+  receipts: new ReceiptService({
+    dataRoot,
+    ocrUrl,
+    ai: grant,
+    reserve: (ownerId) => runs.reserveDaily(ownerId),
+  }),
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),

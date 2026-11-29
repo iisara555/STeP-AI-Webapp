@@ -68,6 +68,15 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   ไม่ตั้ง = ไม่ค้นเว็บเหมือนเดิม ทดลองแบบไม่ต้อง login ได้ด้วย
   `npm run engine:ask -- --workspace-tools --web-search http://127.0.0.1:8890 "คำถาม"`
 
+## ตรวจใบเสร็จด้วย Typhoon OCR (2026-11-29)
+
+`src/gateway/receipts.ts` ให้หน้า "ตรวจใบเสร็จ AFP" ใช้ได้ใน Cloud Workspace: Typhoon OCR บนเครื่องนี้อ่านข้อความไทย แล้ว AI
+ขององค์กรจัดกลุ่มเป็นผลตรวจ (ไม่ส่งภาพให้ AI) วิธีติดตั้ง ข้อจำกัด และการปิดอยู่ใน [`docs/receipts.md`](../docs/receipts.md)
+
+- route: `GET /api/receipts/status`, `POST /api/workspaces/:ws/receipts?file=` (body = สำเนาที่เว็บปรับภาพแล้ว หรือว่างเพื่ออ่านไฟล์เดิม),
+  `GET /api/receipts`, `GET /api/receipts/:id`, `PUT /api/receipts/:id/review`
+- เปิดด้วย `STEP_OCR_URL=http://127.0.0.1:8766` ใน environment ของ Gateway (รับเฉพาะ loopback) ไม่ตั้ง = หน้าตรวจใบเสร็จบอกว่ายังไม่เปิด
+
 ## Gateway (ระยะ 3a)
 
 `src/gateway/` เป็นทางเข้าเดียวของ Browser สู่ Cloud Workspace ตาม ADR 0001 §3 Browser ไม่เห็น port ของ runtime, IPC,

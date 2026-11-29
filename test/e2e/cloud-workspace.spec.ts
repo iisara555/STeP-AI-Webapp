@@ -35,9 +35,12 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // Only what the Gateway serves is offered.
   const tools = page.getByRole('navigation', { name: 'เครื่องมือ' });
   await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
-  for (const hidden of ['ตรวจใบเสร็จ'])
-    await expect(tools.getByRole('button', { name: new RegExp('^' + hidden) })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
+
+  // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
+  await tools.getByRole('button', { name: /^ตรวจใบเสร็จ/ }).click();
+  await expect(page.getByText('ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ' })).toBeDisabled();
 
   // The organization's Skills come from the Gateway, with their details.
   await tools.getByRole('button', { name: /^ศูนย์รวม Skill/ }).click();
