@@ -200,8 +200,8 @@ test('command search selects a page and desktop rail can collapse', async ({ pag
   await page.goto('/?demo=1');
   await expect(page.getByRole('heading', { name: 'เริ่มจากเรื่องไหนดี' })).toBeVisible();
   await page.keyboard.press('Control+k');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'คำค้น', exact: true }).fill('สื่อภายใน');
-  await page.getByRole('dialog').getByRole('button', { name: 'สื่อภายใน', exact: true }).click();
+  await page.getByRole('dialog').getByRole('combobox', { name: 'ค้นหางานและคำสั่ง' }).fill('สื่อภายใน');
+  await page.getByRole('dialog').getByRole('option', { name: 'สื่อภายใน', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'สื่อภายใน', exact: true })).toBeVisible();
   if (info.project.name === 'desktop') {
     await page.getByRole('button', { name: 'ย่อแถบงาน', exact: true }).click();

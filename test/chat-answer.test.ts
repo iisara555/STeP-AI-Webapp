@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { chatStyles, TARGET } from '../scripts/sync-chat-styles.mjs';
+import { chatStyles, TARGET, uiStyles, UI_TARGET } from '../scripts/sync-chat-styles.mjs';
 
 // Answers in chat use Desktop's own renderer (harness/desktop/src/chat-markdown.tsx) and Desktop's styles for it,
 // copied into web/src/chat-rich.css by scripts/sync-chat-styles.mjs. A new engine pin must bring both along.
@@ -13,6 +13,19 @@ test('the web answer styles match the pinned Desktop', (t) => {
     chatStyles('harness'),
     'run: node scripts/sync-chat-styles.mjs harness',
   );
+});
+
+// The command palette, / Skill menu, answer feedback and the working line are Desktop's controls; their rules come
+// from the pinned Desktop the same way, into web/src/desktop-ui.css.
+test('the web chat control styles match the pinned Desktop', (t) => {
+  if (!existsSync('harness/desktop/src/chat-markdown.tsx'))
+    return t.skip('harness submodule not checked out');
+  assert.equal(
+    readFileSync(UI_TARGET, 'utf8'),
+    uiStyles('harness'),
+    'run: node scripts/sync-chat-styles.mjs harness',
+  );
+  assert.match(readFileSync('web/src/main.tsx', 'utf8'), /import '\.\/desktop-ui\.css'/);
 });
 
 test('assistant answers go through the Desktop renderer; the person’s own words stay plain text', () => {

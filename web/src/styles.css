@@ -650,6 +650,24 @@ summary {
   margin: var(--space-3-5) var(--space-2-5) var(--space-1);
   letter-spacing: 0.02em;
 }
+/* As on Desktop: a row holds the task button and its dot, so the dot sits outside the button and the row is selected. */
+.session {
+  display: flex;
+  align-items: stretch;
+  position: relative;
+  border-radius: var(--radius-sm);
+  margin-bottom: var(--space-0-5);
+}
+.session:hover {
+  background: var(--hover);
+}
+.session .session-open {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  margin-bottom: 0;
+  background: transparent;
+}
 .session-open {
   width: 100%;
   display: flex;
@@ -680,10 +698,16 @@ summary {
 }
 /* The signature move: one inset yellow marker for the current task, tool and command. */
 .nav-active,
+.session.selected,
 .session-open[aria-current='true'] {
   background: var(--selected) !important;
   color: var(--text) !important;
   box-shadow: inset 3px 0 0 var(--accent);
+}
+/* Inside a selected row the row carries the marker; the button stays flat. */
+.session.selected .session-open[aria-current='true'] {
+  background: transparent !important;
+  box-shadow: none;
 }
 .tools-group {
   margin: var(--space-2-5) var(--space-2-5) var(--space-1);
@@ -1303,9 +1327,24 @@ summary {
 }
 .message-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-1);
   margin-top: var(--space-2);
   flex-wrap: wrap;
+  transition: opacity var(--motion) var(--ease-out);
+}
+/* As on Desktop: older answers show their actions on hover or keyboard focus; the newest keeps them in view. */
+.message.assistant:not(.latest) .message-actions {
+  opacity: 0;
+}
+.message.assistant:hover .message-actions,
+.message.assistant:focus-within .message-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .message.assistant:not(.latest) .message-actions {
+    opacity: 1;
+  }
 }
 .message-actions button {
   border-color: transparent;
@@ -1338,17 +1377,9 @@ summary {
   text-align: left;
   color: var(--muted);
 }
-.activity {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  color: var(--muted);
-  font-size: var(--text-sm);
-  margin-bottom: var(--space-5);
-}
-.activity p {
-  margin: 0;
-  font-size: var(--text-xs);
+/* The working line's look comes from Desktop (desktop-ui.css); here only its place under the live answer. */
+.message.assistant .activity {
+  margin-top: var(--space-1);
 }
 .run-status {
   margin: 0 0 var(--space-6);
@@ -1500,7 +1531,7 @@ summary {
   color: var(--text);
   cursor: pointer;
 }
-/* As on Desktop: the send button names itself. Stop stays an icon. */
+/* As on Desktop: the send and stop buttons name themselves. */
 @container composer (max-width: 36rem) {
   .composer-tools {
     grid-template-columns: minmax(0, 1fr);
@@ -1517,13 +1548,6 @@ summary {
   font-size: var(--text-sm);
   font-weight: 600;
   white-space: nowrap;
-}
-.stop {
-  width: var(--space-8);
-  height: var(--space-8);
-  padding: var(--space-1-5);
-  border-radius: var(--radius-md);
-  border: 0;
 }
 .send {
   background: var(--accent);
@@ -1547,21 +1571,67 @@ summary {
   margin: var(--space-1-5) 0 0;
   color: var(--muted);
 }
+/* Desktop's chip for the chosen Skill (desktop/src/styles/skills.css): the title, then its / command. */
 .skill-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-2) var(--space-2-5) 0;
-  padding: 1px var(--space-1) 1px var(--space-2);
-  border-radius: var(--radius-pill);
+  gap: var(--space-1-5);
+  margin: var(--space-2-5) var(--space-3) 0;
+  padding: var(--space-1) var(--space-1-5) var(--space-1) var(--space-2-5);
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--text);
+  width: fit-content;
+}
+.skill-chip code {
   font-size: var(--text-xs);
+  color: var(--muted);
 }
 .skill-chip button {
   border: 0;
   padding: var(--space-0-5);
   border-radius: 50%;
+}
+/* The / Skill menu opens above the composer, as on Desktop. */
+.composer {
+  position: relative;
+}
+.team-mark {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-1-5);
+  font-size: var(--text-xs);
+}
+/* Files attached in the composer, before they go with the request. */
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin: var(--space-2-5) var(--space-3) 0;
+}
+.composer-files span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-0-5) var(--space-1) var(--space-0-5) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-xs);
+}
+.composer-files span > span {
+  border: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-files button {
+  border: 0;
+  padding: var(--space-0-5);
 }
 .artifact-pane {
   width: clamp(320px, 34%, 460px);
@@ -2562,37 +2632,6 @@ summary {
   align-items: flex-start;
   gap: var(--space-1);
 }
-.command-results {
-  display: grid;
-  max-height: 50dvh;
-  overflow: auto;
-  gap: var(--space-0-5);
-  margin-top: var(--space-3);
-}
-.command-group {
-  font-size: var(--text-xs);
-  color: var(--muted);
-  padding: var(--space-2) var(--space-2-5) var(--space-0-5);
-}
-.command-results button {
-  justify-content: space-between;
-  text-align: left;
-  border: 0;
-  padding: var(--space-1-5) var(--space-2-5);
-  font-size: var(--text-sm);
-}
-.command-results button:focus-visible {
-  outline: none;
-  background: var(--selected);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-.command-results small {
-  color: var(--muted);
-}
-.command-results + p {
-  margin: var(--space-3) 0 0;
-}
-
 /* Login and account gates */
 .login {
   min-height: 100dvh;
@@ -3193,4 +3232,20 @@ summary {
 .google-sign-in > div {
   width: fit-content;
   color-scheme: light;
+}
+
+/* Desktop's controls (desktop-ui.css) assume its borderless buttons and row labels; the web's base draws a border
+   on every button and stacks labels, so these lists get Desktop's base back. */
+.palette-list button,
+.slash-menu button,
+.feedback-actions button,
+.session-actions button {
+  border-color: transparent;
+}
+.palette-search {
+  flex-direction: row;
+  font-weight: 400;
+}
+.palette-search input:focus-visible {
+  outline: none;
 }

@@ -5,3 +5,5 @@ packages/harness-core/vendor
 test-results
 playwright-report
 harness
+# Copied from Desktop by scripts/sync-chat-styles.mjs; the test compares it byte for byte.
+web/src/desktop-ui.css

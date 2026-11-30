@@ -98,6 +98,8 @@ export interface Conversation {
   draft: string;
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
+  /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */
+  status?: string;
 }
 export interface SourceRef {
   id: string;
@@ -127,6 +129,8 @@ export interface Run {
   created_at: string;
   /** The document tool a chat run drafted with, read from its input. */
   document_tool?: string | null;
+  /** Cloud Workspace: the run's latest short progress line, as Desktop's working line shows it. */
+  activity?: string;
 }
 export interface Skill {
   tenant_id?: string;
