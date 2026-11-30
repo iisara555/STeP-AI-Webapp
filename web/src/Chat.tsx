@@ -157,8 +157,9 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
-  const [useMemory, setUseMemory] = useState(true),
-    [documents, setDocuments] = useState<string[]>([]),
+  // As on Desktop there is no memory switch: the memories that apply are listed in the consent dialog before each run.
+  const useMemory = true;
+  const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null),
     [googleConsent, setGoogleConsent] = useState(false),
@@ -1014,16 +1015,6 @@ export function Chat({
                       <Plus size={15} />
                       {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
                     </button>
-                  )}
-                  {session?.visibility !== 'workspace' && (
-                    <label className="pill">
-                      <input
-                        type="checkbox"
-                        checked={useMemory}
-                        onChange={(e) => setUseMemory(e.target.checked)}
-                      />
-                      ใช้ความจำของฉัน
-                    </label>
                   )}
                 </div>
                 <div className="composer-submit">
