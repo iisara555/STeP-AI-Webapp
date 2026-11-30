@@ -1,9 +1,14 @@
 import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import type { ReportAsk } from './ReportDialog.tsx';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
+  Blocks,
   BookOpen,
+  Bookmark,
   Brain,
+  CalendarClock,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -11,11 +16,15 @@ import {
   FileText,
   Heading2,
   List,
+  LoaderCircle,
+  Paperclip,
   Plus,
   Save,
   Sparkles,
   Square,
   Table,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from './icons.tsx';
@@ -29,6 +38,9 @@ import type {
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { ApiError, saveBlob } from './host.ts';
+import { uploadFile } from './uploads.ts';
+import { formatElapsed, runClock, useElapsed } from './run-clock.ts';
+import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
@@ -41,7 +53,8 @@ import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { DraftBook } from './drafts.ts';
-import { cloudMode } from './gateway.ts';
+import { cloudMode, pageAvailable } from './gateway.ts';
+import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
@@ -60,6 +73,15 @@ const QUICK_STARTS = [
   },
 ];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
+// Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
+const SavedThinking = lazy(() =>
+  import('../../harness/desktop/src/thinking-panel.tsx').then((m) => ({ default: m.SavedThinking })),
+);
+/** Desktop's request to answer again (desktop/electron/memory.ts REVISE_REQUEST, app-dialogs.tsx). */
+const reviseRequest = (note: string, answer: string, latest: boolean) => {
+  const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
+  return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
+};
 const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
   provider: string;
@@ -91,6 +113,21 @@ const documentParts = (body: string, tool?: DocumentToolId) => {
     return null;
   }
 };
+/** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
+const trailingSkillToken = (value: string) => {
+  const match = /(?:^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u.exec(value);
+  return match ? { query: match[1], start: match.index + match[0].indexOf('/') } : undefined;
+};
+const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+/** How long an answer took, from the request to the reply, as Desktop's "ใช้เวลา" shows it. */
+const answerTime = (messages: ChatMessage[], index: number) => {
+  if (typeof messages[index].ms === 'number') return formatElapsed(messages[index].ms);
+  const answered = Date.parse(messages[index].created_at);
+  const asked = Date.parse(
+    [...messages.slice(0, index)].reverse().find((m) => m.role === 'user')?.created_at ?? '',
+  );
+  return answered > asked ? formatElapsed(answered - asked) : '';
+};
 const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
@@ -106,6 +143,9 @@ export function Chat({
   setSession,
   skill,
   clearSkill,
+  onSkill,
+  onOpenPage,
+  onReport,
   newSession,
   prepared,
   consumePrepared,
@@ -117,6 +157,11 @@ export function Chat({
   setSession: Dispatch<SetStateAction<Conversation | null>>;
   skill: Skill | null;
   clearSkill: () => void;
+  /** Picks a Skill for this task from the composer's / menu, keeping the open conversation. */
+  onSkill: (skill: Skill) => void;
+  onOpenPage: (page: Page) => void;
+  /** Desktop's "แจ้งปัญหา / เสนอแนะ", when the Gateway has the administrators' intake. */
+  onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
   prepared: PreparedText | null;
   consumePrepared: () => void;
@@ -128,16 +173,25 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
-  const [useMemory, setUseMemory] = useState(true),
-    [documents, setDocuments] = useState<string[]>([]),
+  // As on Desktop there is no memory switch: the memories that apply are listed in the consent dialog before each run.
+  const useMemory = true;
+  const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null),
     [googleConsent, setGoogleConsent] = useState(false),
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
-    [remember, setRemember] = useState<ChatMessage | null>(null);
+    [remember, setRemember] = useState<ChatMessage | null>(null),
+    [fixing, setFixing] = useState<ChatMessage | null>(null),
+    [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
+  const [slashIndex, setSlashIndex] = useState(0),
+    [slashAtCaret, setSlashAtCaret] = useState(false),
+    [attached, setAttached] = useState<{ id: string; name: string }[]>([]),
+    [attaching, setAttaching] = useState(false),
+    [copied, setCopied] = useState('');
+  const filePicker = useRef<HTMLInputElement>(null);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -188,6 +242,7 @@ export function Chat({
     setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     setPlan(null);
     setMenu(false);
+    setAttached([]);
     setDraftOpen(
       Boolean(
         session && ((handoff && session.draft) || drafts.get(session).text !== drafts.get(session).savedText),
@@ -287,6 +342,88 @@ export function Chat({
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
+  // The status bar shows how long the open task's run has taken, as on Desktop.
+  const startedAt = active && run ? Date.parse(run.created_at) || 0 : 0;
+  useEffect(() => {
+    runClock.set(startedAt);
+    return () => runClock.set(0);
+  }, [startedAt]);
+  const elapsed = useElapsed(startedAt);
+  // Desktop's one working line: the run's latest step, else what it is waiting on; each replaces the last.
+  const working =
+    run?.status === 'queued'
+      ? 'กำลังรอคิว AI'
+      : run?.activity || (run?.partial ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
+  const live = active && run?.partial && !run.partial.includes('<document_draft>') ? run.partial : '';
+  const lastAnswer = messages.map((m) => m.role).lastIndexOf('assistant');
+  const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
+  // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.
+  const slash = trailingSkillToken(text);
+  const myTeam = memberProfile?.team || '';
+  const forTeam = (s: Skill) =>
+    Boolean(myTeam) && (s.metadata.owner === myTeam || strings(s.metadata.teams).includes(myTeam));
+  const slashQuery = slash?.query.toLowerCase();
+  const slashMatches =
+    slashQuery === undefined
+      ? []
+      : data.skills
+          .filter(
+            (s) =>
+              (!s.tenant_id || s.tenant_id === tenant) &&
+              !s.metadata.developerOnly &&
+              !s.metadata.webUnsupported &&
+              s.skill_key !== 'receipt-audit' &&
+              (!slashQuery ||
+                [s.skill_key, s.title, s.description, ...strings(s.metadata.triggers)].some((v) =>
+                  v.toLowerCase().includes(slashQuery),
+                )),
+          )
+          .sort(
+            (a, b) =>
+              Number(!a.skill_key.startsWith(slashQuery)) - Number(!b.skill_key.startsWith(slashQuery)) ||
+              Number(!forTeam(a)) - Number(!forTeam(b)),
+          )
+          .slice(0, 8);
+  const activeSlash = slashAtCaret ? slashMatches[slashIndex] || slashMatches[0] : undefined;
+  const activeSlashOption = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (activeSlash) activeSlashOption.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeSlash?.id]);
+  const caretAtEnd = (input: HTMLTextAreaElement) =>
+    input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+  const pickSkill = (picked: Skill) => {
+    onSkill(picked);
+    setText((current) => {
+      const token = trailingSkillToken(current);
+      return token ? current.slice(0, token.start).trimEnd() : current;
+    });
+    setSlashIndex(0);
+    setTimeout(() => composer.current?.focus(), 0);
+  };
+  // As Desktop's +: the file goes to this task's Workspace, where its AI reads it; the request names it.
+  const attach = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setAttaching(true);
+    try {
+      for (const file of [...files]) {
+        const doc = await uploadFile(
+          host,
+          tenant,
+          session?.workspace_id ?? workspace?.id ?? null,
+          'private',
+          file,
+        );
+        setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setAttaching(false);
+      if (filePicker.current) filePicker.current.value = '';
+    }
+  };
+  const request = () =>
+    attached.length ? `${text.trim()}\n\nไฟล์แนบ: ${attached.map((f) => f.name).join(', ')}` : text;
   const visibleDocs = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
@@ -318,12 +455,12 @@ export function Chat({
     }
   };
   const send = async () => {
-    if (!text.trim() || busy) return;
-    if (session) return preview();
+    if (!text.trim() || busy || attaching) return;
+    if (session) return preview(session.id, request());
     setBusy(true);
     try {
       await onPrepare(
-        { title: titleFrom(text), draft: '', message: text, skillKey: skill?.skill_key },
+        { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
         { submit: true, documents },
       );
     } catch (e) {
@@ -343,7 +480,7 @@ export function Chat({
         session: id,
         kind: 'chat',
         requestId: crypto.randomUUID(),
-        message: text,
+        message: request(),
         skill: skill?.skill_key,
         documentTool: turnDocumentTool(
           documentTool,
@@ -359,6 +496,7 @@ export function Chat({
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
       setText('');
+      setAttached([]);
       setRun(result);
       const state = await host
         .call<{ session: Conversation; messages: ChatMessage[] }>('session.read', {
@@ -399,6 +537,26 @@ export function Chat({
         });
     } catch (e) {
       fail(e);
+    }
+  };
+  // Desktop's 👍/👎: saved on the answer in the Workspace; the list shows it at once.
+  const rate = async (message: ChatMessage, rating: 'good' | 'fix' | null) => {
+    if (!session || typeof message.index !== 'number') return false;
+    const id = session.id;
+    try {
+      await host.call('message.feedback', { tenant, id, index: message.index, rating });
+      if (currentSession.current === id)
+        setMessages((list) =>
+          list.map((m) => {
+            if (m.id !== message.id) return m;
+            const { feedback: _old, ...rest } = m;
+            return rating ? { ...rest, feedback: rating } : rest;
+          }),
+        );
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
     }
   };
   const removeSession = async () => {
@@ -502,6 +660,62 @@ export function Chat({
                       <Download size={15} />
                       ส่งออก Markdown
                     </button>
+                    <button
+                      role="menuitem"
+                      onClick={() => {
+                        setMenu(false);
+                        saveBlob(
+                          new Blob(
+                            [
+                              JSON.stringify(
+                                {
+                                  title: session.title,
+                                  messages: messages.map((m) => ({
+                                    role: m.role,
+                                    text: m.body,
+                                    ...(m.created_at ? { at: m.created_at } : {}),
+                                  })),
+                                  draft,
+                                },
+                                null,
+                                2,
+                              ),
+                            ],
+                            { type: 'application/json;charset=utf-8' },
+                          ),
+                          'บทสนทนา.json',
+                        );
+                      }}
+                    >
+                      <Download size={15} />
+                      บันทึกบทสนทนาเป็นไฟล์
+                    </button>
+                    <hr />
+                    {pageAvailable('memory') && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenu(false);
+                          onOpenPage('memory');
+                        }}
+                      >
+                        <Brain size={15} />
+                        ความจำ
+                      </button>
+                    )}
+                    {pageAvailable('schedules') && (
+                      <button
+                        role="menuitem"
+                        title="ตั้งให้ผู้ช่วยทำงานซ้ำตามเวลา เช่น ทุกเช้าวันทำงาน"
+                        onClick={() => {
+                          setMenu(false);
+                          onOpenPage('schedules');
+                        }}
+                      >
+                        <CalendarClock size={15} />
+                        งานตั้งเวลา
+                      </button>
+                    )}
                     <hr />
                     <button
                       role="menuitem"
@@ -538,10 +752,14 @@ export function Chat({
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
-            {messages.map((m) => (
+            {messages.map((m, index) => (
               <article
                 key={m.id}
-                className={'message ' + (m.role === 'user' ? 'user' : 'assistant')}
+                className={
+                  'message ' +
+                  (m.role === 'user' ? 'user' : 'assistant') +
+                  (index === lastAnswer && !active ? ' latest' : '')
+                }
                 aria-label={m.role === 'user' ? 'คุณ' : assistant}
               >
                 {m.role === 'assistant' && documentParts(m.body, documentTool) ? (
@@ -555,7 +773,14 @@ export function Chat({
                     />
                   </>
                 ) : m.role === 'assistant' ? (
-                  <ChatAnswer text={m.body} />
+                  <>
+                    {Boolean(m.thinking) && (
+                      <Suspense fallback={null}>
+                        <SavedThinking value={m.thinking} />
+                      </Suspense>
+                    )}
+                    <ChatAnswer text={m.body} />
+                  </>
                 ) : (
                   <div className="message-body">{m.body}</div>
                 )}
@@ -570,47 +795,90 @@ export function Chat({
                   </div>
                 )}
                 {m.role === 'assistant' && (
-                  // As on Desktop: copy and memory are icons; the one action that moves the answer on has a name.
+                  // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
                   <div className="message-actions">
                     <button
                       className="icon-button"
-                      onClick={() => void navigator.clipboard.writeText(m.body).catch(fail)}
-                      aria-label="คัดลอกคำตอบ"
-                      title="คัดลอกคำตอบ"
+                      onClick={() =>
+                        void navigator.clipboard
+                          .writeText(m.body)
+                          .then(() => {
+                            setCopied(m.id);
+                            setTimeout(() => setCopied((id) => (id === m.id ? '' : id)), 1500);
+                          })
+                          .catch(fail)
+                      }
+                      aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                      title="คัดลอก"
                     >
-                      <Copy size={14} />
+                      {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
                     </button>
                     <button
                       className="message-open"
+                      title="เปิดในผลงาน"
                       onClick={() => {
                         setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
                         setDraftOpen(true);
                       }}
                     >
-                      <FileText size={14} />
+                      <FileText size={15} />
                       เปิดในผลงาน
                     </button>
-                    <button
-                      className="icon-button"
-                      onClick={() => setRemember(m)}
-                      aria-label="บันทึกความจำ"
-                      title="บันทึกความจำ"
-                    >
-                      <Brain size={14} />
-                    </button>
+                    <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
+                      {typeof m.index === 'number' && (
+                        <>
+                          <button
+                            className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}
+                            aria-label="ดี"
+                            aria-pressed={m.feedback === 'good'}
+                            title="คำตอบนี้ดี"
+                            onClick={() => void rate(m, m.feedback === 'good' ? null : 'good')}
+                          >
+                            <ThumbsUp size={15} />
+                          </button>
+                          <button
+                            className={'icon-button' + (m.feedback === 'fix' ? ' active' : '')}
+                            aria-label="ต้องแก้"
+                            aria-pressed={m.feedback === 'fix'}
+                            title="คำตอบนี้ต้องแก้"
+                            onClick={() => {
+                              if (m.feedback === 'fix') return void rate(m, null);
+                              setFixNote('');
+                              setFixing(m);
+                            }}
+                          >
+                            <ThumbsDown size={15} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="icon-button"
+                        onClick={() => setRemember(m)}
+                        aria-label="จำสิ่งนี้"
+                        title="จำสิ่งนี้ไว้ใช้กับงานถัดไป"
+                      >
+                        <Bookmark size={15} />
+                      </button>
+                    </span>
+                    {answerTime(messages, index) && (
+                      <span className="answer-time" title="เวลาตั้งแต่ส่งคำถามจนได้คำตอบ">
+                        ใช้เวลา {answerTime(messages, index)}
+                      </span>
+                    )}
                   </div>
                 )}
               </article>
             ))}
             {active && (
-              <div className="activity">
-                <Busy
-                  label={
-                    run?.status === 'queued' ? 'กำลังรอคิว AI' : assistant + ' กำลังอ่านข้อมูลที่คุณเลือก'
-                  }
-                />
-                <p>คุณกลับมาดูงานนี้ภายหลังได้</p>
-              </div>
+              // As on Desktop: the answer streams in place, with one quiet working line under it.
+              <article className="message assistant" aria-label={assistant}>
+                {live && <ChatAnswer text={live} />}
+                <div className="activity" role="status" aria-live="polite">
+                  <ThinkingScribble kind={waitingKind(working)} />
+                  <span>{working}</span>
+                  <span className="activity-detail">{elapsed || '0:00'}</span>
+                </div>
+              </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
               <div className={'run-status ' + (run.status === 'cancelled' ? 'neutral' : '')} role="status">
@@ -625,6 +893,29 @@ export function Chat({
                     : errorView(run.error_code || 'RUN_INTERRUPTED').detail}
                 </p>
                 <small>รหัสปัญหา: {run.error_code || run.status}</small>
+              </div>
+            )}
+            {run && ['failed', 'interrupted'].includes(run.status) && lastRequest && (
+              // As on Desktop: try the same request again, or put it back in the box to edit.
+              <div className="retry-row">
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setText(lastRequest);
+                    void preview(session?.id, lastRequest);
+                  }}
+                >
+                  ลองอีกครั้ง
+                </button>
+                <button
+                  className="quiet"
+                  onClick={() => {
+                    setText(lastRequest);
+                    setTimeout(() => composer.current?.focus(), 0);
+                  }}
+                >
+                  แก้คำขอ
+                </button>
               </div>
             )}
             <div ref={bottom} />
@@ -645,22 +936,112 @@ export function Chat({
               }}
             >
               {skill && (
-                <span className="skill-chip">
-                  Skill · {skill.title}
-                  <button type="button" aria-label="นำ Skill ออก" onClick={clearSkill}>
+                // As on Desktop: the chosen Skill, then its / command.
+                <div className="skill-chip">
+                  <Blocks size={13} />
+                  ใช้ Skill: <strong>{skill.title}</strong>
+                  <code>/{skill.skill_key}</code>
+                  <button
+                    type="button"
+                    aria-label="นำ Skill ออก"
+                    title="เลิกใช้ Skill นี้"
+                    onClick={clearSkill}
+                  >
                     <X size={13} />
                   </button>
-                </span>
+                </div>
+              )}
+              {activeSlash && (
+                <div id="composer-skills" className="slash-menu" role="listbox" aria-label="เลือก Skill">
+                  {slashMatches.map((s) => {
+                    const current = s.id === activeSlash.id;
+                    return (
+                      <button
+                        key={s.id}
+                        id={`composer-skill-${s.skill_key}`}
+                        ref={current ? activeSlashOption : undefined}
+                        type="button"
+                        tabIndex={-1}
+                        role="option"
+                        aria-selected={current}
+                        className={current ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickSkill(s)}
+                      >
+                        <span className="slash-title">
+                          {s.title}
+                          {forTeam(s) && <small className="team-mark">ทีมคุณ</small>}
+                        </span>
+                        <small className="slash-desc">{s.description}</small>
+                        <code>/{s.skill_key}</code>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {attached.length > 0 && (
+                <div className="composer-files" aria-label="ไฟล์ที่แนบกับคำขอนี้">
+                  {attached.map((f) => (
+                    <span key={f.id}>
+                      <Paperclip size={12} aria-hidden="true" />
+                      <span>{f.name}</span>
+                      <button
+                        type="button"
+                        aria-label={'นำไฟล์ออก ' + f.name}
+                        title="นำไฟล์ออก"
+                        onClick={() => setAttached((list) => list.filter((x) => x.id !== f.id))}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
               )}
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
-                placeholder="พิมพ์งานที่อยากให้ช่วย"
+                aria-controls={activeSlash ? 'composer-skills' : undefined}
+                aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
+                placeholder={
+                  skill
+                    ? `บอกงานสำหรับ ${skill.title}…`
+                    : 'พิมพ์งานที่อยากให้ช่วย หรือพิมพ์ / เพื่อเลือก Skill'
+                }
                 value={text}
                 maxLength={20000}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setSlashAtCaret(caretAtEnd(e.currentTarget));
+                  setText(e.target.value);
+                  setSlashIndex(0);
+                }}
+                onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
+                onBlur={() => setSlashAtCaret(false)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  const atSlash =
+                    slash && caretAtEnd(e.currentTarget) && !e.altKey && !e.ctrlKey && !e.metaKey;
+                  if (atSlash && e.key === 'Escape') {
+                    e.preventDefault();
+                    setText(text.slice(0, slash.start).trimEnd());
+                    return;
+                  }
+                  if (
+                    atSlash &&
+                    activeSlash &&
+                    !e.shiftKey &&
+                    ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)
+                  ) {
+                    e.preventDefault();
+                    if (e.key === 'ArrowDown') setSlashIndex((i) => Math.min(i + 1, slashMatches.length - 1));
+                    else if (e.key === 'ArrowUp') setSlashIndex((i) => Math.max(i - 1, 0));
+                    else pickSkill(activeSlash);
+                    return;
+                  }
+                  if (e.key === 'Backspace' && !text && skill) {
+                    clearSkill();
+                    return;
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void send();
                   }
@@ -669,6 +1050,29 @@ export function Chat({
               />
               <div className="composer-tools">
                 <div className="composer-options">
+                  {cloud && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button composer-add composer-attach"
+                        aria-label="แนบไฟล์"
+                        title="แนบไฟล์ให้ AI อ่าน"
+                        disabled={active || attaching || busy}
+                        onClick={() => filePicker.current?.click()}
+                      >
+                        {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
+                      </button>
+                      <input
+                        ref={filePicker}
+                        type="file"
+                        hidden
+                        multiple
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.docx,.xlsx,.pptx"
+                        aria-label="เลือกไฟล์แนบ"
+                        onChange={(e) => void attach(e.currentTarget.files)}
+                      />
+                    </>
+                  )}
                   {!cloud && (
                     <button
                       type="button"
@@ -683,23 +1087,13 @@ export function Chat({
                       {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
                     </button>
                   )}
-                  {session?.visibility !== 'workspace' && (
-                    <label className="pill">
-                      <input
-                        type="checkbox"
-                        checked={useMemory}
-                        onChange={(e) => setUseMemory(e.target.checked)}
-                      />
-                      ใช้ความจำของฉัน
-                    </label>
-                  )}
                 </div>
                 <div className="composer-submit">
                   {active ? (
                     <button
                       type="button"
-                      className="stop"
-                      aria-label="หยุดงาน"
+                      className="send stop"
+                      title="หยุดงาน"
                       disabled={run?.actor_id !== data.user.id}
                       onClick={() =>
                         void host
@@ -708,13 +1102,14 @@ export function Chat({
                           .catch(fail)
                       }
                     >
-                      <Square size={14} />
+                      <Square size={15} aria-hidden="true" />
+                      หยุดงาน
                     </button>
                   ) : (
                     <button
                       className="send"
                       title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
-                      disabled={!text.trim() || busy}
+                      disabled={!text.trim() || busy || attaching}
                     >
                       {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
                       ส่งคำขอ
@@ -1000,6 +1395,52 @@ export function Chat({
           ) : (
             <pre className="source-text">{source.body}</pre>
           )}
+        </Modal>
+      )}
+      {fixing && (
+        <Modal title="คำตอบนี้ต้องแก้อะไร" onClose={() => setFixing(null)}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const answer = fixing,
+                note = fixNote.trim();
+              setFixing(null);
+              if (!(await rate(answer, 'fix')) || !note || active || !session) return;
+              // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
+              const revised = reviseRequest(note, answer.body, messages.indexOf(answer) === lastAnswer);
+              setText(revised);
+              void preview(session.id, revised);
+            }}
+          >
+            <label>
+              บอกสั้น ๆ ว่าควรแก้อะไร เช่น “สรุปเป็นตาราง” หรือ “ใช้ภาษาทางการกว่านี้”
+              <textarea
+                autoFocus
+                rows={3}
+                maxLength={1000}
+                value={fixNote}
+                onChange={(e) => setFixNote(e.target.value)}
+              />
+            </label>
+            {onReport && session && typeof fixing.index === 'number' && (
+              <button
+                type="button"
+                className="feedback-report"
+                onClick={() => {
+                  onReport({ answerOf: session.id, index: fixing.index, text: fixNote.trim() });
+                  setFixing(null);
+                }}
+              >
+                คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน
+              </button>
+            )}
+            <footer>
+              <button type="button" onClick={() => setFixing(null)}>
+                ยกเลิก
+              </button>
+              <button className="primary">{fixNote.trim() && !active ? 'แก้คำตอบ' : 'ส่งความเห็น'}</button>
+            </footer>
+          </form>
         </Modal>
       )}
       {remember && (

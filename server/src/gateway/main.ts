@@ -9,6 +9,7 @@ import { fileAudit } from './audit.ts';
 import { internalTokens } from '../ai-proxy/internal-token.ts';
 import { googleIdTokenAuth, type Authenticator } from './auth.ts';
 import { createGateway } from './http.ts';
+import { FeedbackService } from './feedback.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { skillLibrary } from './skills.ts';
@@ -170,6 +171,17 @@ const server = createGateway({
   memories: new MemoryStore(dataRoot),
   profiles,
   schedules,
+  // "แจ้งปัญหา / เสนอแนะ" goes to Desktop's intake unless STEP_FEEDBACK=off; STEP_FEEDBACK_URL names another one.
+  ...(process.env.STEP_FEEDBACK === 'off'
+    ? {}
+    : {
+        feedback: new FeedbackService({
+          manager,
+          profiles,
+          privacy: (text) => privacy.evaluatePrivacyGate(text),
+          url: process.env.STEP_FEEDBACK_URL || undefined,
+        }),
+      }),
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
   files: new FileStore(manager, {
     fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,

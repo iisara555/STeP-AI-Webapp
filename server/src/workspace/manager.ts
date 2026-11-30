@@ -3,7 +3,9 @@
 // be granted explicitly, never by being in the same tenant.
 import {
   AskInput,
+  ConversationEdit,
   DraftEdit,
+  MessageFeedback,
   newWorkspaceId,
   ProviderGrant,
   parse,
@@ -234,6 +236,21 @@ export class RuntimeManager {
   async saveDraft(actor: string, workspaceId: string, edit: DraftEdit): Promise<DraftState> {
     const checked = parse(DraftEdit, edit, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('saveDraft', checked));
+  }
+
+  async editConversation(actor: string, workspaceId: string, edit: ConversationEdit) {
+    const checked = parse(ConversationEdit, edit, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('editConversation', checked));
+  }
+
+  async deleteConversation(actor: string, workspaceId: string, sessionId: string) {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('deleteConversation', ref));
+  }
+
+  async feedback(actor: string, workspaceId: string, rating: MessageFeedback) {
+    const checked = parse(MessageFeedback, rating, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('feedback', checked));
   }
 
   /** Cancels a running answer. A stopped runtime has nothing running, so there is nothing to cancel. */

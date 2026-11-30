@@ -8,7 +8,9 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ShieldCheck, Brain, FolderOpen, Check } from './icons.tsx';
+import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
+import { useRunElapsed } from './run-clock.ts';
+import { useZoom } from './zoom.ts';
 import type { Snapshot, Workspace, Conversation, Skill } from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
 import { demoHost } from './demo.ts';
@@ -18,6 +20,7 @@ import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
 import { Chat, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
+import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
 import { Sidebar, SidebarRail, sidebarChoice, tools } from './Sidebar.tsx';
 import { useTheme } from './ThemeSelect.tsx';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
@@ -99,13 +102,18 @@ export function App() {
   const [error, setError] = useState<unknown>(null),
     [loading, setLoading] = useState(false),
     [mobile, setMobile] = useState(false),
-    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null);
+    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
+    [removing, setRemoving] = useState<Conversation | null>(null),
+    [report, setReport] = useState<ReportAsk | null>(null),
+    [intake, setIntake] = useState('');
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
   const [fullSidebar, setFullSidebar] = useState(sidebarChoice.read()),
     [palette, setPalette] = useState(false),
     [historyQuery, setHistoryQuery] = useState('');
   const [theme, setTheme] = useTheme();
+  const zoom = useZoom();
+  const elapsed = useRunElapsed();
   const isNarrow = useSyncExternalStore(subscribeNarrow, () => narrow.matches);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
@@ -122,6 +130,18 @@ export function App() {
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   const hasUnsaved = drafts.hasUnsaved();
   useEffect(() => () => drafts.clear(), [drafts]);
+  // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
+  useEffect(() => {
+    if (!gateway || !data?.user.id) return;
+    let live = true;
+    host
+      .call<{ available: boolean; host?: string }>('feedback.state', {})
+      .then((state) => live && setIntake(state.available ? state.host || '' : ''))
+      .catch(() => live && setIntake(''));
+    return () => {
+      live = false;
+    };
+  }, [host, data?.user.id]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const protect = (event: BeforeUnloadEvent) => {
@@ -372,6 +392,9 @@ export function App() {
       } else if (k === 'm' && e.shiftKey) {
         e.preventDefault();
         changePage('memory');
+      } else if (k === 'b' && e.shiftKey && pageAvailable('schedules')) {
+        e.preventDefault();
+        changePage('schedules');
       } else if (k === ',') {
         e.preventDefault();
         changePage('settings');
@@ -556,6 +579,28 @@ export function App() {
           .filter(Boolean)
           .join(' · '),
   };
+  const zoomItems = [
+    { id: 'zoom-in', label: 'ขยายตัวอักษร', hint: mod + '=', run: zoom.in },
+    { id: 'zoom-out', label: 'ย่อตัวอักษร', hint: mod + '-', run: zoom.out },
+    { id: 'zoom-reset', label: 'ขนาดปกติ', hint: mod + '0', run: zoom.reset },
+  ];
+  // Desktop's task-row actions. Pin and rename keep the task where it is; deleting asks first, as on Desktop.
+  const taskActions = {
+    pin: (s: Conversation) =>
+      void host
+        .call('session.pin', { tenant, id: s.id, pinned: !s.pinned })
+        .then(() => refresh())
+        .catch(setError),
+    rename: (s: Conversation, title: string) =>
+      void host
+        .call('session.rename', { tenant, id: s.id, title })
+        .then(async () => {
+          await refresh();
+          if (session?.id === s.id) setSession({ ...session, title });
+        })
+        .catch(setError),
+    remove: (s: Conversation) => setRemoving(s),
+  };
   const skillCount = data.skills.filter(
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
   ).length;
@@ -573,8 +618,8 @@ export function App() {
       label: 'มุมมอง',
       theme: true,
       items: isNarrow
-        ? []
-        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }],
+        ? zoomItems
+        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }, ...zoomItems],
     },
     {
       label: 'เครื่องมือ',
@@ -583,7 +628,7 @@ export function App() {
         .map((t) => ({
           id: t.id,
           label: t.label,
-          hint: t.id === 'memory' ? mod + 'Shift+M' : undefined,
+          hint: t.id === 'memory' ? mod + 'Shift+M' : t.id === 'schedules' ? mod + 'Shift+B' : undefined,
           run: () => changePage(t.id),
         })),
     },
@@ -594,6 +639,7 @@ export function App() {
           ? [{ id: 'settings', label: 'การตั้งค่า', hint: mod + ',', run: () => changePage('settings') }]
           : []),
         { id: 'help', label: 'คู่มือและความสามารถ', run: () => changePage('help') },
+        ...(intake ? [{ id: 'feedback', label: 'แจ้งปัญหา / เสนอแนะ', run: () => setReport({}) }] : []),
         { id: 'logout', label: 'ออกจากระบบ', run: () => void logout(), danger: true },
       ],
     },
@@ -608,6 +654,7 @@ export function App() {
         onSidebar={toggleSidebar}
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
+        onFeedback={intake ? () => setReport({}) : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspace={(id) => {
@@ -641,6 +688,7 @@ export function App() {
             page={page}
             sessions={sessions}
             currentSession={session?.id}
+            team={memberProfile?.team}
             skillCount={skillCount}
             profile={profile}
             update={update}
@@ -651,6 +699,7 @@ export function App() {
               setSession(s);
               changePage('chat');
             }}
+            onTask={gateway ? taskActions : undefined}
             onNew={newTask}
             onUpdate={() => setDialog('update')}
           />
@@ -672,6 +721,9 @@ export function App() {
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
+                  onSkill={setSkill}
+                  onOpenPage={changePage}
+                  onReport={intake ? setReport : undefined}
                 />
               )}
               {page === 'documents' && <Documents {...props} />}
@@ -737,6 +789,12 @@ export function App() {
                 'ออฟไลน์ · เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
               )}
             </span>
+            {elapsed && (
+              <span className="status-item" title="เวลาที่งานนี้ใช้">
+                <Timer size={12} />
+                {elapsed}
+              </span>
+            )}
             {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
@@ -779,6 +837,42 @@ export function App() {
           />
         </div>
       )}
+      {report && (
+        <ReportDialog
+          host={host}
+          tenant={tenant}
+          ask={report}
+          intake={intake}
+          userName={memberProfile?.display_name || data.user.name || ''}
+          team={memberProfile?.team || ''}
+          onClose={() => setReport(null)}
+        />
+      )}
+      {removing && (
+        <Modal title="ลบงานนี้?" onClose={() => setRemoving(null)}>
+          <p>“{removing.title}” พร้อมบทสนทนาและร่างจะถูกลบออกจาก Workspace และกู้คืนไม่ได้</p>
+          <footer>
+            <button onClick={() => setRemoving(null)}>ยกเลิก</button>
+            <button
+              className="danger"
+              onClick={() => {
+                const target = removing;
+                setRemoving(null);
+                void host
+                  .call('session.delete', { tenant, id: target.id })
+                  .then(async () => {
+                    drafts.forget(target.id);
+                    if (session?.id === target.id) setSession(null);
+                    await refresh();
+                  })
+                  .catch(setError);
+              }}
+            >
+              ลบงาน
+            </button>
+          </footer>
+        </Modal>
+      )}
       {discardAction && (
         <Modal title="มีร่างที่ยังไม่บันทึก" onClose={() => setDiscardAction(null)}>
           <p>
@@ -807,6 +901,8 @@ export function App() {
           tenant={tenant}
           sessions={sessions}
           onClose={() => setPalette(false)}
+          onNew={newTask}
+          onTheme={setTheme}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');

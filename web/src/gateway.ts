@@ -205,6 +205,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   /** Workspace of each run this tab knows about. */
   const runWorkspace = new Map<string, string>();
   const partial = new Map<string, string>();
+  /** The latest short progress line of each followed run (Desktop's working line). */
+  const activity = new Map<string, string>();
   const finished = new Map<string, Finished>();
   const streams = new Map<string, AbortController>();
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
@@ -229,7 +231,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   /** One authenticated call; a refused credential signs the tab out, other refusals become the Gateway's code. */
   async function gatewayFetch(
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: { json: unknown } | { file: Blob },
     timeoutMs = 25_000,
@@ -266,7 +268,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function request<T>(
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
   ): Promise<T> {
@@ -380,14 +382,20 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   function apply(type: string, data: any) {
     const runId = typeof data.runId === 'string' ? data.runId : typeof data.id === 'string' ? data.id : '';
-    if (type === 'delta' && runId) partial.set(runId, (partial.get(runId) ?? '') + String(data.text ?? ''));
+    if (type === 'activity' && runId && typeof data.text === 'string')
+      activity.set(runId, data.text.slice(0, 200));
+    else if (type === 'delta' && runId)
+      partial.set(runId, (partial.get(runId) ?? '') + String(data.text ?? ''));
     else if (type === 'discard' && runId) {
       const text = partial.get(runId) ?? '';
       partial.set(runId, text.slice(0, Math.max(0, text.length - Number(data.count ?? 0))));
     } else if (type === 'run' && runId && data.status && data.status !== 'running')
       finished.set(runId, { answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] });
     // A reset means older events are gone; finished results are read from the conversation instead.
-    else if (type === 'reset') partial.clear();
+    else if (type === 'reset') {
+      partial.clear();
+      activity.clear();
+    }
   }
 
   async function toRun(run: GatewayRun, result: unknown = null): Promise<Run> {
@@ -404,20 +412,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       result,
       created_at: run.startedAt,
       document_tool: null,
+      ...(run.status === 'running' && activity.get(run.id) ? { activity: activity.get(run.id) } : {}),
     };
   }
 
   async function messages(workspaceId: string, sessionId: string): Promise<ChatMessage[]> {
-    const rows = await request<{ role: 'user' | 'assistant'; text: string; at?: string }[]>(
-      'GET',
-      `/api/workspaces/${workspaceId}/conversations/${sessionId}/messages`,
-    );
-    return rows.map((m, index) => ({
-      id: `${sessionId}:${index}`,
+    const rows = await request<
+      {
+        role: 'user' | 'assistant';
+        text: string;
+        at?: string;
+        index?: number;
+        feedback?: 'good' | 'fix';
+        ms?: number;
+        thinking?: unknown;
+      }[]
+    >('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/messages`);
+    return rows.map((m, position) => ({
+      id: `${sessionId}:${m.index ?? position}`,
       role: m.role,
       body: m.text,
       sources: [],
       created_at: m.at ?? '',
+      ...(typeof m.index === 'number' ? { index: m.index } : {}),
+      ...(m.feedback ? { feedback: m.feedback } : {}),
+      ...(typeof m.ms === 'number' ? { ms: m.ms } : {}),
+      ...(m.thinking ? { thinking: m.thinking } : {}),
     }));
   }
 
@@ -432,10 +452,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     const home = list[0]?.id;
     const sessions: Conversation[] = [];
     for (const ws of list) {
-      const conversations = await request<{ id: string; title: string; updatedAt?: string }[]>(
-        'GET',
-        `/api/workspaces/${ws.id}/conversations`,
-      );
+      const conversations = await request<
+        { id: string; title: string; status?: string; updatedAt?: string; pinned?: boolean }[]
+      >('GET', `/api/workspaces/${ws.id}/conversations`);
       for (const c of conversations)
         sessions.push({
           id: conversationId(ws.id, c.id),
@@ -448,6 +467,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           version: 1,
           draft: '',
           created_at: c.updatedAt ?? ws.createdAt,
+          ...(c.status ? { status: c.status } : {}),
+          ...(c.pinned ? { pinned: true } : {}),
         });
     }
     sessions.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -511,7 +532,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     async signOut() {
       // Stops following runs; the runs themselves go on in their Workspaces.
       for (const controller of streams.values()) controller.abort();
-      for (const map of [streams, runWorkspace, partial, finished, pendingCopies, preparedCopies])
+      for (const map of [streams, runWorkspace, partial, activity, finished, pendingCopies, preparedCopies])
         map.clear();
       identity = undefined;
       clearCredential();
@@ -604,6 +625,43 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 })),
               ),
             };
+          }
+          // Desktop's task-row actions and answer ratings.
+          case 'session.rename':
+          case 'session.pin': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request('PATCH', `/api/workspaces/${workspaceId}/conversations/${sessionId}`, {
+              ...(action === 'session.rename' ? { title: String(input.title ?? '') } : {}),
+              ...(action === 'session.pin' ? { pinned: input.pinned === true } : {}),
+            });
+          }
+          case 'session.delete': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            await request('DELETE', `/api/workspaces/${workspaceId}/conversations/${sessionId}`);
+            return { ok: true };
+          }
+          case 'message.feedback': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<{ rating: 'good' | 'fix' | null }>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/messages/${Number(input.index)}/feedback`,
+              { rating: input.rating === 'good' || input.rating === 'fix' ? input.rating : null },
+            );
+          }
+          // Desktop's "แจ้งปัญหา / เสนอแนะ", sent by the Gateway to the same intake as Desktop.
+          case 'feedback.state':
+            return request<{ available: boolean; host?: string }>('GET', '/api/feedback');
+          case 'feedback.send': {
+            const answer =
+              typeof input.answerOf === 'string' && typeof input.index === 'number'
+                ? { ...splitConversation(input.answerOf), index: input.index }
+                : undefined;
+            return request<{ reference: string }>('POST', '/api/feedback', {
+              category: input.category,
+              text: String(input.text ?? ''),
+              includeName: input.includeName === true,
+              ...(answer ? { answer } : {}),
+            });
           }
           case 'session.search': {
             const query = String(input.query ?? '').toLowerCase();
@@ -788,8 +846,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               pendingCopies.set(path, original);
               return { id: path, object_path: path, status: 'uploading' } as DocumentRecord;
             }
-            // Nothing is stored until the file itself arrives (upload); the Gateway names it safely then.
-            const workspaceId = await homeWorkspace();
+            // Nothing is stored until the file itself arrives (upload); the Gateway names it safely then. A file attached in
+            // a task goes to that task's Workspace, so its AI can read it; anything else to the home Workspace.
+            const workspaceId =
+              typeof input.workspace === 'string' && /^ws_[0-9a-f]{32}$/.test(input.workspace)
+                ? input.workspace
+                : await homeWorkspace();
             const path = `pending:${crypto.randomUUID()}`;
             const name = String(input.name ?? '').slice(0, 400);
             pendingUploads.set(path, { workspaceId, name });

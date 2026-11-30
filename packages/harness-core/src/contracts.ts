@@ -98,6 +98,10 @@ export interface Conversation {
   draft: string;
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
+  /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */
+  status?: string;
+  /** Cloud Workspace: pinned to the top of the task list, as on Desktop. */
+  pinned?: boolean;
 }
 export interface SourceRef {
   id: string;
@@ -112,6 +116,14 @@ export interface ChatMessage {
   body: string;
   sources: SourceRef[];
   created_at: string;
+  /** Cloud Workspace: the answer's place in the engine's conversation, which a rating names. */
+  index?: number;
+  /** Cloud Workspace: Desktop's rating of an answer. */
+  feedback?: 'good' | 'fix';
+  /** Cloud Workspace: how long the answer took (ms). */
+  ms?: number;
+  /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
+  thinking?: unknown;
 }
 export interface Run {
   id: string;
@@ -127,6 +139,8 @@ export interface Run {
   created_at: string;
   /** The document tool a chat run drafted with, read from its input. */
   document_tool?: string | null;
+  /** Cloud Workspace: the run's latest short progress line, as Desktop's working line shows it. */
+  activity?: string;
 }
 export interface Skill {
   tenant_id?: string;

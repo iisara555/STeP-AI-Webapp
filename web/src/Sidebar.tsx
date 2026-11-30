@@ -9,11 +9,15 @@ import {
   History as HistoryStill,
   Megaphone,
   MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Receipt,
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
   type LucideIcon,
 } from './icons.tsx';
@@ -21,7 +25,13 @@ import type { Conversation } from '../../packages/harness-core/src/contracts.ts'
 import { Avatar, BrandSymbol, Segmented } from './components.tsx';
 import type { Page } from './App.tsx';
 import { useReducedMotion } from './reduced-motion.ts';
-import { pageAvailable } from './gateway.ts';
+import { cloudMode, pageAvailable } from './gateway.ts';
+import {
+  initialSeen,
+  TASK_ALERT_LABELS,
+  TASK_SEEN_KEY,
+  taskAlert,
+} from '../../harness/desktop/src/task-alerts.ts';
 import { BlocksIcon } from './animated-icons/blocks.tsx';
 import { BrainIcon } from './animated-icons/brain.tsx';
 import { CalendarClockIcon } from './animated-icons/calendar-clock.tsx';
@@ -51,8 +61,44 @@ const allTools: { id: Page; label: string; icon: LucideIcon; motion: AnimatedIco
 ];
 /** The tools this build serves; Cloud Workspace mode shows only what the Gateway supports (gateway.ts). */
 export const tools = allTools.filter((t) => pageAvailable(t.id));
+/**
+ * Desktop's four tools, in its order. Cloud Workspace lists only these, as Desktop does, so the task list keeps the
+ * height; documents, memory and the old-task search stay one step away in the STeP menu, Ctrl+K and the task menu.
+ */
+const DESKTOP_TOOLS: Page[] = ['document-tools', 'media', 'skills', 'receipt'];
 /** As on Desktop, scheduled tasks sit under the task filter instead of in the tools list. */
-const listedTools = tools.filter((t) => t.id !== 'schedules');
+const listedTools = tools.filter((t) => (cloudMode() ? DESKTOP_TOOLS.includes(t.id) : t.id !== 'schedules'));
+/** Desktop's folded sidebar: its four tools with scheduled tasks before the receipt helper. */
+const railTools = cloudMode()
+  ? (['document-tools', 'media', 'skills', 'schedules', 'receipt'] as Page[])
+      .map((id) => tools.find((t) => t.id === id))
+      .filter((t): t is (typeof tools)[number] => Boolean(t))
+  : tools;
+/** Desktop's task status words (desktop/src/messages.ts statusText). */
+export const STATUS_TEXT: Record<string, string> = {
+  idle: 'พร้อมเริ่ม',
+  running: 'กำลังทำงาน',
+  review: 'รอตรวจร่าง',
+  waiting: 'รอข้อมูล',
+  error: 'ไม่สำเร็จ',
+  cancelled: 'หยุดแล้ว',
+  interrupted: 'งานหยุดก่อนเสร็จ',
+};
+/** A task nobody has used yet: Desktop leaves it out of the list until it has a request or a draft. */
+export const unused = (s: Conversation) =>
+  s.status === 'idle' && s.title === 'เริ่มงานใหม่' && !s.draft.trim();
+const readSeen = (sessions: Conversation[]) => {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(TASK_SEEN_KEY);
+  } catch {
+    /* Without storage every task counts as seen. */
+  }
+  return initialSeen(
+    stored,
+    sessions.map((s) => ({ id: s.id, updatedAt: s.created_at || '' })),
+  );
+};
 const DAY = 86_400_000;
 /** Recency buckets like Desktop, newest first. Tasks without a date stay in the most recent group. */
 export function groupSessions(sessions: Conversation[], now = new Date()) {
@@ -65,7 +111,10 @@ export function groupSessions(sessions: Conversation[], now = new Date()) {
     ['เก่ากว่านั้น', () => true],
   ];
   const groups: { label: string; sessions: Conversation[] }[] = [];
-  for (const s of sessions) {
+  // As on Desktop, pinned tasks come first under their own heading.
+  const pinned = sessions.filter((s) => s.pinned);
+  if (pinned.length) groups.push({ label: 'ปักหมุด', sessions: pinned });
+  for (const s of sessions.filter((s) => !s.pinned)) {
     const time = s.created_at ? Date.parse(s.created_at) : now.getTime();
     const label = buckets.find(([, test]) => test(time))![0];
     const group = groups.find((g) => g.label === label);
@@ -97,6 +146,7 @@ export function Sidebar({
   page,
   sessions,
   currentSession,
+  team,
   skillCount,
   profile,
   update,
@@ -104,12 +154,15 @@ export function Sidebar({
   onCloseMobile,
   onPage,
   onSession,
+  onTask,
   onNew,
   onUpdate,
 }: {
   page: Page;
   sessions: Conversation[];
   currentSession: string | undefined;
+  /** The employee's team, which Desktop shows before each task's status. */
+  team?: string;
   skillCount: number;
   profile: { initial: string; avatar: string; name: string; detail: string };
   update: boolean;
@@ -117,16 +170,62 @@ export function Sidebar({
   onCloseMobile: () => void;
   onPage: (page: Page) => void;
   onSession: (session: Conversation) => void;
+  /** Desktop's row actions, where the build supports them (Cloud Workspace). */
+  onTask?: {
+    pin: (session: Conversation) => void;
+    rename: (session: Conversation, title: string) => void;
+    remove: (session: Conversation) => void;
+  };
   onNew: () => void;
   onUpdate: () => void;
 }) {
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const renameCancelled = useRef(false);
   const [filter, setFilter] = useState<'all' | 'artifacts'>('all');
   const panel = useRef<HTMLElement>(null);
   // The drawer always opens at the brand and เริ่มงานใหม่, not where it was last scrolled.
   useEffect(() => {
     if (mobileOpen && panel.current) panel.current.scrollTop = 0;
   }, [mobileOpen]);
-  const shown = sessions.filter((s) => filter === 'all' || s.draft.trim());
+  const shown = sessions.filter(
+    (s) => (filter === 'all' || s.draft.trim()) && (!unused(s) || s.id === currentSession),
+  );
+  // Desktop's dots: running, or finished or stopped since the employee last opened the task (this browser only).
+  // Read once the list has loaded, so the first visit counts every existing task as seen.
+  const [seen, setSeen] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    if (!seen && sessions.length) setSeen(readSeen(sessions));
+  }, [seen, sessions]);
+  const open = sessions.find((s) => s.id === currentSession);
+  useEffect(() => {
+    if (!seen || !open?.created_at || seen[open.id] === open.created_at || open.status === 'running') return;
+    const next = { ...seen, [open.id]: open.created_at };
+    setSeen(next);
+    try {
+      localStorage.setItem(TASK_SEEN_KEY, JSON.stringify(next));
+    } catch {
+      /* A convenience only. */
+    }
+  }, [seen, open?.id, open?.created_at, open?.status]);
+  const alertOf = (s: Conversation) => {
+    if (!s.status || !seen) return undefined;
+    const alert = taskAlert(
+      { id: s.id, status: s.status, updatedAt: s.created_at || '' },
+      [],
+      [],
+      seen[s.id],
+    );
+    return s.id === currentSession && page === 'chat' && alert !== 'running' ? undefined : alert;
+  };
+  // As on Desktop: the team, then the status only when it says something.
+  const meta = (s: Conversation) => {
+    if (!s.status)
+      return (
+        (s.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว') + (s.draft.trim() ? ' · มีร่าง' : '')
+      );
+    const who = team ? team.toUpperCase() : 'ทุกทีม';
+    return s.status === 'idle' ? who : `${who} · ${STATUS_TEXT[s.status] || s.status}`;
+  };
   return (
     <aside ref={panel} className={'sidebar ' + (mobileOpen ? 'mobile-open' : '')} aria-label="แถบงาน">
       <div className="brand">
@@ -184,21 +283,86 @@ export function Sidebar({
         {groupSessions(shown).map((group) => (
           <section key={group.label} aria-label={group.label}>
             <div className="session-group">{group.label}</div>
-            {group.sessions.map((s) => (
-              <button
-                key={s.id}
-                className="session-open"
-                aria-current={page === 'chat' && currentSession === s.id ? 'true' : undefined}
-                title={s.title}
-                onClick={() => onSession(s)}
-              >
-                <span>{s.title}</span>
-                <small>
-                  {s.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว'}
-                  {s.draft.trim() ? ' · มีร่าง' : ''}
-                </small>
-              </button>
-            ))}
+            {group.sessions.map((s) => {
+              const alert = alertOf(s);
+              const current = page === 'chat' && currentSession === s.id;
+              if (onTask && renaming?.id === s.id)
+                return (
+                  <input
+                    key={s.id}
+                    className="session-rename"
+                    aria-label="ชื่องาน"
+                    autoFocus
+                    maxLength={120}
+                    onFocus={() => (renameCancelled.current = false)}
+                    value={renaming.title}
+                    onChange={(e) => setRenaming({ ...renaming, title: e.target.value })}
+                    // As on Desktop: clicking away keeps the new name; Escape cancels.
+                    onBlur={() => {
+                      const title = renaming.title.trim();
+                      setRenaming(null);
+                      if (!renameCancelled.current && title && title !== s.title) onTask.rename(s, title);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        renameCancelled.current = true;
+                        setRenaming(null);
+                      }
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                  />
+                );
+              return (
+                <div key={s.id} className={'session' + (current ? ' selected' : '')}>
+                  <button
+                    className="session-open"
+                    aria-current={current ? 'true' : undefined}
+                    title={s.title}
+                    onClick={() => onSession(s)}
+                  >
+                    <span>{s.title}</span>
+                    <small>{meta(s)}</small>
+                  </button>
+                  {alert && (
+                    <span
+                      className={'task-alert ' + alert}
+                      role="img"
+                      aria-label={TASK_ALERT_LABELS[alert]}
+                      title={TASK_ALERT_LABELS[alert]}
+                    />
+                  )}
+                  {onTask && (
+                    <span className="session-actions">
+                      <button
+                        className="icon-button"
+                        aria-label={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        title={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        onClick={() => onTask.pin(s)}
+                      >
+                        {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label="เปลี่ยนชื่อ"
+                        title="เปลี่ยนชื่อ"
+                        onClick={() => setRenaming({ id: s.id, title: s.title })}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label="ลบงาน"
+                        title="ลบงาน"
+                        disabled={s.status === 'running'}
+                        onClick={() => onTask.remove(s)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </section>
         ))}
         {!shown.length && (
@@ -332,7 +496,7 @@ export function SidebarRail({
         <RailButton icon={MessageSquareIcon} still={MessageSquare} label="งานทั้งหมด" onClick={onExpand} />
         <span className="rail-divider" aria-hidden="true" />
         <nav aria-label="เครื่องมือ">
-          {tools.map((t) => (
+          {railTools.map((t) => (
             <RailButton
               key={t.id}
               icon={t.motion}

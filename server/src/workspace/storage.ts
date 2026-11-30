@@ -101,10 +101,11 @@ export async function readConversationIndex(dataRoot: string, userId: string, wo
       (c): c is ConversationSummary =>
         typeof c?.id === 'string' && typeof c.title === 'string' && typeof c.status === 'string',
     )
-    .map(({ id, title, status, updatedAt }) => ({
+    .map(({ id, title, status, updatedAt, pinned }) => ({
       id,
       title,
       status,
       ...(typeof updatedAt === 'string' ? { updatedAt } : {}),
+      ...(pinned === true ? { pinned } : {}),
     }));
 }

@@ -161,6 +161,52 @@ test('a conversation survives a stop and continues after resume; the token never
   });
 });
 
+test('Desktop’s row actions and answer ratings: rename, pin, rate, delete; they survive a stop', async () => {
+  await withWorkspaces(async (manager) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const first = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย' });
+    assert.equal(first.status, 'review', String(first.code));
+    const id = first.sessionId;
+    const shown = await manager.messages('alice', w.id, id);
+    const answer = shown.find((m) => m.role === 'assistant')!;
+    assert.equal(typeof answer.index, 'number');
+    assert.equal(typeof answer.ms, 'number', 'the answer keeps how long it took');
+
+    const renamed = await manager.editConversation('alice', w.id, { sessionId: id, title: 'ชื่องานสัมมนา' });
+    assert.equal(renamed.title, 'ชื่องานสัมมนา');
+    const pinned = await manager.editConversation('alice', w.id, { sessionId: id, pinned: true });
+    assert.equal(pinned.pinned, true);
+    assert.deepEqual(
+      await manager.feedback('alice', w.id, { sessionId: id, index: answer.index!, rating: 'fix' }),
+      {
+        rating: 'fix',
+      },
+    );
+    // Only an answer can be rated.
+    const request = shown.find((m) => m.role === 'user')!;
+    await assert.rejects(
+      manager.feedback('alice', w.id, { sessionId: id, index: request.index!, rating: 'good' }),
+      /INVALID_INPUT/,
+    );
+
+    await manager.stop('alice', w.id);
+    const listed = await manager.conversations('alice', w.id);
+    assert.deepEqual(
+      listed.map((c) => [c.title, c.pinned]),
+      [['ชื่องานสัมมนา', true]],
+      'the index keeps the name and pin while stopped',
+    );
+    assert.equal(
+      (await manager.messages('alice', w.id, id)).find((m) => m.index === answer.index)?.feedback,
+      'fix',
+    );
+
+    await manager.deleteConversation('alice', w.id, id);
+    assert.deepEqual(await manager.conversations('alice', w.id), []);
+    await assert.rejects(manager.messages('alice', w.id, id), /CONVERSATION_NOT_FOUND/);
+  });
+});
+
 test('a scheduled task drafts in a fresh conversation named after it, filed under งานตั้งเวลา', async () => {
   await withWorkspaces(async (manager) => {
     const w = await manager.create('alice', { name: 'A' });

@@ -1,0 +1,181 @@
+import { useState } from 'react';
+import { Busy, Modal } from './components.tsx';
+import type { Host } from './host.ts';
+
+/** Where "แจ้งปัญหา / เสนอแนะ" was opened: from an answer (which can be attached) or from the menu. */
+export type ReportAsk = { answerOf?: string; index?: number; text?: string };
+
+// Desktop's words for the intake's answers (desktop/src/messages.ts), with the sign-in one for the web.
+const ERRORS: Record<string, string> = {
+  FEEDBACK_SUBMIT_UNAVAILABLE: 'ผู้ดูแลปิดช่องทางแจ้งปัญหาและข้อเสนอแนะไว้',
+  FEEDBACK_SUBMIT_TOO_LARGE: 'ข้อความยาวเกินไป กรุณาย่อให้สั้นลงแล้วส่งอีกครั้ง',
+  FEEDBACK_SUBMIT_FAILED: 'ส่งไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',
+  FEEDBACK_SUBMIT_REJECTED:
+    'ช่องทางรับความเห็นยังไม่พร้อมรับเรื่องนี้ กรุณาลองใหม่ภายหลังหรือแจ้งผู้ดูแลโดยตรง',
+  FEEDBACK_SUBMIT_SIGN_IN:
+    'ช่องทางนี้ยังไม่รับบัญชีที่เข้าสู่ระบบอยู่ ลองออกจากระบบแล้วเข้าใหม่ด้วยบัญชี Google ขององค์กร',
+  FEEDBACK_SUBMIT_LIMIT: 'วันนี้ส่งครบจำนวนที่รับต่อวันแล้ว กรุณาส่งอีกครั้งพรุ่งนี้',
+  FEEDBACK_PRIVACY: 'พบข้อมูลส่วนบุคคลหรือรหัสลับในข้อความ จึงยังส่งไม่ได้ กรุณาลบส่วนนั้นแล้วส่งอีกครั้ง',
+  FEEDBACK_INVALID: 'กรุณาพิมพ์ว่าเกิดอะไรขึ้นหรืออยากให้ปรับอะไร',
+};
+const CATEGORIES = [
+  ['problem', 'ปัญหาการใช้งาน'],
+  ['idea', 'ข้อเสนอแนะ'],
+  ['answer', 'คำตอบไม่ถูกต้อง'],
+] as const;
+
+/**
+ * Desktop's "แจ้งปัญหา / เสนอแนะ" (desktop/src/feedback.tsx ReportDialog): a problem, an idea or a wrong answer, to the
+ * app's administrators through the same intake. Before anything is sent the dialog says exactly what goes and where,
+ * as Desktop's confirmation does.
+ */
+export function ReportDialog({
+  host,
+  tenant,
+  ask,
+  intake,
+  userName,
+  team,
+  onClose,
+}: {
+  host: Host;
+  tenant: string;
+  ask: ReportAsk;
+  /** The intake's host, named in the confirmation. */
+  intake: string;
+  userName: string;
+  team: string;
+  onClose: () => void;
+}) {
+  const fromAnswer = Boolean(ask.answerOf) && ask.index !== undefined;
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>(fromAnswer ? 'answer' : 'problem'),
+    [text, setText] = useState(ask.text || ''),
+    [includeName, setIncludeName] = useState(Boolean(userName)),
+    [attachAnswer, setAttachAnswer] = useState(false),
+    [confirming, setConfirming] = useState(false),
+    [sending, setSending] = useState(false),
+    [error, setError] = useState(''),
+    [reference, setReference] = useState('');
+  const who = userName + (team ? ' · ' + team.toUpperCase() : '');
+  const send = async () => {
+    setSending(true);
+    setError('');
+    try {
+      const sent = await host.call<{ reference: string }>('feedback.send', {
+        tenant,
+        category,
+        text,
+        includeName,
+        ...(fromAnswer && attachAnswer ? { answerOf: ask.answerOf, index: ask.index } : {}),
+      });
+      setReference(sent.reference);
+    } catch (e) {
+      const code = (e as { code?: string })?.code || '';
+      setError(ERRORS[code] || ERRORS.FEEDBACK_SUBMIT_FAILED);
+      setConfirming(false);
+    } finally {
+      setSending(false);
+    }
+  };
+  if (reference)
+    return (
+      <Modal title="แจ้งปัญหา / เสนอแนะ" onClose={onClose}>
+        <p role="status">ส่งถึงผู้ดูแลแล้ว เลขที่ {reference} ขอบคุณที่ช่วยให้แอปดีขึ้นครับ</p>
+        <footer>
+          <button className="primary" onClick={onClose}>
+            ปิด
+          </button>
+        </footer>
+      </Modal>
+    );
+  if (confirming)
+    return (
+      <Modal title="ส่งเรื่องนี้ถึงผู้ดูแลแอป" onClose={() => setConfirming(false)}>
+        <p>
+          ระบบจะส่งข้อความของคุณ{fromAnswer && attachAnswer ? ' คำตอบของ AI ที่แนบ' : ''}
+          {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแลที่{' '}
+          {intake} ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
+        </p>
+        <p className="small muted">
+          {includeName && userName
+            ? 'บัญชี Google ขององค์กรที่เข้าสู่ระบบอยู่ใช้ยืนยันว่าคุณเป็นพนักงาน และบันทึกไว้คู่กับชื่อ'
+            : 'บัญชี Google ขององค์กรที่เข้าสู่ระบบอยู่ใช้ยืนยันว่าคุณเป็นพนักงานเท่านั้น ไม่บันทึกไว้กับเรื่องนี้'}
+        </p>
+        <footer>
+          <button onClick={() => setConfirming(false)} disabled={sending}>
+            ยกเลิก
+          </button>
+          <button className="primary" onClick={() => void send()} disabled={sending}>
+            {sending ? <Busy label="กำลังส่ง" /> : 'ส่งถึงผู้ดูแล'}
+          </button>
+        </footer>
+      </Modal>
+    );
+  return (
+    <Modal title="แจ้งปัญหา / เสนอแนะ" onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!text.trim()) return setError(ERRORS.FEEDBACK_INVALID);
+          setConfirming(true);
+        }}
+      >
+        <div className="feedback-scope" role="radiogroup" aria-label="เรื่องที่จะแจ้ง">
+          {CATEGORIES.map(([id, label]) => (
+            <label key={id}>
+              <input
+                type="radio"
+                name="category"
+                checked={category === id}
+                onChange={() => setCategory(id)}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        <label className="feedback-field">
+          เล่าสั้น ๆ ว่าเกิดอะไรขึ้น หรืออยากให้ปรับอะไร
+          <textarea
+            autoFocus
+            value={text}
+            rows={5}
+            maxLength={2000}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        {fromAnswer && (
+          <label className="feedback-check">
+            <input
+              type="checkbox"
+              checked={attachAnswer}
+              onChange={(e) => setAttachAnswer(e.target.checked)}
+            />
+            แนบคำตอบของ AI ข้อนี้ไปด้วย
+          </label>
+        )}
+        {userName && (
+          <label className="feedback-check">
+            <input type="checkbox" checked={includeName} onChange={(e) => setIncludeName(e.target.checked)} />
+            ใส่ชื่อของฉัน ({who}) เพื่อให้ผู้ดูแลติดต่อกลับได้
+          </label>
+        )}
+        {error && (
+          <p className="report-error" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="small muted">
+          ส่งเฉพาะข้อความนี้ ไม่ส่งบทสนทนา ไฟล์ หรือร่างอื่น ข้อความที่มีข้อมูลส่วนบุคคลจะส่งไม่ได้
+        </p>
+        <footer>
+          <button type="button" onClick={onClose}>
+            ยกเลิก
+          </button>
+          <button className="primary" disabled={!text.trim()}>
+            ส่งถึงผู้ดูแล
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}

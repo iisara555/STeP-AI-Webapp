@@ -32,9 +32,18 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
   await page.goto(APP + '/');
 
-  // Only what the Gateway serves is offered.
+  // Only what the Gateway serves is offered, and the task list keeps Desktop's four tools; the web's own pages
+  // (documents, memory, old-task search) are one step away in the STeP menu.
   const tools = page.getByRole('navigation', { name: 'เครื่องมือ' });
-  await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
+  await expect(tools.getByRole('button', { name: /^ศูนย์รวม Skill/ })).toBeVisible();
+  await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toHaveCount(0);
+  const stepMenu = async (name: string) => {
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+    await page.getByRole('menuitem', { name: new RegExp('^' + name) }).click();
+  };
+  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /^ค้นงานเก่า/ })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
 
   // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
@@ -50,7 +59,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
 
   // A document is kept in the person's Workspace and listed; Drive and indexing are not offered.
-  await tools.getByRole('button', { name: /^เอกสาร/ }).click();
+  await stepMenu('เอกสาร');
   await expect(page.getByRole('button', { name: 'เลือกจาก Google Drive' })).toHaveCount(0);
   await page.getByLabel('เลือกไฟล์อัปโหลด').setInputFiles({
     name: 'ช่องทางติดต่อ.md',
@@ -81,11 +90,34 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
 
   // An answer can be kept as a memory; it is listed on the Memory page and offered for the next question.
-  await page.getByRole('button', { name: 'บันทึกความจำ' }).first().click();
+  await page.getByRole('button', { name: 'จำสิ่งนี้' }).first().click();
   const remember = page.getByRole('dialog');
   await remember.getByLabel('ชื่อความจำ').fill('ช่องทางติดต่อ HR');
   await remember.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
   await expect(remember).toHaveCount(0);
+
+  // As on Desktop: the answer keeps its thinking (folded) and how long it took, and can be rated. "ต้องแก้" with a
+  // note asks for a better answer, which still goes through the consent dialog first.
+  await expect(page.getByText('แสดงความคิด')).toBeVisible();
+  await expect(page.getByText(/^ใช้เวลา \d+:\d\d$/)).toBeVisible();
+  const good = page.getByRole('button', { name: 'ดี', exact: true });
+  await good.click();
+  await expect(good).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
+  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox').fill('สรุปเป็นตาราง');
+  await fix.getByRole('button', { name: 'แก้คำตอบ' }).click();
+  await expect(page.getByRole('button', { name: 'ต้องแก้', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(good).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(
+    'แก้คำตอบก่อนหน้าตามนี้: สรุปเป็นตาราง',
+  );
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('');
 
   // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).first().click();
@@ -125,7 +157,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.waitForTimeout(6000);
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toHaveCount(1);
 
-  await tools.getByRole('button', { name: /^ความจำ/ }).click();
+  await stepMenu('ความจำ');
   await expect(page.getByRole('heading', { name: 'ช่องทางติดต่อ HR' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'แชร์ใน workspace' })).toHaveCount(0);
 
@@ -186,6 +218,100 @@ test('a scheduled task is saved from a template, runs now on the server and open
   await expect(card.getByText(/ร่างรอตรวจ/)).toBeVisible({ timeout: 20000 });
   await card.getByRole('button', { name: 'เปิดผล' }).click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ page }) => {
+  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('งานที่จะเปลี่ยนชื่อ');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
+
+  const tasks = page.locator('.sidebar .sessions');
+  const row = tasks.locator('.session').filter({ hasText: 'งานที่จะเปลี่ยนชื่อ' });
+  await row.hover();
+  await row.getByRole('button', { name: 'เปลี่ยนชื่อ', exact: true }).click();
+  await tasks.getByRole('textbox', { name: 'ชื่องาน' }).fill('ชื่อใหม่ของงาน');
+  await tasks.getByRole('textbox', { name: 'ชื่องาน' }).press('Enter');
+  const renamed = tasks.locator('.session').filter({ hasText: 'ชื่อใหม่ของงาน' });
+  await expect(renamed).toBeVisible();
+
+  await renamed.hover();
+  await renamed.getByRole('button', { name: 'ปักหมุด', exact: true }).click();
+  await expect(tasks.getByRole('region', { name: 'ปักหมุด' }).getByText('ชื่อใหม่ของงาน')).toBeVisible();
+
+  await renamed.hover();
+  await renamed.getByRole('button', { name: 'ลบงาน', exact: true }).click();
+  await page.getByRole('dialog', { name: 'ลบงานนี้?' }).getByRole('button', { name: 'ลบงาน' }).click();
+  await expect(tasks.getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.sidebar .sessions').getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
+});
+
+test('“แจ้งปัญหา / เสนอแนะ” goes to the administrators, as on Desktop, and can carry the answer', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await page.goto(APP + '/');
+
+  // From the title bar: a problem, confirmed with what goes and where before anything is sent.
+  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+  let report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await expect(report.getByRole('radio', { name: 'ปัญหาการใช้งาน' })).toBeChecked();
+  await expect(report.getByText('แนบคำตอบของ AI ข้อนี้ไปด้วย')).toHaveCount(0);
+  await report.getByRole('textbox').fill('ปุ่มส่งคำขอกดยากบนจอเล็ก');
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  const confirm = page.getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' });
+  await expect(confirm.getByText(/script\.google\.com/)).toBeVisible();
+  await confirm.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-0001', { exact: false })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+
+  // Personal data never leaves: the Gateway runs Desktop's check first and the dialog says why.
+  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+  report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await report.getByRole('textbox').fill('โทรกลับที่ 081-234-5678 ได้เลย');
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(page.getByRole('alert').getByText('พบข้อมูลส่วนบุคคลหรือรหัสลับในข้อความ')).toBeVisible();
+  await page
+    .getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' })
+    .getByRole('button', { name: 'ยกเลิก' })
+    .click();
+
+  // From a wrong answer, as Desktop's "ต้องแก้" offers: the note carries over and the answer can go with it.
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(QUESTION);
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
+  await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
+  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox').fill('ชื่อทีมในคำตอบไม่ถูก');
+  await fix.getByRole('button', { name: 'คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน' }).click();
+  report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await expect(report.getByRole('radio', { name: 'คำตอบไม่ถูกต้อง' })).toBeChecked();
+  await expect(report.getByRole('textbox')).toHaveValue('ชื่อทีมในคำตอบไม่ถูก');
+  await report.getByRole('checkbox', { name: 'แนบคำตอบของ AI ข้อนี้ไปด้วย' }).check();
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-ANSWER', { exact: false })).toBeVisible();
+
+  // And from the STeP menu's help group.
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /^แจ้งปัญหา \/ เสนอแนะ/ })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 
