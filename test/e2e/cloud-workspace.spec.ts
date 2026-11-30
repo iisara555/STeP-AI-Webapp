@@ -96,6 +96,29 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await remember.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
   await expect(remember).toHaveCount(0);
 
+  // As on Desktop: the answer keeps its thinking (folded) and how long it took, and can be rated. "ต้องแก้" with a
+  // note asks for a better answer, which still goes through the consent dialog first.
+  await expect(page.getByText('แสดงความคิด')).toBeVisible();
+  await expect(page.getByText(/^ใช้เวลา \d+:\d\d$/)).toBeVisible();
+  const good = page.getByRole('button', { name: 'ดี', exact: true });
+  await good.click();
+  await expect(good).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
+  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox').fill('สรุปเป็นตาราง');
+  await fix.getByRole('button', { name: 'แก้คำตอบ' }).click();
+  await expect(page.getByRole('button', { name: 'ต้องแก้', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(good).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(
+    'แก้คำตอบก่อนหน้าตามนี้: สรุปเป็นตาราง',
+  );
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('');
+
   // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).first().click();
   const pane = page.getByRole('complementary', { name: 'ผลงาน' });
@@ -192,6 +215,36 @@ test('a scheduled task is saved from a template, runs now on the server and open
   await card.getByRole('button', { name: 'เปิดผล' }).click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
   expect(pageErrors).toEqual([]);
+});
+
+test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ page }) => {
+  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('งานที่จะเปลี่ยนชื่อ');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
+
+  const tasks = page.locator('.sidebar .sessions');
+  const row = tasks.locator('.session').filter({ hasText: 'งานที่จะเปลี่ยนชื่อ' });
+  await row.hover();
+  await row.getByRole('button', { name: 'เปลี่ยนชื่อ', exact: true }).click();
+  await tasks.getByRole('textbox', { name: 'ชื่องาน' }).fill('ชื่อใหม่ของงาน');
+  await tasks.getByRole('textbox', { name: 'ชื่องาน' }).press('Enter');
+  const renamed = tasks.locator('.session').filter({ hasText: 'ชื่อใหม่ของงาน' });
+  await expect(renamed).toBeVisible();
+
+  await renamed.hover();
+  await renamed.getByRole('button', { name: 'ปักหมุด', exact: true }).click();
+  await expect(tasks.getByRole('region', { name: 'ปักหมุด' }).getByText('ชื่อใหม่ของงาน')).toBeVisible();
+
+  await renamed.hover();
+  await renamed.getByRole('button', { name: 'ลบงาน', exact: true }).click();
+  await page.getByRole('dialog', { name: 'ลบงานนี้?' }).getByRole('button', { name: 'ลบงาน' }).click();
+  await expect(tasks.getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.sidebar .sessions').getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
 });
 
 test('without a credential the sign-in screen offers Google’s own button, not the Supabase one', async ({

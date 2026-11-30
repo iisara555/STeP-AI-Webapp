@@ -16,6 +16,7 @@ import type {
 export function heldDriver() {
   const conversations = new Map<string, ConversationMessage[]>();
   const drafts = new Map<string, { text: string; revision: number }>();
+  const titles = new Map<string, string>();
   const pending = new Map<string, (result: AskResult) => void>();
   /** Answers given before the runtime received the question; delivered as soon as it does. */
   const early = new Map<string, AskResult>();
@@ -82,7 +83,30 @@ export function heldDriver() {
             return saved;
           }
           if (method === 'conversations')
-            return [...conversations.keys()].map((id) => ({ id, title: '', status: 'review' }));
+            return [...conversations.keys()].map((id) => ({
+              id,
+              title: titles.get(id) ?? '',
+              status: 'review',
+            }));
+          if (method === 'editConversation') {
+            if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            if (params.title) titles.set(params.sessionId, params.title);
+            return {
+              id: params.sessionId,
+              title: titles.get(params.sessionId) ?? '',
+              status: 'review',
+              ...(params.pinned ? { pinned: true } : {}),
+            };
+          }
+          if (method === 'deleteConversation') {
+            if (!conversations.delete(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            return { ok: true };
+          }
+          if (method === 'feedback') {
+            const message = conversations.get(params.sessionId)?.[params.index];
+            if (message?.role !== 'assistant') throw new Error('INVALID_INPUT');
+            return { rating: params.rating };
+          }
           throw new Error('UNKNOWN_METHOD');
         }) as any,
       };

@@ -101,7 +101,8 @@ export function App() {
   const [error, setError] = useState<unknown>(null),
     [loading, setLoading] = useState(false),
     [mobile, setMobile] = useState(false),
-    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null);
+    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
+    [removing, setRemoving] = useState<Conversation | null>(null);
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
   const [fullSidebar, setFullSidebar] = useState(sidebarChoice.read()),
@@ -568,6 +569,23 @@ export function App() {
     { id: 'zoom-out', label: 'ย่อตัวอักษร', hint: mod + '-', run: zoom.out },
     { id: 'zoom-reset', label: 'ขนาดปกติ', hint: mod + '0', run: zoom.reset },
   ];
+  // Desktop's task-row actions. Pin and rename keep the task where it is; deleting asks first, as on Desktop.
+  const taskActions = {
+    pin: (s: Conversation) =>
+      void host
+        .call('session.pin', { tenant, id: s.id, pinned: !s.pinned })
+        .then(() => refresh())
+        .catch(setError),
+    rename: (s: Conversation, title: string) =>
+      void host
+        .call('session.rename', { tenant, id: s.id, title })
+        .then(async () => {
+          await refresh();
+          if (session?.id === s.id) setSession({ ...session, title });
+        })
+        .catch(setError),
+    remove: (s: Conversation) => setRemoving(s),
+  };
   const skillCount = data.skills.filter(
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
   ).length;
@@ -664,6 +682,7 @@ export function App() {
               setSession(s);
               changePage('chat');
             }}
+            onTask={gateway ? taskActions : undefined}
             onNew={newTask}
             onUpdate={() => setDialog('update')}
           />
@@ -799,6 +818,31 @@ export function App() {
             }}
           />
         </div>
+      )}
+      {removing && (
+        <Modal title="ลบงานนี้?" onClose={() => setRemoving(null)}>
+          <p>“{removing.title}” พร้อมบทสนทนาและร่างจะถูกลบออกจาก Workspace และกู้คืนไม่ได้</p>
+          <footer>
+            <button onClick={() => setRemoving(null)}>ยกเลิก</button>
+            <button
+              className="danger"
+              onClick={() => {
+                const target = removing;
+                setRemoving(null);
+                void host
+                  .call('session.delete', { tenant, id: target.id })
+                  .then(async () => {
+                    drafts.forget(target.id);
+                    if (session?.id === target.id) setSession(null);
+                    await refresh();
+                  })
+                  .catch(setError);
+              }}
+            >
+              ลบงาน
+            </button>
+          </footer>
+        </Modal>
       )}
       {discardAction && (
         <Modal title="มีร่างที่ยังไม่บันทึก" onClose={() => setDiscardAction(null)}>

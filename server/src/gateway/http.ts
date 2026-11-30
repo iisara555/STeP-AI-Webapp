@@ -71,6 +71,10 @@ const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
 
 const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
+const EditConversation = z
+  .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
+  .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
+const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
 const STATUS: Record<string, number> = {
   INVALID_ID: 400,
   INVALID_NAME: 400,
@@ -325,6 +329,53 @@ export function createGateway(options: GatewayOptions) {
         });
         // Who and where only: the audit never holds the draft.
         audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
+    ],
+    // Desktop's task-row actions and answer ratings. The audit records who and where, never a title or the answer.
+    [
+      'PATCH',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})$`),
+      async ({ req, who, params }) => {
+        const edit = parseBody(EditConversation, await readJson(req));
+        const saved = await manager.editConversation(who.userId, params[0], {
+          sessionId: params[1],
+          ...edit,
+        });
+        audit({ actor: who.userId, action: 'conversation.edit', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})$`),
+      async ({ who, params }) => {
+        const removed = await manager.deleteConversation(who.userId, params[0], params[1]);
+        audit({
+          actor: who.userId,
+          action: 'conversation.delete',
+          workspaceId: params[0],
+          outcome: 'deleted',
+        });
+        return removed;
+      },
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/messages/(\\d{1,6})/feedback$`),
+      async ({ req, who, params }) => {
+        const { rating } = parseBody(RateAnswer, await readJson(req));
+        const saved = await manager.feedback(who.userId, params[0], {
+          sessionId: params[1],
+          index: Number(params[2]),
+          rating,
+        });
+        audit({
+          actor: who.userId,
+          action: 'answer.feedback',
+          workspaceId: params[0],
+          outcome: rating ?? 'cleared',
+        });
         return saved;
       },
     ],
@@ -626,7 +677,7 @@ export function createGateway(options: GatewayOptions) {
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
         res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
         res.setHeader('Access-Control-Max-Age', '600');
         return send(res, 204);

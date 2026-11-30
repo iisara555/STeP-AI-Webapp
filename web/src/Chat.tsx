@@ -22,6 +22,8 @@ import {
   Sparkles,
   Square,
   Table,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from './icons.tsx';
@@ -70,6 +72,15 @@ const QUICK_STARTS = [
   },
 ];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
+// Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
+const SavedThinking = lazy(() =>
+  import('../../harness/desktop/src/thinking-panel.tsx').then((m) => ({ default: m.SavedThinking })),
+);
+/** Desktop's request to answer again (desktop/electron/memory.ts REVISE_REQUEST, app-dialogs.tsx). */
+const reviseRequest = (note: string, answer: string, latest: boolean) => {
+  const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
+  return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
+};
 const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
   provider: string;
@@ -109,6 +120,7 @@ const trailingSkillToken = (value: string) => {
 const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
 /** How long an answer took, from the request to the reply, as Desktop's "ใช้เวลา" shows it. */
 const answerTime = (messages: ChatMessage[], index: number) => {
+  if (typeof messages[index].ms === 'number') return formatElapsed(messages[index].ms);
   const answered = Date.parse(messages[index].created_at);
   const asked = Date.parse(
     [...messages.slice(0, index)].reverse().find((m) => m.role === 'user')?.created_at ?? '',
@@ -166,7 +178,9 @@ export function Chat({
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
-    [remember, setRemember] = useState<ChatMessage | null>(null);
+    [remember, setRemember] = useState<ChatMessage | null>(null),
+    [fixing, setFixing] = useState<ChatMessage | null>(null),
+    [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
@@ -521,6 +535,26 @@ export function Chat({
       fail(e);
     }
   };
+  // Desktop's 👍/👎: saved on the answer in the Workspace; the list shows it at once.
+  const rate = async (message: ChatMessage, rating: 'good' | 'fix' | null) => {
+    if (!session || typeof message.index !== 'number') return false;
+    const id = session.id;
+    try {
+      await host.call('message.feedback', { tenant, id, index: message.index, rating });
+      if (currentSession.current === id)
+        setMessages((list) =>
+          list.map((m) => {
+            if (m.id !== message.id) return m;
+            const { feedback: _old, ...rest } = m;
+            return rating ? { ...rest, feedback: rating } : rest;
+          }),
+        );
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
   const removeSession = async () => {
     if (!session) return;
     const id = session.id;
@@ -735,7 +769,14 @@ export function Chat({
                     />
                   </>
                 ) : m.role === 'assistant' ? (
-                  <ChatAnswer text={m.body} />
+                  <>
+                    {Boolean(m.thinking) && (
+                      <Suspense fallback={null}>
+                        <SavedThinking value={m.thinking} />
+                      </Suspense>
+                    )}
+                    <ChatAnswer text={m.body} />
+                  </>
                 ) : (
                   <div className="message-body">{m.body}</div>
                 )}
@@ -780,6 +821,32 @@ export function Chat({
                       เปิดในผลงาน
                     </button>
                     <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
+                      {typeof m.index === 'number' && (
+                        <>
+                          <button
+                            className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}
+                            aria-label="ดี"
+                            aria-pressed={m.feedback === 'good'}
+                            title="คำตอบนี้ดี"
+                            onClick={() => void rate(m, m.feedback === 'good' ? null : 'good')}
+                          >
+                            <ThumbsUp size={15} />
+                          </button>
+                          <button
+                            className={'icon-button' + (m.feedback === 'fix' ? ' active' : '')}
+                            aria-label="ต้องแก้"
+                            aria-pressed={m.feedback === 'fix'}
+                            title="คำตอบนี้ต้องแก้"
+                            onClick={() => {
+                              if (m.feedback === 'fix') return void rate(m, null);
+                              setFixNote('');
+                              setFixing(m);
+                            }}
+                          >
+                            <ThumbsDown size={15} />
+                          </button>
+                        </>
+                      )}
                       <button
                         className="icon-button"
                         onClick={() => setRemember(m)}
@@ -1324,6 +1391,40 @@ export function Chat({
           ) : (
             <pre className="source-text">{source.body}</pre>
           )}
+        </Modal>
+      )}
+      {fixing && (
+        <Modal title="คำตอบนี้ต้องแก้อะไร" onClose={() => setFixing(null)}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const answer = fixing,
+                note = fixNote.trim();
+              setFixing(null);
+              if (!(await rate(answer, 'fix')) || !note || active || !session) return;
+              // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
+              const revised = reviseRequest(note, answer.body, messages.indexOf(answer) === lastAnswer);
+              setText(revised);
+              void preview(session.id, revised);
+            }}
+          >
+            <label>
+              บอกสั้น ๆ ว่าควรแก้อะไร เช่น “สรุปเป็นตาราง” หรือ “ใช้ภาษาทางการกว่านี้”
+              <textarea
+                autoFocus
+                rows={3}
+                maxLength={1000}
+                value={fixNote}
+                onChange={(e) => setFixNote(e.target.value)}
+              />
+            </label>
+            <footer>
+              <button type="button" onClick={() => setFixing(null)}>
+                ยกเลิก
+              </button>
+              <button className="primary">{fixNote.trim() && !active ? 'แก้คำตอบ' : 'ส่งความเห็น'}</button>
+            </footer>
+          </form>
         </Modal>
       )}
       {remember && (

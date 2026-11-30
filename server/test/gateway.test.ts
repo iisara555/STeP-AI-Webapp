@@ -561,6 +561,47 @@ test('a conversation’s draft is read and saved on its latest revision; draftin
   });
 });
 
+test('a task can be renamed, pinned, rated and deleted by its owner only; the audit names no title', async () => {
+  await withGateway(async ({ call, runtime, audit }) => {
+    const ws = (await (await call('alice', '/api/workspaces', post({ name: 'งาน' }))).json()).id;
+    const runs = `/api/workspaces/${ws}/runs`;
+    const { sessionId } = await (await call('alice', runs, post({ text: 'ช่วยคิดชื่องาน' }))).json();
+    await until(async () => (runtime.asks.length ? true : undefined));
+    runtime.answer(sessionId, 'ชื่องานสังเคราะห์');
+    const task = `/api/workspaces/${ws}/conversations/${sessionId}`;
+    const patch = (body: unknown) => ({ method: 'PATCH', body: JSON.stringify(body) });
+    const put = (body: unknown) => ({ method: 'PUT', body: JSON.stringify(body) });
+
+    const renamed = await call('alice', task, patch({ title: 'ชื่อใหม่ลับ' }));
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).title, 'ชื่อใหม่ลับ');
+    assert.equal((await (await call('alice', task, patch({ pinned: true }))).json()).pinned, true);
+    assert.equal((await call('alice', task, patch({}))).status, 400);
+    assert.equal((await call('alice', task, patch({ title: ' ' }))).status, 400);
+    assert.equal((await call('bob', task, patch({ title: 'x' }))).status, 404);
+
+    await until(async () =>
+      (await (await call('alice', `${task}/messages`)).json()).length === 2 ? true : undefined,
+    );
+    assert.deepEqual(
+      await (await call('alice', `${task}/messages/1/feedback`, put({ rating: 'good' }))).json(),
+      {
+        rating: 'good',
+      },
+    );
+    assert.equal((await call('alice', `${task}/messages/0/feedback`, put({ rating: 'good' }))).status, 400);
+    assert.equal((await call('alice', `${task}/messages/1/feedback`, put({ rating: 'great' }))).status, 400);
+    assert.equal((await call('bob', `${task}/messages/1/feedback`, put({ rating: null }))).status, 404);
+
+    assert.equal((await call('bob', task, { method: 'DELETE' })).status, 404);
+    assert.equal((await call('alice', task, { method: 'DELETE' })).status, 200);
+    assert.equal((await call('alice', task, { method: 'DELETE' })).status, 404);
+    const lines = JSON.stringify(audit.filter((entry) => /^(conversation|answer)\./.test(entry.action)));
+    assert.ok(lines.includes('conversation.delete') && lines.includes('answer.feedback'));
+    assert.ok(!lines.includes('ชื่อใหม่ลับ'), 'the audit names no title');
+  });
+});
+
 test('memories are each person’s own, checked before saving, and reach a run only when asked for', async () => {
   await withGateway(async ({ call, runtime, audit }) => {
     const created = await call(

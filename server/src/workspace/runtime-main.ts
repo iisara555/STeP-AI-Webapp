@@ -13,7 +13,9 @@ import { section } from '../../../harness/desktop/electron/prompt.ts';
 import { createEngine, serverPolicy } from '../engine.ts';
 import {
   AskInput,
+  ConversationEdit,
   DraftEdit,
+  MessageFeedback,
   ProviderGrant,
   SessionRef,
   type AskResult,
@@ -25,6 +27,7 @@ import {
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
+import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { withGoogle } from '../google-tool.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
@@ -131,6 +134,7 @@ const listConversations = (): ConversationSummary[] =>
     title: s.title || '',
     status: s.status,
     ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
+    ...(s.pinned ? { pinned: true } : {}),
   }));
 /** Keeps <dir>/conversations.json current, so the Manager can list this Workspace after it stops. */
 let indexing: Promise<void> = Promise.resolve();
@@ -282,11 +286,24 @@ const methods: Record<string, (params: unknown) => unknown> = {
     const summaries = shown.filter((m: any) => m.draftSummary).length;
     const proposals: any[] = summaries && summaries === session.proposals?.length ? session.proposals : [];
     let next = 0;
-    return shown.map((m: any) => ({
-      role: m.role,
-      text: (m.draftSummary && proposalReply(proposals[next++])) || m.text || '',
-      ...(m.at ? { at: m.at } : {}),
-    }));
+    return session.messages.flatMap((m: any, index: number) =>
+      m.role === 'user' || m.role === 'assistant'
+        ? [
+            {
+              role: m.role,
+              text: (m.draftSummary && proposalReply(proposals[next++])) || m.text || '',
+              index,
+              ...(m.at ? { at: m.at } : {}),
+              ...(m.feedback === 'good' || m.feedback === 'fix' ? { feedback: m.feedback } : {}),
+              ...(Number.isFinite(m.ms) ? { ms: m.ms } : {}),
+              // Desktop's own reader drops a malformed record; the web shows it folded above the answer.
+              ...(m.role === 'assistant' && savedThinking(m.thinking)
+                ? { thinking: savedThinking(m.thinking) }
+                : {}),
+            },
+          ]
+        : [],
+    );
   },
   draft(params): DraftState {
     const { sessionId } = SessionRef.parse(params);
@@ -301,6 +318,42 @@ const methods: Record<string, (params: unknown) => unknown> = {
     return draftState(sessionId);
   },
   conversations: listConversations,
+  // Desktop's row actions (electron/main.ts pin, rename, remove). Pin and rename keep updatedAt, so the list order
+  // does not jump.
+  async editConversation(params): Promise<ConversationSummary> {
+    const { sessionId, title, pinned } = ConversationEdit.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const session = engine.store.session(sessionId);
+    if (title !== undefined) session.title = title;
+    if (pinned !== undefined) session.pinned = pinned;
+    engine.store.put('session', sessionId, session);
+    await writeIndex();
+    return listConversations().find((c) => c.id === sessionId)!;
+  },
+  async deleteConversation(params) {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (
+      engine.work.isActive(sessionId) ||
+      ['running', 'queued'].includes(engine.store.session(sessionId).status)
+    )
+      throw new Error('RUN_ALREADY_ACTIVE');
+    engine.store.remove('session', sessionId);
+    await writeIndex();
+    return { ok: true as const };
+  },
+  // Desktop's 👍/👎 (electron/main.ts messageFeedback) without the memory part: the web keeps memories itself.
+  feedback(params) {
+    const { sessionId, index, rating } = MessageFeedback.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const session = engine.store.session(sessionId);
+    const message = session.messages[index];
+    if (!message || message.role !== 'assistant') throw new Error('INVALID_INPUT');
+    if (rating) message.feedback = rating;
+    else delete message.feedback;
+    engine.store.save(session);
+    return { rating };
+  },
 };
 
 process.on('message', async (message: RuntimeRequest) => {
