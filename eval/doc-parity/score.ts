@@ -53,7 +53,8 @@ type Check = {
 const AMOUNT = /(\d{1,3}(?:,\d{3})+|\d{3,})(?:\.\d+)?\s*บาท/g;
 function grade(draft: string, review: string, item: any) {
   return item.checks.map((check: Check) => {
-    const text = check.scope === 'all' ? draft + '\n' + review : draft;
+    // Bold markers are rendered by the exporter, not printed, so match the visible text.
+    const text = (check.scope === 'all' ? draft + '\n' + review : draft).replace(/\*\*|__/g, '');
     if (check.type === 'onlyAmounts') {
       const extra = [
         ...new Set(
