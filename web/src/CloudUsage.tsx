@@ -1,8 +1,10 @@
-// Cloud Workspace: each person's own usage against their limits, and the administrator's member list with invites.
-// Counts and sizes only; the Gateway never sends file, Workspace or conversation names here.
+// Cloud Workspace: each person's own usage against their limits, and the administrator's page (today's overview,
+// the machine's checks, the member list with invites). Counts and sizes only; the Gateway never sends file, Workspace
+// or conversation names here.
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Host } from './host.ts';
 import { number } from './components.tsx';
+import { errorView } from '../../packages/harness-core/src/index.ts';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
 const bytes = (n: number) => {
@@ -174,5 +176,150 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
         ))}
       </div>
     </>
+  );
+}
+
+type Check = { reachable: boolean; ms?: number };
+type Health = {
+  uptimeSeconds: number;
+  runtimes: { running: number; starting: number; failed: number; max: number; busy: number };
+  runs: {
+    active: number;
+    today: { started: number; done: number; failed: number; cancelled: number };
+    failuresByCode: Record<string, number>;
+  };
+  people?: { invited: number | null; signedIn: number; activeToday: number };
+  system?: {
+    disk: { freeBytes: number; totalBytes: number } | null;
+    ai: Check & { model: string };
+    ocr: Check | null;
+  } | null;
+};
+
+const since = (seconds: number) => {
+  const hours = Math.floor(seconds / 3600);
+  if (hours >= 48) return `${number(Math.floor(hours / 24))} วัน`;
+  if (hours >= 1) return `${number(hours)} ชม.`;
+  return `${number(Math.max(1, Math.floor(seconds / 60)))} นาที`;
+};
+
+function Status({ label, check, detail }: { label: string; check: Check; detail?: string }) {
+  return (
+    <div>
+      <span className={'status-dot ' + (check.reachable ? 'ok' : 'off')} aria-hidden="true" />
+      <div>
+        <strong>{label}</strong>
+        {detail && <p>{detail}</p>}
+      </div>
+      <span className="muted">{check.reachable ? `ตอบใน ${number(check.ms ?? 0)} ms` : 'ติดต่อไม่ได้'}</span>
+    </div>
+  );
+}
+
+/** The administrator's page: today at a glance, whether the machine's parts answer, then the members. */
+export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [checking, setChecking] = useState(false);
+  const load = () => {
+    setChecking(true);
+    return host
+      .call<Health>('cloud.health')
+      .then(setHealth, onError)
+      .finally(() => setChecking(false));
+  };
+  useEffect(() => {
+    void load();
+  }, [host]);
+  const today = health?.runs.today;
+  const failures = Object.entries(health?.runs.failuresByCode ?? {}).sort((a, b) => b[1] - a[1]);
+  const disk = health?.system?.disk;
+  const diskShare = disk && disk.totalBytes > 0 ? disk.freeBytes / disk.totalBytes : 1;
+  return (
+    <div className="cloud-admin">
+      <div className="section-heading">
+        <h3>วันนี้</h3>
+        <button className="quiet" disabled={checking} onClick={() => void load()}>
+          {checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+        </button>
+      </div>
+      {!health ? (
+        <p className="muted">กำลังโหลด…</p>
+      ) : (
+        <>
+          <div className="usage-grid">
+            <div className="metric">
+              <span>คนที่เข้าใช้วันนี้</span>
+              <strong>
+                {number(health.people?.activeToday ?? 0)}
+                {health.people?.invited != null && <> / {number(health.people.invited)} คน</>}
+              </strong>
+              <small>เคยเข้าใช้แล้ว {number(health.people?.signedIn ?? 0)} คน</small>
+            </div>
+            <div className="metric">
+              <span>ใช้ AI วันนี้</span>
+              <strong>{number(today?.started ?? 0)} ครั้ง</strong>
+              <small>
+                สำเร็จ {number(today?.done ?? 0)} · ไม่สำเร็จ {number(today?.failed ?? 0)}
+                {health.runs.active > 0 && <> · กำลังทำ {number(health.runs.active)}</>}
+              </small>
+            </div>
+            <div className="metric">
+              <span>พื้นที่ทำงานที่เปิดอยู่</span>
+              <strong>
+                {number(health.runtimes.running)} / {number(health.runtimes.max)}
+              </strong>
+              <Bar used={health.runtimes.running} limit={health.runtimes.max} />
+              <small>ปิดเองเมื่อไม่มีคนใช้</small>
+            </div>
+          </div>
+          <h3>สถานะเครื่อง</h3>
+          <div className="settings-card member-list system-status">
+            {health.system && (
+              <>
+                <Status label="AI" check={health.system.ai} detail={health.system.ai.model} />
+                {health.system.ocr && <Status label="อ่านใบเสร็จ (OCR)" check={health.system.ocr} />}
+              </>
+            )}
+            {disk && (
+              <div>
+                <span className={'status-dot ' + (diskShare >= 0.1 ? 'ok' : 'off')} aria-hidden="true" />
+                <div>
+                  <strong>พื้นที่ดิสก์ว่าง</strong>
+                  <p>ที่เก็บไฟล์ของทุกคน</p>
+                </div>
+                <span className="muted">
+                  {bytes(disk.freeBytes)} จาก {bytes(disk.totalBytes)}
+                </span>
+              </div>
+            )}
+            <div>
+              <span className="status-dot ok" aria-hidden="true" />
+              <div>
+                <strong>ระบบทำงานต่อเนื่อง</strong>
+              </div>
+              <span className="muted">{since(health.uptimeSeconds)}</span>
+            </div>
+          </div>
+          {failures.length > 0 && (
+            <>
+              <h3>ปัญหาวันนี้</h3>
+              <div className="settings-card member-list">
+                {failures.map(([code, count]) => (
+                  <div key={code}>
+                    <div>
+                      <strong>{errorView(code).title}</strong>
+                      <p>{code}</p>
+                    </div>
+                    <span className="muted">{number(count)} ครั้ง</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      <h3>สมาชิก</h3>
+      <CloudMembers host={host} onError={onError} />
+    </div>
   );
 }

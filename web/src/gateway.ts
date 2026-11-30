@@ -676,6 +676,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/usage');
           case 'cloud.members':
             return request('GET', '/api/admin/members');
+          case 'cloud.health':
+            return request('GET', '/api/admin/health');
           case 'cloud.invite':
             return request('POST', '/api/admin/invites', { email: String(input.email ?? '') });
           case 'cloud.uninvite':

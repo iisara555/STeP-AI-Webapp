@@ -19,6 +19,7 @@ import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
+import type { SystemStatus } from './system-status.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -51,6 +52,8 @@ export type GatewayOptions = {
   invites?: InviteList;
   /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
   admins?: Set<string>;
+  /** Disk, AI and OCR checks for the administrator's page; without it the page shows counts only. */
+  system?: () => Promise<SystemStatus>;
 };
 
 const InviteBody = z.object({ email: z.string().max(254) });
@@ -172,6 +175,7 @@ export function createGateway(options: GatewayOptions) {
     morningBrief,
     accounts,
     invites,
+    system,
   } = options;
   const admins = options.admins ?? new Set<string>();
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
@@ -693,13 +697,22 @@ export function createGateway(options: GatewayOptions) {
       /^\/api\/admin\/health$/,
       async ({ who }) => {
         if (!who.admin) throw new GatewayError('FORBIDDEN');
-        // Counts only: no Workspace names, owners, prompts or answers.
+        // Counts only: no Workspace names, owners, emails, prompts or answers.
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const seen = accounts?.accounts(today, 1) ?? [];
+        const invited = invites ? (await invites.list()).size : null;
         return {
           ok: true,
           uptimeSeconds: Math.round((now() - startedAt) / 1000),
           runtimes: manager.stats(),
           runs: runs.stats(),
           quotas,
+          people: {
+            invited,
+            signedIn: seen.length,
+            activeToday: seen.filter((a) => a.lastSeen.startsWith(today)).length,
+          },
+          system: system ? await system() : null,
         };
       },
     ],

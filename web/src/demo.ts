@@ -452,6 +452,22 @@ export function demoHost(): Host {
                 { email: 'staff@step.example', admin: false, you: false },
               ],
             };
+          case 'cloud.health':
+            return {
+              uptimeSeconds: 3 * 86_400 + 4 * 3600,
+              runtimes: { running: 1, starting: 0, failed: 0, max: 4, busy: 0 },
+              runs: {
+                active: 0,
+                today: { started: 18, done: 16, failed: 2, cancelled: 0 },
+                failuresByCode: { QUOTA_DAILY_RUNS: 1, RUNTIME_CAPACITY: 1 },
+              },
+              people: { invited: 5, signedIn: 3, activeToday: 2 },
+              system: {
+                disk: { freeBytes: 820 * 1_073_741_824, totalBytes: 914 * 1_073_741_824 },
+                ai: { reachable: true, ms: 24, model: 'demo-model' },
+                ocr: { reachable: true, ms: 9 },
+              },
+            };
           case 'cloud.invite':
           case 'cloud.uninvite':
             return { ok: true };

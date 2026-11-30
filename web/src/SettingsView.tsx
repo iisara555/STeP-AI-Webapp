@@ -22,7 +22,7 @@ import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
-import { CloudMembers, CloudUsage } from './CloudUsage.tsx';
+import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
@@ -159,7 +159,7 @@ export function SettingsView({
             { key: 'google', title: 'Google Workspace', icon: Link2 },
             { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck },
             { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
-            ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
+            ...(admin ? [{ key: 'team', title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก', icon: Users }] : []),
           ]
             .filter(
               (item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)),
@@ -502,8 +502,8 @@ export function SettingsView({
           )}
           {cloud && tab === 'team' && admin && (
             <>
-              <h2 className="sr-only">จัดการสมาชิก</h2>
-              <CloudMembers host={host} onError={fail} />
+              <h2 className="sr-only">ผู้ดูแลระบบ</h2>
+              <CloudAdmin host={host} onError={fail} />
             </>
           )}
           {!cloud && tab === 'usage' && (

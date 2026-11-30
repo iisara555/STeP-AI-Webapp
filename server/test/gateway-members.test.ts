@@ -10,6 +10,7 @@ import { createGateway } from '../src/gateway/http.ts';
 import { FileStore } from '../src/gateway/files.ts';
 import { fileInvites } from '../src/gateway/invites.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
+import { systemStatus } from '../src/gateway/system-status.ts';
 import { DEFAULT_QUOTAS, RunService } from '../src/gateway/runs.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
 import { heldDriver } from './support/held-driver.ts';
@@ -51,6 +52,11 @@ async function withMembers(
     accounts,
     invites,
     admins: new Set(['root@step.example']),
+    system: async () => ({
+      disk: { freeBytes: 500, totalBytes: 1000 },
+      ai: { reachable: true, ms: 12, model: 'test-model' },
+      ocr: { reachable: false },
+    }),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -176,4 +182,60 @@ test('invites are added and removed in the shared file, which keeps its other li
     );
     assert.equal((await call('alice', '/api/usage')).status, 401);
   });
+});
+
+test('the administrator overview counts people and shows machine checks, without any email', async () => {
+  await withMembers(async ({ call, accounts }) => {
+    const today = new Date().toISOString().slice(0, 10);
+    accounts.seen('g1', 'alice@step.example', `${today}T01:00:00.000Z`);
+    accounts.seen('g7', 'bob@step.example', '2026-01-01T01:00:00.000Z');
+    assert.equal((await call('alice', '/api/admin/health')).status, 403);
+    const text = await (await call('root', '/api/admin/health')).text();
+    const body = JSON.parse(text);
+    assert.deepEqual(body.people, { invited: 3, signedIn: 2, activeToday: 1 });
+    assert.equal(body.system.ai.model, 'test-model');
+    assert.equal(body.system.ocr.reachable, false);
+    assert.doesNotMatch(text, /@step\.example/);
+  });
+});
+
+test('machine checks: any HTTP answer is reachable, no answer is down, and no key is sent', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-status-'));
+  const asked: { url: string; headers?: HeadersInit }[] = [];
+  try {
+    const check = systemStatus({
+      dataRoot,
+      aiBaseUrl: 'http://127.0.0.1:1/v1/',
+      aiModel: 'qwen',
+      ocrUrl: 'http://127.0.0.1:2',
+      fetcher: (async (url: string, init?: RequestInit) => {
+        asked.push({ url, headers: init?.headers });
+        if (url.includes(':2/')) throw new TypeError('fetch failed');
+        return new Response('not found', { status: 404 });
+      }) as typeof fetch,
+    });
+    const status = await check();
+    assert.equal(status.ai.reachable, true);
+    assert.equal(status.ai.model, 'qwen');
+    assert.deepEqual(status.ocr, { reachable: false });
+    assert.ok(status.disk && status.disk.totalBytes > 0 && status.disk.freeBytes <= status.disk.totalBytes);
+    assert.deepEqual(
+      asked.map((a) => a.url),
+      ['http://127.0.0.1:1/v1/models', 'http://127.0.0.1:2/'],
+    );
+    assert.ok(asked.every((a) => a.headers === undefined));
+    assert.equal(
+      (
+        await systemStatus({
+          dataRoot,
+          aiBaseUrl: 'http://x',
+          aiModel: 'm',
+          fetcher: (async () => new Response('')) as typeof fetch,
+        })()
+      ).ocr,
+      null,
+    );
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
 });

@@ -21,6 +21,7 @@ import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
 import { fileInvites } from './invites.ts';
+import { systemStatus } from './system-status.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -184,6 +185,12 @@ const server = createGateway({
     }),
   ),
   accounts: quotaStore,
+  system: systemStatus({
+    dataRoot,
+    aiBaseUrl: env('STEP_AI_BASE_URL'),
+    aiModel: env('STEP_AI_MODEL'),
+    ocrUrl,
+  }),
   invites,
   admins,
 });
