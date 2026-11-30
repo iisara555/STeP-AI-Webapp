@@ -1,6 +1,6 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
@@ -21,6 +21,8 @@ import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
+import { fileInvites } from './invites.ts';
+import { systemStatus } from './system-status.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -83,10 +85,24 @@ const quotas = {
   activeRunsPerUser: number('STEP_QUOTA_ACTIVE_RUNS', DEFAULT_QUOTAS.activeRunsPerUser),
   runsPerUserPerDay: number('STEP_QUOTA_DAILY_RUNS', DEFAULT_QUOTAS.runsPerUserPerDay),
 };
+/** When each person was last written down as seen; at most once every few minutes, not on every request. */
+const lastSeen = new Map<string, number>();
+const SEEN_EVERY_MS = 5 * 60_000;
 function remember(authenticate: Authenticator): Authenticator {
   return async (authorization) => {
     const who = await authenticate(authorization);
-    if (who) emails.set(who.userId, who.email);
+    if (who) {
+      emails.set(who.userId, who.email);
+      const at = Date.now();
+      if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+        lastSeen.set(who.userId, at);
+        try {
+          quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
+        } catch {
+          // The member page shows an older time; signing in never fails because of it.
+        }
+      }
+    }
     return who;
   };
 }
@@ -98,7 +114,10 @@ if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
   console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
   process.exit(2);
 }
-const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
+const domains = list(env('STEP_ALLOWED_DOMAINS'));
+const invites = fileInvites(invitesFile, domains);
+const invited = () => invites.list();
+const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
@@ -171,12 +190,21 @@ const server = createGateway({
   authenticate: remember(
     googleIdTokenAuth({
       clientId: env('STEP_GOOGLE_CLIENT_ID'),
-      domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
+      domains: [...domains],
       // One email per line; read on every request so removing a line revokes access without a restart.
       invited,
-      admins: list(process.env.STEP_ADMINS ?? ''),
+      admins,
     }),
   ),
+  accounts: quotaStore,
+  system: systemStatus({
+    dataRoot,
+    aiBaseUrl: env('STEP_AI_BASE_URL'),
+    aiModel: env('STEP_AI_MODEL'),
+    ocrUrl,
+  }),
+  invites,
+  admins,
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);

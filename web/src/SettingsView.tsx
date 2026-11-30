@@ -22,10 +22,11 @@ import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
+import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy']);
+const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
 /** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
 const CLOUD_GOOGLE: [string, string][] = [
@@ -158,7 +159,7 @@ export function SettingsView({
             { key: 'google', title: 'Google Workspace', icon: Link2 },
             { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck },
             { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
-            ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
+            ...(admin ? [{ key: 'team', title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก', icon: Users }] : []),
           ]
             .filter(
               (item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)),
@@ -493,7 +494,19 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'usage' && (
+          {cloud && tab === 'usage' && (
+            <>
+              <h2 className="sr-only">ปริมาณการใช้</h2>
+              <CloudUsage host={host} onError={fail} />
+            </>
+          )}
+          {cloud && tab === 'team' && admin && (
+            <>
+              <h2 className="sr-only">ผู้ดูแลระบบ</h2>
+              <CloudAdmin host={host} onError={fail} />
+            </>
+          )}
+          {!cloud && tab === 'usage' && (
             <>
               <h2 className="sr-only">ปริมาณการใช้</h2>
               <div className="usage-grid">
@@ -526,7 +539,7 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'team' && admin && (
+          {!cloud && tab === 'team' && admin && (
             <>
               <div className="section-heading">
                 <h2>จัดการสมาชิก</h2>

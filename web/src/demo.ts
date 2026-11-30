@@ -427,6 +427,50 @@ export function demoHost(): Host {
               cost: 0,
               truncated: false,
             };
+          // Cloud Workspace's usage and member pages, with made-up numbers.
+          case 'cloud.usage':
+            return {
+              files: { usedBytes: 940_000, limitBytes: 1_073_741_824, fileLimitBytes: 26_214_400 },
+              runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
+              workspaces: { count: 2, limit: 10 },
+            };
+          case 'cloud.members':
+            return {
+              recentDays: 30,
+              editable: true,
+              members: [
+                {
+                  email: 'demo@step.example',
+                  admin: true,
+                  you: true,
+                  lastSeen: new Date().toISOString(),
+                  runsRecent: 42,
+                  files: { usedBytes: 940_000, limitBytes: 1_073_741_824, fileLimitBytes: 26_214_400 },
+                  runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
+                  workspaces: { count: 2, limit: 10 },
+                },
+                { email: 'staff@step.example', admin: false, you: false },
+              ],
+            };
+          case 'cloud.health':
+            return {
+              uptimeSeconds: 3 * 86_400 + 4 * 3600,
+              runtimes: { running: 1, starting: 0, failed: 0, max: 4, busy: 0 },
+              runs: {
+                active: 0,
+                today: { started: 18, done: 16, failed: 2, cancelled: 0 },
+                failuresByCode: { QUOTA_DAILY_RUNS: 1, RUNTIME_CAPACITY: 1 },
+              },
+              people: { invited: 5, signedIn: 3, activeToday: 2 },
+              system: {
+                disk: { freeBytes: 820 * 1_073_741_824, totalBytes: 914 * 1_073_741_824 },
+                ai: { reachable: true, ms: 24, model: 'demo-model' },
+                ocr: { reachable: true, ms: 9 },
+              },
+            };
+          case 'cloud.invite':
+          case 'cloud.uninvite':
+            return { ok: true };
           case 'admin.members':
             return { members: data.memberships, invites: [] };
           case 'admin.invite':

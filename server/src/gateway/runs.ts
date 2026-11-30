@@ -236,6 +236,16 @@ export class RunService {
     return () => void feed.listeners.delete(listener);
   }
 
+  /** This person's own counts against their limits, for the usage page. */
+  usage(actor: string) {
+    const day = this.day();
+    return {
+      today: this.quotaStore ? this.quotaStore.used(actor, day) : (this.daily.get(`${actor}:${day}`) ?? 0),
+      active: this.activeCount(actor),
+      quotas: this.quotas,
+    };
+  }
+
   stats(): RunStats {
     this.day();
     const { started, done, failed, cancelled, codes } = this.today;

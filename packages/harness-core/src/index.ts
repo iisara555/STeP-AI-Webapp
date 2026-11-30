@@ -240,6 +240,18 @@ export function errorView(code: string): ErrorView {
       action: 'ลงชื่อเข้าใช้ใหม่',
       retry: false,
     },
+    INVITE_INVALID: {
+      title: 'เชิญอีเมลนี้ไม่ได้',
+      detail: 'ใช้อีเมลขององค์กรเท่านั้น และตรวจว่าพิมพ์ครบถูกต้อง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    INVITE_PROTECTED: {
+      title: 'เอาผู้ดูแลออกจากหน้านี้ไม่ได้',
+      detail: 'ผู้ดูแลระบบต้องเปลี่ยนที่การตั้งค่าบนเครื่อง เพื่อไม่ให้ล็อกตัวเองออก',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     INVITE_REQUIRED: {
       title: 'บัญชีนี้ยังไม่ได้รับเชิญ',
       detail: 'ขอให้ผู้ดูแล STeP เพิ่มบัญชี Google นี้ในรายชื่อพนักงาน',
