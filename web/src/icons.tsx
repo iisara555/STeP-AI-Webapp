@@ -39,6 +39,7 @@ import {
   Megaphone as StillMegaphone,
   Menu as StillMenu,
   MessageSquare as StillMessageSquare,
+  MessageSquareWarning as StillMessageSquareWarning,
   PanelLeft as StillPanelLeft,
   Pause as StillPause,
   Play as StillPlay,
@@ -179,6 +180,11 @@ export const LogOut = /* @__PURE__ */ animated(StillLogOut, 'LogOut', 'right');
 export const Megaphone = /* @__PURE__ */ animated(StillMegaphone, 'Megaphone', 'document');
 export const Menu = /* @__PURE__ */ animated(StillMenu, 'Menu', 'pulse');
 export const MessageSquare = /* @__PURE__ */ animated(StillMessageSquare, 'MessageSquare', 'pulse');
+export const MessageSquareWarning = /* @__PURE__ */ animated(
+  StillMessageSquareWarning,
+  'MessageSquareWarning',
+  'pulse',
+);
 export const PanelLeft = /* @__PURE__ */ animated(StillPanelLeft, 'PanelLeft', 'pulse');
 export const Pause = /* @__PURE__ */ animated(StillPause, 'Pause', 'pulse');
 export const Play = /* @__PURE__ */ animated(StillPlay, 'Play', 'pulse');

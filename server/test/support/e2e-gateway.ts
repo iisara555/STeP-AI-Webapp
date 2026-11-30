@@ -11,6 +11,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import type {
@@ -186,6 +187,7 @@ const schedules = new ScheduleService({
   pollMs: 200,
 });
 await schedules.start();
+const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   manager,
@@ -197,7 +199,18 @@ createGateway({
   skills: skillLibrary(),
   files: new FileStore(manager),
   memories: new MemoryStore(dataRoot),
-  profiles: new ProfileStore(dataRoot),
+  profiles,
+  // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
+  // was attached, so the browser check can see what was sent.
+  feedback: new FeedbackService({
+    manager,
+    profiles,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    fetcher: async (_url, init) => {
+      const sent = JSON.parse(String(init.body));
+      return Response.json({ ok: true, id: sent.answer ? 'FB-E2E-ANSWER' : 'FB-E2E-0001' });
+    },
+  }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,

@@ -13,7 +13,17 @@
   แค่ใครทำอะไร ไม่มีชื่องานหรือข้อความ runtime: `editConversation`, `deleteConversation` (ไม่ลบงานที่กำลังทำ), `feedback`
   และ `messages` ส่ง `index`, `feedback`, `ms`, `thinking` ดัชนีงาน (conversations.json) เก็บ `pinned` ด้วย
 - CORS ของ Gateway เพิ่ม `PATCH` (nginx ใน `deploy/` ไม่ได้กรอง method)
-- ยังไม่ทำ: "ทำสำเนาเป็นงานใหม่" (fork) และ "แจ้งปัญหา / เสนอแนะ" (ต้องมีปลายทางรับเรื่อง)
+- "แจ้งปัญหา / เสนอแนะ" ส่งไปปลายทางเดียวกับ Desktop (Apps Script intake, `DEFAULT_SKILL_SUBMIT_URL` ของ harness)
+  เปิดได้จากไอคอนบนแถบหัว เมนู STeP › ช่วยเหลือ และลิงก์ "คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน" ในหน้าต่าง
+  "ต้องแก้" หน้าต่างเหมือน Desktop (ประเภท 3 แบบ · แนบคำตอบของ AI · ใส่ชื่อ) และถามยืนยันพร้อมบอกปลายทางก่อนส่ง
+  - Gateway เป็นผู้ส่ง: `GET /api/feedback` (มีปลายทางไหม) และ `POST /api/feedback` ตรวจข้อมูลส่วนบุคคลด้วย
+    privacy gate ตัวเดียวกับ Desktop ก่อนส่ง แนบได้เฉพาะคำตอบในงานของผู้ส่งเอง (Gateway อ่านเองจาก Workspace)
+    payload เดียวกับ Desktop (`os: web`) ส่ง Google ID token ที่ผู้ใช้เข้าสู่ระบบอยู่เพื่อยืนยันว่าเป็นพนักงาน
+    audit เก็บแค่ว่าส่ง/ไม่สำเร็จ ไม่มีข้อความ ปิดได้ด้วย `STEP_FEEDBACK=off` เปลี่ยนปลายทางด้วย `STEP_FEEDBACK_URL`
+  - ต้องทำที่ Apps Script ก่อนใช้จริง: Script Property `ALLOWED_CLIENT_IDS` = client ID ของ Desktop และของเว็บ
+    คั่นด้วยจุลภาค (ค่านี้แทนค่าเริ่มต้น จึงต้องใส่ของ Desktop ด้วย) ถ้าไม่ใส่ intake ตอบ IDENTITY และเว็บขึ้น
+    "ช่องทางนี้ยังไม่รับบัญชีที่เข้าสู่ระบบอยู่" ไม่ต้อง deploy Apps Script ใหม่
+- ยังไม่ทำ: "ทำสำเนาเป็นงานใหม่" (fork)
 
 ## 2026-11-30 · ปุ่มเล็ก ๆ และรายละเอียดแบบ Desktop (ส่วนหน้าเว็บ)
 

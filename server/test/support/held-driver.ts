@@ -72,7 +72,8 @@ export function heldDriver() {
             });
             return { ok: true };
           }
-          if (method === 'messages') return conversations.get(params.sessionId) ?? [];
+          if (method === 'messages')
+            return (conversations.get(params.sessionId) ?? []).map((m, index) => ({ ...m, index }));
           if (method === 'draft' || method === 'saveDraft') {
             if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
             const draft = drafts.get(params.sessionId) ?? { text: '', revision: 0 };

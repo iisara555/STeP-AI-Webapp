@@ -641,6 +641,21 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               { rating: input.rating === 'good' || input.rating === 'fix' ? input.rating : null },
             );
           }
+          // Desktop's "แจ้งปัญหา / เสนอแนะ", sent by the Gateway to the same intake as Desktop.
+          case 'feedback.state':
+            return request<{ available: boolean; host?: string }>('GET', '/api/feedback');
+          case 'feedback.send': {
+            const answer =
+              typeof input.answerOf === 'string' && typeof input.index === 'number'
+                ? { ...splitConversation(input.answerOf), index: input.index }
+                : undefined;
+            return request<{ reference: string }>('POST', '/api/feedback', {
+              category: input.category,
+              text: String(input.text ?? ''),
+              includeName: input.includeName === true,
+              ...(answer ? { answer } : {}),
+            });
+          }
           case 'session.search': {
             const query = String(input.query ?? '').toLowerCase();
             return (await snapshot()).sessions

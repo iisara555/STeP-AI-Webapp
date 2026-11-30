@@ -256,6 +256,43 @@
   color: var(--accent-ink);
   border-color: var(--accent-ink);
 }
+.feedback-field {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.feedback-field textarea {
+  width: 100%;
+  resize: vertical;
+}
+.feedback-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-2-5);
+}
+.feedback-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.feedback-scope input {
+  width: auto;
+}
+.feedback-scope + .feedback-field {
+  margin-top: var(--space-3);
+}
+.feedback-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+.feedback-check input {
+  width: auto;
+}
+.feedback-report {
+  margin-top: var(--space-2);
+}
 body:has(.dialog-backdrop) .toasts {
   z-index: 49;
 }

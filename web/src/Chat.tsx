@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import type { ReportAsk } from './ReportDialog.tsx';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
@@ -144,6 +145,7 @@ export function Chat({
   clearSkill,
   onSkill,
   onOpenPage,
+  onReport,
   newSession,
   prepared,
   consumePrepared,
@@ -158,6 +160,8 @@ export function Chat({
   /** Picks a Skill for this task from the composer's / menu, keeping the open conversation. */
   onSkill: (skill: Skill) => void;
   onOpenPage: (page: Page) => void;
+  /** Desktop's "แจ้งปัญหา / เสนอแนะ", when the Gateway has the administrators' intake. */
+  onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
   prepared: PreparedText | null;
   consumePrepared: () => void;
@@ -1418,6 +1422,18 @@ export function Chat({
                 onChange={(e) => setFixNote(e.target.value)}
               />
             </label>
+            {onReport && session && typeof fixing.index === 'number' && (
+              <button
+                type="button"
+                className="feedback-report"
+                onClick={() => {
+                  onReport({ answerOf: session.id, index: fixing.index, text: fixNote.trim() });
+                  setFixing(null);
+                }}
+              >
+                คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน
+              </button>
+            )}
             <footer>
               <button type="button" onClick={() => setFixing(null)}>
                 ยกเลิก

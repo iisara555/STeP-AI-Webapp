@@ -20,6 +20,7 @@ import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
 import { Chat, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
+import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
 import { Sidebar, SidebarRail, sidebarChoice, tools } from './Sidebar.tsx';
 import { useTheme } from './ThemeSelect.tsx';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
@@ -102,7 +103,9 @@ export function App() {
     [loading, setLoading] = useState(false),
     [mobile, setMobile] = useState(false),
     [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
-    [removing, setRemoving] = useState<Conversation | null>(null);
+    [removing, setRemoving] = useState<Conversation | null>(null),
+    [report, setReport] = useState<ReportAsk | null>(null),
+    [intake, setIntake] = useState('');
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
   const [fullSidebar, setFullSidebar] = useState(sidebarChoice.read()),
@@ -127,6 +130,18 @@ export function App() {
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   const hasUnsaved = drafts.hasUnsaved();
   useEffect(() => () => drafts.clear(), [drafts]);
+  // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
+  useEffect(() => {
+    if (!gateway || !data?.user.id) return;
+    let live = true;
+    host
+      .call<{ available: boolean; host?: string }>('feedback.state', {})
+      .then((state) => live && setIntake(state.available ? state.host || '' : ''))
+      .catch(() => live && setIntake(''));
+    return () => {
+      live = false;
+    };
+  }, [host, data?.user.id]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const protect = (event: BeforeUnloadEvent) => {
@@ -624,6 +639,7 @@ export function App() {
           ? [{ id: 'settings', label: 'การตั้งค่า', hint: mod + ',', run: () => changePage('settings') }]
           : []),
         { id: 'help', label: 'คู่มือและความสามารถ', run: () => changePage('help') },
+        ...(intake ? [{ id: 'feedback', label: 'แจ้งปัญหา / เสนอแนะ', run: () => setReport({}) }] : []),
         { id: 'logout', label: 'ออกจากระบบ', run: () => void logout(), danger: true },
       ],
     },
@@ -638,6 +654,7 @@ export function App() {
         onSidebar={toggleSidebar}
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
+        onFeedback={intake ? () => setReport({}) : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspace={(id) => {
@@ -706,6 +723,7 @@ export function App() {
                   drafts={drafts}
                   onSkill={setSkill}
                   onOpenPage={changePage}
+                  onReport={intake ? setReport : undefined}
                 />
               )}
               {page === 'documents' && <Documents {...props} />}
@@ -818,6 +836,17 @@ export function App() {
             }}
           />
         </div>
+      )}
+      {report && (
+        <ReportDialog
+          host={host}
+          tenant={tenant}
+          ask={report}
+          intake={intake}
+          userName={memberProfile?.display_name || data.user.name || ''}
+          team={memberProfile?.team || ''}
+          onClose={() => setReport(null)}
+        />
       )}
       {removing && (
         <Modal title="ลบงานนี้?" onClose={() => setRemoving(null)}>

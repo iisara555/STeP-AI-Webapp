@@ -247,6 +247,70 @@ test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ pa
   await expect(page.locator('.sidebar .sessions').getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
 });
 
+test('“แจ้งปัญหา / เสนอแนะ” goes to the administrators, as on Desktop, and can carry the answer', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await page.goto(APP + '/');
+
+  // From the title bar: a problem, confirmed with what goes and where before anything is sent.
+  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+  let report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await expect(report.getByRole('radio', { name: 'ปัญหาการใช้งาน' })).toBeChecked();
+  await expect(report.getByText('แนบคำตอบของ AI ข้อนี้ไปด้วย')).toHaveCount(0);
+  await report.getByRole('textbox').fill('ปุ่มส่งคำขอกดยากบนจอเล็ก');
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  const confirm = page.getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' });
+  await expect(confirm.getByText(/script\.google\.com/)).toBeVisible();
+  await confirm.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-0001', { exact: false })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+
+  // Personal data never leaves: the Gateway runs Desktop's check first and the dialog says why.
+  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+  report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await report.getByRole('textbox').fill('โทรกลับที่ 081-234-5678 ได้เลย');
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(page.getByRole('alert').getByText('พบข้อมูลส่วนบุคคลหรือรหัสลับในข้อความ')).toBeVisible();
+  await page
+    .getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' })
+    .getByRole('button', { name: 'ยกเลิก' })
+    .click();
+
+  // From a wrong answer, as Desktop's "ต้องแก้" offers: the note carries over and the answer can go with it.
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(QUESTION);
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
+  await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
+  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox').fill('ชื่อทีมในคำตอบไม่ถูก');
+  await fix.getByRole('button', { name: 'คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน' }).click();
+  report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await expect(report.getByRole('radio', { name: 'คำตอบไม่ถูกต้อง' })).toBeChecked();
+  await expect(report.getByRole('textbox')).toHaveValue('ชื่อทีมในคำตอบไม่ถูก');
+  await report.getByRole('checkbox', { name: 'แนบคำตอบของ AI ข้อนี้ไปด้วย' }).check();
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-ANSWER', { exact: false })).toBeVisible();
+
+  // And from the STeP menu's help group.
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /^แจ้งปัญหา \/ เสนอแนะ/ })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
 test('without a credential the sign-in screen offers Google’s own button, not the Supabase one', async ({
   page,
 }) => {

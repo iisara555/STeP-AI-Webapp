@@ -17,6 +17,7 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
+import { SendFeedback, type FeedbackService } from './feedback.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -43,6 +44,8 @@ export type GatewayOptions = {
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
   morningBrief?: MorningBriefService;
+  /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
+  feedback?: FeedbackService;
 };
 
 const BODY_LIMIT = 64 * 1024;
@@ -76,6 +79,14 @@ const EditConversation = z
   .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
 const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
 const STATUS: Record<string, number> = {
+  FEEDBACK_INVALID: 400,
+  FEEDBACK_PRIVACY: 422,
+  FEEDBACK_SUBMIT_UNAVAILABLE: 503,
+  FEEDBACK_SUBMIT_SIGN_IN: 401,
+  FEEDBACK_SUBMIT_LIMIT: 429,
+  FEEDBACK_SUBMIT_TOO_LARGE: 413,
+  FEEDBACK_SUBMIT_REJECTED: 502,
+  FEEDBACK_SUBMIT_FAILED: 502,
   INVALID_ID: 400,
   INVALID_NAME: 400,
   INVALID_INPUT: 400,
@@ -160,6 +171,7 @@ export function createGateway(options: GatewayOptions) {
     schedules,
     google,
     morningBrief,
+    feedback,
   } = options;
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
   // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
@@ -583,6 +595,30 @@ export function createGateway(options: GatewayOptions) {
       },
     ],
     ['POST', /^\/api\/brief\/dismiss$/, async ({ who }) => briefService().dismiss(who.userId)],
+    // Desktop's "แจ้งปัญหา / เสนอแนะ": where it goes (named in the confirmation), then the report itself, signed with
+    // the employee's own organization sign-in. The audit keeps who and the outcome, never the text.
+    [
+      'GET',
+      /^\/api\/feedback$/,
+      async () => (feedback ? { available: true, host: feedback.host() } : { available: false }),
+    ],
+    [
+      'POST',
+      /^\/api\/feedback$/,
+      async ({ req, who }) => {
+        if (!feedback) throw new GatewayError('FEEDBACK_SUBMIT_UNAVAILABLE');
+        const input = parseBody(SendFeedback, await readJson(req));
+        const identity = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        try {
+          const sent = await feedback.send(who.userId, identity, input);
+          audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
+          return sent;
+        } catch (error) {
+          audit({ actor: who.userId, action: 'feedback.send', outcome: 'failed', code: codeOf(error) });
+          throw error;
+        }
+      },
+    ],
     [
       'PUT',
       /^\/api\/brief$/,
