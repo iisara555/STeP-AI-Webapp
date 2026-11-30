@@ -3,6 +3,14 @@ import {
   ArrowUp as StillArrowUp,
   Blocks as StillBlocks,
   BookOpen as StillBookOpen,
+  Bookmark as StillBookmark,
+  Paperclip as StillPaperclip,
+  Pencil as StillPencil,
+  Pin as StillPin,
+  PinOff as StillPinOff,
+  ThumbsDown as StillThumbsDown,
+  ThumbsUp as StillThumbsUp,
+  Timer as StillTimer,
   CalendarClock as StillCalendarClock,
   CalendarDays as StillCalendarDays,
   Brain as StillBrain,
@@ -134,6 +142,14 @@ function animated(Drawing: LucideIcon, name: string, movement: Movement = 'pulse
 export const AlertCircle = /* @__PURE__ */ animated(StillAlertCircle, 'AlertCircle', 'pulse');
 export const ArrowUp = /* @__PURE__ */ animated(StillArrowUp, 'ArrowUp', 'up');
 export const Blocks = /* @__PURE__ */ animated(StillBlocks, 'Blocks', 'pulse');
+export const Bookmark = /* @__PURE__ */ animated(StillBookmark, 'Bookmark', 'pulse');
+export const Paperclip = /* @__PURE__ */ animated(StillPaperclip, 'Paperclip', 'document');
+export const Pencil = /* @__PURE__ */ animated(StillPencil, 'Pencil', 'pulse');
+export const Pin = /* @__PURE__ */ animated(StillPin, 'Pin', 'turn');
+export const PinOff = /* @__PURE__ */ animated(StillPinOff, 'PinOff', 'turn');
+export const ThumbsDown = /* @__PURE__ */ animated(StillThumbsDown, 'ThumbsDown', 'pulse');
+export const ThumbsUp = /* @__PURE__ */ animated(StillThumbsUp, 'ThumbsUp', 'pulse');
+export const Timer = /* @__PURE__ */ animated(StillTimer, 'Timer', 'pulse');
 export const BookOpen = /* @__PURE__ */ animated(StillBookOpen, 'BookOpen', 'document');
 export const Brain = /* @__PURE__ */ animated(StillBrain, 'Brain', 'pulse');
 export const Check = /* @__PURE__ */ animated(StillCheck, 'Check', 'pulse');

@@ -205,6 +205,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   /** Workspace of each run this tab knows about. */
   const runWorkspace = new Map<string, string>();
   const partial = new Map<string, string>();
+  /** The latest short progress line of each followed run (Desktop's working line). */
+  const activity = new Map<string, string>();
   const finished = new Map<string, Finished>();
   const streams = new Map<string, AbortController>();
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
@@ -380,14 +382,20 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   function apply(type: string, data: any) {
     const runId = typeof data.runId === 'string' ? data.runId : typeof data.id === 'string' ? data.id : '';
-    if (type === 'delta' && runId) partial.set(runId, (partial.get(runId) ?? '') + String(data.text ?? ''));
+    if (type === 'activity' && runId && typeof data.text === 'string')
+      activity.set(runId, data.text.slice(0, 200));
+    else if (type === 'delta' && runId)
+      partial.set(runId, (partial.get(runId) ?? '') + String(data.text ?? ''));
     else if (type === 'discard' && runId) {
       const text = partial.get(runId) ?? '';
       partial.set(runId, text.slice(0, Math.max(0, text.length - Number(data.count ?? 0))));
     } else if (type === 'run' && runId && data.status && data.status !== 'running')
       finished.set(runId, { answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] });
     // A reset means older events are gone; finished results are read from the conversation instead.
-    else if (type === 'reset') partial.clear();
+    else if (type === 'reset') {
+      partial.clear();
+      activity.clear();
+    }
   }
 
   async function toRun(run: GatewayRun, result: unknown = null): Promise<Run> {
@@ -404,6 +412,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       result,
       created_at: run.startedAt,
       document_tool: null,
+      ...(run.status === 'running' && activity.get(run.id) ? { activity: activity.get(run.id) } : {}),
     };
   }
 
@@ -432,10 +441,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     const home = list[0]?.id;
     const sessions: Conversation[] = [];
     for (const ws of list) {
-      const conversations = await request<{ id: string; title: string; updatedAt?: string }[]>(
-        'GET',
-        `/api/workspaces/${ws.id}/conversations`,
-      );
+      const conversations = await request<
+        { id: string; title: string; status?: string; updatedAt?: string }[]
+      >('GET', `/api/workspaces/${ws.id}/conversations`);
       for (const c of conversations)
         sessions.push({
           id: conversationId(ws.id, c.id),
@@ -448,6 +456,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           version: 1,
           draft: '',
           created_at: c.updatedAt ?? ws.createdAt,
+          ...(c.status ? { status: c.status } : {}),
         });
     }
     sessions.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -504,7 +513,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     async signOut() {
       // Stops following runs; the runs themselves go on in their Workspaces.
       for (const controller of streams.values()) controller.abort();
-      for (const map of [streams, runWorkspace, partial, finished, pendingCopies, preparedCopies])
+      for (const map of [streams, runWorkspace, partial, activity, finished, pendingCopies, preparedCopies])
         map.clear();
       identity = undefined;
       clearCredential();
@@ -771,8 +780,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               pendingCopies.set(path, original);
               return { id: path, object_path: path, status: 'uploading' } as DocumentRecord;
             }
-            // Nothing is stored until the file itself arrives (upload); the Gateway names it safely then.
-            const workspaceId = await homeWorkspace();
+            // Nothing is stored until the file itself arrives (upload); the Gateway names it safely then. A file attached in
+            // a task goes to that task's Workspace, so its AI can read it; anything else to the home Workspace.
+            const workspaceId =
+              typeof input.workspace === 'string' && /^ws_[0-9a-f]{32}$/.test(input.workspace)
+                ? input.workspace
+                : await homeWorkspace();
             const path = `pending:${crypto.randomUUID()}`;
             const name = String(input.name ?? '').slice(0, 400);
             pendingUploads.set(path, { workspaceId, name });

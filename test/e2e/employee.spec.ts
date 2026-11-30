@@ -47,9 +47,9 @@ test('home puts the composer between the greeting and the first tasks, and the a
   await expect(page.getByRole('search')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /ค้นหางานหรือเนื้อหา/ })).toHaveCount(1);
   await page.getByRole('button', { name: /ค้นหางานหรือเนื้อหา/ }).click();
-  await page.getByRole('dialog').getByRole('textbox', { name: 'คำค้น' }).fill('คำที่อยู่ในร่าง');
+  await page.getByRole('dialog').getByRole('combobox', { name: 'ค้นหางานและคำสั่ง' }).fill('คำที่อยู่ในร่าง');
   // Searching inside conversations and drafts stays one step away.
-  await page.getByRole('button', { name: /ค้น “คำที่อยู่ในร่าง” ในบทสนทนาและร่างทั้งหมด/ }).click();
+  await page.getByRole('option', { name: /ค้น “คำที่อยู่ในร่าง” ในบทสนทนาและร่างทั้งหมด/ }).click();
   await expect(page.getByRole('heading', { name: 'ค้นงานเก่า' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'คำค้นงานเก่า' })).toHaveValue('คำที่อยู่ในร่าง');
 });

@@ -8,7 +8,9 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ShieldCheck, Brain, FolderOpen, Check } from './icons.tsx';
+import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
+import { useRunElapsed } from './run-clock.ts';
+import { useZoom } from './zoom.ts';
 import type { Snapshot, Workspace, Conversation, Skill } from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
 import { demoHost } from './demo.ts';
@@ -106,6 +108,8 @@ export function App() {
     [palette, setPalette] = useState(false),
     [historyQuery, setHistoryQuery] = useState('');
   const [theme, setTheme] = useTheme();
+  const zoom = useZoom();
+  const elapsed = useRunElapsed();
   const isNarrow = useSyncExternalStore(subscribeNarrow, () => narrow.matches);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
@@ -372,6 +376,9 @@ export function App() {
       } else if (k === 'm' && e.shiftKey) {
         e.preventDefault();
         changePage('memory');
+      } else if (k === 'b' && e.shiftKey && pageAvailable('schedules')) {
+        e.preventDefault();
+        changePage('schedules');
       } else if (k === ',') {
         e.preventDefault();
         changePage('settings');
@@ -556,6 +563,11 @@ export function App() {
           .filter(Boolean)
           .join(' · '),
   };
+  const zoomItems = [
+    { id: 'zoom-in', label: 'ขยายตัวอักษร', hint: mod + '=', run: zoom.in },
+    { id: 'zoom-out', label: 'ย่อตัวอักษร', hint: mod + '-', run: zoom.out },
+    { id: 'zoom-reset', label: 'ขนาดปกติ', hint: mod + '0', run: zoom.reset },
+  ];
   const skillCount = data.skills.filter(
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
   ).length;
@@ -573,8 +585,8 @@ export function App() {
       label: 'มุมมอง',
       theme: true,
       items: isNarrow
-        ? []
-        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }],
+        ? zoomItems
+        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }, ...zoomItems],
     },
     {
       label: 'เครื่องมือ',
@@ -583,7 +595,7 @@ export function App() {
         .map((t) => ({
           id: t.id,
           label: t.label,
-          hint: t.id === 'memory' ? mod + 'Shift+M' : undefined,
+          hint: t.id === 'memory' ? mod + 'Shift+M' : t.id === 'schedules' ? mod + 'Shift+B' : undefined,
           run: () => changePage(t.id),
         })),
     },
@@ -641,6 +653,7 @@ export function App() {
             page={page}
             sessions={sessions}
             currentSession={session?.id}
+            team={memberProfile?.team}
             skillCount={skillCount}
             profile={profile}
             update={update}
@@ -672,6 +685,8 @@ export function App() {
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
+                  onSkill={setSkill}
+                  onOpenPage={changePage}
                 />
               )}
               {page === 'documents' && <Documents {...props} />}
@@ -737,6 +752,12 @@ export function App() {
                 'ออฟไลน์ · เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
               )}
             </span>
+            {elapsed && (
+              <span className="status-item" title="เวลาที่งานนี้ใช้">
+                <Timer size={12} />
+                {elapsed}
+              </span>
+            )}
             {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
@@ -807,6 +828,8 @@ export function App() {
           tenant={tenant}
           sessions={sessions}
           onClose={() => setPalette(false)}
+          onNew={newTask}
+          onTheme={setTheme}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');

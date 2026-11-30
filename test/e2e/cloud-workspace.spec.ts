@@ -32,9 +32,18 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
   await page.goto(APP + '/');
 
-  // Only what the Gateway serves is offered.
+  // Only what the Gateway serves is offered, and the task list keeps Desktop's four tools; the web's own pages
+  // (documents, memory, old-task search) are one step away in the STeP menu.
   const tools = page.getByRole('navigation', { name: 'เครื่องมือ' });
-  await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toBeVisible();
+  await expect(tools.getByRole('button', { name: /^ศูนย์รวม Skill/ })).toBeVisible();
+  await expect(tools.getByRole('button', { name: /^ค้นงานเก่า/ })).toHaveCount(0);
+  const stepMenu = async (name: string) => {
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+    await page.getByRole('menuitem', { name: new RegExp('^' + name) }).click();
+  };
+  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: /^ค้นงานเก่า/ })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'เลือกเอกสาร' })).toHaveCount(0);
 
   // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
@@ -50,7 +59,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
 
   // A document is kept in the person's Workspace and listed; Drive and indexing are not offered.
-  await tools.getByRole('button', { name: /^เอกสาร/ }).click();
+  await stepMenu('เอกสาร');
   await expect(page.getByRole('button', { name: 'เลือกจาก Google Drive' })).toHaveCount(0);
   await page.getByLabel('เลือกไฟล์อัปโหลด').setInputFiles({
     name: 'ช่องทางติดต่อ.md',
@@ -81,7 +90,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
 
   // An answer can be kept as a memory; it is listed on the Memory page and offered for the next question.
-  await page.getByRole('button', { name: 'บันทึกความจำ' }).first().click();
+  await page.getByRole('button', { name: 'จำสิ่งนี้' }).first().click();
   const remember = page.getByRole('dialog');
   await remember.getByLabel('ชื่อความจำ').fill('ช่องทางติดต่อ HR');
   await remember.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
@@ -125,7 +134,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.waitForTimeout(6000);
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toHaveCount(1);
 
-  await tools.getByRole('button', { name: /^ความจำ/ }).click();
+  await stepMenu('ความจำ');
   await expect(page.getByRole('heading', { name: 'ช่องทางติดต่อ HR' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'แชร์ใน workspace' })).toHaveCount(0);
 
