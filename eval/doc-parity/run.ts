@@ -154,6 +154,7 @@ async function desktopRun(item: Case, calls: Call[]) {
   ]);
   const { evaluationHarness } = await D('eval/golden.ts');
   const { documentRequest, documentTool } = await D('src/document-tools.ts');
+  const { localLimits } = await D('electron/local-context.ts');
   const root = desktopRoot;
   const routing: any = await import(pathToFileURL(join(root, 'src/modules/router/service.js')).href);
   const skills: any = await import(pathToFileURL(join(root, 'src/modules/skills/catalog.js')).href);
@@ -185,6 +186,14 @@ async function desktopRun(item: Case, calls: Call[]) {
     ...base,
     permissionMode: () => 'ask',
     memoryDir: () => workspace,
+    // As electron/main.ts: a local OpenAI-compatible model reports its context window, so Desktop budgets the prompt
+    // to it. STEP_DOC_CONTEXT_WINDOW names it when the endpoint (e.g. a proxy) cannot be asked.
+    modelLimits: async (connection: any) =>
+      process.env.STEP_DOC_CONTEXT_WINDOW
+        ? { contextWindow: Number(process.env.STEP_DOC_CONTEXT_WINDOW) }
+        : connection.provider === 'compatible'
+          ? localLimits(connection).catch(() => ({}))
+          : {},
     catalog: skills.createSkillCatalog(root),
     documentCatalog: routing.loadDocumentCatalog,
     documentMetadata: routing.loadDocumentContextMetadata,
