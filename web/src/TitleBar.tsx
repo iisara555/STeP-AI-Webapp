@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ChevronDown, FolderOpen, Menu, PanelLeft, Plus, Search, Share2 } from './icons.tsx';
+import {
+  ChevronDown,
+  FolderOpen,
+  Menu,
+  MessageSquareWarning,
+  PanelLeft,
+  Plus,
+  Search,
+  Share2,
+} from './icons.tsx';
 import type { Workspace } from '../../packages/harness-core/src/contracts.ts';
 import { THEMES, type Theme } from './ThemeSelect.tsx';
 export const mod =
@@ -24,6 +33,7 @@ export function TitleBar({
   onWorkspace,
   onCreateWorkspace,
   onShare,
+  onFeedback,
 }: {
   groups: MenuGroup[];
   theme: Theme;
@@ -37,6 +47,8 @@ export function TitleBar({
   onWorkspace: (id: string) => void;
   onCreateWorkspace: () => void;
   onShare?: () => void;
+  /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
+  onFeedback?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -158,6 +170,16 @@ export function TitleBar({
         <kbd>{mod}K</kbd>
       </button>
       <div className="titlebar-end">
+        {onFeedback && (
+          <button
+            className="titlebar-icon"
+            aria-label="แจ้งปัญหา / เสนอแนะ"
+            title="แจ้งปัญหา / เสนอแนะ"
+            onClick={onFeedback}
+          >
+            <MessageSquareWarning size={15} />
+          </button>
+        )}
         {onShare && (
           <button className="titlebar-icon" aria-label="เชิญทีม" title="เชิญทีม" onClick={onShare}>
             <Share2 size={15} />

@@ -100,6 +100,8 @@ export interface Conversation {
   created_at?: string;
   /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */
   status?: string;
+  /** Cloud Workspace: pinned to the top of the task list, as on Desktop. */
+  pinned?: boolean;
 }
 export interface SourceRef {
   id: string;
@@ -114,6 +116,14 @@ export interface ChatMessage {
   body: string;
   sources: SourceRef[];
   created_at: string;
+  /** Cloud Workspace: the answer's place in the engine's conversation, which a rating names. */
+  index?: number;
+  /** Cloud Workspace: Desktop's rating of an answer. */
+  feedback?: 'good' | 'fix';
+  /** Cloud Workspace: how long the answer took (ms). */
+  ms?: number;
+  /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
+  thinking?: unknown;
 }
 export interface Run {
   id: string;

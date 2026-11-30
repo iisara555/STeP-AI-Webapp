@@ -9,6 +9,7 @@ import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { FileStore, safeFileName, type FileLimits } from '../src/gateway/files.ts';
 import { MemoryStore } from '../src/gateway/memories.ts';
+import { FeedbackService } from '../src/gateway/feedback.ts';
 import { ProfileStore } from '../src/gateway/profiles.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
 import { skillLibrary, type SkillLibrary } from '../src/gateway/skills.ts';
@@ -27,6 +28,8 @@ const PEOPLE: Record<string, Identity> = {
   alice: { userId: 'alice', email: 'alice@step.example', admin: false },
   bob: { userId: 'bob', email: 'bob@step.example', admin: false },
   root: { userId: 'root', email: 'root@step.example', admin: true },
+  // Shaped like a Google ID token, for the reports that pass the person's own sign-in on to the intake.
+  'carol.signed-in.synthetic': { userId: 'carol', email: 'carol@step.example', admin: false },
 };
 const authenticate: Authenticator = async (header) => PEOPLE[header?.replace(/^Bearer /, '') ?? ''] ?? null;
 
@@ -42,10 +45,12 @@ async function withGateway(
   quotaStore?: QuotaStore,
   skills?: SkillLibrary,
   fileLimits?: FileLimits,
+  feedback?: (manager: RuntimeManager, profiles: ProfileStore) => FeedbackService,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-gateway-'));
   const runtime = heldDriver();
   const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const profiles = new ProfileStore(dataRoot);
   const audit: AuditEntry[] = [];
   const record = (entry: AuditEntry) => void audit.push(entry);
   const server = createGateway({
@@ -59,7 +64,8 @@ async function withGateway(
     skills,
     files: fileLimits ? new FileStore(manager, fileLimits) : undefined,
     memories: new MemoryStore(dataRoot),
-    profiles: new ProfileStore(dataRoot),
+    profiles,
+    ...(feedback ? { feedback: feedback(manager, profiles) } : {}),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -559,6 +565,140 @@ test('a conversation’s draft is read and saved on its latest revision; draftin
     await until(async () => (runtime.asks.length ? true : undefined));
     assert.equal(runtime.asks[0].documentTool, 'memo');
   });
+});
+
+test('a task can be renamed, pinned, rated and deleted by its owner only; the audit names no title', async () => {
+  await withGateway(async ({ call, runtime, audit }) => {
+    const ws = (await (await call('alice', '/api/workspaces', post({ name: 'งาน' }))).json()).id;
+    const runs = `/api/workspaces/${ws}/runs`;
+    const { sessionId } = await (await call('alice', runs, post({ text: 'ช่วยคิดชื่องาน' }))).json();
+    await until(async () => (runtime.asks.length ? true : undefined));
+    runtime.answer(sessionId, 'ชื่องานสังเคราะห์');
+    const task = `/api/workspaces/${ws}/conversations/${sessionId}`;
+    const patch = (body: unknown) => ({ method: 'PATCH', body: JSON.stringify(body) });
+    const put = (body: unknown) => ({ method: 'PUT', body: JSON.stringify(body) });
+
+    const renamed = await call('alice', task, patch({ title: 'ชื่อใหม่ลับ' }));
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).title, 'ชื่อใหม่ลับ');
+    assert.equal((await (await call('alice', task, patch({ pinned: true }))).json()).pinned, true);
+    assert.equal((await call('alice', task, patch({}))).status, 400);
+    assert.equal((await call('alice', task, patch({ title: ' ' }))).status, 400);
+    assert.equal((await call('bob', task, patch({ title: 'x' }))).status, 404);
+
+    await until(async () =>
+      (await (await call('alice', `${task}/messages`)).json()).length === 2 ? true : undefined,
+    );
+    assert.deepEqual(
+      await (await call('alice', `${task}/messages/1/feedback`, put({ rating: 'good' }))).json(),
+      {
+        rating: 'good',
+      },
+    );
+    assert.equal((await call('alice', `${task}/messages/0/feedback`, put({ rating: 'good' }))).status, 400);
+    assert.equal((await call('alice', `${task}/messages/1/feedback`, put({ rating: 'great' }))).status, 400);
+    assert.equal((await call('bob', `${task}/messages/1/feedback`, put({ rating: null }))).status, 404);
+
+    assert.equal((await call('bob', task, { method: 'DELETE' })).status, 404);
+    assert.equal((await call('alice', task, { method: 'DELETE' })).status, 200);
+    assert.equal((await call('alice', task, { method: 'DELETE' })).status, 404);
+    const lines = JSON.stringify(audit.filter((entry) => /^(conversation|answer)\./.test(entry.action)));
+    assert.ok(lines.includes('conversation.delete') && lines.includes('answer.feedback'));
+    assert.ok(!lines.includes('ชื่อใหม่ลับ'), 'the audit names no title');
+  });
+});
+
+test('“แจ้งปัญหา / เสนอแนะ” goes to Desktop’s intake with Desktop’s payload, checked, signed and only with the owner’s answer', async () => {
+  const sent: { url: string; body: Record<string, any> }[] = [];
+  let reply: Record<string, unknown> = { ok: true, id: '20261130-abcd1234' };
+  const fetcher = async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify(reply), { status: 200 });
+  };
+  const privacy = (text: string) => ({ action: /\d{13}/.test(text) ? 'block-external' : 'pass' });
+  await withGateway(
+    async ({ call, runtime, audit }) => {
+      const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
+      const carol = 'carol.signed-in.synthetic';
+      assert.deepEqual(await (await call(carol, '/api/feedback')).json(), {
+        available: true,
+        host: 'script.google.com',
+      });
+      await call(carol, '/api/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ display_name: 'แครอล', team: 'cc' }),
+      });
+      const ws = (await (await call(carol, '/api/workspaces', post({ name: 'งาน' }))).json()).id;
+      const { sessionId } = await (
+        await call(carol, `/api/workspaces/${ws}/runs`, post({ text: 'ถาม' }))
+      ).json();
+      await until(async () => (runtime.asks.length ? true : undefined));
+      runtime.answer(sessionId, 'คำตอบสังเคราะห์');
+      await until(async () =>
+        (await (await call(carol, `/api/workspaces/${ws}/conversations/${sessionId}/messages`)).json())
+          .length === 2
+          ? true
+          : undefined,
+      );
+
+      const ok = await call(
+        carol,
+        '/api/feedback',
+        post({
+          category: 'answer',
+          text: 'คำตอบผิดเรื่องช่องทาง',
+          includeName: true,
+          answer: { workspaceId: ws, sessionId, index: 1 },
+          errorCode: 'PROVIDER_NETWORK',
+        }),
+      );
+      assert.equal(ok.status, 200);
+      assert.deepEqual(await ok.json(), { reference: '20261130-abcd1234' });
+      const body = sent.at(-1)!.body;
+      assert.match(sent.at(-1)!.url, /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/);
+      assert.equal(body.kind, 'feedback');
+      assert.equal(body.identity, carol, 'the person’s own sign-in is passed on');
+      assert.equal(body.answer, 'คำตอบสังเคราะห์');
+      assert.deepEqual(body.contributor, { name: 'แครอล', team: 'CC' });
+      assert.equal(body.errorCode, 'PROVIDER_NETWORK');
+
+      // Anonymous by choice; someone else's answer or a question can't be attached; personal data never leaves.
+      await call(carol, '/api/feedback', post({ category: 'idea', text: 'อยากได้ปุ่มเพิ่ม' }));
+      assert.deepEqual(sent.at(-1)!.body.contributor, { name: '', team: '' });
+      const count = sent.length;
+      const refused = async (who: string, body: unknown, status: number, code: string) => {
+        const response = await call(who, '/api/feedback', post(body));
+        assert.deepEqual([response.status, (await response.json()).code], [status, code]);
+      };
+      await refused(
+        carol,
+        { category: 'answer', text: 'x', answer: { workspaceId: ws, sessionId, index: 0 } },
+        400,
+        'FEEDBACK_INVALID',
+      );
+      await refused(
+        'bob',
+        { category: 'answer', text: 'x', answer: { workspaceId: ws, sessionId, index: 1 } },
+        404,
+        'WORKSPACE_NOT_FOUND',
+      );
+      await refused(carol, { category: 'problem', text: 'เลขบัตร 1234567890123' }, 422, 'FEEDBACK_PRIVACY');
+      await refused(carol, { category: 'other', text: 'x' }, 400, 'INVALID_INPUT');
+      assert.equal(sent.length, count, 'nothing refused here was sent');
+      // A sign-in that isn't a token, and the intake's own refusals, come back as Desktop's codes.
+      await refused('alice', { category: 'idea', text: 'x' }, 401, 'FEEDBACK_SUBMIT_SIGN_IN');
+      reply = { ok: false, error: 'SENDER_LIMIT' };
+      await refused(carol, { category: 'idea', text: 'x' }, 429, 'FEEDBACK_SUBMIT_LIMIT');
+
+      const lines = JSON.stringify(audit.filter((entry) => entry.action === 'feedback.send'));
+      assert.ok(lines.includes('sent') && !lines.includes('ช่องทาง'), 'the audit keeps no text');
+    },
+    DEFAULT_QUOTAS,
+    undefined,
+    undefined,
+    undefined,
+    (manager, profiles) => new FeedbackService({ manager, profiles, privacy, fetcher }),
+  );
 });
 
 test('memories are each person’s own, checked before saving, and reach a run only when asked for', async () => {

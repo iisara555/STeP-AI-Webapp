@@ -19,7 +19,7 @@ const SELECTOR =
   /\.(rich-text|chat-(table|code|alert|chart|diagram|preview|html-frame|svg-frame)|chart-|hljs|dialog-backdrop)/;
 export const TARGET = 'web/src/chat-rich.css';
 const UI_SELECTOR =
-  /\.(dialog-backdrop|palette|slash-menu|feedback-actions|answer-time|activity|thinking-scribble|scribble-|retry-row|task-alert|session-actions)/;
+  /\.(dialog-backdrop|palette|slash-menu|feedback-actions|feedback-scope|feedback-check|feedback-field|feedback-report|answer-time|activity|thinking-|scribble-|retry-row|task-alert|session-actions|session-rename)/;
 export const UI_TARGET = 'web/src/desktop-ui.css';
 export const HEADER =
   '/* Copied from STeP Desktop by scripts/sync-chat-styles.mjs; edit Desktop, not this file. */\n';

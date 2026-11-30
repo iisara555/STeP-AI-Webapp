@@ -143,12 +143,54 @@ export type AskResult = {
   sources: string[];
 };
 
-export type ConversationSummary = { id: string; title: string; status: string; updatedAt?: string };
+export type ConversationSummary = {
+  id: string;
+  title: string;
+  status: string;
+  updatedAt?: string;
+  /** Kept at the top of the task list, as on Desktop. */
+  pinned?: boolean;
+};
 
 export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
 export type SessionRef = z.infer<typeof SessionRef>;
 
-export type ConversationMessage = { role: 'user' | 'assistant'; text: string; at?: string };
+/** Desktop's thinking record of an answer (harness/desktop/src/thinking.ts): stages and the reasoning in each. */
+export type MessageThinking = {
+  ms: number;
+  steps: { title: string; ms: number; notes: { title?: string; text: string }[] }[];
+};
+
+export type ConversationMessage = {
+  role: 'user' | 'assistant';
+  text: string;
+  at?: string;
+  /** The message's place in the conversation; feedback names an answer by it. */
+  index?: number;
+  /** The person's rating of an answer, as on Desktop. */
+  feedback?: 'good' | 'fix';
+  /** How long the answer took, from the request to the finished reply. */
+  ms?: number;
+  thinking?: MessageThinking;
+};
+
+/** Task-list changes Desktop offers on a task's row: its name and whether it is pinned. */
+export const ConversationEdit = z
+  .object({
+    sessionId: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(120).optional(),
+    pinned: z.boolean().optional(),
+  })
+  .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
+export type ConversationEdit = z.infer<typeof ConversationEdit>;
+
+/** Desktop's two ratings of an answer; null clears it. */
+export const MessageFeedback = z.object({
+  sessionId: z.string().min(1).max(200),
+  index: z.number().int().min(0).max(100_000),
+  rating: z.enum(['good', 'fix']).nullable(),
+});
+export type MessageFeedback = z.infer<typeof MessageFeedback>;
 
 /**
  * Progress of a run, pushed by the runtime while it works. `text` is the answer as it streams (delta) or a short
@@ -173,6 +215,10 @@ export type RuntimeCalls = {
   messages: { params: SessionRef; result: ConversationMessage[] };
   draft: { params: SessionRef; result: DraftState };
   saveDraft: { params: DraftEdit; result: DraftState };
+  editConversation: { params: ConversationEdit; result: ConversationSummary };
+  /** Removes a conversation that is not running, with its draft. */
+  deleteConversation: { params: SessionRef; result: { ok: true } };
+  feedback: { params: MessageFeedback; result: { rating: 'good' | 'fix' | null } };
 };
 
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */

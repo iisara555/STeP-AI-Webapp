@@ -11,6 +11,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import type {
@@ -29,7 +30,14 @@ export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได�
 function scriptedDriver(): RuntimeDriver {
   const conversations = new Map<
     string,
-    { title: string; messages: ConversationMessage[]; draft: string; revision: number }
+    {
+      title: string;
+      messages: ConversationMessage[];
+      draft: string;
+      revision: number;
+      pinned?: boolean;
+      updatedAt: string;
+    }
   >();
   const running = new Map<string, () => void>();
   let next = 0;
@@ -47,12 +55,49 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'connect') return { ok: true };
           if (method === 'newConversation') {
             const sessionId = `e2e${++next}`;
-            conversations.set(sessionId, { title: '', messages: [], draft: '', revision: 0 });
+            conversations.set(sessionId, {
+              title: '',
+              messages: [],
+              draft: '',
+              revision: 0,
+              updatedAt: new Date().toISOString(),
+            });
             return { sessionId };
           }
           if (method === 'conversations')
-            return [...conversations].map(([id, c]) => ({ id, title: c.title, status: 'review' }));
-          if (method === 'messages') return conversations.get(params.sessionId)?.messages ?? [];
+            return [...conversations].map(([id, c]) => ({
+              id,
+              title: c.title,
+              status: running.has(id) ? 'running' : c.messages.length ? 'review' : 'idle',
+              updatedAt: c.updatedAt,
+              ...(c.pinned ? { pinned: true } : {}),
+            }));
+          if (method === 'messages')
+            return (conversations.get(params.sessionId)?.messages ?? []).map((m, index) => ({ ...m, index }));
+          if (method === 'editConversation') {
+            const conversation = conversations.get(params.sessionId);
+            if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
+            if (params.title !== undefined) conversation.title = params.title;
+            if (params.pinned !== undefined) conversation.pinned = params.pinned;
+            return {
+              id: params.sessionId,
+              title: conversation.title,
+              status: 'review',
+              pinned: conversation.pinned,
+            };
+          }
+          if (method === 'deleteConversation') {
+            if (running.has(params.sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+            if (!conversations.delete(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            return { ok: true };
+          }
+          if (method === 'feedback') {
+            const message = conversations.get(params.sessionId)?.messages[params.index];
+            if (message?.role !== 'assistant') throw new Error('INVALID_INPUT');
+            if (params.rating) message.feedback = params.rating;
+            else delete message.feedback;
+            return { rating: params.rating };
+          }
           if (method === 'draft' || method === 'saveDraft') {
             const conversation = conversations.get(params.sessionId);
             if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
@@ -70,7 +115,9 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'ask') {
             const conversation = conversations.get(params.sessionId)!;
             conversation.title ||= params.text.slice(0, 60);
-            conversation.messages.push({ role: 'user', text: params.text });
+            conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
+            conversation.updatedAt = new Date().toISOString();
+            const started = Date.now();
             return new Promise<AskResult>((done) => {
               let index = 0;
               const timer = setInterval(() => {
@@ -79,7 +126,21 @@ function scriptedDriver(): RuntimeDriver {
                 clearInterval(timer);
                 running.delete(params.sessionId);
                 const answer = ANSWER.join('');
-                conversation.messages.push({ role: 'assistant', text: answer });
+                const ms = Date.now() - started;
+                // Desktop's saved thinking: one stage with a reasoning note, shown folded above the answer.
+                conversation.messages.push({
+                  role: 'assistant',
+                  text: answer,
+                  at: new Date().toISOString(),
+                  ms,
+                  thinking: {
+                    ms,
+                    steps: [
+                      { title: '', ms, notes: [{ title: 'ทบทวนโจทย์', text: 'หาช่องทางติดต่อฝ่ายบุคคล' }] },
+                    ],
+                  },
+                });
+                conversation.updatedAt = new Date().toISOString();
                 done({
                   sessionId: params.sessionId,
                   status: 'review',
@@ -126,6 +187,7 @@ const schedules = new ScheduleService({
   pollMs: 200,
 });
 await schedules.start();
+const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   manager,
@@ -137,7 +199,18 @@ createGateway({
   skills: skillLibrary(),
   files: new FileStore(manager),
   memories: new MemoryStore(dataRoot),
-  profiles: new ProfileStore(dataRoot),
+  profiles,
+  // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
+  // was attached, so the browser check can see what was sent.
+  feedback: new FeedbackService({
+    manager,
+    profiles,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    fetcher: async (_url, init) => {
+      const sent = JSON.parse(String(init.body));
+      return Response.json({ ok: true, id: sent.answer ? 'FB-E2E-ANSWER' : 'FB-E2E-0001' });
+    },
+  }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,

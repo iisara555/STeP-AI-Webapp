@@ -17,6 +17,7 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
+import { SendFeedback, type FeedbackService } from './feedback.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -43,6 +44,8 @@ export type GatewayOptions = {
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
   morningBrief?: MorningBriefService;
+  /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
+  feedback?: FeedbackService;
 };
 
 const BODY_LIMIT = 64 * 1024;
@@ -71,7 +74,19 @@ const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
 
 const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
+const EditConversation = z
+  .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
+  .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
+const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
 const STATUS: Record<string, number> = {
+  FEEDBACK_INVALID: 400,
+  FEEDBACK_PRIVACY: 422,
+  FEEDBACK_SUBMIT_UNAVAILABLE: 503,
+  FEEDBACK_SUBMIT_SIGN_IN: 401,
+  FEEDBACK_SUBMIT_LIMIT: 429,
+  FEEDBACK_SUBMIT_TOO_LARGE: 413,
+  FEEDBACK_SUBMIT_REJECTED: 502,
+  FEEDBACK_SUBMIT_FAILED: 502,
   INVALID_ID: 400,
   INVALID_NAME: 400,
   INVALID_INPUT: 400,
@@ -156,6 +171,7 @@ export function createGateway(options: GatewayOptions) {
     schedules,
     google,
     morningBrief,
+    feedback,
   } = options;
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
   // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
@@ -325,6 +341,53 @@ export function createGateway(options: GatewayOptions) {
         });
         // Who and where only: the audit never holds the draft.
         audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
+    ],
+    // Desktop's task-row actions and answer ratings. The audit records who and where, never a title or the answer.
+    [
+      'PATCH',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})$`),
+      async ({ req, who, params }) => {
+        const edit = parseBody(EditConversation, await readJson(req));
+        const saved = await manager.editConversation(who.userId, params[0], {
+          sessionId: params[1],
+          ...edit,
+        });
+        audit({ actor: who.userId, action: 'conversation.edit', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})$`),
+      async ({ who, params }) => {
+        const removed = await manager.deleteConversation(who.userId, params[0], params[1]);
+        audit({
+          actor: who.userId,
+          action: 'conversation.delete',
+          workspaceId: params[0],
+          outcome: 'deleted',
+        });
+        return removed;
+      },
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/messages/(\\d{1,6})/feedback$`),
+      async ({ req, who, params }) => {
+        const { rating } = parseBody(RateAnswer, await readJson(req));
+        const saved = await manager.feedback(who.userId, params[0], {
+          sessionId: params[1],
+          index: Number(params[2]),
+          rating,
+        });
+        audit({
+          actor: who.userId,
+          action: 'answer.feedback',
+          workspaceId: params[0],
+          outcome: rating ?? 'cleared',
+        });
         return saved;
       },
     ],
@@ -532,6 +595,30 @@ export function createGateway(options: GatewayOptions) {
       },
     ],
     ['POST', /^\/api\/brief\/dismiss$/, async ({ who }) => briefService().dismiss(who.userId)],
+    // Desktop's "แจ้งปัญหา / เสนอแนะ": where it goes (named in the confirmation), then the report itself, signed with
+    // the employee's own organization sign-in. The audit keeps who and the outcome, never the text.
+    [
+      'GET',
+      /^\/api\/feedback$/,
+      async () => (feedback ? { available: true, host: feedback.host() } : { available: false }),
+    ],
+    [
+      'POST',
+      /^\/api\/feedback$/,
+      async ({ req, who }) => {
+        if (!feedback) throw new GatewayError('FEEDBACK_SUBMIT_UNAVAILABLE');
+        const input = parseBody(SendFeedback, await readJson(req));
+        const identity = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        try {
+          const sent = await feedback.send(who.userId, identity, input);
+          audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
+          return sent;
+        } catch (error) {
+          audit({ actor: who.userId, action: 'feedback.send', outcome: 'failed', code: codeOf(error) });
+          throw error;
+        }
+      },
+    ],
     [
       'PUT',
       /^\/api\/brief$/,
@@ -626,7 +713,7 @@ export function createGateway(options: GatewayOptions) {
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
         res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
         res.setHeader('Access-Control-Max-Age', '600');
         return send(res, 204);

@@ -9,11 +9,15 @@ import {
   History as HistoryStill,
   Megaphone,
   MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Receipt,
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
   type LucideIcon,
 } from './icons.tsx';
@@ -107,7 +111,10 @@ export function groupSessions(sessions: Conversation[], now = new Date()) {
     ['เก่ากว่านั้น', () => true],
   ];
   const groups: { label: string; sessions: Conversation[] }[] = [];
-  for (const s of sessions) {
+  // As on Desktop, pinned tasks come first under their own heading.
+  const pinned = sessions.filter((s) => s.pinned);
+  if (pinned.length) groups.push({ label: 'ปักหมุด', sessions: pinned });
+  for (const s of sessions.filter((s) => !s.pinned)) {
     const time = s.created_at ? Date.parse(s.created_at) : now.getTime();
     const label = buckets.find(([, test]) => test(time))![0];
     const group = groups.find((g) => g.label === label);
@@ -147,6 +154,7 @@ export function Sidebar({
   onCloseMobile,
   onPage,
   onSession,
+  onTask,
   onNew,
   onUpdate,
 }: {
@@ -162,9 +170,17 @@ export function Sidebar({
   onCloseMobile: () => void;
   onPage: (page: Page) => void;
   onSession: (session: Conversation) => void;
+  /** Desktop's row actions, where the build supports them (Cloud Workspace). */
+  onTask?: {
+    pin: (session: Conversation) => void;
+    rename: (session: Conversation, title: string) => void;
+    remove: (session: Conversation) => void;
+  };
   onNew: () => void;
   onUpdate: () => void;
 }) {
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const renameCancelled = useRef(false);
   const [filter, setFilter] = useState<'all' | 'artifacts'>('all');
   const panel = useRef<HTMLElement>(null);
   // The drawer always opens at the brand and เริ่มงานใหม่, not where it was last scrolled.
@@ -270,6 +286,32 @@ export function Sidebar({
             {group.sessions.map((s) => {
               const alert = alertOf(s);
               const current = page === 'chat' && currentSession === s.id;
+              if (onTask && renaming?.id === s.id)
+                return (
+                  <input
+                    key={s.id}
+                    className="session-rename"
+                    aria-label="ชื่องาน"
+                    autoFocus
+                    maxLength={120}
+                    onFocus={() => (renameCancelled.current = false)}
+                    value={renaming.title}
+                    onChange={(e) => setRenaming({ ...renaming, title: e.target.value })}
+                    // As on Desktop: clicking away keeps the new name; Escape cancels.
+                    onBlur={() => {
+                      const title = renaming.title.trim();
+                      setRenaming(null);
+                      if (!renameCancelled.current && title && title !== s.title) onTask.rename(s, title);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        renameCancelled.current = true;
+                        setRenaming(null);
+                      }
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                    }}
+                  />
+                );
               return (
                 <div key={s.id} className={'session' + (current ? ' selected' : '')}>
                   <button
@@ -288,6 +330,35 @@ export function Sidebar({
                       aria-label={TASK_ALERT_LABELS[alert]}
                       title={TASK_ALERT_LABELS[alert]}
                     />
+                  )}
+                  {onTask && (
+                    <span className="session-actions">
+                      <button
+                        className="icon-button"
+                        aria-label={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        title={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                        onClick={() => onTask.pin(s)}
+                      >
+                        {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label="เปลี่ยนชื่อ"
+                        title="เปลี่ยนชื่อ"
+                        onClick={() => setRenaming({ id: s.id, title: s.title })}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        className="icon-button"
+                        aria-label="ลบงาน"
+                        title="ลบงาน"
+                        disabled={s.status === 'running'}
+                        onClick={() => onTask.remove(s)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </span>
                   )}
                 </div>
               );

@@ -3242,10 +3242,15 @@ summary {
 .session-actions button {
   border-color: transparent;
 }
-.palette-search {
+.palette-search,
+.feedback-scope label,
+.feedback-check {
   flex-direction: row;
   font-weight: 400;
 }
 .palette-search input:focus-visible {
   outline: none;
+}
+.report-error {
+  color: var(--danger);
 }
