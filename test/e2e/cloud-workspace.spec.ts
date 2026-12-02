@@ -8,12 +8,14 @@ const APP = 'http://127.0.0.1:5175';
 const QUESTION = 'ติดต่อฝ่ายบุคคลช่องทางไหน';
 
 /** A credential the test Gateway accepts; the app only reads who and until when from it. */
-function credential() {
+function credential(subject = 'e2e-employee') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${part({ alg: 'RS256' })}.${part({ sub: 'e2e-employee', email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+  return `${part({ alg: 'RS256' })}.${part({ sub: subject, email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
 }
 
-test.beforeEach(({ isMobile }) => test.skip(isMobile, 'one viewport is enough for the Gateway path'));
+test.beforeEach(({ isMobile }, info) =>
+  test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
+);
 
 test('the same screens run on the Gateway: the answer streams, survives a reload, and missing tools are hidden', async ({
   page,
@@ -73,12 +75,16 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
 
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(QUESTION);
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-  const consent = page.getByRole('dialog');
-  await expect(consent.getByText(/STeP Cloud Workspace/)).toBeVisible();
-  await consent.getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'ข้อมูลที่จะให้ AI อ่าน' })).toHaveCount(0);
 
   // The answer streams in while the runtime is still working…
-  await expect(page.getByText('ติดต่อฝ่ายบุคคล', { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toBeVisible();
+  await expect(
+    page
+      .locator('.message.assistant')
+      .getByText(/ติดต่อฝ่ายบุคคล/)
+      .first(),
+  ).toBeVisible();
   await expect(page.getByText('(คำตอบสังเคราะห์)')).toHaveCount(0);
 
   // …the tab is reloaded mid-answer, the task is opened again, and the finished answer is there.
@@ -97,7 +103,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(remember).toHaveCount(0);
 
   // As on Desktop: the answer keeps its thinking (folded) and how long it took, and can be rated. "ต้องแก้" with a
-  // note asks for a better answer, which still goes through the consent dialog first.
+  // note asks for a better answer in the same conversation.
   await expect(page.getByText('แสดงความคิด')).toBeVisible();
   await expect(page.getByText(/^ใช้เวลา \d+:\d\d$/)).toBeVisible();
   const good = page.getByRole('button', { name: 'ดี', exact: true });
@@ -106,18 +112,16 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
   const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
   await fix.getByRole('textbox').fill('สรุปเป็นตาราง');
+  const revision = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
   await fix.getByRole('button', { name: 'แก้คำตอบ' }).click();
+  expect((await revision).postDataJSON().text).toBe('แก้คำตอบก่อนหน้าตามนี้: สรุปเป็นตาราง');
   await expect(page.getByRole('button', { name: 'ต้องแก้', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
   await expect(good).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(
-    'แก้คำตอบก่อนหน้าตามนี้: สรุปเป็นตาราง',
-  );
-  await expect(page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('');
+  await page.getByRole('button', { name: 'หยุดงาน' }).click();
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0);
 
   // The answer becomes the task's draft, is saved in the Workspace, survives a reload and exports to Word.
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).first().click();
@@ -146,9 +150,6 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // A second question is stopped from the chat while it streams; no answer follows.
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักผ่อนได้กี่วัน');
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-  // The kept preference goes with the question, and the dialog says so before anything is sent.
-  await expect(page.getByRole('dialog').getByText('ความจำ · ช่องทางติดต่อ HR')).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   const stop = page.getByRole('button', { name: 'หยุดงาน' });
   await expect(stop).toBeVisible();
   await stop.click();
@@ -226,7 +227,6 @@ test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ pa
   await page.goto(APP + '/');
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('งานที่จะเปลี่ยนชื่อ');
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
 
@@ -290,7 +290,6 @@ test('“แจ้งปัญหา / เสนอแนะ” goes to the admi
   // From a wrong answer, as Desktop's "ต้องแก้" offers: the note carries over and the answer can go with it.
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(QUESTION);
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
   await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
@@ -329,3 +328,67 @@ test('without a credential the sign-in screen offers Google’s own button, not 
   await expect(page.getByRole('button', { name: 'ลงชื่อเข้าใช้ด้วย Google' })).toHaveCount(0);
   await expect(page.getByText('ระบบยังไม่เปิดให้เข้าใช้งานจริง')).toHaveCount(0);
 });
+
+test(
+  'a mobile request can opt into Google once, including the first request from home',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await page.addInitScript(
+      (token) => sessionStorage.setItem('step-gateway-credential', token),
+      credential(),
+    );
+    await page.route('**/api/google', (route) =>
+      route.fulfill({ json: { configured: true, status: 'ready', services: ['calendar-read'] } }),
+    );
+    const sent: boolean[] = [];
+    // The browser contract only: a completed synthetic run, without contacting Google.
+    await page.route('**/api/workspaces/*/runs', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const body = route.request().postDataJSON();
+      sent.push(body.useGoogle);
+      return route.fulfill({
+        json: {
+          id: 'run_' + '4'.repeat(32),
+          sessionId: body.sessionId,
+          workspaceId: route.request().url().split('/').at(-2),
+          status: 'done',
+          startedAt: new Date().toISOString(),
+        },
+      });
+    });
+    await page.goto(APP);
+    const google = page.getByRole('checkbox', { name: /อ่าน Google เฉพาะคำขอนี้/ });
+    await expect(google).not.toBeChecked();
+    await google.check();
+    const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await text.fill('ช่วยดูปฏิทินวันนี้');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+    await expect.poll(() => sent.slice()).toEqual([true]);
+    await expect(text).toHaveValue('');
+    await expect(google).not.toBeChecked();
+    await text.fill('ช่วยร่างบันทึกข้อความ');
+    await text.press('Enter');
+    await expect.poll(() => sent.slice()).toEqual([true, false]);
+    await expect(page.getByRole('dialog', { name: 'ข้อมูลที่จะให้ AI อ่าน' })).toHaveCount(0);
+  },
+);
+
+test(
+  'a mobile administrator reads OpenRouter credit and saves the Cloud model',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await page.addInitScript(
+      (token) => sessionStorage.setItem('step-gateway-credential', token),
+      credential('e2e-admin'),
+    );
+    await page.goto(APP + '/settings?tab=team');
+    await expect(page.getByText(/74\.75/)).toBeVisible();
+    await expect(page.getByText(/วงเงิน.*20\.00.*เหลือ.*14\.00/)).toBeVisible();
+    const model = page.getByRole('combobox', { name: 'โมเดลสำหรับ Cloud Workspace ของทุกคน' });
+    await model.selectOption('step-long');
+    await page.getByRole('button', { name: 'บันทึกโมเดล' }).click();
+    await expect(page.getByText('บันทึกโมเดลแล้ว')).toBeVisible();
+    await page.reload();
+    await expect(model).toHaveValue('step-long');
+  },
+);

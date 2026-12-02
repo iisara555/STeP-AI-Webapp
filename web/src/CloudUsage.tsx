@@ -216,6 +216,139 @@ function Status({ label, check, detail }: { label: string; check: Check; detail?
   );
 }
 
+type RouterSettings =
+  | { configured: false }
+  | {
+      configured: true;
+      model: string | null;
+      defaultModel: string;
+      models: { id: string; label: string; upstream: string }[];
+      key: { used: number; limit: number | null; remaining: number | null } | null;
+      account: { used: number; remaining: number } | null;
+      managementConfigured: boolean;
+    };
+const dollars = new Intl.NumberFormat('th-TH', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 6,
+});
+function OpenRouterSettings({ host }: { host: Host }) {
+  const [settings, setSettings] = useState<RouterSettings | null>(null);
+  const [choice, setChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setBusy(true);
+    setStatus('');
+    void host
+      .call<RouterSettings>('cloud.openrouter')
+      .then(
+        (data) => {
+          if (!active) return;
+          setSettings(data);
+          setChoice(data.configured ? (data.model ?? '') : '');
+        },
+        () => {
+          if (active) {
+            setSettings(null);
+            setStatus('ติดต่อ AI Gateway ไม่ได้ หรือบัญชีนี้ไม่มีสิทธิ์');
+          }
+        },
+      )
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [host, reload]);
+  async function save() {
+    setBusy(true);
+    setStatus('');
+    try {
+      const result = await host.call<{ model: string | null }>('cloud.openrouter.model', {
+        model: choice || null,
+      });
+      setSettings((s) => (s?.configured ? { ...s, model: result.model } : s));
+      setStatus('บันทึกโมเดลแล้ว');
+    } catch {
+      setStatus('บันทึกโมเดลไม่ได้ กรุณาโหลดข้อมูลอีกครั้ง');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="settings-card">
+      <div className="section-heading">
+        <h3>OpenRouter</h3>
+        <button className="quiet" disabled={busy} onClick={() => setReload((n) => n + 1)}>
+          โหลดข้อมูลอีกครั้ง
+        </button>
+      </div>
+      {busy && !settings && <p>กำลังโหลด…</p>}
+      {settings?.configured === false && <p>Cloud Workspace ยังไม่ได้เชื่อมกับ AI Gateway ขององค์กร</p>}
+      {settings?.configured && (
+        <>
+          <div className="usage-grid">
+            <div className="metric">
+              <span>เครดิตบัญชีคงเหลือ</span>
+              <strong>{settings.account ? dollars.format(settings.account.remaining) : 'ไม่มีข้อมูล'}</strong>
+              <small>
+                {settings.account
+                  ? `ใช้ไปทั้งบัญชี ${dollars.format(settings.account.used)}`
+                  : settings.managementConfigured
+                    ? 'อ่านยอดจาก OpenRouter ไม่สำเร็จ'
+                    : 'ต้องตั้ง Management Key บน AI Gateway'}
+              </small>
+            </div>
+            <div className="metric">
+              <span>ยอดใช้ของ API key</span>
+              <strong>{settings.key ? dollars.format(settings.key.used) : 'ไม่มีข้อมูล'}</strong>
+              {settings.key ? (
+                <small>
+                  วงเงิน {settings.key.limit === null ? 'ไม่จำกัด' : dollars.format(settings.key.limit)} ·
+                  เหลือ{' '}
+                  {settings.key.remaining !== null
+                    ? dollars.format(settings.key.remaining)
+                    : settings.key.limit === null
+                      ? 'ไม่จำกัด'
+                      : 'ไม่มีข้อมูล'}
+                </small>
+              ) : (
+                <small>อ่านข้อมูล API key จาก OpenRouter ไม่สำเร็จ</small>
+              )}
+            </div>
+          </div>
+          <label>
+            โมเดลสำหรับ Cloud Workspace ของทุกคน
+            <select
+              disabled={busy}
+              value={choice}
+              onChange={(e) => {
+                setChoice(e.target.value);
+                setStatus('');
+              }}
+            >
+              <option value="">ตามการตั้งค่าเซิร์ฟเวอร์ ({settings.defaultModel})</option>
+              {settings.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} · {m.upstream}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button disabled={busy || choice === (settings.model ?? '')} onClick={() => void save()}>
+            บันทึกโมเดล
+          </button>
+        </>
+      )}
+      <p role="status">{status}</p>
+    </section>
+  );
+}
+
 /** The administrator's page: today at a glance, whether the machine's parts answer, then the members. */
 export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
   const [health, setHealth] = useState<Health | null>(null);
@@ -318,6 +451,7 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
           )}
         </>
       )}
+      <OpenRouterSettings host={host} />
       <h3>สมาชิก</h3>
       <CloudMembers host={host} onError={onError} />
     </div>

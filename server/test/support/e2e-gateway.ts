@@ -1,6 +1,10 @@
 // A Gateway for the browser checks of Cloud Workspace mode (test/e2e/cloud-workspace.spec.ts). Real HTTP routes,
 // runs and event stream; the runtime streams a scripted answer over a few seconds and no AI provider is called.
 // It accepts one synthetic credential, never a Google account.
+import type { AddressInfo } from 'node:net';
+import { createAiProxy } from '../../src/ai-proxy/proxy.ts';
+import { configFile } from '../../src/ai-proxy/config.ts';
+import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -168,10 +172,29 @@ const authenticate: Authenticator = async (header) => {
   const payload = /^Bearer [^.]+\.([^.]+)\.[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  if (claims.sub === 'e2e-admin') return { userId: 'e2e-admin', email: 'admin@step.example', admin: true };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: E2E_TOKEN_SUB, email: 'e2e@step.example', admin: false }
     : null;
 };
+// Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
+const ai = createAiProxy({
+  authenticate,
+  invited: () => new Set<string>(),
+  key: 'synthetic',
+  managementKey: async () => 'synthetic-management',
+  cloudModelFile: join(dataRoot, 'cloud-model'),
+  ledger: new UsageLedger(dataRoot),
+  config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
+  fetch: async (url) => {
+    if (String(url).endsWith('/key'))
+      return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14 } });
+    if (String(url).endsWith('/credits'))
+      return Response.json({ data: { total_credits: 100, total_usage: 25.25 } });
+    throw new Error('unexpected test provider request');
+  },
+});
+await new Promise<void>((done) => ai.listen(0, '127.0.0.1', done));
 const audit = () => {};
 const runs = new RunService(manager, audit);
 // Desktop's own privacy gate from the pinned harness, as main.ts loads it.
@@ -190,6 +213,10 @@ await schedules.start();
 const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
+  organizationAi: {
+    baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
+    model: 'step-chat',
+  },
   manager,
   runs,
   schedules,

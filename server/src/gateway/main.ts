@@ -197,6 +197,7 @@ const server = createGateway({
     }),
   ),
   accounts: quotaStore,
+  organizationAi: tokens ? { baseUrl: env('STEP_AI_BASE_URL'), model: env('STEP_AI_MODEL') } : undefined,
   system: systemStatus({
     dataRoot,
     aiBaseUrl: env('STEP_AI_BASE_URL'),

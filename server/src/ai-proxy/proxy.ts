@@ -3,7 +3,9 @@
 // Google account (or a runtime token issued for one); the gateway picks the real model from the settings file, forces
 // Zero Data Retention, and stops a person, department or the whole organization at its monthly cap.
 // Prompts and answers pass through in memory only: nothing here logs or stores their text.
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { z } from 'zod';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
@@ -62,6 +64,8 @@ export type AiProxyOptions = {
    * gateway can be installed before the key exists and starts answering once the key file is in place.
    */
   key: string | (() => Promise<string | undefined>);
+  managementKey?: () => Promise<string | undefined>;
+  cloudModelFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -69,7 +73,7 @@ export type AiProxyOptions = {
   settleDelaysMs?: number[];
 };
 
-type Who = Identity;
+type Who = Identity & { cloud?: boolean };
 
 class ProxyError extends Error {
   constructor(
@@ -116,7 +120,7 @@ export function createAiProxy(options: AiProxyOptions) {
     const bearer = /^Bearer (\S{1,20000})$/.exec(header ?? '')?.[1];
     if (bearer && options.internal && bearer.startsWith('stepint.')) {
       const who = options.internal.verify(bearer);
-      if (who && (await options.invited()).has(who.email)) return { ...who, admin: false };
+      if (who && (await options.invited()).has(who.email)) return { ...who, admin: false, cloud: true };
       throw new ProxyError(401, 'unauthenticated', 'ลงชื่อเข้าใช้ใหม่');
     }
     let who: Identity | null = null;
@@ -135,6 +139,61 @@ export function createAiProxy(options: AiProxyOptions) {
     } catch {
       throw new ProxyError(503, 'ai_config_invalid', 'ระบบ AI ขององค์กรยังตั้งค่าไม่ถูกต้อง แจ้งผู้ดูแล');
     }
+  }
+
+  async function selectedCloudModel(config: AiGatewayConfig) {
+    if (!options.cloudModelFile) return undefined;
+    let id: string;
+    try {
+      id = (await readFile(options.cloudModelFile, 'utf8')).trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+    return config.models.find((m) => m.id === id);
+  }
+
+  async function providerData(path: 'key' | 'credits', key: string | undefined) {
+    if (!key) return undefined;
+    try {
+      const response = await request(`${upstream}/${path}`, {
+        headers: { authorization: `Bearer ${key}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) return JSON.parse(await readLimited(response, 65536))?.data;
+      await response.body?.cancel();
+    } catch {
+      // The two balances are independent; a provider outage must not prevent model selection.
+    }
+    return undefined;
+  }
+
+  async function cloudSettings(config: AiGatewayConfig) {
+    const management = await options.managementKey?.();
+    const [active, keyData, creditsData] = await Promise.all([
+      selectedCloudModel(config),
+      providerData('key', await keyOf()),
+      providerData('credits', management),
+    ]);
+    const key = z
+      .object({ usage: z.number(), limit: z.number().nullable(), limit_remaining: z.number().nullable() })
+      .safeParse(keyData);
+    const account = z.object({ total_credits: z.number(), total_usage: z.number() }).safeParse(creditsData);
+    return {
+      models: config.models.map(({ id, label, upstream }) => ({ id, label, upstream })),
+      model: active?.id ?? null,
+      key: key.success
+        ? { used: key.data.usage, limit: key.data.limit, remaining: key.data.limit_remaining }
+        : null,
+      account: account.success
+        ? {
+            used: account.data.total_usage,
+            remaining: usd(account.data.total_credits - account.data.total_usage),
+          }
+        : null,
+      managementConfigured: Boolean(management),
+    };
   }
 
   /** Refuses before calling OpenRouter when the person, their department or the organization is at its cap. */
@@ -217,11 +276,14 @@ export function createAiProxy(options: AiProxyOptions) {
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
     await openRouterKey();
-    const department = await admit(config, who);
     // Task-based routing: a picture or PDF sent to the default model goes to the model set for reading them.
     const imageModel = config.models.find((m) => m.id === config.routes.images);
+    const modelForChat = (who.cloud && (await selectedCloudModel(config))) || asked;
     const first =
-      imageModel && asked === defaultModel(config) && carriesAttachment(input.messages) ? imageModel : asked;
+      imageModel && carriesAttachment(input.messages) && asked === defaultModel(config)
+        ? imageModel
+        : modelForChat;
+    const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
     const onClose = () => {
@@ -511,6 +573,24 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'POST' && path === '/v1/images') return await image(req, res, who);
       if (req.method === 'GET' && path === '/v1/usage')
         return send(res, 200, await usageOf(await settings(), who));
+      if (path === '/v1/admin/openrouter' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const config = await settings();
+        if (req.method === 'GET') return send(res, 200, await cloudSettings(config));
+        const file = options.cloudModelFile;
+        if (!file) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งค่าโมเดล');
+        const { model } = await readJson(req);
+        if (model !== null && !config.models.some((m) => m.id === model))
+          throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
+        const temp = file + '.' + randomUUID();
+        try {
+          await writeFile(temp, (model ?? '') + '\n', { mode: 0o600, flag: 'wx' });
+          await rename(temp, file);
+        } finally {
+          await rm(temp, { force: true });
+        }
+        return send(res, 200, { model });
+      }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         const month = url.searchParams.get('month') ?? monthOf(now());
