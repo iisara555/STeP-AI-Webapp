@@ -107,6 +107,17 @@ test('each person sees their own counts against their limits', async () => {
 test('only an administrator sees members and changes invites', async () => {
   await withMembers(async ({ call }) => {
     assert.equal((await call('alice', '/api/admin/members')).status, 403);
+    assert.equal((await call('alice', '/api/admin/openrouter')).status, 403);
+    assert.equal(
+      (
+        await call('alice', '/api/admin/openrouter', {
+          method: 'PUT',
+          body: JSON.stringify({ model: 'step-long' }),
+        })
+      ).status,
+      403,
+    );
+    assert.deepEqual(await (await call('root', '/api/admin/openrouter')).json(), { configured: false });
     const add = await call('alice', '/api/admin/invites', {
       method: 'POST',
       body: JSON.stringify({ email: 'carol@step.example' }),

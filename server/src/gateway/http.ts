@@ -55,6 +55,8 @@ export type GatewayOptions = {
   admins?: Set<string>;
   /** Disk, AI and OCR checks for the administrator's page; without it the page shows counts only. */
   system?: () => Promise<SystemStatus>;
+  /** Organization AI gateway using runtime tokens. Unset for other AI providers. */
+  organizationAi?: { baseUrl: string; model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
 };
@@ -80,7 +82,7 @@ const SaveProfile = z.object({
 });
 const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
-  /** The person's OK, in the consent dialog, for this request to read their own Google (read only). */
+  /** The person's explicit choice for this request to read their own Google (read only). */
   useGoogle: z.boolean().default(false),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
@@ -108,6 +110,7 @@ const STATUS: Record<string, number> = {
   INVALID_JSON: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  AI_GATEWAY_UNAVAILABLE: 503,
   INVITE_INVALID: 400,
   INVITE_PROTECTED: 409,
   ORIGIN_DENIED: 403,
@@ -283,8 +286,42 @@ export function createGateway(options: GatewayOptions) {
     };
   };
 
+  const openRouterAdmin = async ({ who, req }: Context) => {
+    adminOnly(who);
+    const ai = options.organizationAi;
+    if (!ai && req.method === 'GET') return { configured: false };
+    if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    const body =
+      req.method === 'PUT'
+        ? parseBody(z.object({ model: z.string().min(1).max(63).nullable() }).strict(), await readJson(req))
+        : undefined;
+    const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/openrouter', {
+      method: req.method,
+      headers: {
+        authorization: req.headers.authorization!,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => {
+      throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 403) throw new GatewayError('FORBIDDEN');
+      if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+      throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    }
+    const result = await response.json();
+    if (body) audit({ actor: who.userId, action: 'openrouter.model', outcome: 'saved' });
+    return { ...result, configured: true, defaultModel: ai.model };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
+    ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
     [
       'GET',

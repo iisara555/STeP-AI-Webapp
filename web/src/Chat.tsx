@@ -53,7 +53,7 @@ import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { DraftBook } from './drafts.ts';
-import { cloudMode, pageAvailable } from './gateway.ts';
+import { cloudMode, GOOGLE_LABELS, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
@@ -96,11 +96,12 @@ type Plan = {
   /** True when the employee's own name and answer style travel with the request. */
   profile?: boolean;
 };
-/** Text handed to a newly created task; `submit` opens the consent preview right away. */
+/** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
   text: string;
   submit?: boolean;
+  googleConsent?: boolean;
   documents?: string[];
   documentTool?: string;
 };
@@ -165,7 +166,10 @@ export function Chat({
   newSession: () => void;
   prepared: PreparedText | null;
   consumePrepared: () => void;
-  onPrepare: (work: PreparedWork, options?: { submit?: boolean; documents?: string[] }) => Promise<void>;
+  onPrepare: (
+    work: PreparedWork,
+    options?: Pick<PreparedText, 'submit' | 'documents' | 'googleConsent'>,
+  ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
 }) {
@@ -173,7 +177,6 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
-  // As on Desktop there is no memory switch: the memories that apply are listed in the consent dialog before each run.
   const useMemory = true;
   const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
@@ -181,6 +184,21 @@ export function Chat({
     [googleConsent, setGoogleConsent] = useState(false),
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
+  const [googleServices, setGoogleServices] = useState<string[]>([]);
+  useEffect(() => {
+    if (!cloud) return;
+    let live = true;
+    setGoogleServices([]);
+    void host.call<{ status: string; services?: string[] }>('google.state').then(
+      (state) => {
+        if (live && state.status === 'ready') setGoogleServices(state.services ?? []);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [host, tenant]);
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
@@ -205,8 +223,7 @@ export function Chat({
     setPresentation(resolvePresentation({}, documentTool || false));
     setExportChoice({ font: 'auto', garuda: 'auto' });
   }, [session?.id, documentTool]);
-  const composer = useRef<HTMLTextAreaElement>(null),
-    autoPreview = useRef(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
@@ -234,14 +251,14 @@ export function Chat({
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     setMessages([]);
     setRun(null);
-    setBusy(false);
+    setBusy(Boolean(handoff?.submit));
     setText(handoff ? handoff.text : '');
     if (handoff) consumePrepared();
-    autoPreview.current = Boolean(handoff?.submit);
     setDocuments(handoff?.documents || []);
     setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     setPlan(null);
     setMenu(false);
+    setGoogleConsent(false);
     setAttached([]);
     setDraftOpen(
       Boolean(
@@ -268,13 +285,21 @@ export function Chat({
             result.runs[0] ||
             null,
         );
-        if (autoPreview.current && handoff) {
-          autoPreview.current = false;
-          void preview(id, handoff.text, handoff.documents || []);
+        if (handoff?.submit) {
+          if (cloud) {
+            void submit(handoff.text, {
+              id,
+              documentIds: handoff.documents ?? [],
+              readGoogle: handoff.googleConsent === true,
+              tool: isDocumentTool(tool) ? tool : undefined,
+              hasAnswer: false,
+            });
+          } else void preview(id, handoff.text, handoff.documents || []);
         }
       })
       .catch((e) => {
         if (active) {
+          setBusy(false);
           denyRead(e, id);
           fail(e);
         }
@@ -431,9 +456,10 @@ export function Chat({
       (session?.visibility !== 'workspace' ||
         (d.visibility === 'workspace' && d.workspace_id === workspace?.id)),
   );
-  // Text typed on the home screen starts a private task; the consent preview opens before any AI call.
-  const preview = async (id = session?.id, message = text, documentIds = documents) => {
+  // Cloud sends directly. The Supabase pilot binds its review to the provider returned by context.plan.
+  const preview = async (id = session?.id, message = text, documentIds = documents, readGoogle = false) => {
     if (!id || !message.trim() || active) return;
+    if (cloud) return submit(message, { id, documentIds, readGoogle });
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -456,12 +482,12 @@ export function Chat({
   };
   const send = async () => {
     if (!text.trim() || busy || attaching) return;
-    if (session) return preview(session.id, request());
+    if (session) return preview(session.id, request(), documents, googleConsent);
     setBusy(true);
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents },
+        { submit: true, documents, googleConsent },
       );
     } catch (e) {
       fail(e);
@@ -469,9 +495,26 @@ export function Chat({
       setBusy(false);
     }
   };
-  const submit = async () => {
-    if (!session || !plan) return;
-    const id = session.id;
+  const submit = async (
+    message: string,
+    {
+      id = session?.id,
+      documentIds = documents,
+      readGoogle = googleConsent,
+      providerConsent,
+      tool = documentTool,
+      hasAnswer = messages.some((m) => m.role === 'assistant'),
+    }: {
+      id?: string;
+      documentIds?: string[];
+      readGoogle?: boolean;
+      providerConsent?: string;
+      tool?: DocumentToolId;
+      hasAnswer?: boolean;
+    } = {},
+  ) => {
+    if (!id) return;
+    if (cloud) setGoogleConsent(false);
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -480,21 +523,18 @@ export function Chat({
         session: id,
         kind: 'chat',
         requestId: crypto.randomUUID(),
-        message: request(),
+        message,
         skill: skill?.skill_key,
-        documentTool: turnDocumentTool(
-          documentTool,
-          text,
-          messages.some((m) => m.role === 'assistant'),
-        ),
-        documentIds: documents,
+        documentTool: turnDocumentTool(tool, message, hasAnswer),
+        documentIds,
         useMemory,
         consent: true,
-        providerConsent: plan.providerConsent,
-        googleConsent,
+        providerConsent,
+        googleConsent: readGoogle,
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
+      setGoogleConsent(false);
       setText('');
       setAttached([]);
       setRun(result);
@@ -1048,6 +1088,17 @@ export function Chat({
                 }}
                 rows={1}
               />
+              {cloud && googleServices.length > 0 && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={googleConsent}
+                    disabled={busy || active}
+                    onChange={(e) => setGoogleConsent(e.target.checked)}
+                  />
+                  อ่าน Google เฉพาะคำขอนี้ ({googleServices.map((id) => GOOGLE_LABELS[id] ?? id).join(', ')})
+                </label>
+              )}
               <div className="composer-tools">
                 <div className="composer-options">
                   {cloud && (
@@ -1367,7 +1418,7 @@ export function Chat({
             <button
               className="primary"
               disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
-              onClick={() => void submit()}
+              onClick={() => void submit(request(), { providerConsent: plan.providerConsent })}
             >
               {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}
             </button>

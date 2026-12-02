@@ -337,7 +337,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: { submit?: boolean; documents?: string[] } = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'googleConsent'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>

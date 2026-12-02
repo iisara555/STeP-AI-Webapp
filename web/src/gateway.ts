@@ -54,7 +54,7 @@ export const cloudMode = () => Boolean(gatewayConfig());
 
 /** The one organization a Cloud Workspace user belongs to; the Gateway checks membership itself. */
 /** The Google a person allowed, as the consent dialog names it. */
-const GOOGLE_LABELS: Record<string, string> = {
+export const GOOGLE_LABELS: Record<string, string> = {
   'calendar-read': 'Calendar',
   'tasks-read': 'Tasks',
   'gmail-read': 'Gmail',
@@ -734,6 +734,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/usage');
           case 'cloud.members':
             return request('GET', '/api/admin/members');
+          case 'cloud.openrouter':
+            return request('GET', '/api/admin/openrouter');
+          case 'cloud.openrouter.model':
+            return request('PUT', '/api/admin/openrouter', { model: input.model });
           case 'cloud.health':
             return request('GET', '/api/admin/health');
           case 'cloud.invite':
