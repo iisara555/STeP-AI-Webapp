@@ -195,8 +195,8 @@ export class RunService {
   }
 
   /**
-   * The conversation's running run, when the person allowed it to read their Google. A runtime's Google read is made
-   * only then: the OK covers that one request, as on Desktop, and ends with it.
+   * The active run in this owner's conversation that received a Google connection. Each tool read is tied to
+   * this run; the Google service rechecks the saved connection and scopes when making the request.
    */
   googleRun(actor: string, workspaceId: string, sessionId: string) {
     const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));

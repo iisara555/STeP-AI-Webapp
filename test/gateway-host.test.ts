@@ -608,7 +608,7 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       assert.equal(back.status, 303);
       assert.match(back.headers.get('location') ?? '', /\/settings\?tab=google&google=connected$/);
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'ready');
-      // The consent dialog offers reading Google for the request; ticked, the run carries the grant.
+      // Existing clients can still inspect the connection. New clients start a run directly.
       const plan = await h.call<GooglePlan>('context.plan', { message: 'นัดวันนี้' });
       assert.deepEqual([plan.google, plan.googleOptional, plan.googleLabel], [true, true, 'Calendar']);
       const task = await h.call<{ id: string }>('session.create', {
@@ -617,7 +617,7 @@ test('Settings connects Google read-only through the Gateway, and the morning br
         visibility: 'private',
         title: 'นัด',
       });
-      await h.call('run.start', { session: task.id, message: 'นัดวันนี้', googleConsent: true });
+      await h.call('run.start', { session: task.id, message: 'วันนี้มีประชุมไหม' });
       const asked = await until(async () => runtime.asks.at(-1));
       assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
       runtime.answer(String(asked.sessionId), 'ไม่มีนัด');

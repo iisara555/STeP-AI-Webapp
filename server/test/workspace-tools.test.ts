@@ -76,7 +76,7 @@ test('a Workspace run reads a STeP document and its own file on the server, then
 });
 
 // Synthetic provider and synthetic Google: nothing leaves the process.
-test('with the person’s OK for the request, the AI reads their Google through the Gateway; without it there is no Google tool', async () => {
+test('with a connected account, the AI can read only the Google services granted through the Gateway', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'step-workspace-google-'));
   const files = join(dir, 'files');
   await mkdir(files);
@@ -148,9 +148,11 @@ test('with the person’s OK for the request, the AI reads their Google through 
     assert.ok(used.some((t) => t.tool === 'google_workspace' && t.ok));
     // Gmail was not allowed: the tool refuses it without asking the Gateway.
     assert.ok(used.some((t) => t.tool === 'google_workspace' && !t.ok));
-    assert.ok(systems.some((text) => /google_workspace: the employee allowed .*\(Calendar\)/.test(text)));
+    assert.ok(
+      systems.some((text) => /google_workspace: the employee has connected .*\(Calendar\)/.test(text)),
+    );
 
-    // The next request, without the OK, has no Google tool at all.
+    // Without an active connection the runtime has no Google tool.
     systems.length = 0;
     await engine.work.run(session.id, 'แล้วพรุ่งนี้ล่ะ', '', true, undefined, 'chat');
     assert.ok(systems.length && systems.every((text) => !text.includes('google_workspace')));

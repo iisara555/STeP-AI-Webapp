@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.ts';
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
+import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
 import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evidence.ts';
 import { section } from '../../../harness/desktop/electron/prompt.ts';
@@ -237,15 +238,19 @@ const methods: Record<string, (params: unknown) => unknown> = {
             : engine.work.run(id, text, '', true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
-      // With the person's OK for this request, the run may read their Google through the Gateway (google-tool.ts);
-      // such a question is about their own data, so it does not go web-first.
-      if (google)
+      const publicQuestion =
+        webSearchUrl &&
+        !syntheticBaseUrl &&
+        needsPublicWebSearch(text) &&
+        (!google || inferIntentFromText(text) !== 'google-workspace');
+      if (publicQuestion) await runWebFirst(run);
+      else if (google)
         await withGoogle(
           google,
           (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
           run,
         );
-      else await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
+      else await run();
     } finally {
       runMemories.delete(id);
       await writeIndex();

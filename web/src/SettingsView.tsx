@@ -352,7 +352,11 @@ export function SettingsView({
           {tab === 'google' && (
             <>
               <h2 className="sr-only">Google Workspace</h2>
-              <p className="muted">แยกจากการล็อกอินเข้า STeP คุณหยุดหรือยกเลิกสิทธิ์ได้</p>
+              <p className="muted">
+                {cloud
+                  ? 'เลือกบริการที่ต้องการให้ AI อ่านเมื่อถามในแชต คุณพักหรือยกเลิกการเชื่อมต่อได้ที่นี่'
+                  : 'แยกจากการล็อกอินเข้า STeP คุณหยุดหรือยกเลิกสิทธิ์ได้'}
+              </p>
               <div className="settings-card">
                 <div className="service-status">
                   <span className="google-letter">G</span>
@@ -474,7 +478,7 @@ export function SettingsView({
                     <strong>การใช้ AI</strong>
                     <p>
                       {cloud
-                        ? 'กดส่งเพื่อเริ่มงานกับ AI ขององค์กร เลือกให้อ่าน Google ได้ที่ช่องพิมพ์สำหรับคำขอนั้น'
+                        ? 'เมื่อคำถามต้องใช้ข้อมูลจาก Google เช่น “วันนี้มีประชุมไหม” AI จะอ่านจากบริการที่คุณเชื่อมไว้'
                         : 'แอปแสดงข้อมูลและบริการ AI ที่จะรับข้อมูลก่อนเริ่มงาน เอกสารที่อัปโหลดยังไม่ถูกส่งไป AI ทันที'}
                     </p>
                   </li>

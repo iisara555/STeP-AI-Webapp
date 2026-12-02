@@ -102,9 +102,8 @@ export const AskInput = z.object({
    */
   scheduled: z.object({ title: z.string().trim().min(1).max(120) }).optional(),
   /**
-   * The person allowed this one request to read their own Google, read-only, set only by the Gateway from their
-   * connection. The run then has a google_workspace tool whose reads the Gateway makes for it (HostCalls.googleRead);
-   * no Google token ever reaches the runtime. As Desktop's per-request Google approval, it ends with the run.
+   * Read-only services from the owner's active connection, supplied by the Gateway for an interactive run.
+   * The runtime requests each needed read through HostCalls.googleRead and never receives a Google token.
    */
   google: z
     .object({

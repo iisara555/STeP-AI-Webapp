@@ -53,7 +53,7 @@ import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { DraftBook } from './drafts.ts';
-import { cloudMode, GOOGLE_LABELS, pageAvailable } from './gateway.ts';
+import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
@@ -101,7 +101,6 @@ export type PreparedText = {
   sessionId: string;
   text: string;
   submit?: boolean;
-  googleConsent?: boolean;
   documents?: string[];
   documentTool?: string;
 };
@@ -166,10 +165,7 @@ export function Chat({
   newSession: () => void;
   prepared: PreparedText | null;
   consumePrepared: () => void;
-  onPrepare: (
-    work: PreparedWork,
-    options?: Pick<PreparedText, 'submit' | 'documents' | 'googleConsent'>,
-  ) => Promise<void>;
+  onPrepare: (work: PreparedWork, options?: Pick<PreparedText, 'submit' | 'documents'>) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
 }) {
@@ -184,21 +180,6 @@ export function Chat({
     [googleConsent, setGoogleConsent] = useState(false),
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
-  const [googleServices, setGoogleServices] = useState<string[]>([]);
-  useEffect(() => {
-    if (!cloud) return;
-    let live = true;
-    setGoogleServices([]);
-    void host.call<{ status: string; services?: string[] }>('google.state').then(
-      (state) => {
-        if (live && state.status === 'ready') setGoogleServices(state.services ?? []);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [host, tenant]);
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
@@ -290,7 +271,6 @@ export function Chat({
             void submit(handoff.text, {
               id,
               documentIds: handoff.documents ?? [],
-              readGoogle: handoff.googleConsent === true,
               tool: isDocumentTool(tool) ? tool : undefined,
               hasAnswer: false,
             });
@@ -457,9 +437,9 @@ export function Chat({
         (d.visibility === 'workspace' && d.workspace_id === workspace?.id)),
   );
   // Cloud sends directly. The Supabase pilot binds its review to the provider returned by context.plan.
-  const preview = async (id = session?.id, message = text, documentIds = documents, readGoogle = false) => {
+  const preview = async (id = session?.id, message = text, documentIds = documents) => {
     if (!id || !message.trim() || active) return;
-    if (cloud) return submit(message, { id, documentIds, readGoogle });
+    if (cloud) return submit(message, { id, documentIds });
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -482,12 +462,12 @@ export function Chat({
   };
   const send = async () => {
     if (!text.trim() || busy || attaching) return;
-    if (session) return preview(session.id, request(), documents, googleConsent);
+    if (session) return preview(session.id, request(), documents);
     setBusy(true);
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents, googleConsent },
+        { submit: true, documents },
       );
     } catch (e) {
       fail(e);
@@ -500,21 +480,18 @@ export function Chat({
     {
       id = session?.id,
       documentIds = documents,
-      readGoogle = googleConsent,
       providerConsent,
       tool = documentTool,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
     }: {
       id?: string;
       documentIds?: string[];
-      readGoogle?: boolean;
       providerConsent?: string;
       tool?: DocumentToolId;
       hasAnswer?: boolean;
     } = {},
   ) => {
     if (!id) return;
-    if (cloud) setGoogleConsent(false);
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -530,7 +507,7 @@ export function Chat({
         useMemory,
         consent: true,
         providerConsent,
-        googleConsent: readGoogle,
+        ...(!cloud && { googleConsent }),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
@@ -1088,17 +1065,6 @@ export function Chat({
                 }}
                 rows={1}
               />
-              {cloud && googleServices.length > 0 && (
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={googleConsent}
-                    disabled={busy || active}
-                    onChange={(e) => setGoogleConsent(e.target.checked)}
-                  />
-                  อ่าน Google เฉพาะคำขอนี้ ({googleServices.map((id) => GOOGLE_LABELS[id] ?? id).join(', ')})
-                </label>
-              )}
               <div className="composer-tools">
                 <div className="composer-options">
                   {cloud && (

@@ -68,7 +68,9 @@ export function workspaceInstructions(filesDir: string, privacy: (text: string) 
   const google = runGoogle();
   return (
     WORKSPACE_INSTRUCTIONS +
-    (google ? googleInstructions(google.grant) : '') +
+    (google
+      ? googleInstructions(google.grant)
+      : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
     (names.length
       ? `\nFiles in this Workspace (read them with files): ${names.join(', ')}.`
       : '\nThis Workspace has no files yet.')
@@ -312,7 +314,7 @@ export function workspaceToolsHost(
           return { path: within, ...page(text, a.offset) };
         }
         case 'google_workspace': {
-          // Only with the person's OK for this request (runGoogle); the Gateway checks it again and makes the read.
+          // The Gateway checks the owner's active run, saved connection and service scope before reading.
           if (!google) throw new Error('TOOL_DENIED');
           if (a.action === 'list')
             return { account: google.grant.account, operations: googleOperations(google.grant) };
