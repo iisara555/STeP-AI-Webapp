@@ -67,6 +67,7 @@ try {
 // One email per line; read on every request so removing a line revokes access without a restart.
 const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
 const secret = process.env.STEP_AI_INTERNAL_SECRET;
+const admins = list(process.env.STEP_ADMINS ?? '');
 
 const server = createAiProxy({
   key: openRouterKey,
@@ -74,6 +75,7 @@ const server = createAiProxy({
   cloudModelFile: resolve(dataRoot, 'cloud-model'),
   config,
   invited,
+  admins,
   ledger: new UsageLedger(dataRoot),
   ...(secret ? { internal: internalTokens(secret) } : {}),
   authenticate: googleIdTokenAuth({
@@ -81,7 +83,7 @@ const server = createAiProxy({
     clientId: [...list(env('STEP_GOOGLE_CLIENT_IDS'))],
     domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
     invited,
-    admins: list(process.env.STEP_ADMINS ?? ''),
+    admins,
   }),
 });
 const host = process.env.STEP_AI_GATEWAY_HOST ?? '127.0.0.1';

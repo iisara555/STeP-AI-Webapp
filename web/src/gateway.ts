@@ -62,35 +62,95 @@ export const GOOGLE_LABELS: Record<string, string> = {
 };
 export const CLOUD_TENANT = 'cloud';
 
-const CREDENTIAL_KEY = 'step-gateway-credential';
+const LEGACY_CREDENTIAL_KEY = 'step-gateway-credential';
 const HOME_NAME = 'งานของฉัน';
+/** Kept only in this tab's memory for ~1 hour so "แจ้งปัญหา / เสนอแนะ" can forward a fresh Google ID token. */
+let recentGoogleToken: string | null = null;
 
-/** The Google ID token for this tab, while it is still valid for at least a minute. */
-export function storedCredential(now = Date.now()) {
+function removeLegacyStoredCredential() {
   try {
-    const token = sessionStorage.getItem(CREDENTIAL_KEY);
-    if (!token) return null;
-    const claims = credentialClaims(token);
-    if (!claims || claims.exp * 1000 < now + 60_000) {
-      sessionStorage.removeItem(CREDENTIAL_KEY);
-      return null;
-    }
-    return { token, ...claims };
+    sessionStorage.removeItem(LEGACY_CREDENTIAL_KEY);
   } catch {
-    return null;
+    // Storage blocked: nothing was kept.
   }
 }
 
-export function storeCredential(token: string) {
-  if (!credentialClaims(token)) throw new ApiError('GOOGLE_LOGIN_FAILED');
-  sessionStorage.setItem(CREDENTIAL_KEY, token);
+function validRecentGoogleToken(now = Date.now()): string | null {
+  if (!recentGoogleToken) return null;
+  const claims = credentialClaims(recentGoogleToken);
+  if (!claims || claims.exp * 1000 < now + 60_000) {
+    recentGoogleToken = null;
+    return null;
+  }
+  return recentGoogleToken;
 }
 
-export function clearCredential() {
+export async function exchangeGatewaySession(
+  baseUrl: string,
+  credential: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<{ userId: string; email: string; admin: boolean; expiresAt: string }> {
+  if (!credentialClaims(credential)) throw new ApiError('GOOGLE_LOGIN_FAILED');
+  let response: Response;
   try {
-    sessionStorage.removeItem(CREDENTIAL_KEY);
+    response = await fetcher(`${baseUrl}/api/auth/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Step-Request': '1' },
+      body: JSON.stringify({ credential }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch {
-    // Storage blocked: nothing was kept.
+    throw new ApiError('NETWORK_ERROR');
+  }
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({ code: 'GOOGLE_LOGIN_FAILED' }));
+    const code = typeof result.code === 'string' ? result.code : 'GOOGLE_LOGIN_FAILED';
+    throw new ApiError(code === 'UNAUTHENTICATED' ? 'GOOGLE_LOGIN_FAILED' : code);
+  }
+  recentGoogleToken = credential;
+  removeLegacyStoredCredential();
+  return (await response.json()) as { userId: string; email: string; admin: boolean; expiresAt: string };
+}
+
+export async function fetchGatewaySession(
+  baseUrl: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<{ userId: string; email: string; admin: boolean } | null> {
+  removeLegacyStoredCredential();
+  let response: Response;
+  try {
+    response = await fetcher(`${baseUrl}/api/me`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new ApiError('NETWORK_ERROR');
+  }
+  if (response.status === 401) return null;
+  if (!response.ok) throw new ApiError('SERVER_ERROR');
+  return (await response.json()) as { userId: string; email: string; admin: boolean };
+}
+
+export async function clearGatewaySession(
+  baseUrl: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<void> {
+  recentGoogleToken = null;
+  removeLegacyStoredCredential();
+  try {
+    await fetcher(`${baseUrl}/api/auth/session`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: { 'X-Step-Request': '1' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // Clearing locally is enough when offline.
   }
 }
 
@@ -169,9 +229,9 @@ const isTaskId = (id: unknown): id is string =>
 const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
 
 export type GatewayHostOptions = GatewayConfig & {
-  /** The current Google ID token, or null when the tab has none. */
-  credential: () => string | null;
-  /** Called when the Gateway no longer accepts the credential. */
+  /** Optional Bearer credential provider for tests/CLI; browsers authenticate via HttpOnly session cookie. */
+  credential?: () => string | null;
+  /** Called when the Gateway no longer accepts the session. */
   onUnauthorized?: () => void;
   fetch?: typeof fetch;
   /** Wait before reopening a dropped event stream. */
@@ -236,14 +296,19 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     body?: { json: unknown } | { file: Blob },
     timeoutMs = 25_000,
   ): Promise<Response> {
-    const token = options.credential();
-    if (!token) throw new ApiError('UNAUTHENTICATED');
+    const token = options.credential ? options.credential() : null;
+    if (options.credential && !token) throw new ApiError('UNAUTHENTICATED');
+    const googleIdToken =
+      !token && method === 'POST' && path === '/api/feedback' ? validRecentGoogleToken() : null;
     let response: Response;
     try {
       response = await http(options.baseUrl + path, {
         method,
+        credentials: 'include',
         headers: {
-          Authorization: 'Bearer ' + token,
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(googleIdToken ? { 'X-Step-Google-Id-Token': googleIdToken } : {}),
+          'X-Step-Request': '1',
           ...(body && 'json' in body ? { 'Content-Type': 'application/json' } : {}),
           ...(body && 'file' in body ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
@@ -255,8 +320,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       throw new ApiError('NETWORK_ERROR');
     }
     if (response.status === 401) {
-      options.onUnauthorized?.();
-      throw new ApiError('UNAUTHENTICATED');
+      const result = await response.json().catch(() => ({ code: 'UNAUTHENTICATED' }));
+      const code = typeof result.code === 'string' ? result.code : 'UNAUTHENTICATED';
+      if (code === 'UNAUTHENTICATED') {
+        recentGoogleToken = null;
+        options.onUnauthorized?.();
+      }
+      throw new ApiError(code);
     }
     if (!response.ok) {
       const result = await response.json().catch(() => ({ code: 'SERVER_ERROR' }));
@@ -334,10 +404,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     void (async () => {
       while (!controller.signal.aborted && watching()) {
         try {
-          const token = options.credential();
-          if (!token) break;
+          const token = options.credential ? options.credential() : null;
+          if (options.credential && !token) break;
           const response = await http(`${options.baseUrl}/api/workspaces/${workspaceId}/events`, {
-            headers: { Authorization: 'Bearer ' + token, 'Last-Event-ID': String(lastId) },
+            credentials: 'include',
+            headers: {
+              ...(token ? { Authorization: 'Bearer ' + token } : {}),
+              'Last-Event-ID': String(lastId),
+            },
             cache: 'no-store',
             signal: controller.signal,
           });
@@ -535,7 +609,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       for (const map of [streams, runWorkspace, partial, activity, finished, pendingCopies, preparedCopies])
         map.clear();
       identity = undefined;
-      clearCredential();
+      await clearGatewaySession(options.baseUrl, http);
     },
     async upload(path: string, file: File) {
       const original = pendingCopies.get(path);

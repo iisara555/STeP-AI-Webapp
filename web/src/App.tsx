@@ -14,7 +14,7 @@ import { useZoom } from './zoom.ts';
 import type { Snapshot, Workspace, Conversation, Skill } from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
 import { demoHost } from './demo.ts';
-import { clearCredential, gatewayConfig, gatewayHost, pageAvailable, storedCredential } from './gateway.ts';
+import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
 import { Chat, type PreparedText } from './Chat.tsx';
@@ -78,10 +78,8 @@ export function App() {
         : gateway
           ? gatewayHost({
               ...gateway,
-              credential: () => storedCredential()?.token ?? null,
               onUnauthorized: () => {
-                clearCredential();
-                window.dispatchEvent(new Event(CREDENTIAL_EVENT));
+                window.dispatchEvent(new CustomEvent(CREDENTIAL_EVENT, { detail: '' }));
               },
             })
           : webHost(),
@@ -174,13 +172,23 @@ export function App() {
   }, []);
   useEffect(() => {
     if (demo || !gateway) return;
-    // Cloud Workspace: the tab's Google ID token is the session. When it ends (about an hour), the employee
-    // signs in again; Google may do so without a click.
-    const sync = () => {
-      applyIdentity(storedCredential()?.sub ?? '');
-      setAuthReady(true);
-    };
-    sync();
+    // Cloud Workspace: the Gateway keeps a sliding 15-day HttpOnly cookie session across tabs and reloads.
+    let active = true;
+    const checkSession = () =>
+      fetchGatewaySession(gateway.baseUrl)
+        .then((me) => {
+          if (!active) return;
+          applyIdentity(me?.userId ?? '');
+        })
+        .catch((err) => {
+          if (!active) return;
+          applyIdentity('');
+          setError(err);
+        })
+        .finally(() => {
+          if (active) setAuthReady(true);
+        });
+    void checkSession();
     // Back from Google's consent screen (the Gateway's callback redirects here with the result).
     if (authEntry.pathname === '/settings' && authEntry.searchParams.has('google')) {
       const result = authEntry.searchParams.get('google') || '';
@@ -188,11 +196,18 @@ export function App() {
       if (result !== 'connected')
         setError(new ApiError(/^[A-Z_]{3,60}$/.test(result) ? result : 'GOOGLE_LOGIN_FAILED'));
     }
-    const timer = setInterval(sync, 30_000);
-    window.addEventListener(CREDENTIAL_EVENT, sync);
+    const onCredential = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === 'string') {
+        applyIdentity(event.detail);
+        setAuthReady(true);
+      } else {
+        void checkSession();
+      }
+    };
+    window.addEventListener(CREDENTIAL_EVENT, onCredential);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener(CREDENTIAL_EVENT, sync);
+      active = false;
+      window.removeEventListener(CREDENTIAL_EVENT, onCredential);
     };
   }, [demo, applyIdentity, authEntry]);
   useEffect(() => {
@@ -477,7 +492,7 @@ export function App() {
           </p>
           {Boolean(error) && <ErrorNotice error={error} onDismiss={() => setError(null)} />}
           {gateway ? (
-            <GoogleSignIn clientId={gateway.clientId} onError={setError} />
+            <GoogleSignIn clientId={gateway.clientId} baseUrl={gateway.baseUrl} onError={setError} />
           ) : configured() ? (
             <button className="primary login-button" onClick={() => void host.signIn().catch(setError)}>
               ลงชื่อเข้าใช้ด้วย Google
@@ -845,6 +860,8 @@ export function App() {
           intake={intake}
           userName={memberProfile?.display_name || data.user.name || ''}
           team={memberProfile?.team || ''}
+          googleClientId={gateway?.clientId}
+          gatewayBaseUrl={gateway?.baseUrl}
           onClose={() => setReport(null)}
         />
       )}

@@ -5,12 +5,52 @@ import JSZip from 'jszip';
 // Cloud Workspace mode (ADR 0001 phase 3b) in the real screens: playwright.config.ts serves the app built for the
 // Gateway on :5175 next to a test Gateway whose runtime streams a scripted answer. No AI provider or Google service.
 const APP = 'http://127.0.0.1:5175';
+const GATEWAY = 'http://127.0.0.1:8799';
 const QUESTION = 'ติดต่อฝ่ายบุคคลช่องทางไหน';
 
-/** A credential the test Gateway accepts; the app only reads who and until when from it. */
+/** A credential the test Gateway accepts; exchanged once for a sliding 15-day HttpOnly cookie. */
 function credential(subject = 'e2e-employee') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${part({ alg: 'RS256' })}.${part({ sub: subject, email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+}
+
+async function signInCloud(page: import('@playwright/test').Page, subject = 'e2e-employee') {
+  const response = await page.request.post(`${GATEWAY}/api/auth/session`, {
+    headers: { Origin: APP, 'X-Step-Request': '1' },
+    data: { credential: credential(subject) },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+async function mockGoogleSignIn(page: import('@playwright/test').Page, subject = 'e2e-employee') {
+  const token = credential(subject);
+  await page.route('https://accounts.google.com/gsi/client', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `
+        let autoDisabled = false;
+        window.google = {
+          accounts: {
+            id: {
+              initialize(opts) { window.__stepGisCb = opts.callback; },
+              renderButton(el) {
+                el.innerHTML = '<button type="button" data-testid="mock-google-btn">ยืนยันบัญชี Google</button>';
+                el.querySelector('button').addEventListener('click', () => {
+                  window.__stepGisCb && window.__stepGisCb({ credential: ${JSON.stringify(token)} });
+                });
+              },
+              prompt() {
+                if (!autoDisabled && window.__stepGisCb) {
+                  window.__stepGisCb({ credential: ${JSON.stringify(token)} });
+                }
+              },
+              disableAutoSelect() { autoDisabled = true; },
+            },
+          },
+        };
+      `,
+    }),
+  );
 }
 
 test.beforeEach(({ isMobile }, info) =>
@@ -31,7 +71,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
     }
     return route.continue();
   });
-  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await signInCloud(page);
   await page.goto(APP + '/');
 
   // Only what the Gateway serves is offered, and the task list keeps Desktop's four tools; the web's own pages
@@ -199,7 +239,7 @@ test('a scheduled task is saved from a template, runs now on the server and open
 }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await signInCloud(page);
   await page.goto(APP + '/');
   // As on Desktop, scheduled tasks sit under the task filter, not in the tools list.
   await page
@@ -223,7 +263,7 @@ test('a scheduled task is saved from a template, runs now on the server and open
 });
 
 test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ page }) => {
-  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await signInCloud(page);
   await page.goto(APP + '/');
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('งานที่จะเปลี่ยนชื่อ');
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
@@ -256,7 +296,7 @@ test('“แจ้งปัญหา / เสนอแนะ” goes to the admi
 }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  await page.addInitScript((token) => sessionStorage.setItem('step-gateway-credential', token), credential());
+  await mockGoogleSignIn(page);
   await page.goto(APP + '/');
 
   // From the title bar: a problem, confirmed with what goes and where before anything is sent.
@@ -333,10 +373,7 @@ test(
   'a mobile request can opt into Google once, including the first request from home',
   { tag: '@mobile' },
   async ({ page }) => {
-    await page.addInitScript(
-      (token) => sessionStorage.setItem('step-gateway-credential', token),
-      credential(),
-    );
+    await signInCloud(page);
     await page.route('**/api/google', (route) =>
       route.fulfill({ json: { configured: true, status: 'ready', services: ['calendar-read'] } }),
     );
@@ -377,10 +414,7 @@ test(
   'a mobile administrator reads OpenRouter credit and saves the Cloud model',
   { tag: '@mobile' },
   async ({ page }) => {
-    await page.addInitScript(
-      (token) => sessionStorage.setItem('step-gateway-credential', token),
-      credential('e2e-admin'),
-    );
+    await signInCloud(page, 'e2e-admin');
     await page.goto(APP + '/settings');
     await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
     await expect(page.getByText(/74\.75/)).toBeVisible();
@@ -394,3 +428,55 @@ test(
     await expect(model).toHaveValue('step-long');
   },
 );
+
+test('sliding cookie session stays HttpOnly across tabs, re-verifies feedback inline, and signs out cleanly', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
+
+  // Session cookie is HttpOnly (unreadable to JS) and nothing is stored in sessionStorage.
+  expect(await page.evaluate(() => document.cookie)).not.toContain('step_session');
+  expect(await page.evaluate(() => sessionStorage.getItem('step-gateway-credential'))).toBeNull();
+
+  // Opening a second tab shares the 15-day cookie session automatically.
+  const second = await page.context().newPage();
+  await second.goto(APP + '/');
+  await expect(second.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
+  await second.close();
+
+  // On a subsequent visit without an in-memory Google ID token, sending feedback asks for Google re-verification inline
+  // without signing the user out.
+  await mockGoogleSignIn(page);
+  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+  const report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+  await report.getByRole('textbox').fill('ทดสอบยืนยัน Google ก่อนส่ง');
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(report.getByRole('alert')).toContainText('ยืนยันบัญชี Google');
+  await report.getByTestId('mock-google-btn').click();
+  await expect(report.getByRole('alert')).toHaveCount(0);
+  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+  await page
+    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+    .click();
+  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-0001', { exact: false })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+
+  // Explicit logout revokes the cookie and keeps the browser signed out across reload.
+  await page.unroute('https://accounts.google.com/gsi/client');
+  await page.route('https://accounts.google.com/gsi/client', (route) => route.abort());
+  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'ออกจากระบบ' }).click();
+  await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});

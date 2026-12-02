@@ -70,10 +70,11 @@ export type AiProxyOptions = {
   fetch?: typeof fetch;
   now?: () => number;
   /** Delays before asking OpenRouter for the cost of a request whose stream ended early (tests shorten them). */
+  admins?: Set<string>;
   settleDelaysMs?: number[];
 };
 
-type Who = Identity & { cloud?: boolean };
+type Who = Identity & { cloud?: boolean; adminOnly?: boolean };
 
 class ProxyError extends Error {
   constructor(
@@ -120,7 +121,13 @@ export function createAiProxy(options: AiProxyOptions) {
     const bearer = /^Bearer (\S{1,20000})$/.exec(header ?? '')?.[1];
     if (bearer && options.internal && bearer.startsWith('stepint.')) {
       const who = options.internal.verify(bearer);
-      if (who && (await options.invited()).has(who.email)) return { ...who, admin: false, cloud: true };
+      if (who && (await options.invited()).has(who.email)) {
+        if (who.scope === 'admin') {
+          if (!options.admins?.has(who.email)) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+          return { userId: who.userId, email: who.email, admin: true, adminOnly: true };
+        }
+        return { userId: who.userId, email: who.email, admin: false, cloud: true };
+      }
       throw new ProxyError(401, 'unauthenticated', 'ลงชื่อเข้าใช้ใหม่');
     }
     let who: Identity | null = null;
@@ -551,6 +558,8 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'GET' && path === '/healthz')
         return send(res, 200, { ok: true, ready: Boolean(await keyOf().catch(() => undefined)) });
       const who = await identify(req);
+      if (who.adminOnly && !path.startsWith('/v1/admin/'))
+        throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
       if (req.method === 'GET' && path === '/v1/models') {
         const config = await settings();
         const first = defaultModel(config);
