@@ -381,7 +381,8 @@ test(
       (token) => sessionStorage.setItem('step-gateway-credential', token),
       credential('e2e-admin'),
     );
-    await page.goto(APP + '/settings?tab=team');
+    await page.goto(APP + '/settings');
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
     await expect(page.getByText(/74\.75/)).toBeVisible();
     await expect(page.getByText(/วงเงิน.*20\.00.*เหลือ.*14\.00/)).toBeVisible();
     const model = page.getByRole('combobox', { name: 'โมเดลสำหรับ Cloud Workspace ของทุกคน' });
@@ -389,6 +390,7 @@ test(
     await page.getByRole('button', { name: 'บันทึกโมเดล' }).click();
     await expect(page.getByText('บันทึกโมเดลแล้ว')).toBeVisible();
     await page.reload();
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
     await expect(model).toHaveValue('step-long');
   },
 );

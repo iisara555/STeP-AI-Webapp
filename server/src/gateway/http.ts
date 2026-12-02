@@ -82,7 +82,7 @@ const SaveProfile = z.object({
 });
 const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
-  /** The person's OK, in the consent dialog, for this request to read their own Google (read only). */
+  /** The person's explicit choice for this request to read their own Google (read only). */
   useGoogle: z.boolean().default(false),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
