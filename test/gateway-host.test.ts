@@ -644,10 +644,14 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       await h.call('google.control', { state: 'disconnect' });
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'none');
       await assert.rejects(h.call('brief.run', {}), { code: 'GOOGLE_NOT_CONNECTED' });
-      await h.call('run.start', { session: task.id, message: 'ช่วยร่างข้อความ' });
+      const plain = await h.call<Run>('run.start', { session: task.id, message: 'ช่วยร่างข้อความ' });
       const disconnected = await until(async () => runtime.asks[2]);
       assert.equal(disconnected.google, undefined);
       runtime.answer(String(disconnected.sessionId), 'ร่างข้อความ');
+      await until(
+        async () => (await h.call<Run>('run.read', { id: plain.id })).status === 'completed' || undefined,
+      );
+      await h.signOut();
     },
     undefined,
     undefined,
