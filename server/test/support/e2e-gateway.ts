@@ -4,7 +4,9 @@
 import type { AddressInfo } from 'node:net';
 import { createAiProxy } from '../../src/ai-proxy/proxy.ts';
 import { configFile } from '../../src/ai-proxy/config.ts';
+import { internalTokens } from '../../src/ai-proxy/internal-token.ts';
 import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
+import { SessionStore } from '../../src/gateway/sessions.ts';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -168,19 +170,26 @@ function scriptedDriver(): RuntimeDriver {
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
+const invited = new Set(['e2e@step.example', 'admin@step.example']);
+const admins = new Set(['admin@step.example']);
+const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
+const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
 const authenticate: Authenticator = async (header) => {
-  const payload = /^Bearer [^.]+\.([^.]+)\.[^.]+$/.exec(header ?? '')?.[1];
+  const payload = /^Bearer [^.]+.([^.]+).[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  if (claims.sub === 'e2e-admin') return { userId: 'e2e-admin', email: 'admin@step.example', admin: true };
+  if (claims.sub === 'e2e-admin')
+    return { userId: 'g90000000000000000001', email: 'admin@step.example', admin: true };
   return claims.sub === E2E_TOKEN_SUB
-    ? { userId: E2E_TOKEN_SUB, email: 'e2e@step.example', admin: false }
+    ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
 };
 // Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
 const ai = createAiProxy({
   authenticate,
-  invited: () => new Set<string>(),
+  invited: () => invited,
+  admins,
+  internal: tokens,
   key: 'synthetic',
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
@@ -213,9 +222,11 @@ await schedules.start();
 const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
+  sessions: { store: sessionStore, invited: () => invited, admins },
   organizationAi: {
     baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
     model: 'step-chat',
+    adminToken: (who) => tokens.signAdmin(who),
   },
   manager,
   runs,

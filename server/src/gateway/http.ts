@@ -21,6 +21,7 @@ import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
 import { SendFeedback, type FeedbackService } from './feedback.ts';
+import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -56,12 +57,21 @@ export type GatewayOptions = {
   /** Disk, AI and OCR checks for the administrator's page; without it the page shows counts only. */
   system?: () => Promise<SystemStatus>;
   /** Organization AI gateway using runtime tokens. Unset for other AI providers. */
-  organizationAi?: { baseUrl: string; model: string };
+  organizationAi?: { baseUrl: string; model: string; adminToken?: (who: Identity) => string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
+  /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
+  sessions?: {
+    store: SessionStore;
+    invited: () => Set<string> | Promise<Set<string>>;
+    admins?: Set<string>;
+    secure?: boolean;
+    onAuthenticated?: (who: Identity) => void;
+  };
 };
 
 const InviteBody = z.object({ email: z.string().max(254) });
+const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
 
@@ -295,10 +305,13 @@ export function createGateway(options: GatewayOptions) {
       req.method === 'PUT'
         ? parseBody(z.object({ model: z.string().min(1).max(63).nullable() }).strict(), await readJson(req))
         : undefined;
+    const authorization =
+      req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+    if (!authorization) throw new GatewayError('UNAUTHENTICATED');
     const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/openrouter', {
       method: req.method,
       headers: {
-        authorization: req.headers.authorization!,
+        authorization,
         ...(body ? { 'content-type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -380,6 +393,7 @@ export function createGateway(options: GatewayOptions) {
         // An administrator stays invited, so no one can lock the organization out from this page.
         if (admins.has(email) || email === who.email) throw new GatewayError('INVITE_PROTECTED');
         await inviteList().remove(email);
+        options.sessions?.store.revokeEmail(email);
         audit({ actor: who.userId, action: 'invite.remove', outcome: 'done' });
         return { ok: true };
       },
@@ -754,7 +768,12 @@ export function createGateway(options: GatewayOptions) {
       async ({ req, who }) => {
         if (!feedback) throw new GatewayError('FEEDBACK_SUBMIT_UNAVAILABLE');
         const input = parseBody(SendFeedback, await readJson(req));
-        const identity = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        const extra =
+          typeof req.headers['x-step-google-id-token'] === 'string'
+            ? req.headers['x-step-google-id-token'].trim()
+            : '';
+        const identity = bearer || extra;
         try {
           const sent = await feedback.send(who.userId, identity, input);
           audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
@@ -865,15 +884,87 @@ export function createGateway(options: GatewayOptions) {
       if (requestOrigin !== undefined) {
         if (!origin || requestOrigin !== origin) throw new GatewayError('ORIGIN_DENIED');
         res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Authorization, Content-Type, Last-Event-ID, X-Step-Request, X-Step-Google-Id-Token',
+        );
         res.setHeader('Access-Control-Max-Age', '600');
         return send(res, 204);
       }
-      const who = await authenticate(req.headers.authorization);
+      const sessions = options.sessions;
+      const cookieSecure = sessions?.secure ?? (origin ?? '').startsWith('https://');
+      const requireCsrf = () => {
+        if (origin && req.headers.origin !== origin) throw new GatewayError('ORIGIN_DENIED');
+        if (req.headers['x-step-request'] !== '1') throw new GatewayError('ORIGIN_DENIED');
+      };
+      if (sessions && url.pathname === '/api/auth/session') {
+        if (req.method === 'POST') {
+          requireCsrf();
+          const { credential } = parseBody(SessionLoginBody, await readJson(req));
+          const who = await authenticate(`Bearer ${credential}`);
+          if (!who) throw new GatewayError('UNAUTHENTICATED');
+          const created = sessions.store.create({ userId: who.userId, email: who.email });
+          sessions.onAuthenticated?.(who);
+          res.setHeader(
+            'Set-Cookie',
+            sessionCookieHeader(created.token, {
+              maxAgeSeconds: Math.floor(sessions.store.ttlMs / 1000),
+              secure: cookieSecure,
+            }),
+          );
+          audit({ actor: who.userId, action: 'session.login', outcome: 'ok' });
+          return send(res, 200, { ...who, expiresAt: new Date(created.expiresAt).toISOString() });
+        }
+        if (req.method === 'DELETE') {
+          requireCsrf();
+          const cookieToken = parseCookie(req.headers.cookie);
+          if (cookieToken) {
+            const existing = sessions.store.peek(cookieToken);
+            sessions.store.revoke(cookieToken);
+            if (existing) audit({ actor: existing.userId, action: 'session.logout', outcome: 'ok' });
+          }
+          res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+          return send(res, 204);
+        }
+      }
+      let who: Identity | null = null;
+      if (sessions && !req.headers.authorization) {
+        const cookieToken = parseCookie(req.headers.cookie);
+        if (cookieToken) {
+          if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) requireCsrf();
+          const verified = sessions.store.verify(cookieToken);
+          if (!verified) {
+            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            throw new GatewayError('UNAUTHENTICATED');
+          }
+          if (!(await sessions.invited()).has(verified.email)) {
+            sessions.store.revoke(cookieToken);
+            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            throw new GatewayError('UNAUTHENTICATED');
+          }
+          who = {
+            userId: verified.userId,
+            email: verified.email,
+            admin: Boolean(sessions.admins?.has(verified.email)),
+          };
+          sessions.onAuthenticated?.(who);
+          if (verified.renewed) {
+            res.setHeader(
+              'Set-Cookie',
+              sessionCookieHeader(cookieToken, {
+                maxAgeSeconds: Math.floor(sessions.store.ttlMs / 1000),
+                secure: cookieSecure,
+              }),
+            );
+          }
+        }
+      }
+      if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);

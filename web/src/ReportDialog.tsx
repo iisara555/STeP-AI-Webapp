@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Busy, Modal } from './components.tsx';
-import type { Host } from './host.ts';
+import { GoogleSignIn } from './GoogleSignIn.tsx';
+import { ApiError, type Host } from './host.ts';
 
 /** Where "แจ้งปัญหา / เสนอแนะ" was opened: from an answer (which can be attached) or from the menu. */
 export type ReportAsk = { answerOf?: string; index?: number; text?: string };
@@ -13,7 +14,7 @@ const ERRORS: Record<string, string> = {
   FEEDBACK_SUBMIT_REJECTED:
     'ช่องทางรับความเห็นยังไม่พร้อมรับเรื่องนี้ กรุณาลองใหม่ภายหลังหรือแจ้งผู้ดูแลโดยตรง',
   FEEDBACK_SUBMIT_SIGN_IN:
-    'ช่องทางนี้ยังไม่รับบัญชีที่เข้าสู่ระบบอยู่ ลองออกจากระบบแล้วเข้าใหม่ด้วยบัญชี Google ขององค์กร',
+    'การส่งเรื่องต้องยืนยันบัญชี Google ขององค์กรล่าสุด กรุณายืนยันด้านล่างแล้วกดส่งอีกครั้ง',
   FEEDBACK_SUBMIT_LIMIT: 'วันนี้ส่งครบจำนวนที่รับต่อวันแล้ว กรุณาส่งอีกครั้งพรุ่งนี้',
   FEEDBACK_PRIVACY: 'พบข้อมูลส่วนบุคคลหรือรหัสลับในข้อความ จึงยังส่งไม่ได้ กรุณาลบส่วนนั้นแล้วส่งอีกครั้ง',
   FEEDBACK_INVALID: 'กรุณาพิมพ์ว่าเกิดอะไรขึ้นหรืออยากให้ปรับอะไร',
@@ -36,6 +37,8 @@ export function ReportDialog({
   intake,
   userName,
   team,
+  googleClientId,
+  gatewayBaseUrl,
   onClose,
 }: {
   host: Host;
@@ -45,6 +48,8 @@ export function ReportDialog({
   intake: string;
   userName: string;
   team: string;
+  googleClientId?: string;
+  gatewayBaseUrl?: string;
   onClose: () => void;
 }) {
   const fromAnswer = Boolean(ask.answerOf) && ask.index !== undefined;
@@ -163,6 +168,19 @@ export function ReportDialog({
           <p className="report-error" role="alert">
             {error}
           </p>
+        )}
+        {error === ERRORS.FEEDBACK_SUBMIT_SIGN_IN && googleClientId && gatewayBaseUrl && (
+          <GoogleSignIn
+            clientId={googleClientId}
+            baseUrl={gatewayBaseUrl}
+            autoSelect={false}
+            onSignedIn={() => setError('')}
+            onError={(e) =>
+              setError(
+                e instanceof ApiError && ERRORS[e.code] ? ERRORS[e.code] : ERRORS.FEEDBACK_SUBMIT_FAILED,
+              )
+            }
+          />
         )}
         <p className="small muted">
           ส่งเฉพาะข้อความนี้ ไม่ส่งบทสนทนา ไฟล์ หรือร่างอื่น ข้อความที่มีข้อมูลส่วนบุคคลจะส่งไม่ได้

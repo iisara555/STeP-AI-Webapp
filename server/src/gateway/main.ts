@@ -11,6 +11,7 @@ import { googleIdTokenAuth, type Authenticator } from './auth.ts';
 import { createGateway } from './http.ts';
 import { FeedbackService } from './feedback.ts';
 import { QuotaStore } from './quota-store.ts';
+import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { skillLibrary } from './skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
@@ -52,6 +53,14 @@ const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
 const quotaStore = new QuotaStore(join(dataRoot, 'gateway-quotas.sqlite'));
+const sessionTtlDays = number('STEP_SESSION_TTL_DAYS', DEFAULT_SESSION_TTL_DAYS);
+if (sessionTtlDays > 90) {
+  console.error('STEP_SESSION_TTL_DAYS ต้องอยู่ระหว่าง 1 ถึง 90');
+  process.exit(2);
+}
+const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'), {
+  ttlMs: sessionTtlDays * 86_400_000,
+});
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
 // With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
@@ -88,21 +97,22 @@ const quotas = {
 /** When each person was last written down as seen; at most once every few minutes, not on every request. */
 const lastSeen = new Map<string, number>();
 const SEEN_EVERY_MS = 5 * 60_000;
+function recordIdentity(who: { userId: string; email: string }) {
+  emails.set(who.userId, who.email);
+  const at = Date.now();
+  if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
+    } catch {
+      // The member page shows an older time; signing in never fails because of it.
+    }
+  }
+}
 function remember(authenticate: Authenticator): Authenticator {
   return async (authorization) => {
     const who = await authenticate(authorization);
-    if (who) {
-      emails.set(who.userId, who.email);
-      const at = Date.now();
-      if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
-        lastSeen.set(who.userId, at);
-        try {
-          quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
-        } catch {
-          // The member page shows an older time; signing in never fails because of it.
-        }
-      }
-    }
+    if (who) recordIdentity(who);
     return who;
   };
 }
@@ -196,8 +206,15 @@ const server = createGateway({
       admins,
     }),
   ),
+  sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
   accounts: quotaStore,
-  organizationAi: tokens ? { baseUrl: env('STEP_AI_BASE_URL'), model: env('STEP_AI_MODEL') } : undefined,
+  organizationAi: tokens
+    ? {
+        baseUrl: env('STEP_AI_BASE_URL'),
+        model: env('STEP_AI_MODEL'),
+        adminToken: (who) => tokens.signAdmin(who),
+      }
+    : undefined,
   system: systemStatus({
     dataRoot,
     aiBaseUrl: env('STEP_AI_BASE_URL'),
@@ -220,6 +237,7 @@ const shutdown = () => {
     .stop()
     .then(() => manager.shutdown())
     .finally(() => {
+      sessionStore.close();
       quotaStore.close();
       process.exit(0);
     });

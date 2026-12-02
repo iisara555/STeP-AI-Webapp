@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-02 · ขยายอายุการเข้าสู่ระบบ Cloud Workspace เป็น 15 วัน (sliding session)
+
+- เดิมเว็บ Cloud Workspace เก็บ Google ID token ไว้ใน `sessionStorage` ของแท็บ ทำให้หลุดทุก ~59 นาทีหรือเมื่อปิดแท็บ/สลับแอปบนมือถือ
+- เปลี่ยนเป็น session cookie แบบ `HttpOnly; SameSite=Lax` (`step_session`, `Secure` บน HTTPS) ที่ Gateway แลกให้ตอนลงชื่อเข้าใช้
+  (`POST /api/auth/session`, ออกระบบที่ `DELETE /api/auth/session`) เก็บเฉพาะแฮช SHA-256 ลง `gateway-sessions.sqlite` (0600)
+  อายุเริ่มต้น **15 วัน** (`STEP_SESSION_TTL_DAYS=15`, ตั้งได้ 1–90 วัน) และต่ออายุให้อัตโนมัติแบบ sliding เมื่อใช้งานห่างกันเกิน 1 ชั่วโมง
+- ยังตรวจรายชื่อเชิญ (`invites.txt`) และสิทธิ์ผู้ดูแล (`STEP_ADMINS`) ใหม่ทุกคำขอ และลบ session ของอีเมลที่ถูกเอาออกจากหน้าผู้ดูแลทันที
+  คำขอเปลี่ยนแปลงข้อมูลที่ยืนยันด้วย cookie ต้องมี `Origin` ตรงกับ `STEP_APP_ORIGIN` และ `X-Step-Request: 1` เพื่อกัน CSRF
+- หน้า **ผู้ดูแลระบบ → OpenRouter** ใช้ token ภายในเฉพาะสิทธิ์ผู้ดูแล (`scope: admin`, อายุสั้น ≤ 5 นาที) ส่งต่อจาก Gateway ไป AI Gateway
+  ส่วน **แจ้งปัญหา / เสนอแนะ** ใช้ Google ID token ในหน่วยความจำของแท็บช่วง 1 ชั่วโมงแรก หรือให้กดยืนยันบัญชี Google ในหน้าต่างเดิมโดยไม่หลุดจากระบบ
+- ข้อจำกัดที่เหลือ: การตรวจอัตโนมัติใช้บัญชีสังเคราะห์ การเปิดใช้บน `ik-node-01` ต้องอัปเดตทั้งเว็บ, Workspace Gateway และ AI Gateway
+
 ## 2026-12-02 · ส่งแชตทันทีและดู OpenRouter ใน Cloud Workspace
 
 - กดส่ง เริ่มงานจากหน้าแรก ลองอีกครั้ง หรือแก้คำตอบได้โดยตรง ตัวเลือกอ่าน Google อยู่ข้างช่องพิมพ์และใช้เฉพาะคำขอนั้น

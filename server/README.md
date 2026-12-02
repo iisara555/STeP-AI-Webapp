@@ -113,6 +113,9 @@ Docker socket หรือ SQLite
 - `auth.ts` ตรวจ Google ID token (`Authorization: Bearer …`) จาก signing key ของ Google: audience ต้องเป็น client id ของเว็บ,
   อีเมลยืนยันแล้ว, `hd` และโดเมนอีเมลอยู่ในรายชื่อองค์กร และอีเมลอยู่ในไฟล์รายชื่อคนที่ได้รับเชิญ ซึ่งอ่านใหม่ทุกคำขอ
   ลบชื่อออกจากไฟล์แล้วเข้าไม่ได้ตั้งแต่คำขอถัดไป ผู้ใช้ได้ id `g<sub>` ซึ่งเป็นชื่อโฟลเดอร์ใต้ `users/`
+- `sessions.ts` เมื่อเข้าสู่ระบบจากเว็บ Gateway แลก Google ID token ที่ `POST /api/auth/session` เป็น session cookie แบบ `HttpOnly; SameSite=Lax`
+  (`step_session`) เก็บเฉพาะแฮช SHA-256 ลง `<STEP_DATA_ROOT>/gateway-sessions.sqlite` (0600) อายุเริ่มต้น 15 วัน (`STEP_SESSION_TTL_DAYS`,
+  1–90 วัน) และต่ออายุแบบ sliding เมื่อใช้งานห่างจากครั้งก่อน ≥ 1 ชั่วโมง ออกจากระบบที่ `DELETE /api/auth/session` โดยยังตรวจรายชื่อเชิญใหม่ทุกคำขอ
 - `runs.ts` งาน (run) เป็นของ Gateway ไม่ได้ผูกกับ HTTP request: ปิด Browser แล้ว runtime ยังทำต่อ ผลลัพธ์อยู่ในบทสนทนาของ
   Workspace และ event feed ต่อ Workspace เก็บ event ล่าสุด 2,000 รายการ ให้ client ที่กลับมาส่ง `Last-Event-ID`
   แล้วได้เฉพาะส่วนที่พลาด ถ้าเก่าเกินที่เก็บไว้จะได้ event `reset` ให้โหลดผลจาก API แทน
@@ -192,8 +195,8 @@ VITE_GOOGLE_CLIENT_ID=….apps.googleusercontent.com   # client id เดีย�
   ทุกงานเป็นส่วนตัว และไม่มีปุ่มแชร์
 - เมนูที่แสดง: แชต, ค้นงานเก่า, คู่มือ และศูนย์รวม Skill ส่วนความจำ เอกสาร ใบเสร็จ แบบฟอร์ม สื่อภายใน และการตั้งค่า ถูกซ่อน และในแชตไม่มีปุ่ม
   เลือกเอกสาร ใช้ความจำ บันทึกความจำ หรือใช้เป็นร่าง จนกว่า server จะรองรับ (ระยะ 4–5)
-- Login: ปุ่ม Google Identity Services ให้ ID token ที่ Gateway ตรวจ เก็บไว้ใน `sessionStorage` ของแท็บเท่านั้น หมดอายุราวหนึ่งชั่วโมง
-  แล้วต้องลงชื่อใหม่ (Google อาจทำให้เองโดยไม่ต้องกด)
+- Login: ปุ่ม Google Identity Services ส่ง ID token ไปแลก session cookie แบบ `HttpOnly` กับ Gateway (`POST /api/auth/session`)
+  อยู่ได้นาน 15 วันแบบ sliding ข้ามแท็บและรีโหลดโดยไม่เก็บ token ไว้ใน `sessionStorage`
 - CSP ของหน้าเว็บโหมดนี้ต้องเพิ่ม `https://accounts.google.com` ใน `script-src` และ `style-src` และ origin ของ Gateway ใน `connect-src`
   (ไม่ต้องเพิ่มถ้าเสิร์ฟใต้ origin เดียวกัน) `deploy/homelab/nginx.conf` ของ pilot ยังไม่ได้เปลี่ยน
 - Test: `test/gateway-host.test.ts` เรียกคำสั่งของหน้าจอกับ Gateway จริง และ `test/e2e/cloud-workspace.spec.ts` เปิดหน้าจอจริงในโหมดนี้กับ
