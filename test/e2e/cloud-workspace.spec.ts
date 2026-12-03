@@ -57,6 +57,69 @@ test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
 );
 
+test('dropping files over the conversation attaches supported files without sending a request', async ({
+  page,
+}) => {
+  await signInCloud(page);
+  await page.goto(APP);
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(composer).toBeVisible();
+  const data = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['หัวข้อสังเคราะห์'], 'บันทึกจากการลาก.txt', { type: 'text/plain' }));
+    transfer.items.add(new File(['sample'], 'ไฟล์ไม่รองรับ.zip', { type: 'application/zip' }));
+    transfer.items.add(new File(['name,total\nexample,42'], 'ยอดทดลอง.csv', { type: 'text/csv' }));
+    return transfer;
+  });
+  const conversation = page.locator('.conversation');
+  await conversation.dispatchEvent('dragenter', { dataTransfer: data });
+  await expect(page.getByText('วางไฟล์เพื่อแนบ')).toBeVisible();
+  await conversation.dispatchEvent('drop', { dataTransfer: data });
+  await data.dispose();
+  const note = page.getByRole('button', { name: 'นำไฟล์ออก บันทึกจากการลาก.txt' });
+  await expect(note).toBeVisible();
+  const total = page.getByRole('button', { name: 'นำไฟล์ออก ยอดทดลอง.csv' });
+  await expect(total).toBeVisible();
+  await expect(page.getByRole('alert').getByText('ไฟล์ชนิดนี้ยังแนบไม่ได้')).toBeVisible();
+  await expect(page.getByText('วางไฟล์เพื่อแนบ')).toHaveCount(0);
+  const send = page.getByRole('button', { name: 'ส่งคำขอ' });
+  await expect(send).toBeDisabled();
+  await total.click();
+  await composer.fill('ช่วยอ่านไฟล์ที่แนบ');
+  const posted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/runs'),
+  );
+  await send.click();
+  expect((await posted).postDataJSON().text).toBe('ช่วยอ่านไฟล์ที่แนบ\n\nไฟล์แนบ: บันทึกจากการลาก.txt');
+  await expect(note).toHaveCount(0);
+});
+
+test(
+  'pasting a screenshot in the mobile composer adds an attachment and leaves plain text to the browser',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page);
+    await page.goto(APP);
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await composer.fill('ช่วยดูไฟล์นี้');
+    const textPaste = await composer.evaluate((field) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'ข้อความประกอบ');
+      const image =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/XxkAAAAASUVORK5CYII=';
+      clipboardData.items.add(
+        new File([Uint8Array.from(atob(image), (byte) => byte.charCodeAt(0))], '', { type: 'image/png' }),
+      );
+      return field.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(textPaste).toBe(true);
+    await expect(composer).toHaveValue('ช่วยดูไฟล์นี้');
+    await expect(page.getByRole('button', { name: 'นำไฟล์ออก ไฟล์แนบ.png' })).toBeVisible();
+  },
+);
+
 test('the same screens run on the Gateway: the answer streams, survives a reload, and missing tools are hidden', async ({
   page,
 }) => {
