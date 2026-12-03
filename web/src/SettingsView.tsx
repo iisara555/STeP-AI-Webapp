@@ -180,7 +180,10 @@ export function SettingsView({
             title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก',
             icon: Users,
             terms:
-              'สมาชิก เชิญ admin ' + (cloud ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ' : ''),
+              'สมาชิก เชิญ admin ' +
+              (cloud
+                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback'
+                : ''),
           },
         ]
       : []),

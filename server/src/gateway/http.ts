@@ -20,7 +20,13 @@ import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
-import { SendFeedback, type FeedbackService } from './feedback.ts';
+import { FEEDBACK_CATEGORIES, SendFeedback, type FeedbackService } from './feedback.ts';
+import {
+  FEEDBACK_STATUSES,
+  type FeedbackCategory,
+  type FeedbackStatus,
+  type FeedbackStore,
+} from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
 
 export type GatewayOptions = {
@@ -62,6 +68,8 @@ export type GatewayOptions = {
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
+  /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
+  feedbackStore?: FeedbackStore;
   /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
   sessions?: {
     store: SessionStore;
@@ -107,6 +115,12 @@ const EditConversation = z
   .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
   .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
 const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
+const UpdateFeedback = z
+  .object({
+    status: z.enum(FEEDBACK_STATUSES).optional(),
+    adminNote: z.string().trim().max(1000).optional(),
+  })
+  .refine((patch) => patch.status !== undefined || patch.adminNote !== undefined);
 const STATUS: Record<string, number> = {
   FEEDBACK_INVALID: 400,
   FEEDBACK_PRIVACY: 422,
@@ -208,6 +222,7 @@ export function createGateway(options: GatewayOptions) {
     invites,
     system,
     feedback,
+    feedbackStore,
   } = options;
   const admins = options.admins ?? new Set<string>();
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
@@ -402,6 +417,72 @@ export function createGateway(options: GatewayOptions) {
         return { ok: true };
       },
     ],
+    [
+      'GET',
+      /^\/api\/admin\/feedback$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const search = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const statusRaw = search.get('status');
+        const status: FeedbackStatus | 'all' =
+          !statusRaw || statusRaw === 'all'
+            ? 'all'
+            : FEEDBACK_STATUSES.includes(statusRaw as FeedbackStatus)
+              ? (statusRaw as FeedbackStatus)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const categoryRaw = search.get('category');
+        const category: FeedbackCategory | 'all' =
+          !categoryRaw || categoryRaw === 'all'
+            ? 'all'
+            : FEEDBACK_CATEGORIES.includes(categoryRaw as FeedbackCategory)
+              ? (categoryRaw as FeedbackCategory)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const limitRaw = search.get('limit');
+        let limit = 100;
+        if (limitRaw !== null && limitRaw !== '') {
+          const parsed = Number(limitRaw);
+          if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 200)
+            throw new GatewayError('INVALID_INPUT');
+          limit = parsed;
+        }
+        const today = new Date(now()).toISOString().slice(0, 10);
+        if (!feedbackStore) {
+          return {
+            enabled: false,
+            counts: { total: 0, new: 0, reviewing: 0, resolved: 0, dismissed: 0 },
+            ratings: {
+              recentDays: RECENT_DAYS,
+              today: { good: 0, fix: 0 },
+              recent: { good: 0, fix: 0 },
+              total: { good: 0, fix: 0 },
+            },
+            items: [],
+          };
+        }
+        return {
+          enabled: true,
+          ...feedbackStore.list({ status, category, limit }),
+          ratings: feedbackStore.ratingSummary(today, RECENT_DAYS),
+        };
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/admin\/feedback\/([0-9a-f-]{36})$/,
+      async ({ req, who, params }) => {
+        adminOnly(who);
+        if (!feedbackStore) throw new GatewayError('NOT_FOUND');
+        const patch = parseBody(UpdateFeedback, await readJson(req));
+        const updated = feedbackStore.update(params[0], patch, who.email);
+        if (!updated) throw new GatewayError('NOT_FOUND');
+        audit({ actor: who.userId, action: 'feedback.update', outcome: updated.status });
+        return updated;
+      },
+    ],
     ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
     // The same list for every invited person: organization Skills only, no one's data.
     ['GET', /^\/api\/skills$/, async () => (skills ? skills.list() : [])],
@@ -555,6 +636,10 @@ export function createGateway(options: GatewayOptions) {
           index: Number(params[2]),
           rating,
         });
+        feedbackStore?.recordRating(
+          { userId: who.userId, workspaceId: params[0], sessionId: params[1], index: Number(params[2]) },
+          rating,
+        );
         audit({
           actor: who.userId,
           action: 'answer.feedback',
@@ -790,7 +875,7 @@ export function createGateway(options: GatewayOptions) {
             : '';
         const identity = bearer || extra;
         try {
-          const sent = await feedback.send(who.userId, identity, input);
+          const sent = await feedback.send(who.userId, identity, input, who.email);
           audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
           return sent;
         } catch (error) {

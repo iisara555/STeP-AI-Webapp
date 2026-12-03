@@ -672,3 +672,137 @@ test('sliding cookie session stays HttpOnly across tabs, re-verifies feedback in
   await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test('administrators view answer ratings and manage feedback without breaking anonymity', async ({
+  page,
+  browser,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  const adminContext = await browser.newContext();
+  const adminPage = await adminContext.newPage();
+  adminPage.on('pageerror', (error) => pageErrors.push(error.message));
+  try {
+    await signInCloud(adminPage, 'e2e-admin');
+    const baselineRes = await adminPage.request.get(`${GATEWAY}/api/admin/feedback`);
+    expect(baselineRes.ok()).toBe(true);
+    const baseline = (await baselineRes.json()) as {
+      counts: { total: number };
+      ratings: { today: { good: number; fix: number } };
+    };
+
+    // Employee sets profile, rates one answer "ดี", and sends one named + one anonymous feedback.
+    await mockGoogleSignIn(page);
+    await page.goto(APP + '/settings');
+    await page.getByLabel('ชื่อเรียกของคุณ').fill('ผู้ทดสอบระบบ');
+    await page.getByLabel('ทีมหลัก').selectOption('ga');
+    await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
+    await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
+
+    await page.getByRole('button', { name: 'กลับไปทำงาน' }).click();
+    await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('สรุปวิธีติดต่อฝ่ายบุคคล');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+    await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
+
+    const good = page.getByRole('button', { name: 'ดี', exact: true }).first();
+    await good.click();
+    await expect(good).toHaveAttribute('aria-pressed', 'true');
+
+    // Named feedback with attached AI answer via the "ต้องแก้" shortcut.
+    await page.getByRole('button', { name: 'ต้องแก้', exact: true }).first().click();
+    const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
+    await fix.getByRole('textbox').fill('คำตอบตัวเลขงบคลาดเคลื่อน');
+    await fix.getByRole('button', { name: 'คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน' }).click();
+    let report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+    await expect(report.getByRole('radio', { name: 'คำตอบไม่ถูกต้อง' })).toBeChecked();
+    await report.getByRole('checkbox', { name: 'แนบคำตอบของ AI ข้อนี้ไปด้วย' }).check();
+    await expect(report.getByRole('checkbox', { name: /ใส่ชื่อของฉัน/ })).toBeChecked();
+    await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+    await page
+      .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+      .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+      .click();
+    await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-ANSWER', { exact: false })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+
+    // Anonymous idea feedback from the title bar.
+    await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+    report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+    await report.getByRole('radio', { name: 'ข้อเสนอแนะ' }).check();
+    await report.getByRole('textbox').fill('อยากให้หน้าแรกมีปุ่มลัดเพิ่ม');
+    await report.getByRole('checkbox', { name: /ใส่ชื่อของฉัน/ }).uncheck();
+    await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+    await page
+      .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+      .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+      .click();
+    await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-0001', { exact: false })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+
+    // Administrator finds the feedback section via Settings search and manages the inbox.
+    await adminPage.goto(APP + '/settings');
+    await adminPage.getByRole('searchbox', { name: 'ค้นหาการตั้งค่า' }).fill('feedback');
+    await adminPage
+      .getByRole('region', { name: 'ผลค้นหาการตั้งค่า' })
+      .getByRole('button', { name: 'ผู้ดูแลระบบ' })
+      .click();
+    await expect(adminPage.getByRole('tab', { name: 'ผู้ดูแลระบบ' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    const feedbackSection = adminPage.locator('.cloud-feedback');
+    await expect(feedbackSection.getByRole('heading', { name: 'ความเห็นและข้อเสนอแนะ' })).toBeVisible();
+    await expect(
+      feedbackSection.getByText(
+        `วันนี้ ดี ${baseline.ratings.today.good + 1} · ต้องแก้ ${baseline.ratings.today.fix}`,
+      ),
+    ).toBeVisible();
+
+    const anonCard = feedbackSection
+      .locator('.feedback-admin-item')
+      .filter({ hasText: 'อยากให้หน้าแรกมีปุ่มลัดเพิ่ม' })
+      .first();
+    await expect(anonCard).toContainText('ผู้ส่ง: ไม่ระบุชื่อ');
+    await expect(anonCard).not.toContainText('e2e@step.example');
+    await expect(anonCard).not.toContainText('ผู้ทดสอบระบบ');
+
+    const namedCard = feedbackSection
+      .locator('.feedback-admin-item')
+      .filter({ hasText: 'คำตอบตัวเลขงบคลาดเคลื่อน' })
+      .first();
+    await expect(namedCard).toContainText('ผู้ทดสอบระบบ · GA (e2e@step.example)');
+    await namedCard.getByText('คำตอบของ AI ที่แนบ').click();
+    await expect(namedCard.locator('pre')).toContainText('(คำตอบสังเคราะห์)');
+
+    await feedbackSection.getByLabel('กรองตามประเภทความเห็น').selectOption('answer');
+    await expect(namedCard).toBeVisible();
+    await expect(anonCard).toHaveCount(0);
+    await feedbackSection.getByLabel('กรองตามประเภทความเห็น').selectOption('all');
+
+    await feedbackSection.getByLabel('กรองตามสถานะความเห็น').selectOption('new');
+    await expect(namedCard).toBeVisible();
+    await namedCard.getByLabel('สถานะของ FB-E2E-ANSWER').selectOption('reviewing');
+    await namedCard.getByLabel('หมายเหตุผู้ดูแลของ FB-E2E-ANSWER').fill('กำลังตรวจเอกสารอ้างอิง');
+    await namedCard.getByRole('button', { name: 'บันทึก', exact: true }).click();
+    await expect(feedbackSection.getByText('บันทึกสถานะแล้ว')).toBeVisible();
+
+    // Persisted after full page reload.
+    await feedbackSection.getByLabel('กรองตามสถานะความเห็น').selectOption('all');
+    await adminPage.reload();
+    await adminPage.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    const persistedCard = adminPage
+      .locator('.feedback-admin-item')
+      .filter({ hasText: 'คำตอบตัวเลขงบคลาดเคลื่อน' })
+      .first();
+    await expect(persistedCard.locator('.feedback-status-reviewing')).toHaveText('กำลังดู');
+    await expect(persistedCard.getByLabel('หมายเหตุผู้ดูแลของ FB-E2E-ANSWER')).toHaveValue(
+      'กำลังตรวจเอกสารอ้างอิง',
+    );
+    await expect(persistedCard).toContainText('อัปเดตโดย admin@step.example');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await adminContext.close();
+  }
+});

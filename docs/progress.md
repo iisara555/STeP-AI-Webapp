@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-03 · แสดงและจัดการความเห็น (Feedback) ในหน้าผู้ดูแลระบบ Cloud Workspace
+
+- เพิ่ม `FeedbackStore` (`<STEP_DATA_ROOT>/gateway-feedback.sqlite` โหมด 0600) ใน Workspace Gateway เพื่อเก็บสำเนาเรื่องจาก **แจ้งปัญหา / เสนอแนะ** ที่ผ่าน Privacy Gate และถูก Apps Script ตอบรับแล้ว (ส่งเข้า Google Sheet กลางควบคู่กันตามเดิม) พร้อมนับยอดรวมคะแนนคำตอบ **ดี / ต้องแก้**
+- รักษาความเป็นส่วนตัวตามกติกา: เรื่องที่พนักงานเลือกไม่ใส่ชื่อ (หรือยังไม่มีชื่อแสดง) บันทึก `senderName`/`senderTeam`/`senderEmail` เป็นค่าว่างและไม่มีคอลัมน์ `user_id`; ส่วนตารางคะแนนคำตอบเก็บเฉพาะ SHA-256 ของตำแหน่งข้อความ และ audit log `feedback.update` ไม่เก็บเนื้อหาข้อความหรือหมายเหตุ
+- เปิด route เฉพาะผู้ดูแล `GET /api/admin/feedback` (กรองสถานะ/ประเภท + ยอดรวมคะแนนคำตอบ) และ `PATCH /api/admin/feedback/:id` (เปลี่ยนสถานะ `ใหม่ / กำลังดู / แก้แล้ว / ปิดเรื่อง` และบันทึกหมายเหตุ) พร้อมส่วน **ความเห็นและข้อเสนอแนะ** ใน `การตั้งค่า → ผู้ดูแลระบบ`
+- ตรวจแล้ว (บน Windows ก่อน CI Linux): `tsc --noEmit`, `check-server-types`, `check:engine-pin` (`70662ba`), Prettier บนไฟล์ที่แก้ 13 ไฟล์, `npm run build`, `gateway-feedback.test.ts` (2/2), `npm run test:db` (29/29) และ Playwright Feedback E2E บน Chromium (2/2, `--workers=1`); ส่วนข้อจำกัดบน Windows คือ `gateway-members.test.ts:179`, `gateway.test.ts:871` (โหมด `0o600` บน POSIX), `gateway-sessions.test.ts` (`EBUSY` ไฟล์ temp) และรัน `cloud-workspace.spec.ts` เต็มไฟล์ (พบ 502 จาก `e2e-gateway` บน Windows) ให้ใช้ผล CI บน Linux เป็นเกณฑ์ตรวจรวม
+- การนำไปใช้งานจริงบน `ik-node-01` แยกจากการทดสอบบนเครื่องนี้
+
 ## 2026-12-03 · เพิ่มตัวอย่างการกรอกในช่องแชตและฟอร์มต่าง ๆ
 
 - ยกตัวอย่างการกรอกฟอร์มเอกสารรายช่องจาก Desktop (`c7f9c34f`, `fieldExample`) มาใช้ใน `เครื่องมือร่างเอกสาร` ทั้ง 5 ชนิด
