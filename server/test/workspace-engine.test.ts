@@ -207,6 +207,36 @@ test('Desktop’s row actions and answer ratings: rename, pin, rate, delete; the
   });
 });
 
+test('fork keeps the transcript and current draft in the owner’s workspace, and edits the copy independently', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'ต้นฉบับ' });
+    const other = await manager.create('alice', { name: 'อีกพื้นที่' });
+    const { sessionId } = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนา' });
+    await manager.saveDraft('alice', w.id, { sessionId, text: 'ร่างแรก', revision: 0 });
+    const count = provider.requests.length;
+    const copy = await manager.forkConversation('alice', w.id, sessionId);
+    assert.notEqual(copy.sessionId, sessionId);
+    assert.deepEqual(
+      await manager.messages('alice', w.id, copy.sessionId),
+      await manager.messages('alice', w.id, sessionId),
+    );
+    assert.deepEqual(
+      await manager.draft('alice', w.id, copy.sessionId),
+      await manager.draft('alice', w.id, sessionId),
+    );
+    await manager.saveDraft('alice', w.id, { ...copy, text: 'ฉบับแก้ไข', revision: 1 });
+    assert.equal((await manager.draft('alice', w.id, sessionId)).text, 'ร่างแรก');
+    await manager.stop('alice', w.id);
+    assert.equal(
+      (await manager.conversations('alice', w.id)).find((s) => s.id === copy.sessionId)?.status,
+      'idle',
+    );
+    await assert.rejects(manager.forkConversation('bob', w.id, sessionId), /WORKSPACE_NOT_FOUND/);
+    await assert.rejects(manager.forkConversation('alice', other.id, sessionId), /CONVERSATION_NOT_FOUND/);
+    assert.equal(provider.requests.length, count);
+  });
+});
+
 test('a scheduled task drafts in a fresh conversation named after it, filed under งานตั้งเวลา', async () => {
   await withWorkspaces(async (manager) => {
     const w = await manager.create('alice', { name: 'A' });
@@ -341,8 +371,13 @@ test('a runtime with work in flight is not stopped as idle', async () => {
     while (!provider.requests.length) await new Promise((done) => setTimeout(done, 20));
 
     clock.now += 2 * 60 * 60_000;
-    assert.deepEqual(await manager.sweepIdle(), []);
-    release();
+    try {
+      assert.deepEqual(await manager.sweepIdle(), []);
+      const [source] = await manager.conversations('alice', w.id);
+      await assert.rejects(manager.forkConversation('alice', w.id, source.id), /RUN_ALREADY_ACTIVE/);
+    } finally {
+      release();
+    }
     assert.equal((await job).status, 'review');
 
     clock.now += 2 * 60 * 60_000;

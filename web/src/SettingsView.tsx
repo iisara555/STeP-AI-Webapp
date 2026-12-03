@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   Brain,
+  ChevronRight,
+  Search,
   CheckCircle2,
   ExternalLink,
   FolderOpen,
@@ -49,12 +51,14 @@ export function SettingsView({
   refresh,
   fail,
   onLogout,
+  onBack,
   onTenantChange,
   initialTab,
   theme,
   onTheme,
 }: ViewProps & {
   onLogout: () => void;
+  onBack: () => void;
   onTenantChange: (id: string) => void;
   initialTab?: string;
   theme: Theme;
@@ -63,6 +67,7 @@ export function SettingsView({
   const [tab, setTab] = useState(
       initialTab && (!cloud || CLOUD_TABS.has(initialTab)) ? initialTab : 'profile',
     ),
+    [query, setQuery] = useState(''),
     [google, setGoogle] = useState<GoogleState | null>(null),
     [usage, setUsage] = useState<Usage | null>(null),
     [members, setMembers] = useState<Membership[]>([]),
@@ -141,6 +146,54 @@ export function SettingsView({
   );
   const totalTokens = usage?.runs.reduce((n, r) => n + r.input_tokens + r.output_tokens, 0) || 0;
   const cost = usage?.runs.reduce((n, r) => n + r.reserved_cents, 0) || 0;
+  const tabs = [
+    {
+      key: 'profile',
+      title: 'ทั่วไป',
+      icon: SlidersHorizontal,
+      terms: 'ชื่อ ทีม รูป โปรไฟล์ ผู้ช่วย ภาษา สไตล์ profile language',
+    },
+    { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles, terms: 'โมเดล model Gemini OpenRouter ทดลอง วงเงิน' },
+    {
+      key: 'account',
+      title: 'บัญชีและองค์กร',
+      icon: Users,
+      terms: 'ธีม สี สว่าง มืด ออกจากระบบ theme account',
+    },
+    {
+      key: 'google',
+      title: 'Google Workspace',
+      icon: Link2,
+      terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive',
+    },
+    { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck, terms: 'ข้อมูล privacy' },
+    {
+      key: 'usage',
+      title: 'ปริมาณการใช้',
+      icon: FolderOpen,
+      terms: 'พื้นที่ จำนวนครั้ง โควตา usage quota storage',
+    },
+    ...(admin
+      ? [
+          {
+            key: 'team',
+            title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก',
+            icon: Users,
+            terms:
+              'สมาชิก เชิญ admin ' + (cloud ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ' : ''),
+          },
+        ]
+      : []),
+  ].filter((item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)));
+  const term = query.trim().toLowerCase();
+  const matches = tabs.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
+  const selectTab = (key: string) => {
+    setTab(key);
+    setQuery('');
+    const button = document.getElementById('settings-tab-' + key);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   return (
     <>
       <div className="page-heading">
@@ -148,36 +201,61 @@ export function SettingsView({
           <h1>การตั้งค่า</h1>
           <p>จัดการบัญชี บริการที่เชื่อมต่อ และผู้ช่วยของคุณ</p>
         </div>
+        <button type="button" onClick={onBack}>
+          กลับไปทำงาน
+        </button>
       </div>
       {/* As on Desktop: one row of icon tabs, the open one underlined in yellow. */}
       <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-label="หมวดการตั้งค่า">
-          {[
-            { key: 'profile', title: 'ทั่วไป', icon: SlidersHorizontal },
-            { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles },
-            { key: 'account', title: 'บัญชีและองค์กร', icon: Users },
-            { key: 'google', title: 'Google Workspace', icon: Link2 },
-            { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck },
-            { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
-            ...(admin ? [{ key: 'team', title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก', icon: Users }] : []),
-          ]
-            .filter(
-              (item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)),
-            )
-            .map((item) => (
-              <button
-                key={item.key}
-                role="tab"
-                id={'settings-tab-' + item.key}
-                aria-controls="settings-panel"
-                aria-selected={tab === item.key}
-                className={tab === item.key ? 'active' : ''}
-                onClick={() => setTab(item.key)}
-              >
-                <item.icon size={15} />
-                {item.title}
-              </button>
-            ))}
+          {tabs.map((item) => (
+            <button
+              key={item.key}
+              role="tab"
+              id={'settings-tab-' + item.key}
+              aria-controls="settings-panel"
+              aria-selected={tab === item.key}
+              className={tab === item.key ? 'active' : ''}
+              onClick={() => selectTab(item.key)}
+            >
+              <item.icon size={15} />
+              {item.title}
+            </button>
+          ))}
+        </div>
+        <div className="settings-finder">
+          <label className="search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="ค้นหาการตั้งค่า"
+              placeholder="ค้นหาการตั้งค่า เช่น ภาษา บัญชี Google"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && matches.length === 1) {
+                  selectTab(matches[0].key);
+                }
+              }}
+            />
+          </label>
+          {term && (
+            <div role="region" aria-label="ผลค้นหาการตั้งค่า">
+              {matches.length ? (
+                matches.map((item) => (
+                  <button key={item.key} onClick={() => selectTab(item.key)}>
+                    {item.title}
+                    <ChevronRight size={15} />
+                  </button>
+                ))
+              ) : (
+                <p className="muted small" role="status">
+                  ไม่พบหมวดที่ตรงกับคำค้น
+                </p>
+              )}
+            </div>
+          )}
         </div>
         <section
           className="settings-content"

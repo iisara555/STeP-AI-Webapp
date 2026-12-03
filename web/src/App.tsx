@@ -60,11 +60,21 @@ export interface ViewProps {
 }
 /** Cloud Workspace mode (ADR 0001 phase 3b) is chosen at build time; otherwise the app runs on Supabase. */
 const gateway = gatewayConfig();
-const narrow = window.matchMedia('(max-width: 900px)');
+const narrow = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-height: 500px)');
 const subscribeNarrow = (onChange: () => void) => {
   narrow.addEventListener('change', onChange);
   return () => narrow.removeEventListener('change', onChange);
 };
+function StatusTimer() {
+  const elapsed = useRunElapsed();
+  return elapsed ? (
+    <span className="status-item" title="เวลาที่งานนี้ใช้">
+      <Timer size={12} />
+      {elapsed}
+    </span>
+  ) : null;
+}
+
 export function App() {
   const route = useSyncExternalStore(subscribeRoute, currentRoute);
   const pathname = route.split('?')[0];
@@ -111,8 +121,32 @@ export function App() {
     [historyQuery, setHistoryQuery] = useState('');
   const [theme, setTheme] = useTheme();
   const zoom = useZoom();
-  const elapsed = useRunElapsed();
   const isNarrow = useSyncExternalStore(subscribeNarrow, () => narrow.matches);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!isNarrow || !viewport) return;
+    const root = document.documentElement;
+    // Safari resizes its visual viewport for the keyboard while the layout viewport stays full height.
+    const clear = () => {
+      root.style.removeProperty('--keyboard-height');
+      root.style.removeProperty('--keyboard-top');
+      delete root.dataset.keyboard;
+    };
+    const sync = () => {
+      if (Math.abs(viewport.scale - 1) > 0.01 || window.innerHeight - viewport.height < 100) return clear();
+      root.style.setProperty('--keyboard-height', viewport.height + 'px');
+      root.style.setProperty('--keyboard-top', viewport.offsetTop + 'px');
+      root.dataset.keyboard = 'open';
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+      clear();
+    };
+  }, [isNarrow]);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const consumePrepared = useCallback(() => setPrepared(null), []);
@@ -365,7 +399,7 @@ export function App() {
     const current = epoch.current;
     let created = await host.call<Conversation>('session.create', {
       tenant,
-      workspace: null,
+      workspace: gateway && !host.demo ? (workspace?.id ?? null) : null,
       visibility: 'private',
       title: work.title,
     });
@@ -379,7 +413,7 @@ export function App() {
     if (current !== epoch.current || activeTenant.current !== tenant) return;
     await refresh();
     if (current !== epoch.current || activeTenant.current !== tenant) return;
-    setWorkspaceId('');
+    setWorkspaceId(created.workspace_id ?? '');
     setSession(created);
     setSkill(selected || null);
     setPrepared({ sessionId: created.id, text: work.message, documentTool: work.documentTool, ...options });
@@ -758,6 +792,7 @@ export function App() {
                   {...props}
                   key={tenant}
                   initialTab={settingsTab}
+                  onBack={() => changePage('chat')}
                   theme={theme}
                   onTheme={setTheme}
                   onLogout={() => void logout()}
@@ -804,12 +839,7 @@ export function App() {
                 'ออฟไลน์ · เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
               )}
             </span>
-            {elapsed && (
-              <span className="status-item" title="เวลาที่งานนี้ใช้">
-                <Timer size={12} />
-                {elapsed}
-              </span>
-            )}
+            <StatusTimer />
             {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
