@@ -38,7 +38,7 @@ export default defineConfig({
         // Document readers and exporters can be large on cellular. Cache only their public build files on first use.
         const documentTools = Object.keys(bundle)
           .filter((name) =>
-            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|DraftExport|jszip\.min)-.+\.m?js$/.test(
+            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|document-export|DraftExport|DraftPage|DraftEditor|draft-editor|tiptap|prosemirror|jszip\.min)-.+\.m?js$/.test(
               name,
             ),
           )
@@ -85,7 +85,16 @@ export default defineConfig({
     },
   ],
   // Lazy export code would otherwise make the dev server discover these on first use and reload the page.
-  optimizeDeps: { include: ['docx', 'jszip', 'mdast-util-from-markdown'] },
+  optimizeDeps: {
+    include: [
+      'docx',
+      'jszip',
+      'mdast-util-from-markdown',
+      '@tiptap/react',
+      '@tiptap/extension-table',
+      '@tiptap/starter-kit',
+    ],
+  },
   build: {
     chunkSizeWarningLimit: 700,
     // The CSP allows fonts from this site only (font-src 'self'), so small font subsets are never inlined as data URIs.
@@ -95,6 +104,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('pdfjs-dist')) return 'pdf-tools';
           if (id.includes('node_modules/docx/')) return 'word-export';
+          if (/node_modules\/(?:@tiptap\/|prosemirror-)/.test(id)) return 'tiptap';
         },
       },
     },

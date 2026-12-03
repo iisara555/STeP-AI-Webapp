@@ -30,9 +30,11 @@ test('the web chat control styles match the pinned Desktop', (t) => {
 
 test('assistant answers go through the Desktop renderer; the person’s own words stay plain text', () => {
   const chat = readFileSync('web/src/Chat.tsx', 'utf8');
+  assert.match(chat, /<ChatTranscript/);
+  const transcript = readFileSync('web/src/ChatTranscript.tsx', 'utf8');
   // Desktop's saved thinking, when the answer kept any, sits folded above it.
   assert.match(
-    chat,
+    transcript,
     /m\.role === 'assistant' \? \(\s*<>[\s\S]{0,300}?<SavedThinking value=\{m\.thinking\} \/>[\s\S]{0,120}?<ChatAnswer text=\{m\.body\} \/>/,
   );
   const render = readFileSync('web/src/chat-answer-render.tsx', 'utf8');

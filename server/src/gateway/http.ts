@@ -3,7 +3,15 @@
 // identity, and a Workspace or run is found only under its owner.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { AskInput, DRAFT_MAX, HostCalls, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
+import {
+  AskInput,
+  DOC_IMAGE_MAX,
+  DraftEdit,
+  DraftImageAdd,
+  HostCalls,
+  WorkspaceError,
+  WorkspaceName,
+} from '../workspace/contract.ts';
 import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
@@ -87,7 +95,8 @@ const RECENT_DAYS = 30;
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
-const DRAFT_BODY_LIMIT = 1024 * 1024;
+const DRAFT_BODY_LIMIT = 2 * 1024 * 1024;
+const DRAFT_IMAGE_BODY_LIMIT = Math.ceil(DOC_IMAGE_MAX / 3) * 4 + 100;
 
 const SaveProfile = z.object({
   display_name: z.string().max(60).default(''),
@@ -110,7 +119,7 @@ const RelevantQuery = z.object({ text: z.string().max(20_000) });
 const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
 
-const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
+const SaveDraft = DraftEdit.omit({ sessionId: true });
 const EditConversation = z
   .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
   .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
@@ -181,6 +190,11 @@ const STATUS: Record<string, number> = {
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
   DRAFT_CONFLICT: 409,
+  INVALID_DOCUMENT: 400,
+  DOCUMENT_IMAGE_INVALID: 400,
+  DOCUMENT_IMAGE_NOT_FOUND: 404,
+  DOCUMENT_IMAGE_LIMIT: 413,
+  VERSION_NOT_FOUND: 404,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
   RUN_NOT_ACTIVE: 409,
@@ -587,16 +601,40 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ req, who, params }) => {
-        const { text, revision } = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
+        const edit = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
         const saved = await manager.saveDraft(who.userId, params[0], {
           sessionId: params[1],
-          text,
-          revision,
+          ...edit,
         });
         // Who and where only: the audit never holds the draft.
         audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
         return saved;
       },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/versions/([0-9]+)$`),
+      async ({ who, params }) =>
+        manager.draftVersion(who.userId, params[0], { sessionId: params[1], revision: Number(params[2]) }),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(
+          DraftImageAdd.omit({ sessionId: true }),
+          await readJson(req, DRAFT_IMAGE_BODY_LIMIT),
+        );
+        return manager.addDraftImage(who.userId, params[0], { sessionId: params[1], ...input });
+      },
+    ],
+    [
+      'GET',
+      new RegExp(
+        `^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images/([A-Fa-f0-9-]{36})$`,
+      ),
+      async ({ who, params }) =>
+        manager.draftImage(who.userId, params[0], { sessionId: params[1], assetId: params[2] }),
     ],
     // Desktop's task-row actions and answer ratings. The audit records who and where, never a title or the answer.
     [

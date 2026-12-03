@@ -13,13 +13,17 @@ async function prepare(page: Page, title: string) {
   await page.getByRole('button', { name: 'ร่างบันทึกข้อความ', exact: true }).click();
   await page.getByRole('textbox', { name: 'เรื่อง', exact: true }).fill(title);
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
-  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toHaveValue(new RegExp(title));
+  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toHaveText(new RegExp(title), {
+    timeout: 15000,
+  });
 }
 async function openTask(page: Page, index: number) {
   await openMenu(page);
   await page.locator('.session-open').nth(index).click();
   const draft = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
-  if (!(await draft.isVisible())) await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  const open = page.getByRole('button', { name: 'เปิดร่าง', exact: true });
+  await expect(draft.or(open).first()).toBeVisible({ timeout: 15000 });
+  if (await open.isVisible()) await open.click();
   return draft;
 }
 
@@ -32,11 +36,11 @@ test('unsaved drafts survive tools and task switching without browser storage', 
   await prepare(page, 'SYNTHETIC DRAFT A');
   await page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true }).fill('PRIVATE UNSAVED TEXT A');
   await tool(page, 'ความจำ');
-  await expect(await openTask(page, 0)).toHaveValue('PRIVATE UNSAVED TEXT A');
+  await expect(await openTask(page, 0)).toHaveText('PRIVATE UNSAVED TEXT A');
   await prepare(page, 'SYNTHETIC DRAFT B');
   await page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true }).fill('PRIVATE UNSAVED TEXT B');
-  await expect(await openTask(page, 1)).toHaveValue('PRIVATE UNSAVED TEXT A');
-  await expect(await openTask(page, 0)).toHaveValue('PRIVATE UNSAVED TEXT B');
+  await expect(await openTask(page, 1)).toHaveText('PRIVATE UNSAVED TEXT A');
+  await expect(await openTask(page, 0)).toHaveText('PRIVATE UNSAVED TEXT B');
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
   expect(stored).not.toContain('PRIVATE UNSAVED TEXT');
   expect(external).toEqual([]);
@@ -59,9 +63,9 @@ test('dirty drafts protect reload on other pages and explicit logout can be canc
   const guard = page.getByRole('dialog', { name: 'มีร่างที่ยังไม่บันทึก' });
   await expect(guard).toBeVisible();
   await guard.getByRole('button', { name: 'กลับไปทำงาน', exact: true }).click();
-  await expect(await openTask(page, 0)).toHaveValue('KEEP THIS UNSAVED DRAFT');
+  await expect(await openTask(page, 0)).toHaveText('KEEP THIS UNSAVED DRAFT');
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(page.getByText('ร่าง Markdown · บันทึกแล้ว')).toBeVisible();
+  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
   expect(
     await page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true });

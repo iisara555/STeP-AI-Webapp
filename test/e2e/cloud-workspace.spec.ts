@@ -235,6 +235,10 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).first().click();
   const pane = page.getByRole('complementary', { name: 'ผลงาน' });
   await expect(pane.getByText('ยังไม่บันทึก', { exact: false })).toBeVisible();
+  const document = pane.getByRole('textbox', { name: 'ร่างเอกสาร' });
+  await document.press('Control+Home');
+  await pane.getByRole('combobox', { name: 'รูปแบบข้อความ' }).selectOption('h2');
+  await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
   await page.reload();
@@ -243,7 +247,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
     .first()
     .click();
   await page.getByRole('button', { name: 'เปิดร่าง' }).click();
-  await expect(pane.getByRole('textbox')).toHaveValue(/คำตอบสังเคราะห์/);
+  await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
   const download = page.waitForEvent('download');
   await pane.getByRole('button', { name: 'ส่งออก', exact: true }).click();
   // A Word file built in the browser from the saved draft. (With every request routed, Chromium may not keep the
@@ -292,7 +296,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await form.getByRole('textbox').first().fill('จ้างทำความสะอาดอาคาร (ข้อมูลสังเคราะห์)');
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
   // The form becomes the new task's saved draft, ready beside the chat as on Desktop.
-  await expect(pane.getByRole('textbox')).toHaveValue(/จ้างทำความสะอาดอาคาร/);
+  await expect(document).toContainText('จ้างทำความสะอาดอาคาร');
   await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'ปิดร่าง' }).click();
   await tools.getByRole('button', { name: /^สื่อภายใน/ }).click();

@@ -1,12 +1,29 @@
+import type { DraftNode } from '../../packages/harness-core/vendor/desktop/draft.ts';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 
-type Draft = { text: string; savedText: string; version: number; saving: boolean };
+type Draft = {
+  text: string;
+  document?: DraftNode;
+  savedText: string;
+  savedDocument?: DraftNode;
+  version: number;
+  saving: boolean;
+};
+
+export const draftDirty = (draft: Readonly<Draft>) =>
+  draft.text !== draft.savedText || draft.document !== draft.savedDocument;
 const fromSession = (session: Conversation): Draft => ({
   text: session.draft,
   savedText: session.draft,
+  ...(session.draft_document && { document: session.draft_document, savedDocument: session.draft_document }),
   version: session.version,
   saving: false,
 });
+
+function withEdit(draft: Readonly<Draft>, text: string, document?: DraftNode): Draft {
+  const { document: _previous, ...state } = draft;
+  return { ...state, text, ...(document && { document }) };
+}
 
 /** Unsaved drafts live only in the current account/tenant's App, never in browser storage. */
 export class DraftBook {
@@ -28,36 +45,39 @@ export class DraftBook {
   get(session: Conversation): Readonly<Draft> {
     return this.entries.get(session.id) || fromSession(session);
   }
-  hasUnsaved() {
-    return [...this.entries.values()].some((d) => d.saving || d.text !== d.savedText);
-  }
+  hasUnsaved = () => {
+    for (const draft of this.entries.values()) if (draft.saving || draftDirty(draft)) return true;
+    return false;
+  };
   receive(session: Conversation) {
     if (session.tenant_id !== this.tenant) return;
     const current = this.entries.get(session.id);
     // A remote read cannot discard local edits or regress an acknowledged save.
-    if (
-      current &&
-      (current.saving || current.text !== current.savedText || current.version >= session.version)
-    )
-      return;
+    if (current && (current.saving || draftDirty(current) || current.version >= session.version)) return;
     this.entries.set(session.id, fromSession(session));
     this.changed();
   }
-  edit(session: Conversation, value: string | ((text: string) => string)) {
+  edit(session: Conversation, text: string, document?: DraftNode) {
     if (session.tenant_id !== this.tenant) return;
     const current = this.get(session);
-    const text = typeof value === 'function' ? value(current.text) : value;
-    this.entries.set(session.id, { ...current, text });
+    if (text === current.text && document === current.document) return;
+    this.entries.set(session.id, withEdit(current, text, document));
     this.changed();
   }
   async save(
     session: Conversation,
-    write: (input: { tenant: string; id: string; version: number; draft: string }) => Promise<Conversation>,
+    write: (input: {
+      tenant: string;
+      id: string;
+      version: number;
+      draft: string;
+      document?: DraftNode;
+    }) => Promise<Conversation>,
   ) {
     if (session.tenant_id !== this.tenant) return;
     const current = this.get(session);
     if (current.saving) return;
-    if (current.text === current.savedText) return session;
+    if (!draftDirty(current)) return session;
     const generation = this.generation;
     this.entries.set(session.id, { ...current, saving: true });
     this.changed();
@@ -67,17 +87,15 @@ export class DraftBook {
         id: session.id,
         version: current.version,
         draft: current.text,
+        ...(current.document && { document: current.document }),
       });
       const latest = this.entries.get(session.id);
       if (generation !== this.generation || !latest) return;
       if (result.id !== session.id || result.tenant_id !== this.tenant) throw new Error('ACCESS_DENIED');
       // Acknowledging A's save never replaces newer local text, even while viewing another task.
-      this.entries.set(session.id, {
-        ...latest,
-        savedText: result.draft,
-        version: result.version,
-        saving: false,
-      });
+      const sameEdit = latest.text === current.text && latest.document === current.document;
+      const saved = fromSession(result);
+      this.entries.set(session.id, sameEdit ? saved : withEdit(saved, latest.text, latest.document));
       this.changed();
       return result;
     } finally {

@@ -307,7 +307,9 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
   await withWorkspaces(async (manager, _provider) => {
     const w = await manager.create('alice', { name: 'A' });
     const { sessionId } = await manager.newConversation('alice', w.id);
-    assert.deepEqual(await manager.draft('alice', w.id, sessionId), { text: '', revision: 0 });
+    const initial = await manager.draft('alice', w.id, sessionId);
+    assert.equal(initial.text, '');
+    assert.equal(initial.revision, 0);
 
     // The drafting page hands over its form as the first draft, then asks for the document.
     const start = await manager.saveDraft('alice', w.id, {
@@ -332,7 +334,13 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
 
     // Saving on the revision it was read at works; an edit made on an older one is refused, not merged.
     const saved = await manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับแก้ไข', revision: 1 });
-    assert.deepEqual(saved, { text: 'ฉบับแก้ไข', revision: 2, documentTool: 'memo' });
+    assert.equal(saved.text, 'ฉบับแก้ไข');
+    assert.equal(saved.revision, 2);
+    assert.equal(saved.documentTool, 'memo');
+    assert.deepEqual(
+      saved.versions?.map(({ revision }) => revision),
+      [1, 0],
+    );
     await assert.rejects(
       manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับเก่า', revision: 1 }),
       /DRAFT_CONFLICT/,
@@ -344,6 +352,57 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
       'the draft survives a stop',
     );
     await assert.rejects(manager.draft('alice', w.id, 'no-such-conversation'), /CONVERSATION_NOT_FOUND/);
+  });
+});
+
+test('rich drafts, images and versions are persisted and scoped to the owning task', async () => {
+  await withWorkspaces(async (manager) => {
+    const w = await manager.create('alice', { name: 'Drafts' });
+    const { sessionId } = await manager.newConversation('alice', w.id);
+    const other = await manager.newConversation('alice', w.id);
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4f5wTAASYAdCX+d6sAAAAAElFTkSuQmCC';
+    const image = await manager.addDraftImage('alice', w.id, { sessionId, data });
+    const document = {
+      type: 'doc',
+      content: [
+        { type: 'title', content: [{ type: 'text', text: 'ร่างตัวอย่าง', marks: [{ type: 'bold' }] }] },
+        { type: 'image', attrs: { ...image, widthCm: 8, alt: 'รูปตัวอย่าง' } },
+        { type: 'caption', content: [{ type: 'text', text: 'คำบรรยาย' }] },
+        { type: 'pageBreak' },
+      ],
+    };
+    const rich = await manager.saveDraft('alice', w.id, { sessionId, revision: 0, text: '', document });
+    assert.deepEqual(rich.document, document);
+    assert.match(rich.text, /\*\*ร่างตัวอย่าง\*\*/);
+    await assert.rejects(
+      manager.draftImage('alice', w.id, { ...other, assetId: image.assetId }),
+      /DOCUMENT_IMAGE_NOT_FOUND/,
+    );
+    await assert.rejects(
+      manager.draftImage('bob', w.id, { sessionId, assetId: image.assetId }),
+      /WORKSPACE_NOT_FOUND/,
+    );
+    await assert.rejects(
+      manager.saveDraft('alice', w.id, { ...other, revision: 0, text: '', document }),
+      /DOCUMENT_IMAGE_NOT_FOUND/,
+    );
+    await manager.saveDraft('alice', w.id, { sessionId, revision: 1, text: 'ฉบับถัดไป' });
+    await manager.stop('alice', w.id);
+    assert.deepEqual(
+      (await manager.draftVersion('alice', w.id, { sessionId, revision: 1 })).document,
+      document,
+    );
+    assert.deepEqual(await manager.draftImage('alice', w.id, { sessionId, assetId: image.assetId }), {
+      data,
+      width: 1,
+      height: 1,
+    });
+    const copy = await manager.forkConversation('alice', w.id, sessionId);
+    const forked = await manager.draftVersion('alice', w.id, { ...copy, revision: 1 });
+    const copyAssetId = forked.document?.content?.[1].attrs?.assetId;
+    assert.ok(copyAssetId && copyAssetId !== image.assetId);
+    assert.equal((await manager.draftImage('alice', w.id, { ...copy, assetId: copyAssetId })).data, data);
   });
 });
 
