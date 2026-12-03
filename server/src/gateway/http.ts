@@ -58,6 +58,8 @@ export type GatewayOptions = {
   system?: () => Promise<SystemStatus>;
   /** Organization AI gateway using runtime tokens. Unset for other AI providers. */
   organizationAi?: { baseUrl: string; model: string; adminToken?: (who: Identity) => string };
+  /** Public metadata only, for the chat's source selector. The runtime gets the grant separately. */
+  localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
   /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
@@ -121,6 +123,7 @@ const STATUS: Record<string, number> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
   AI_GATEWAY_UNAVAILABLE: 503,
+  LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
   INVITE_PROTECTED: 409,
   ORIGIN_DENIED: 403,
@@ -303,7 +306,7 @@ export function createGateway(options: GatewayOptions) {
     if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
     const body =
       req.method === 'PUT'
-        ? parseBody(z.object({ model: z.string().min(1).max(63).nullable() }).strict(), await readJson(req))
+        ? parseBody(z.object({ model: z.string().min(1).max(160).nullable() }).strict(), await readJson(req))
         : undefined;
     const authorization =
       req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
@@ -333,6 +336,7 @@ export function createGateway(options: GatewayOptions) {
 
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
@@ -616,6 +620,7 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
         const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
+        if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);

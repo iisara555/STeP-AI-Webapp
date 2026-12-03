@@ -842,6 +842,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...draftFields(saved),
             } satisfies Conversation;
           }
+          case 'cloud.aiSources':
+            return request('GET', '/api/ai-sources');
           case 'cloud.usage':
             return request('GET', '/api/usage');
           case 'cloud.members':
@@ -947,6 +949,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
               ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
               useMemory: input.useMemory === true,
+              ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
               ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
             });
             runWorkspace.set(run.id, workspaceId);

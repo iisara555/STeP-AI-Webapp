@@ -125,6 +125,9 @@ export interface ChatMessage {
   /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
   thinking?: unknown;
 }
+/** The inference source for a Cloud Workspace chat request. */
+export type AiSource = 'organization' | 'local';
+
 export interface Run {
   id: string;
   tenant_id: string;

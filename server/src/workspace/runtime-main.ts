@@ -1,6 +1,7 @@
 // Entry of one Workspace runtime process (process driver). It opens the pinned Desktop engine headless on this
 // Workspace's own <dir>/workspace.sqlite (ADR 0001 phase 2) and answers the Manager over its private channel.
 // The provider token arrives by `connect` and stays in this process's memory only.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { access, constants, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -70,6 +71,8 @@ const hostCall = (method: string, params: unknown) =>
   });
 const FORWARDED = new Set(['delta', 'discard', 'activity', 'status']);
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
+const runSource = new AsyncLocalStorage<'organization' | 'local'>();
+const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
 // Web stays a client. STEP_WORKSPACE_TOOLS=0 turns it off without a deploy of new code.
 const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
@@ -79,17 +82,24 @@ const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
   ...(tools ? { workspaceTools: { filesDir: join(dir, 'files') } } : {}),
-  runtime: async () => ({
-    adapter: webSearchUrl
-      ? searchingAdapter(new CompatibleAdapter(), {
-          url: webSearchUrl,
-          proxyUrl: engine.policy.network?.proxyUrl,
-        })
-      : new CompatibleAdapter(),
-    context: { cwd: join(dir, 'files'), env: {}, key: grant?.token },
-  }),
+  runtime: async (connection) => {
+    const local = connection.id === 'local';
+    return {
+      adapter: local
+        ? localAdapter
+        : webSearchUrl
+          ? searchingAdapter(new CompatibleAdapter(), {
+              url: webSearchUrl,
+              proxyUrl: engine.policy.network?.proxyUrl,
+            })
+          : new CompatibleAdapter(),
+      context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
+    };
+  },
   publicSearch: async (query, signal) =>
-    grant?.publicSearch ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl) : '',
+    runSource.getStore() !== 'local' && grant?.publicSearch
+      ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl)
+      : '',
   // Only the answer as it streams and short progress lines go to the Manager, for the Workspace's owner.
   emit: (event) => {
     if (!FORWARDED.has(event.type) || !event.sessionId) return;
@@ -176,31 +186,62 @@ const methods: Record<string, (params: unknown) => unknown> = {
   }),
   connect(params) {
     grant = ProviderGrant.parse(params);
-    if (syntheticBaseUrl)
-      grant = { ...grant, baseUrl: syntheticBaseUrl, token: 'synthetic', publicSearch: false };
-    // The connection row carries no secret: the key is handed to the adapter per run from memory.
-    engine.store.put('connection', 'central', {
-      id: 'central',
-      provider: 'compatible',
-      mode: 'api',
-      protocol: 'openai',
-      baseUrl: grant.baseUrl,
-      model: grant.model,
-      ready: true,
-    });
+    if (syntheticBaseUrl) {
+      const synthetic = { baseUrl: syntheticBaseUrl, token: 'synthetic' };
+      grant = {
+        ...grant,
+        ...synthetic,
+        publicSearch: false,
+        local: grant.local && { ...grant.local, ...synthetic },
+      };
+    }
+    // Keep each endpoint in its own connection row so parallel runs can use different sources.
+    for (const [id, endpoint] of [
+      ['central', grant],
+      ['local', grant.local],
+    ] as const) {
+      if (!endpoint) continue;
+      engine.store.put('connection', id, {
+        id,
+        provider: 'compatible',
+        mode: 'api',
+        protocol: 'openai',
+        baseUrl: endpoint.baseUrl,
+        model: endpoint.model,
+        ready: true,
+      });
+    }
     return { ok: true };
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool, memories, preferences, scheduled, google } =
-      AskInput.parse(params);
+    const {
+      text,
+      sessionId,
+      skill,
+      documentTool,
+      memories,
+      preferences,
+      scheduled,
+      google,
+      aiSource = 'organization',
+    } = AskInput.parse(params);
+    if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
+    const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
     const settings: Record<string, unknown> = { ...engine.store.settings() };
     for (const key of PREFERENCE_KEYS) delete settings[key];
     engine.store.put('settings', 'main', { ...settings, ...(preferences ?? {}) });
-    const id = sessionId ?? engine.store.create('central', 'cc').id;
+    const id = sessionId ?? engine.store.create(connectionId, 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
+    const current = engine.store.session(id);
+    if (current.connectionId !== connectionId) {
+      current.connectionId = connectionId;
+      delete current.model;
+      engine.store.put('session', id, current);
+    }
     if (scheduled) {
       // A scheduled task always gets a conversation of its own (the Gateway opens it), named as Desktop names it.
       const session = engine.store.session(id);
@@ -239,6 +280,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
+        aiSource === 'organization' &&
         webSearchUrl &&
         !syntheticBaseUrl &&
         needsPublicWebSearch(text) &&
@@ -248,9 +290,9 @@ const methods: Record<string, (params: unknown) => unknown> = {
         await withGoogle(
           google,
           (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-          run,
+          () => runSource.run(aiSource, run),
         );
-      else await run();
+      else await runSource.run(aiSource, run);
     } finally {
       runMemories.delete(id);
       await writeIndex();

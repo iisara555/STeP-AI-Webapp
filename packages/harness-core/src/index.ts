@@ -270,6 +270,12 @@ export function errorView(code: string): ErrorView {
       action: 'ดูการตั้งค่า',
       retry: false,
     },
+    LOCAL_AI_NOT_CONFIGURED: {
+      title: 'ยังไม่ได้ตั้งค่า Local LLM',
+      detail: 'ให้ผู้ดูแลเปิดบริการ Local LLM บนเซิร์ฟเวอร์ หรือลองใหม่โดยเลือก AI ขององค์กร',
+      action: 'ติดต่อผู้ดูแล',
+      retry: false,
+    },
     AI_PROVIDER_CHANGED: {
       title: 'บริการ AI เปลี่ยนแล้ว',
       detail: 'เปิดข้อมูลที่จะส่งให้ AI อีกครั้ง แล้วตรวจผู้ให้บริการและโมเดลก่อนยืนยัน',

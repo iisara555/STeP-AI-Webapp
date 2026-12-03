@@ -370,20 +370,20 @@ test('without a credential the sign-in screen offers Google’s own button, not 
 });
 
 test(
-  'mobile sends a calendar question from home and a follow-up without a Google checkbox',
+  'mobile switches chat AI sources on the home request and its follow-up without a Google checkbox',
   { tag: '@mobile' },
   async ({ page }) => {
     await signInCloud(page);
     await page.route('**/api/google', (route) =>
       route.fulfill({ json: { configured: true, status: 'ready', services: ['calendar-read'] } }),
     );
-    const sent: string[] = [];
+    const sent: { text: string; aiSource: string }[] = [];
     // The browser contract only: a completed synthetic run, without contacting Google.
     await page.route('**/api/workspaces/*/runs', (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       const body = route.request().postDataJSON();
       expect(body).not.toHaveProperty('useGoogle');
-      sent.push(body.text);
+      sent.push({ text: body.text, aiSource: body.aiSource });
       return route.fulfill({
         json: {
           id: 'run_' + '4'.repeat(32),
@@ -397,15 +397,25 @@ test(
     await page.goto(APP);
     const google = page.getByRole('checkbox', { name: /อ่าน Google/ });
     await expect(google).toHaveCount(0);
+    const model = page.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
+    await expect(model).toHaveValue('organization');
+    await model.selectOption('local');
     const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
     await text.fill('วันนี้มีประชุมไหม');
     await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-    await expect.poll(() => sent.slice()).toEqual(['วันนี้มีประชุมไหม']);
+    await expect.poll(() => sent.slice()).toEqual([{ text: 'วันนี้มีประชุมไหม', aiSource: 'local' }]);
     await expect(text).toHaveValue('');
     await expect(google).toHaveCount(0);
+    await expect(model).toHaveValue('local');
+    await model.selectOption('organization');
     await text.fill('แล้วพรุ่งนี้ล่ะ');
     await text.press('Enter');
-    await expect.poll(() => sent.slice()).toEqual(['วันนี้มีประชุมไหม', 'แล้วพรุ่งนี้ล่ะ']);
+    await expect
+      .poll(() => sent.slice())
+      .toEqual([
+        { text: 'วันนี้มีประชุมไหม', aiSource: 'local' },
+        { text: 'แล้วพรุ่งนี้ล่ะ', aiSource: 'organization' },
+      ]);
     await expect(page.getByRole('dialog', { name: 'ข้อมูลที่จะให้ AI อ่าน' })).toHaveCount(0);
   },
 );
@@ -426,12 +436,14 @@ test(
     await expect(page.getByText(/74\.75/)).toBeVisible();
     await expect(page.getByText(/วงเงิน.*20\.00.*เหลือ.*14\.00/)).toBeVisible();
     const model = page.getByRole('combobox', { name: 'โมเดลสำหรับ Cloud Workspace ของทุกคน' });
-    await model.selectOption('step-long');
+    const catalogId = 'synthetic/synthetic-catalog-model-with-a-long-identifier-for-openrouter-chat';
+    await page.getByRole('searchbox', { name: 'ค้นหาโมเดล OpenRouter' }).fill('Synthetic Catalog');
+    await model.selectOption(catalogId);
     await page.getByRole('button', { name: 'บันทึกโมเดล' }).click();
     await expect(page.getByText('บันทึกโมเดลแล้ว')).toBeVisible();
     await page.reload();
     await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
-    await expect(model).toHaveValue('step-long');
+    await expect(model).toHaveValue(catalogId);
   },
 );
 

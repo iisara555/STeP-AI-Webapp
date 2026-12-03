@@ -46,10 +46,32 @@ export type RuntimeSpec = {
  * The AI endpoint a runtime may use, issued per start by the Manager (later the Gateway). The token lives only in
  * the runtime's memory: it is never written to workspace.sqlite or passed in the environment (ADR 0001 §2, §7).
  */
-export const ProviderGrant = z.object({
+const EndpointGrant = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }),
-  model: z.string().min(1).max(160),
+  model: z.string().trim().min(1).max(160),
   token: z.string().max(4096).optional(),
+});
+
+/** Same host as the Gateway. Inference must not follow redirects away from this address. */
+export const LocalProviderGrant = EndpointGrant.extend({
+  baseUrl: z.url({ protocol: /^http$/ }).refine((value) => {
+    const url = URL.parse(value);
+    return (
+      url !== null &&
+      ['127.0.0.1', '[::1]'].includes(url.hostname) &&
+      /^\/v1\/?$/.test(url.pathname) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  }),
+});
+
+export const AiSource = z.enum(['organization', 'local']);
+
+export const ProviderGrant = EndpointGrant.extend({
+  local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),
 });
@@ -60,6 +82,7 @@ export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes'] as
 
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
+  aiSource: AiSource.optional(),
   /** Continue this conversation of the Workspace; a new one is created when absent. */
   sessionId: z.string().min(1).max(200).optional(),
   /** A Skill the person picked; the Gateway checks it is one staff may use before the run starts. */

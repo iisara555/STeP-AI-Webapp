@@ -105,7 +105,15 @@ export class RunService {
     workspaceId: string,
     input: Pick<
       AskInput,
-      'text' | 'sessionId' | 'skill' | 'documentTool' | 'memories' | 'preferences' | 'scheduled' | 'google'
+      | 'text'
+      | 'sessionId'
+      | 'skill'
+      | 'documentTool'
+      | 'memories'
+      | 'preferences'
+      | 'scheduled'
+      | 'google'
+      | 'aiSource'
     >,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
@@ -164,6 +172,7 @@ export class RunService {
           preferences: input.preferences,
           scheduled: input.scheduled,
           google: input.google,
+          aiSource: input.aiSource,
         },
         dispatched,
       )

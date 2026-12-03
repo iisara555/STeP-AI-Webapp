@@ -208,6 +208,17 @@ const ai = createAiProxy({
       return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14 } });
     if (String(url).endsWith('/credits'))
       return Response.json({ data: { total_credits: 100, total_usage: 25.25 } });
+    if (String(url).endsWith('/models'))
+      return Response.json({
+        data: [
+          {
+            id: 'synthetic/synthetic-catalog-model-with-a-long-identifier-for-openrouter-chat',
+            name: 'Synthetic Catalog Chat',
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0.0000001', completion: '0.0000005' },
+          },
+        ],
+      });
     throw new Error('unexpected test provider request');
   },
 });
@@ -231,6 +242,7 @@ const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   sessions: { store: sessionStore, invited: () => invited, admins },
+  localAi: { model: 'synthetic-local' },
   organizationAi: {
     baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
     model: 'step-chat',
