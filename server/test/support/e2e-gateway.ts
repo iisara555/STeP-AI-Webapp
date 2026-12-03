@@ -7,11 +7,12 @@ import { configFile } from '../../src/ai-proxy/config.ts';
 import { internalTokens } from '../../src/ai-proxy/internal-token.ts';
 import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
 import { SessionStore } from '../../src/gateway/sessions.ts';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
+import { fileInvites } from '../../src/gateway/invites.ts';
 import { RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
@@ -178,7 +179,10 @@ function scriptedDriver(): RuntimeDriver {
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
-const invited = new Set(['e2e@step.example', 'admin@step.example']);
+const invitesPath = join(dataRoot, 'invites.txt');
+await writeFile(invitesPath, 'e2e@step.example\nadmin@step.example\n', { mode: 0o600 });
+const invites = fileInvites(invitesPath, new Set(['step.example']));
+const invited = () => invites.list();
 const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
@@ -195,7 +199,7 @@ const authenticate: Authenticator = async (header) => {
 // Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
 const ai = createAiProxy({
   authenticate,
-  invited: () => invited,
+  invited,
   admins,
   internal: tokens,
   key: 'synthetic',
@@ -241,7 +245,9 @@ await schedules.start();
 const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
-  sessions: { store: sessionStore, invited: () => invited, admins },
+  sessions: { store: sessionStore, invited, admins },
+  invites,
+  admins,
   localAi: { model: 'synthetic-local' },
   organizationAi: {
     baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
