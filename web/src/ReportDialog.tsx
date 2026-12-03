@@ -98,8 +98,8 @@ export function ReportDialog({
       <Modal title="ส่งเรื่องนี้ถึงผู้ดูแลแอป" onClose={() => setConfirming(false)}>
         <p>
           ระบบจะส่งข้อความของคุณ{fromAnswer && attachAnswer ? ' คำตอบของ AI ที่แนบ' : ''}
-          {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแลที่{' '}
-          {intake} ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
+          {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแล ({intake}{' '}
+          และหน้าผู้ดูแลระบบของเว็บนี้) ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
         </p>
         <p className="small muted">
           {includeName && userName

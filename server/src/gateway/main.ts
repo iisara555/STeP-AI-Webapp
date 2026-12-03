@@ -11,6 +11,7 @@ import { internalTokens } from '../ai-proxy/internal-token.ts';
 import { googleIdTokenAuth, type Authenticator } from './auth.ts';
 import { createGateway } from './http.ts';
 import { FeedbackService } from './feedback.ts';
+import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
@@ -62,6 +63,7 @@ if (sessionTtlDays > 90) {
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'), {
   ttlMs: sessionTtlDays * 86_400_000,
 });
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
 // With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
@@ -203,10 +205,12 @@ const server = createGateway({
         feedback: new FeedbackService({
           manager,
           profiles,
+          store: feedbackStore,
           privacy: (text) => privacy.evaluatePrivacyGate(text),
           url: process.env.STEP_FEEDBACK_URL || undefined,
         }),
       }),
+  feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
   files: new FileStore(manager, {
     fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
@@ -255,6 +259,7 @@ const shutdown = () => {
     .finally(() => {
       sessionStore.close();
       quotaStore.close();
+      feedbackStore.close();
       process.exit(0);
     });
 };

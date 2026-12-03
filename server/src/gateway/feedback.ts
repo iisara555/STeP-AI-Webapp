@@ -9,10 +9,11 @@ import {
   type FeedbackSubmission,
 } from '../../../harness/desktop/electron/skill-submit.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
+import type { FeedbackStore } from './feedback-store.ts';
 import type { ProfileStore } from './profiles.ts';
 import { GatewayError } from './runs.ts';
 
-export { DEFAULT_SKILL_SUBMIT_URL };
+export { DEFAULT_SKILL_SUBMIT_URL, FEEDBACK_CATEGORIES };
 
 export const SendFeedback = z.object({
   category: z.enum(FEEDBACK_CATEGORIES),
@@ -36,6 +37,7 @@ export type SendFeedback = z.infer<typeof SendFeedback>;
 export type FeedbackOptions = {
   manager: RuntimeManager;
   profiles?: ProfileStore;
+  store?: FeedbackStore;
   privacy: (text: string) => { action: string };
   /** The intake's /exec URL; Desktop's built-in one unless the deployment names another. */
   url?: string;
@@ -53,7 +55,12 @@ export class FeedbackService {
     return new URL(this.url).host;
   }
 
-  async send(userId: string, identity: string, input: SendFeedback): Promise<{ reference: string }> {
+  async send(
+    userId: string,
+    identity: string,
+    input: SendFeedback,
+    senderEmail?: string,
+  ): Promise<{ reference: string }> {
     let answer: string | undefined;
     if (input.answer) {
       const shown = await this.options.manager.messages(
@@ -86,11 +93,32 @@ export class FeedbackService {
       appVersion: 'STeP Cloud Workspace',
       identity,
     };
+    let sent: { reference: string };
     try {
-      return await submitFeedback(this.url, submission, this.options.fetcher);
+      sent = await submitFeedback(this.url, submission, this.options.fetcher);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       throw new GatewayError(/^FEEDBACK_SUBMIT_[A-Z_]+$/.test(code) ? code : 'FEEDBACK_SUBMIT_FAILED');
     }
+    if (this.options.store) {
+      const senderName = submission.contributor.name.trim();
+      const senderTeam = senderName ? submission.contributor.team.trim() : '';
+      const recordedEmail = senderName && senderEmail ? senderEmail.trim().toLowerCase() : '';
+      try {
+        this.options.store.record({
+          reference: sent.reference,
+          category: input.category,
+          text: input.text,
+          answer,
+          senderName,
+          senderTeam,
+          senderEmail: recordedEmail,
+          errorCode: input.errorCode,
+        });
+      } catch {
+        console.error('feedback mirror failed');
+      }
+    }
+    return sent;
   }
 }

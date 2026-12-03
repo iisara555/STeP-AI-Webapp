@@ -18,6 +18,7 @@ import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
+import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import type {
@@ -182,6 +183,7 @@ const invited = new Set(['e2e@step.example', 'admin@step.example']);
 const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const authenticate: Authenticator = async (header) => {
   const payload = /^Bearer [^.]+.([^.]+).[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
@@ -263,12 +265,14 @@ createGateway({
   feedback: new FeedbackService({
     manager,
     profiles,
+    store: feedbackStore,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
     fetcher: async (_url, init) => {
       const sent = JSON.parse(String(init.body));
       return Response.json({ ok: true, id: sent.answer ? 'FB-E2E-ANSWER' : 'FB-E2E-0001' });
     },
   }),
+  feedbackStore,
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,
