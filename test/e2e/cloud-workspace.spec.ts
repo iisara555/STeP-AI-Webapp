@@ -53,6 +53,9 @@ async function mockGoogleSignIn(page: import('@playwright/test').Page, subject =
   );
 }
 
+// Every test in this file shares one stateful e2e-gateway process (activeRunsPerUser: 2), so run sequentially.
+test.describe.configure({ mode: 'default' });
+
 test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
 );
@@ -92,6 +95,8 @@ test('dropping files over the conversation attaches supported files without send
   await send.click();
   expect((await posted).postDataJSON().text).toBe('ช่วยอ่านไฟล์ที่แนบ\n\nไฟล์แนบ: บันทึกจากการลาก.txt');
   await expect(note).toHaveCount(0);
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
 });
 
 test(
