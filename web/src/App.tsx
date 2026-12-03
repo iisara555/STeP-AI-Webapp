@@ -1021,7 +1021,12 @@ export function App() {
             </label>
             <label>
               รายละเอียด
-              <textarea name="description" maxLength={1000} rows={3} />
+              <textarea
+                name="description"
+                maxLength={1000}
+                rows={3}
+                placeholder="เช่น รวมเอกสารและร่างงานสำหรับการประชุมประจำเดือน (เว้นไว้ได้)"
+              />
             </label>
             <footer>
               <button type="button" onClick={() => setDialog(null)}>
@@ -1056,7 +1061,7 @@ export function App() {
             </p>
             <label>
               อีเมลพนักงานที่เป็นสมาชิก STeP แล้ว
-              <input name="email" type="email" required autoFocus />
+              <input name="email" type="email" placeholder="ชื่อ@step.cmu.ac.th" required autoFocus />
             </label>
             <label>
               สิทธิ์

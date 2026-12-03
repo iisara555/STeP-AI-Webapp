@@ -135,6 +135,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
               <input
                 name="title"
                 defaultValue={editing === 'new' ? '' : editing.title}
+                placeholder="เช่น รูปแบบคำตอบที่ชอบ หรือชื่อฝ่ายของฉัน"
                 required
                 maxLength={120}
                 autoFocus
@@ -145,6 +146,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
               <textarea
                 name="body"
                 defaultValue={editing === 'new' ? '' : editing.body}
+                placeholder="เช่น ตอบเป็นข้อ ๆ ขึ้นต้นด้วยข้อสรุป และแยกข้อเท็จจริงกับข้อเสนอแนะ"
                 required
                 maxLength={4000}
                 rows={6}
