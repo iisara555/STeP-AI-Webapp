@@ -1,4 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
 import { createPortal } from 'react-dom';
 import {
@@ -14,15 +24,12 @@ import {
   Copy,
   Download,
   FileText,
-  Heading2,
-  List,
   LoaderCircle,
   Paperclip,
   Plus,
   Save,
   Sparkles,
   Square,
-  Table,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -53,7 +60,9 @@ import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
-import type { DraftBook } from './drafts.ts';
+import { draftDirty, type DraftBook } from './drafts.ts';
+import type { DraftImage, prepareDraftImage } from './draft-images.ts';
+import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
@@ -83,6 +92,8 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
   const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
+const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
+const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
   provider: string;
@@ -257,7 +268,13 @@ export function Chat({
   // Export layout follows the document tool, as on Desktop: official drafts start on the สารบรรณ page with page numbers.
   const [presentation, setPresentation] = useState(() => resolvePresentation()),
     [exportChoice, setExportChoice] = useState<ExportChoice>({ font: 'auto', garuda: 'auto' }),
-    [draftView, setDraftView] = useState<'edit' | 'page'>('edit');
+    [draftView, setDraftView] = useState<'edit' | 'page' | 'markdown'>('edit');
+  const [draftHistory, setDraftHistory] = useState(false);
+  const [draftReplacement, setDraftReplacement] = useState<{
+    text: string;
+    document?: Conversation['draft_document'];
+  }>();
+  const richDraft = cloud || host.demo;
   useEffect(() => {
     setPresentation(resolvePresentation({}, documentTool || false));
     setExportChoice({ font: 'auto', garuda: 'auto' });
@@ -268,9 +285,37 @@ export function Chat({
   currentSession.current = session?.id;
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';
-  const setDraft = (value: string | ((text: string) => string)) => {
-    if (session) drafts.edit(session, value);
+  const unsavedDraft = draftState && draftDirty(draftState);
+  const setDraft = (value: string, document?: Conversation['draft_document']) => {
+    if (session) drafts.edit(session, value, document);
   };
+  const openDraft = (value: { text: string; document?: Conversation['draft_document'] }) => {
+    if (unsavedDraft && (value.text !== draft || value.document !== draftState.document)) {
+      setDraftReplacement(value);
+      return;
+    }
+    setDraft(value.text, value.document);
+    setDraftOpen(true);
+    setDraftView('edit');
+    setDraftHistory(false);
+  };
+  const draftSessionId = session?.id;
+  const imageCache = useMemo(() => new Map<string, Promise<DraftImage>>(), [host, draftSessionId]);
+  const loadDraftImage = useCallback(
+    (assetId: string) => {
+      const existing = imageCache.get(assetId);
+      if (existing) return existing;
+      const pending = host
+        .call<DraftImage>('session.draftImage', { id: draftSessionId, assetId })
+        .catch((error) => {
+          imageCache.delete(assetId);
+          throw error;
+        });
+      imageCache.set(assetId, pending);
+      return pending;
+    },
+    [host, draftSessionId, imageCache],
+  );
   const denyRead = (error: unknown, id: string) => {
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
@@ -302,11 +347,10 @@ export function Chat({
     setAttaching(false);
     dragDepth.current = 0;
     setDraggingFiles(false);
-    setDraftOpen(
-      Boolean(
-        session && ((handoff && session.draft) || drafts.get(session).text !== drafts.get(session).savedText),
-      ),
-    );
+    setDraftHistory(false);
+    setDraftReplacement(undefined);
+    setDraftView('edit');
+    setDraftOpen(Boolean(session && ((handoff && session.draft) || draftDirty(drafts.get(session)))));
     if (!session) return;
     const id = session.id;
     let active = true;
@@ -390,7 +434,7 @@ export function Chat({
             // As on Desktop, a fresh document answer is staged in the draft pane for review; saving stays manual.
             const answer = [...result.messages].reverse().find((m) => m.role === 'assistant');
             const staged = documentTool && answer ? documentParts(answer.body, documentTool) : null;
-            if (staged?.draft) {
+            if (staged?.draft && !draftDirty(drafts.get(result.session))) {
               setDraft(staged.draft);
               setDraftOpen(true);
             }
@@ -959,10 +1003,9 @@ export function Chat({
                     <button
                       className="message-open"
                       title="เปิดในผลงาน"
-                      onClick={() => {
-                        setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
-                        setDraftOpen(true);
-                      }}
+                      onClick={() =>
+                        openDraft({ text: documentParts(m.body, documentTool)?.draft ?? m.body })
+                      }
                     >
                       <FileText size={15} />
                       เปิดในผลงาน
@@ -1377,58 +1420,115 @@ export function Chat({
               </button>
             </header>
             <div className="draft-title">
-              <span>{session.title}</span>
               <small>
-                {!draft.trim()
-                  ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
-                  : draftState?.saving
-                    ? 'กำลังบันทึกร่าง'
-                    : draft === draftState?.savedText
-                      ? 'ร่าง Markdown · บันทึกแล้ว'
-                      : 'ร่าง Markdown · ยังไม่บันทึก'}
+                {draftState?.saving
+                  ? 'กำลังบันทึกร่าง'
+                  : unsavedDraft
+                    ? 'ร่าง · ยังไม่บันทึก'
+                    : !draft.trim()
+                      ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
+                      : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
               </small>
+              {richDraft && (
+                <button
+                  className="icon-button"
+                  aria-label="ประวัติเวอร์ชัน"
+                  aria-pressed={draftHistory}
+                  title="ประวัติเวอร์ชัน"
+                  onClick={() => setDraftHistory(!draftHistory)}
+                >
+                  <History size={17} />
+                </button>
+              )}
             </div>
-            <div className="draft-toolbar" role="toolbar" aria-label="จัดรูปแบบร่าง">
-              <button onClick={() => setDraft((d) => d + '\n\n## หัวข้อ\n')}>
-                <Heading2 size={15} />
-                หัวข้อ
-              </button>
-              <button onClick={() => setDraft((d) => d + '\n- รายการ\n')}>
-                <List size={15} />
-                รายการ
-              </button>
-              <button
-                onClick={() =>
-                  setDraft((d) => d + '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n')
-                }
-              >
-                <Table size={15} />
-                ตาราง
-              </button>
-              <Segmented
-                label="มุมมองร่าง"
-                className="segmented draft-view"
-                value={draftView}
-                onChange={setDraftView}
-                options={[
-                  { value: 'edit', label: 'แก้ไข' },
-                  { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
-                ]}
-              />
-            </div>
-            {draftView === 'page' && draft.trim() ? (
-              <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
-                <DraftPage draft={draft} documentTool={documentTool} choice={exportChoice} />
+            {draftHistory && (
+              <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                <DraftHistory
+                  key={session.id}
+                  session={session}
+                  host={host}
+                  draft={draft}
+                  onRestore={openDraft}
+                />
               </Suspense>
-            ) : (
-              <textarea
-                className="draft-editor"
-                aria-label="ร่างเอกสาร"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
-              />
             )}
+            <Segmented
+              label="มุมมองร่าง"
+              className="segmented draft-view"
+              value={draftView}
+              onChange={setDraftView}
+              options={[
+                { value: 'edit', label: 'แก้ไข' },
+                { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
+                ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
+              ]}
+            />
+            <div className="draft-body">
+              {richDraft && (
+                <div className="rich-draft" hidden={draftView !== 'edit'}>
+                  {draftView === 'edit' || draftState?.document ? (
+                    <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                      <DraftEditor
+                        key={session.id}
+                        value={draftState!}
+                        onChange={(value) => setDraft(value.text, value.document)}
+                        onUnavailable={() => setDraftView('markdown')}
+                        onError={fail}
+                        loadImage={loadDraftImage}
+                        addImage={(image: Awaited<ReturnType<typeof prepareDraftImage>>) =>
+                          host.call('session.addDraftImage', { id: session.id, ...image })
+                        }
+                      />
+                    </Suspense>
+                  ) : null}
+                </div>
+              )}
+              {draftView === 'page' && draft.trim() ? (
+                <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                  <DraftPage
+                    draft={draft}
+                    richDocument={draftState?.document}
+                    loadImage={loadDraftImage}
+                    documentTool={documentTool}
+                    choice={exportChoice}
+                    presentation={presentation}
+                  />
+                </Suspense>
+              ) : (
+                (draftView === 'markdown' || !richDraft) && (
+                  <>
+                    {!richDraft && (
+                      <div className="draft-tools" role="toolbar" aria-label="จัดรูปแบบร่าง">
+                        {[
+                          { label: 'หัวข้อ', text: '\n\n## หัวข้อ\n' },
+                          { label: 'รายการ', text: '\n- รายการ\n' },
+                          {
+                            label: 'ตาราง',
+                            text: '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n',
+                          },
+                        ].map(({ label, text }) => (
+                          <button key={label} className="quiet" onClick={() => setDraft(draft + text)}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {draftState?.document && (
+                      <p className="draft-note">
+                        การแก้ใน Markdown จะแทนที่รูปแบบเฉพาะของเอกสาร เช่น ขนาดรูปและคำบรรยาย
+                      </p>
+                    )}
+                    <textarea
+                      className="draft-editor markdown-editor"
+                      aria-label={richDraft ? 'ร่าง Markdown' : 'ร่างเอกสาร'}
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
+                    />
+                  </>
+                )
+              )}
+            </div>
             <details className="draft-sources">
               <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
               {draftSources.length ? (
@@ -1446,11 +1546,6 @@ export function Chat({
                 <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
               )}
             </details>
-            <p className="draft-note">
-              {['memo', 'letter'].includes(documentTool || '')
-                ? 'ตราครุฑและการจัดหน้าเป็นแบบทำงานตามระเบียบงานสารบรรณ ตรวจกับแบบของหน่วยงานก่อนเสนอ'
-                : 'การจัดหน้าเป็นแบบทำงาน ตรวจกับแบบของหน่วยงานก่อนใช้'}
-            </p>
             <Suspense
               fallback={
                 <footer className="artifact-footer">
@@ -1459,7 +1554,10 @@ export function Chat({
               }
             >
               <DraftExport
+                key={session.id}
                 draft={draft}
+                richDocument={draftState?.document}
+                loadImage={loadDraftImage}
                 title={session.title}
                 documentTool={documentTool}
                 choice={exportChoice}
@@ -1468,7 +1566,7 @@ export function Chat({
                 onPresentation={setPresentation}
                 onError={fail}
                 leading={
-                  <button onClick={() => void saveDraft()} disabled={draftState?.saving}>
+                  <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
                     <Save size={15} />
                     บันทึก
                   </button>
@@ -1478,6 +1576,28 @@ export function Chat({
           </aside>,
           artifactSlot,
         )}
+      {draftReplacement && (
+        <Modal title="แทนที่ร่างที่ยังไม่บันทึก" onClose={() => setDraftReplacement(undefined)}>
+          <p>การแก้ไขที่ยังไม่ได้บันทึกจะถูกแทนที่ด้วยร่างที่เลือก</p>
+          <footer>
+            <button className="quiet" onClick={() => setDraftReplacement(undefined)}>
+              กลับไปแก้ร่าง
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                setDraft(draftReplacement.text, draftReplacement.document);
+                setDraftReplacement(undefined);
+                setDraftOpen(true);
+                setDraftView('edit');
+                setDraftHistory(false);
+              }}
+            >
+              แทนที่ร่าง
+            </button>
+          </footer>
+        </Modal>
+      )}
       {showFiles && (
         <Modal title="เอกสารที่ให้ AI อ่านในงานนี้" onClose={() => setShowFiles(false)}>
           <p className="muted">

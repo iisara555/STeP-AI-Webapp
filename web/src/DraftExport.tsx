@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Download, SlidersHorizontal } from './icons.tsx';
 import { saveBlob } from './host.ts';
+import { documentImageIds, markdownDocument, type DraftNode } from '../../harness/desktop/src/draft.ts';
+import { draftImages, type DraftImageLoader } from './draft-images.ts';
 import {
   exportDocx,
+  type DocumentImage,
   escapeHtml,
   exportPdfHtml,
 } from '../../packages/harness-core/vendor/desktop/document-export.ts';
@@ -70,12 +73,18 @@ const fileName = (title: string, extension: string) =>
 /** The draft as its A4 page: Garuda, letterhead, roles and font as the Word and PDF files lay them out. */
 export function DraftPage({
   draft,
+  richDocument,
+  loadImage,
   documentTool,
   choice,
+  presentation,
 }: {
   draft: string;
+  richDocument?: DraftNode;
+  loadImage?: DraftImageLoader;
   documentTool?: DocumentToolId;
   choice: ExportChoice;
+  presentation: DocumentPresentation;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const layout = resolveDocumentLayout(
@@ -83,15 +92,42 @@ export function DraftPage({
     choice.font === 'auto' ? undefined : choice.font,
     choice.garuda,
   );
-  let html = '';
-  try {
-    html = exportPdfHtml(draft, { ...layoutOptions(documentTool, choice), fontFaces: fontFaces() }).replace(
-      '</style>',
-      SCREEN_PAGE(Boolean(layout.garudaHeightCm)) + '</style>',
+  const documentWithImages = useMemo(
+    () => richDocument ?? (draft.includes('step-asset:') ? markdownDocument(draft) : undefined),
+    [draft, richDocument],
+  );
+  const hasImages = Boolean(documentWithImages && documentImageIds(documentWithImages).length);
+  const [assets, setAssets] = useState<{ document: DraftNode; images?: Map<string, DocumentImage> }>();
+  useEffect(() => {
+    if (!documentWithImages || !hasImages) return;
+    let active = true;
+    void draftImages(documentWithImages, loadImage).then(
+      (images) => {
+        if (active) setAssets({ document: documentWithImages, images });
+      },
+      () => {
+        if (active) setAssets({ document: documentWithImages });
+      },
     );
-  } catch {
-    html = '';
-  }
+    return () => {
+      active = false;
+    };
+  }, [documentWithImages, hasImages, loadImage]);
+  const images = assets?.document === documentWithImages ? assets?.images : undefined;
+  const html = useMemo(() => {
+    if (hasImages && !images) return '';
+    try {
+      return exportPdfHtml(draft, {
+        ...layoutOptions(documentTool, choice),
+        document: richDocument,
+        images,
+        presentation,
+        fontFaces: fontFaces(),
+      }).replace('</style>', SCREEN_PAGE(Boolean(layout.garudaHeightCm)) + '</style>');
+    } catch {
+      return '';
+    }
+  }, [draft, richDocument, images, hasImages, documentTool, choice, presentation, layout.garudaHeightCm]);
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
@@ -107,7 +143,13 @@ export function DraftPage({
       element.removeEventListener('load', fit);
       observer.disconnect();
     };
-  }, []);
+  }, [html]);
+  if (hasImages && !images)
+    return (
+      <p className="draft-page-empty muted">
+        {assets?.document === documentWithImages ? 'โหลดรูปภาพของร่างไม่สำเร็จ' : 'กำลังโหลดรูปภาพของร่าง'}
+      </p>
+    );
   if (!html) return <p className="draft-page-empty muted">ร่างยาวเกินกว่าจะแสดงเป็นหน้ากระดาษ</p>;
   return (
     <iframe
@@ -174,6 +216,8 @@ const settingsOpen = () => {
 /** Desktop's export settings, file choice and the honest result of what the file contains. */
 export function DraftExport({
   draft,
+  richDocument,
+  loadImage,
   title,
   documentTool,
   choice,
@@ -184,6 +228,8 @@ export function DraftExport({
   onError,
 }: {
   draft: string;
+  richDocument?: DraftNode;
+  loadImage?: DraftImageLoader;
   title: string;
   documentTool?: DocumentToolId;
   choice: ExportChoice;
@@ -212,6 +258,9 @@ export function DraftExport({
         saveBlob(new Blob([draft], { type: 'text/markdown;charset=utf-8' }), fileName(title, 'md'));
         return;
       }
+      const imageSource =
+        richDocument ?? (draft.includes('step-asset:') ? markdownDocument(draft) : undefined);
+      const rich = { document: richDocument, images: await draftImages(imageSource, loadImage) };
       if (format === 'pdf') {
         const used = resolveDocumentLayout(
           documentTool,
@@ -219,7 +268,12 @@ export function DraftExport({
           choice.garuda,
         );
         await printHtml(
-          exportPdfHtml(draft, { ...layoutOptions(documentTool, choice), fontFaces: fontFaces() }),
+          exportPdfHtml(draft, {
+            ...layoutOptions(documentTool, choice),
+            ...rich,
+            presentation,
+            fontFaces: fontFaces(),
+          }),
           fileName(title, 'pdf').replace(/\.pdf$/, ''),
         );
         setInfo({
@@ -233,6 +287,7 @@ export function DraftExport({
       }
       const output = await exportDocx(draft, {
         ...layoutOptions(documentTool, choice),
+        ...rich,
         presentation,
         fonts: fontFile,
       });

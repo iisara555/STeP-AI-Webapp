@@ -6,6 +6,11 @@ import { access, constants, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
+import {
+  DocumentAssets,
+  documentImageDimensions,
+} from '../../../harness/desktop/electron/document-assets.ts';
+import { documentMarkdown } from '../../../harness/desktop/src/draft.ts';
 import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.ts';
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
 import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
@@ -16,7 +21,11 @@ import { createEngine, serverPolicy } from '../engine.ts';
 import {
   AskInput,
   ConversationEdit,
+  DOC_IMAGE_MAX,
   DraftEdit,
+  DraftImageAdd,
+  DraftImageRef,
+  DraftVersionRef,
   MessageFeedback,
   ProviderGrant,
   SessionRef,
@@ -167,10 +176,14 @@ const proposalReply = (proposal?: { text?: string; review?: string }) =>
       (proposal.review ? `\n<document_review>\n${proposal.review}\n</document_review>` : '')
     : undefined;
 
+const draftAssets = new DocumentAssets(engine.store);
+
 const draftState = (sessionId: string): DraftState => {
   const session = engine.store.session(sessionId);
   return {
-    text: session.draft || '',
+    text: session.document ? documentMarkdown(session.document) : session.draft || '',
+    document: session.document,
+    versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
     revision: Number(session.revision) || 0,
     ...(session.documentTool ? { documentTool: session.documentTool } : {}),
   };
@@ -366,11 +379,34 @@ const methods: Record<string, (params: unknown) => unknown> = {
     return draftState(sessionId);
   },
   saveDraft(params): DraftState {
-    const { sessionId, text, revision } = DraftEdit.parse(params);
+    const { sessionId, text, revision, document } = DraftEdit.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
     // The engine refuses an edit made on an older revision (DRAFT_CONFLICT) and keeps the replaced text as a version.
-    engine.store.edit(sessionId, text, revision);
+    engine.store.edit(sessionId, text, revision, document);
     return draftState(sessionId);
+  },
+  draftVersion(params) {
+    const { sessionId, revision } = DraftVersionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const version = engine.store.session(sessionId).versions.find((item) => item.revision === revision);
+    if (!version) throw new Error('VERSION_NOT_FOUND');
+    return {
+      text: version.document ? documentMarkdown(version.document) : version.text,
+      document: version.document,
+    };
+  },
+  addDraftImage(params) {
+    const { sessionId, data } = DraftImageAdd.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.length > DOC_IMAGE_MAX) throw new Error('DOCUMENT_IMAGE_LIMIT');
+    return draftAssets.save(sessionId, { bytes, mime: 'image/png', ...documentImageDimensions(bytes) });
+  },
+  draftImage(params) {
+    const { sessionId, assetId } = DraftImageRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const { bytes, width, height } = draftAssets.load(sessionId, assetId);
+    return { data: bytes.toString('base64'), width, height };
   },
   conversations: listConversations,
   // Desktop's row actions (electron/main.ts pin, rename, remove). Pin and rename keep updatedAt, so the list order
@@ -394,6 +430,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     )
       throw new Error('RUN_ALREADY_ACTIVE');
     engine.store.remove('session', sessionId);
+    draftAssets.remove(sessionId);
     await writeIndex();
     return { ok: true as const };
   },

@@ -37,8 +37,8 @@ Copied from `iisara555/STeP-AI-Harness` at
   below. Changes: imports; `DocumentImage` is declared
   locally and image bytes are encoded with `btoa`; `pdfHtml` accepts extra `@font-face` rules; the
   spreadsheet, slide, Markdown-file and agency-template (`document-template.ts`) exports and file writing
-  are removed; `exportDocx`/`exportPdfHtml` replace `exportDocument` and read the Markdown draft with
-  upstream `markdownDocument`.
+  are removed; `exportDocx`/`exportPdfHtml` take a validated Desktop document and its owned images or
+  parse an existing Markdown draft with upstream `markdownDocument`.
 - The browser copy carries the same Thai export corrections as the Desktop release candidate: TOR
   agency/front-matter blocks are left aligned, Word receives both Thai language attributes for line
   breaking, and tables set explicit text alignment. The public STeP organization reference is included

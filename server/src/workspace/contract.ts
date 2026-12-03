@@ -1,3 +1,4 @@
+import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
 // The Cloud Workspace contract (ADR 0001, phase 1). A Workspace belongs to one user, is private by default and owns
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
@@ -144,11 +145,29 @@ export type AskInput = z.input<typeof AskInput>;
 export const DRAFT_MAX = 200_000;
 
 /** A conversation's working document. `revision` goes up by one with every saved change. */
-export type DraftState = { text: string; revision: number; documentTool?: string };
+export type DraftVersion = { revision: number; at: string };
+export type DraftSnapshot = { text: string; document?: DraftNode };
+export type DraftState = DraftSnapshot & {
+  revision: number;
+  documentTool?: string;
+  versions?: DraftVersion[];
+};
+export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
+export type SessionRef = z.infer<typeof SessionRef>;
+
+export const DraftVersionRef = SessionRef.extend({ revision: z.number().int().min(0) });
+
+export const DOC_IMAGE_MAX = 2_000_000;
+export const DraftImageAdd = SessionRef.extend({
+  data: z.base64().max(Math.ceil(DOC_IMAGE_MAX / 3) * 4),
+});
+export const DraftImageRef = SessionRef.extend({ assetId: z.uuid() });
+export type DraftImage = { data: string; width: number; height: number };
 
 export const DraftEdit = z.object({
   sessionId: z.string().min(1).max(200),
   text: z.string().max(DRAFT_MAX),
+  document: z.unknown().optional(),
   /** The revision the edit was made on; a newer saved revision refuses it with DRAFT_CONFLICT. */
   revision: z.number().int().min(0),
 });
@@ -173,9 +192,6 @@ export type ConversationSummary = {
   /** Kept at the top of the task list, as on Desktop. */
   pinned?: boolean;
 };
-
-export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
-export type SessionRef = z.infer<typeof SessionRef>;
 
 /** Desktop's thinking record of an answer (harness/desktop/src/thinking.ts): stages and the reasoning in each. */
 export type MessageThinking = {
@@ -238,6 +254,12 @@ export type RuntimeCalls = {
   messages: { params: SessionRef; result: ConversationMessage[] };
   draft: { params: SessionRef; result: DraftState };
   saveDraft: { params: DraftEdit; result: DraftState };
+  draftVersion: { params: z.infer<typeof DraftVersionRef>; result: DraftSnapshot };
+  addDraftImage: {
+    params: z.infer<typeof DraftImageAdd>;
+    result: { assetId: string; widthCm: number; alt: string };
+  };
+  draftImage: { params: z.infer<typeof DraftImageRef>; result: DraftImage };
   editConversation: { params: ConversationEdit; result: ConversationSummary };
   /** Removes a conversation that is not running, with its draft. */
   deleteConversation: { params: SessionRef; result: { ok: true } };

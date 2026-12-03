@@ -397,6 +397,24 @@ export function errorView(code: string): ErrorView {
       action: 'ดูเอกสาร',
       retry: false,
     },
+    DOCUMENT_IMAGE_INVALID: {
+      title: 'เปิดรูปสำหรับแทรกในร่างไม่ได้',
+      detail: 'เลือกรูป PNG หรือ JPEG ที่เปิดได้ตามปกติ',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_LIMIT: {
+      title: 'รูปภาพหรือพื้นที่รูปในร่างเกินขนาดที่รองรับ',
+      detail: 'ลองเลือกรูปขนาดเล็กลง',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_NOT_FOUND: {
+      title: 'ไม่พบรูปภาพของงานนี้',
+      detail: 'เปิดร่างและแทรกรูปที่ต้องการอีกครั้ง',
+      action: 'แก้ร่าง',
+      retry: false,
+    },
     DOCUMENT_FONT_UNAVAILABLE: {
       title: 'โหลดฟอนต์สำหรับฝังในไฟล์ไม่ได้',
       detail: 'ไฟล์ฟอนต์ไม่ครบหรือไม่ตรงกับที่ตรวจไว้ ปิด “ฝังฟอนต์” ในตั้งค่าส่งออกแล้วส่งออกใหม่ได้',

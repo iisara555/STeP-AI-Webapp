@@ -23,6 +23,7 @@ import { ScheduleService } from '../../src/gateway/schedules.ts';
 import type {
   AskResult,
   ConversationMessage,
+  DraftState,
   RuntimeDriver,
   RuntimeEvent,
 } from '../../src/workspace/contract.ts';
@@ -40,6 +41,7 @@ function scriptedDriver(): RuntimeDriver {
       title: string;
       messages: ConversationMessage[];
       draft: string;
+      document?: DraftState['document'];
       revision: number;
       pinned?: boolean;
       updatedAt: string;
@@ -118,9 +120,14 @@ function scriptedDriver(): RuntimeDriver {
             if (method === 'saveDraft') {
               if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
               conversation.draft = params.text;
+              conversation.document = params.document;
               conversation.revision++;
             }
-            return { text: conversation.draft, revision: conversation.revision };
+            return {
+              text: conversation.draft,
+              revision: conversation.revision,
+              document: conversation.document,
+            };
           }
           if (method === 'cancel') {
             running.get(params.sessionId)?.();

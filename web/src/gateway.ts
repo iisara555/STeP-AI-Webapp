@@ -177,7 +177,13 @@ type GatewayRun = {
 };
 type Finished = { answer?: string; sources: string[] };
 type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string };
-type GatewayDraft = { text: string; revision: number; documentTool?: string };
+type GatewayDraft = {
+  text: string;
+  revision: number;
+  documentTool?: string;
+  document?: Conversation['draft_document'];
+  versions?: Conversation['draft_versions'];
+};
 type GatewayReceipt = {
   id: string;
   workspaceId: string;
@@ -226,7 +232,12 @@ const isTaskId = (id: unknown): id is string =>
   typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 
 /** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
-const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
+const draftFields = (draft: GatewayDraft) => ({
+  draft: draft.text,
+  version: draft.revision + 1,
+  draft_document: draft.document,
+  draft_versions: draft.versions,
+});
 
 export type GatewayHostOptions = GatewayConfig & {
   /** Optional Bearer credential provider for tests/CLI; browsers authenticate via HttpOnly session cookie. */
@@ -826,7 +837,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const saved = await request<GatewayDraft>(
               'PUT',
               `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`,
-              { text: String(input.draft ?? ''), revision: Math.max(0, Number(input.version) - 1) },
+              {
+                text: String(input.draft ?? ''),
+                revision: Math.max(0, Number(input.version) - 1),
+                document: input.document,
+              },
             );
             const [conversations, list] = await Promise.all([
               request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
@@ -841,6 +856,17 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
               ...draftFields(saved),
             } satisfies Conversation;
+          }
+          case 'session.draftVersion':
+          case 'session.draftImage':
+          case 'session.addDraftImage': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const path = `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`;
+            if (action === 'session.addDraftImage')
+              return request('POST', path + '/images', { data: input.data });
+            if (action === 'session.draftImage')
+              return request('GET', path + '/images/' + encodeURIComponent(String(input.assetId ?? '')));
+            return request('GET', path + '/versions/' + encodeURIComponent(String(input.revision ?? '')));
           }
           case 'cloud.aiSources':
             return request('GET', '/api/ai-sources');
