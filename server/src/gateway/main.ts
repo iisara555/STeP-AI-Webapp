@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
 import { processDriver } from '../workspace/process-driver.ts';
+import { LocalProviderGrant } from '../workspace/contract.ts';
 import { fileAudit } from './audit.ts';
 import { internalTokens } from '../ai-proxy/internal-token.ts';
 import { googleIdTokenAuth, type Authenticator } from './auth.ts';
@@ -81,12 +82,26 @@ const grant = (ownerId: string) => ({
   model: env('STEP_AI_MODEL'),
   ...runtimeToken(ownerId),
 });
+const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
+const localModel = process.env.STEP_LOCAL_AI_MODEL;
+const localKey = process.env.STEP_LOCAL_AI_KEY;
+const localAi = (() => {
+  if (!localUrl && !localModel && !localKey) return undefined;
+  const parsed = LocalProviderGrant.safeParse({ baseUrl: localUrl, model: localModel, token: localKey });
+  if (!parsed.success) {
+    console.error(
+      'Local LLM: ตั้ง STEP_LOCAL_AI_BASE_URL เป็น http://127.0.0.1:<port>/v1 และตั้ง STEP_LOCAL_AI_MODEL',
+    );
+    process.exit(2);
+  }
+  return parsed.data;
+})();
 const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
-  grant,
+  grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
 const audit = fileAudit(dataRoot);
 const quotas = {
@@ -208,6 +223,7 @@ const server = createGateway({
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
   accounts: quotaStore,
+  localAi: localAi && { model: localAi.model },
   organizationAi: tokens
     ? {
         baseUrl: env('STEP_AI_BASE_URL'),

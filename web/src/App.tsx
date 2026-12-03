@@ -11,7 +11,13 @@ import {
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
-import type { Snapshot, Workspace, Conversation, Skill } from '../../packages/harness-core/src/contracts.ts';
+import type {
+  AiSource,
+  Snapshot,
+  Workspace,
+  Conversation,
+  Skill,
+} from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
 import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
@@ -149,6 +155,7 @@ export function App() {
   }, [isNarrow]);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
+  const [aiSource, setAiSource] = useState<AiSource>('organization');
   const consumePrepared = useCallback(() => setPrepared(null), []);
   const activeTenant = useRef(tenant);
   activeTenant.current = tenant;
@@ -197,6 +204,7 @@ export function App() {
       setAuthGeneration((v) => v + 1);
       setData(null);
       setSession(null);
+      setAiSource('organization');
       setTenant('');
       setWorkspaceId('');
       setDialog(null);
@@ -386,7 +394,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents'> = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -460,6 +468,7 @@ export function App() {
     setDiscardAction(null);
     setData(null);
     setSession(null);
+    setAiSource('organization');
     setError(null);
     setPrepared(null);
     setPalette(false);
@@ -766,6 +775,8 @@ export function App() {
                   clearSkill={() => setSkill(null)}
                   newSession={() => setDialog('conversation')}
                   prepared={prepared}
+                  aiSource={aiSource}
+                  onAiSourceChange={setAiSource}
                   consumePrepared={consumePrepared}
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}

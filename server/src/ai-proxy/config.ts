@@ -14,16 +14,19 @@ const Usd = z.number().nonnegative().max(100_000);
 
 const ProviderSlugs = z.array(z.string().regex(/^[a-z0-9-]{1,60}$/)).max(30);
 
+/** Shared by manually configured models and the live OpenRouter catalog. */
+export const OpenRouterModelId = z
+  .string()
+  .max(160)
+  .regex(/^[a-z0-9~][a-z0-9._-]*\/[a-z0-9._:-]+$/i);
+
 const Model = z
   .object({
     /** The name staff and Desktop see (e.g. step-chat). The upstream model can change without touching Desktop. */
     id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/),
     label: z.string().trim().min(1).max(120),
     /** OpenRouter model id, e.g. anthropic/claude-haiku-5.5. */
-    upstream: z
-      .string()
-      .max(160)
-      .regex(/^[a-z0-9~][a-z0-9._-]*\/[a-z0-9._:-]+$/i),
+    upstream: OpenRouterModelId,
     /** USD per million tokens; used only when OpenRouter reports no cost for a request. */
     price: z.object({ input: Usd, output: Usd }).strict(),
     maxOutputTokens: z.number().int().min(256).max(128_000).default(8192),

@@ -29,6 +29,7 @@ import {
   X,
 } from './icons.tsx';
 import type {
+  AiSource,
   ChatMessage,
   Conversation,
   Run,
@@ -101,6 +102,7 @@ export type PreparedText = {
   sessionId: string;
   text: string;
   submit?: boolean;
+  aiSource?: AiSource;
   documents?: string[];
   documentTool?: string;
 };
@@ -175,6 +177,8 @@ export function Chat({
   onReport,
   newSession,
   prepared,
+  aiSource,
+  onAiSourceChange,
   consumePrepared,
   onPrepare,
   artifactSlot,
@@ -191,8 +195,13 @@ export function Chat({
   onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
   prepared: PreparedText | null;
+  aiSource: AiSource;
+  onAiSourceChange: (source: AiSource) => void;
   consumePrepared: () => void;
-  onPrepare: (work: PreparedWork, options?: Pick<PreparedText, 'submit' | 'documents'>) => Promise<void>;
+  onPrepare: (
+    work: PreparedWork,
+    options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'>,
+  ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
 }) {
@@ -200,6 +209,22 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
+  const [localModel, setLocalModel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    void host.call<{ localModel: string | null }>('cloud.aiSources').then(
+      (sources) => {
+        if (active) setLocalModel(sources.localModel);
+      },
+      () => {
+        if (active) setLocalModel(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [host]);
   const useMemory = true;
   const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
@@ -306,6 +331,7 @@ export function Chat({
               documentIds: handoff.documents ?? [],
               tool: isDocumentTool(tool) ? tool : undefined,
               hasAnswer: false,
+              source: handoff.aiSource,
             });
           } else void preview(id, handoff.text, handoff.documents || []);
         }
@@ -498,7 +524,7 @@ export function Chat({
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents },
+        { submit: true, documents, aiSource },
       );
     } catch (e) {
       fail(e);
@@ -512,12 +538,14 @@ export function Chat({
       id = session?.id,
       documentIds = documents,
       providerConsent,
+      source = aiSource,
       tool = documentTool,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
     }: {
       id?: string;
       documentIds?: string[];
       providerConsent?: string;
+      source?: AiSource;
       tool?: DocumentToolId;
       hasAnswer?: boolean;
     } = {},
@@ -538,7 +566,7 @@ export function Chat({
         useMemory,
         consent: true,
         providerConsent,
-        ...(!cloud && { googleConsent }),
+        ...(cloud ? { aiSource: source } : { googleConsent }),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
@@ -1149,6 +1177,21 @@ export function Chat({
                         aria-label="เลือกไฟล์แนบ"
                         onChange={(e) => void attach(e.currentTarget.files)}
                       />
+                      <select
+                        className="composer-ai-source"
+                        aria-label="แหล่ง AI สำหรับแชต"
+                        title={aiSource === 'local' && localModel ? localModel : 'แหล่ง AI สำหรับคำขอถัดไป'}
+                        value={aiSource}
+                        disabled={active || busy}
+                        onChange={(event) =>
+                          onAiSourceChange(event.currentTarget.value === 'local' ? 'local' : 'organization')
+                        }
+                      >
+                        <option value="organization">AI ขององค์กร</option>
+                        <option value="local" disabled={!localModel}>
+                          {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
+                        </option>
+                      </select>
                     </>
                   )}
                   {!cloud && (

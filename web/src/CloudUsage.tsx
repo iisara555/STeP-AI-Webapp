@@ -216,13 +216,16 @@ function Status({ label, check, detail }: { label: string; check: Check; detail?
   );
 }
 
+type RouterModel = { id: string; label: string; upstream: string; price?: { input: number; output: number } };
+
 type RouterSettings =
   | { configured: false }
   | {
       configured: true;
       model: string | null;
       defaultModel: string;
-      models: { id: string; label: string; upstream: string }[];
+      models: RouterModel[];
+      catalog?: RouterModel[] | null;
       key: { used: number; limit: number | null; remaining: number | null } | null;
       account: { used: number; remaining: number } | null;
       managementConfigured: boolean;
@@ -235,6 +238,7 @@ const dollars = new Intl.NumberFormat('th-TH', {
 function OpenRouterSettings({ host }: { host: Host }) {
   const [settings, setSettings] = useState<RouterSettings | null>(null);
   const [choice, setChoice] = useState('');
+  const [modelQuery, setModelQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [reload, setReload] = useState(0);
@@ -272,6 +276,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
         model: choice || null,
       });
       setSettings((s) => (s?.configured ? { ...s, model: result.model } : s));
+      setChoice(result.model ?? '');
       setStatus('บันทึกโมเดลแล้ว');
     } catch {
       setStatus('บันทึกโมเดลไม่ได้ กรุณาโหลดข้อมูลอีกครั้ง');
@@ -279,6 +284,17 @@ function OpenRouterSettings({ host }: { host: Host }) {
       setBusy(false);
     }
   }
+  const configuredModels = settings?.configured ? settings.models : [];
+  const configuredIds = new Set(configuredModels.map((m) => m.upstream));
+  const catalog = (settings?.configured ? (settings.catalog ?? []) : [])
+    .filter((m) => !configuredIds.has(m.upstream))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const query = modelQuery.trim().toLowerCase();
+  const matches = (model: RouterModel) =>
+    [model.label, model.upstream, model.id].some((text) => text.toLowerCase().includes(query));
+  const visible = (model: RouterModel) => model.id === choice || matches(model);
+  const models = [...configuredModels, ...catalog];
+  const selected = models.find((m) => m.id === choice);
   return (
     <section className="settings-card">
       <div className="section-heading">
@@ -322,6 +338,20 @@ function OpenRouterSettings({ host }: { host: Host }) {
             </div>
           </div>
           <label>
+            ค้นหาโมเดล OpenRouter
+            <input
+              type="search"
+              placeholder="ชื่อโมเดลหรือผู้ให้บริการ"
+              value={modelQuery}
+              onChange={(event) => setModelQuery(event.currentTarget.value)}
+            />
+          </label>
+          {settings.catalog == null && (
+            <p className="muted small">
+              โหลดแคตตาล็อกจาก OpenRouter ไม่สำเร็จ ยังเลือกโมเดลจากไฟล์ตั้งค่าได้
+            </p>
+          )}
+          <label>
             โมเดลสำหรับ Cloud Workspace ของทุกคน
             <select
               disabled={busy}
@@ -332,14 +362,36 @@ function OpenRouterSettings({ host }: { host: Host }) {
               }}
             >
               <option value="">ตามการตั้งค่าเซิร์ฟเวอร์ ({settings.defaultModel})</option>
-              {settings.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label} · {m.upstream}
-                </option>
-              ))}
+              {choice && !selected && <option value={choice}>{choice} (ไม่พบในรายการ)</option>}
+              <optgroup label="โมเดลจากไฟล์ตั้งค่า">
+                {configuredModels.filter(visible).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+              </optgroup>
+              {catalog.some(visible) && (
+                <optgroup label="แคตตาล็อก OpenRouter">
+                  {catalog.filter(visible).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label} · {m.upstream}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
-          <button disabled={busy || choice === (settings.model ?? '')} onClick={() => void save()}>
+          {selected?.price && (
+            <p className="muted small">
+              ต่อ 1 ล้าน token · เข้า {dollars.format(selected.price.input)} · ออก{' '}
+              {dollars.format(selected.price.output)}
+            </p>
+          )}
+          {query && !models.some(matches) && <p className="muted small">ไม่พบโมเดลที่ตรงกับคำค้น</p>}
+          <button
+            disabled={busy || choice === (settings.model ?? '') || Boolean(choice && !selected)}
+            onClick={() => void save()}
+          >
             บันทึกโมเดล
           </button>
         </>

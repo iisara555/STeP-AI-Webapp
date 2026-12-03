@@ -14,6 +14,7 @@ import {
   userCapUsd,
   defaultModel,
   defaultImageModel,
+  OpenRouterModelId,
   type AiGatewayConfig,
   type AiImageModel,
   type AiModel,
@@ -25,6 +26,20 @@ export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 /** Desktop sends whole conversations plus page images of scanned PDFs. */
 const BODY_LIMIT = 24 * 1024 * 1024;
 const RESPONSE_LIMIT = 8 * 1024 * 1024;
+const CATALOG_TTL_MS = 5 * 60_000;
+const pricePerMillion = z
+  .string()
+  .trim()
+  .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+  .transform((price) => Number(price) * 1_000_000)
+  .pipe(z.number().min(0).max(100_000));
+const CatalogModel = z.object({
+  id: OpenRouterModelId,
+  name: z.string().trim().min(1).max(200),
+  architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
+  pricing: z.object({ prompt: pricePerMillion, completion: pricePerMillion }),
+  top_provider: z.object({ max_completion_tokens: z.number().int().positive().nullish() }).nullish(),
+});
 /** One picture as base64 (a 4K PNG can pass 20 MB). */
 const IMAGE_RESPONSE_LIMIT = 48 * 1024 * 1024;
 /** Picture options a client may set on POST /v1/images; the count, format, routing and model are ours. */
@@ -148,19 +163,17 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
-  async function selectedCloudModel(config: AiGatewayConfig) {
-    if (!options.cloudModelFile) return undefined;
-    let id: string;
+  async function selectedCloudModelId() {
+    if (!options.cloudModelFile) return null;
     try {
-      id = (await readFile(options.cloudModelFile, 'utf8')).trim();
+      return (await readFile(options.cloudModelFile, 'utf8')).trim() || null;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
-    return config.models.find((m) => m.id === id);
   }
 
-  async function providerData(path: 'key' | 'credits', key: string | undefined) {
+  async function providerData(path: 'key' | 'credits' | 'models', key: string | undefined) {
     if (!key) return undefined;
     try {
       const response = await request(`${upstream}/${path}`, {
@@ -168,20 +181,72 @@ export function createAiProxy(options: AiProxyOptions) {
         redirect: 'error',
         signal: AbortSignal.timeout(5000),
       });
-      if (response.ok) return JSON.parse(await readLimited(response, 65536))?.data;
+      if (response.ok)
+        return JSON.parse(await readLimited(response, path === 'models' ? RESPONSE_LIMIT : 65536))?.data;
       await response.body?.cancel();
     } catch {
-      // The two balances are independent; a provider outage must not prevent model selection.
+      // Each panel section can load independently of the others.
     }
     return undefined;
   }
 
+  let catalog: { key: string; expires: number; models: Map<string, AiModel> } | undefined;
+  let catalogRequest: { key: string; load: Promise<Map<string, AiModel> | null> } | undefined;
+  function openRouterCatalog(key: string | undefined) {
+    if (!key) return Promise.resolve(null);
+    if (catalog?.key === key && catalog.expires > now()) return Promise.resolve(catalog.models);
+    if (catalogRequest?.key === key) return catalogRequest.load;
+    const load = providerData('models', key)
+      .then((data: unknown) => {
+        if (!Array.isArray(data)) return null;
+        const models = new Map<string, AiModel>();
+        for (const row of data) {
+          const parsed = CatalogModel.safeParse(row);
+          if (!parsed.success) continue;
+          const { id, name, architecture, pricing, top_provider } = parsed.data;
+          if (
+            !architecture.input_modalities.includes('text') ||
+            !architecture.output_modalities.includes('text')
+          )
+            continue;
+          models.set(id, {
+            id,
+            label: name,
+            upstream: id,
+            price: { input: pricing.prompt, output: pricing.completion },
+            maxOutputTokens: Math.min(8192, top_provider?.max_completion_tokens ?? 8192),
+          });
+        }
+        if (!models.size) return null;
+        if (catalogRequest?.load === load) catalog = { key, expires: now() + CATALOG_TTL_MS, models };
+        return models;
+      })
+      .finally(() => {
+        if (catalogRequest?.load === load) catalogRequest = undefined;
+      });
+    catalogRequest = { key, load };
+    return load;
+  }
+
+  async function cloudModel(config: AiGatewayConfig, id: string, key: string | undefined) {
+    const configured = config.models.find((m) => m.id === id || m.upstream === id);
+    if (configured) return configured;
+    if (!OpenRouterModelId.safeParse(id).success) return undefined;
+    const live = await openRouterCatalog(key);
+    if (!live) throw new ProxyError(503, 'catalog_unavailable', 'โหลดรายการโมเดลจาก OpenRouter ไม่สำเร็จ');
+    return live.get(id);
+  }
+
   async function cloudSettings(config: AiGatewayConfig) {
-    const management = await options.managementKey?.();
-    const [active, keyData, creditsData] = await Promise.all([
-      selectedCloudModel(config),
-      providerData('key', await keyOf()),
+    const [management, runtimeKey] = await Promise.all([
+      options.managementKey?.().catch(() => undefined),
+      keyOf().catch(() => undefined),
+    ]);
+    const [model, keyData, creditsData, live] = await Promise.all([
+      selectedCloudModelId(),
+      providerData('key', runtimeKey),
       providerData('credits', management),
+      openRouterCatalog(runtimeKey),
     ]);
     const key = z
       .object({ usage: z.number(), limit: z.number().nullable(), limit_remaining: z.number().nullable() })
@@ -189,7 +254,10 @@ export function createAiProxy(options: AiProxyOptions) {
     const account = z.object({ total_credits: z.number(), total_usage: z.number() }).safeParse(creditsData);
     return {
       models: config.models.map(({ id, label, upstream }) => ({ id, label, upstream })),
-      model: active?.id ?? null,
+      catalog: live
+        ? [...live.values()].map(({ id, label, upstream, price }) => ({ id, label, upstream, price }))
+        : null,
+      model,
       key: key.success
         ? { used: key.data.usage, limit: key.data.limit, remaining: key.data.limit_remaining }
         : null,
@@ -282,14 +350,15 @@ export function createAiProxy(options: AiProxyOptions) {
     if (!asked) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
-    await openRouterKey();
-    // Task-based routing: a picture or PDF sent to the default model goes to the model set for reading them.
+    const key = await openRouterKey();
+    // Task-based routing: a picture or PDF sent to the default model uses the configured reader first.
     const imageModel = config.models.find((m) => m.id === config.routes.images);
-    const modelForChat = (who.cloud && (await selectedCloudModel(config))) || asked;
-    const first =
-      imageModel && carriesAttachment(input.messages) && asked === defaultModel(config)
-        ? imageModel
-        : modelForChat;
+    const attachmentRoute = imageModel && carriesAttachment(input.messages) && asked === defaultModel(config);
+    const selected = who.cloud && !attachmentRoute ? await selectedCloudModelId() : null;
+    const modelForChat = selected ? await cloudModel(config, selected, key) : undefined;
+    if (selected?.includes('/') && !modelForChat)
+      throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
+    const first = attachmentRoute ? imageModel : (modelForChat ?? asked);
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
@@ -588,9 +657,14 @@ export function createAiProxy(options: AiProxyOptions) {
         if (req.method === 'GET') return send(res, 200, await cloudSettings(config));
         const file = options.cloudModelFile;
         if (!file) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งค่าโมเดล');
-        const { model } = await readJson(req);
-        if (model !== null && !config.models.some((m) => m.id === model))
-          throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
+        const { model: requested } = await readJson(req);
+        const selected =
+          typeof requested === 'string'
+            ? await cloudModel(config, requested, await keyOf().catch(() => undefined))
+            : undefined;
+        if (requested !== null && !selected)
+          throw new ProxyError(400, 'model_not_allowed', 'ไม่พบโมเดลสำหรับแชตใน OpenRouter');
+        const model = selected?.id ?? null;
         const temp = file + '.' + randomUUID();
         try {
           await writeFile(temp, (model ?? '') + '\n', { mode: 0o600, flag: 'wx' });

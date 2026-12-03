@@ -151,6 +151,20 @@ test('without an invited identity, or from another site, nothing but the livenes
   });
 });
 
+test('a local run is rejected before dispatch when the server has no local provider', async () => {
+  await withGateway(async ({ url, call }) => {
+    assert.equal((await fetch(url + '/api/ai-sources')).status, 401);
+    assert.deepEqual(await (await call('alice', '/api/ai-sources')).json(), { localModel: null });
+    const workspace = await (await call('alice', '/api/workspaces', post({ name: 'ทดสอบ' }))).json();
+    const path = `/api/workspaces/${workspace.id}/runs`;
+    const local = await call('alice', path, post({ text: 'ทดสอบ', aiSource: 'local' }));
+    assert.equal(local.status, 503);
+    assert.deepEqual(await local.json(), { code: 'LOCAL_AI_NOT_CONFIGURED' });
+    assert.equal((await call('alice', path, post({ text: 'ทดสอบ', aiSource: 'other' }))).status, 400);
+    assert.deepEqual(await (await call('alice', path)).json(), []);
+  });
+});
+
 test('a run keeps going after the browser closes; a returning client catches up, then reads the answer', async () => {
   await withGateway(async ({ call, runtime }) => {
     const workspace = await (await call('alice', '/api/workspaces', post({ name: 'งานสัมมนา' }))).json();

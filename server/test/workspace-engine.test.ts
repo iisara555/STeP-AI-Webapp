@@ -71,6 +71,7 @@ async function withWorkspaces(
     dataRoot: string,
     clock: { now: number },
   ) => Promise<void>,
+  local?: Awaited<ReturnType<typeof syntheticProvider>>,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -79,7 +80,14 @@ async function withWorkspaces(
     dataRoot,
     driver: processDriver(),
     now: () => clock.now,
-    grant: () => ({ baseUrl: provider.baseUrl, model: 'synthetic', token: TOKEN }),
+    grant: () => ({
+      baseUrl: provider.baseUrl,
+      model: 'synthetic',
+      token: TOKEN,
+      ...(local
+        ? { local: { baseUrl: local.baseUrl, model: 'synthetic-local', token: 'synthetic-local-secret' } }
+        : {}),
+    }),
   });
   try {
     await fn(manager, provider, dataRoot, clock);
@@ -159,6 +167,44 @@ test('a conversation survives a stop and continues after resume; the token never
     const db = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
     assert.equal(db.includes(TOKEN), false, 'token written to workspace.sqlite');
   });
+});
+
+test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {
+  const local = await syntheticProvider();
+  local.script(() => 'คำตอบจาก Local LLM');
+  try {
+    await withWorkspaces(async (manager, organization, dataRoot) => {
+      const w = await manager.create('alice', { name: 'สองแหล่ง AI' });
+      const [localTurn, organizationTurn] = await Promise.all([
+        manager.ask('alice', w.id, { text: 'สวัสดี', aiSource: 'local' }),
+        manager.ask('alice', w.id, { text: 'สวัสดี', aiSource: 'organization' }),
+      ]);
+      assert.equal(localTurn.answer, 'คำตอบจาก Local LLM', localTurn.code ?? '');
+      assert.equal(organizationTurn.answer, 'คำตอบทดสอบ', organizationTurn.code ?? '');
+      assert.ok(
+        local.requests.length &&
+          local.requests.every((r) => r.authorization === 'Bearer synthetic-local-secret'),
+      );
+      assert.ok(
+        organization.requests.length &&
+          organization.requests.every((r) => r.authorization === 'Bearer ' + TOKEN),
+      );
+      const count = local.requests.length;
+      const result = await manager.ask('alice', w.id, {
+        text: 'ช่วยอธิบายเพิ่ม',
+        sessionId: localTurn.sessionId,
+      });
+      assert.equal(result.answer, 'คำตอบทดสอบ', result.code ?? '');
+      assert.equal(local.requests.length, count);
+      assert.ok(
+        (await manager.messages('alice', w.id, localTurn.sessionId)).some((m) => m.text === localTurn.answer),
+      );
+      const database = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
+      assert.equal(database.includes('synthetic-local-secret'), false);
+    }, local);
+  } finally {
+    await local.close();
+  }
 });
 
 test('Desktop’s row actions and answer ratings: rename, pin, rate, delete; they survive a stop', async () => {
