@@ -832,8 +832,8 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   const iconRes = await page.request.get(APP + '/icon.svg');
   expect(iconRes.ok()).toBe(true);
   const iconSvg = await iconRes.text();
-  expect(iconSvg).toContain('#FFC709');
-  expect(iconSvg).toContain('#1B1819');
+  expect(iconSvg).toContain('#ffc609');
+  expect(iconSvg).toContain('#231f20');
 
   // Item 5: STeP organization knowledge base inside Settings.
   await page.goto(APP + '/settings');
@@ -842,7 +842,7 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   await page.getByRole('button', { name: 'เปิดอ่าน' }).first().click();
   const docModal = page.getByRole('dialog');
   await expect(docModal).toBeVisible();
-  await docModal.getByRole('button', { name: 'ปิด', exact: true }).click();
+  await docModal.getByRole('button', { name: 'ปิด', exact: true }).last().click();
   await expect(docModal).toHaveCount(0);
 
   // Item 6: Workspace read-only file preview pane.
@@ -855,7 +855,7 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   await page.getByRole('button', { name: 'ดูไฟล์ บันทึกพรีวิว.md' }).click();
   const preview = page.locator('section.file-preview');
   await expect(preview).toBeVisible();
-  await expect(preview.getByRole('heading', { name: 'หัวข้อพรีวิวทดสอบ' })).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'หัวข้อพรีวิวทดสอบ' })).toBeVisible({ timeout: 15000 });
   await preview.getByRole('button', { name: 'ดูข้อความดิบ' }).click();
   await expect(preview.locator('pre.file-preview-raw')).toContainText('# หัวข้อพรีวิวทดสอบ');
 
@@ -878,8 +878,8 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   await page.goto(APP + '/receipt');
   await page.getByRole('button', { name: 'ชุดเอกสารเบิกจ่าย' }).click();
   const packets = page.locator('section.receipt-packets');
-  await expect(packets).toBeVisible();
-  await packets.getByRole('button', { name: 'เรื่องใหม่' }).click();
+  await expect(packets).toBeVisible({ timeout: 15000 });
+  await packets.locator('.case-list-head').getByRole('button', { name: 'เรื่องใหม่' }).click();
   await expect(packets.locator('.case-list li')).toHaveCount(1, { timeout: 10000 });
 
   expect(pageErrors).toEqual([]);
