@@ -286,3 +286,42 @@ test('new workflow pages fit the viewport and pass accessibility checks in both 
     await theme(page, 'สว่าง');
   }
 });
+test('chat composer and workflow forms show concrete Thai examples', async ({ page }) => {
+  await page.goto('/?demo=1');
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(composer).toHaveAttribute(
+    'placeholder',
+    'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill',
+  );
+  await menu(page, 'สื่อภายใน');
+  await expect(page.getByRole('textbox', { name: 'หัวข้อ', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น วิธีใช้ตู้ประชุม หรือประกาศเปลี่ยนพื้นที่ทำงาน',
+  );
+  await expect(page.getByRole('textbox', { name: 'ข้อมูลต้นเรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'บอกสารสำคัญ ขั้นตอน หรือรายละเอียดที่ต้องมี',
+  );
+  await menu(page, 'เครื่องมือร่างเอกสาร');
+  await expect(page.getByRole('textbox', { name: 'ชื่อเอกสาร / ชื่อโครงการ', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น จ้างพัฒนาระบบจองห้องประชุม (เว้นไว้ได้)',
+  );
+  await page.getByRole('button', { name: 'ร่างบันทึกข้อความ', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'เรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น ขออนุมัติจัดอบรมการใช้ AI ในงานเอกสาร (เว้นไว้ได้)',
+  );
+  await page.getByRole('button', { name: 'ร่างหนังสือราชการ', exact: true }).click();
+  await page.getByRole('combobox', { name: 'รูปแบบ', exact: true }).selectOption('invitation');
+  await expect(page.getByRole('textbox', { name: 'เรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น ขอเชิญเข้าร่วมกิจกรรมแลกเปลี่ยนผลงาน (เว้นไว้ได้)',
+  );
+  await page.getByRole('textbox', { name: 'เรื่อง', exact: true }).fill('เชิญร่วมประชุมสังเคราะห์');
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  await expect(composer).toHaveAttribute(
+    'placeholder',
+    'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้',
+  );
+});

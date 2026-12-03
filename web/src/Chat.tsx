@@ -53,7 +53,10 @@ import type { ExportChoice } from './DraftExport.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
 import { teamLabel } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
-import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import {
+  documentTool as findDocumentTool,
+  type DocumentToolId,
+} from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
@@ -1082,9 +1085,11 @@ export function Chat({
                 aria-controls={activeSlash ? 'composer-skills' : undefined}
                 aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
                 placeholder={
-                  skill
-                    ? `บอกงานสำหรับ ${skill.title}…`
-                    : 'พิมพ์งานที่อยากให้ช่วย หรือพิมพ์ / เพื่อเลือก Skill'
+                  skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
+                    ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
+                    : documentTool
+                      ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
+                      : 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill'
                 }
                 value={text}
                 maxLength={20000}
@@ -1601,6 +1606,7 @@ export function Chat({
                 rows={3}
                 maxLength={1000}
                 value={fixNote}
+                placeholder="เช่น สรุปเป็นตาราง ตัดให้สั้นลง หรือใช้ภาษาทางการกว่านี้"
                 onChange={(e) => setFixNote(e.target.value)}
               />
             </label>
@@ -1654,7 +1660,7 @@ export function Chat({
             </p>
             <label>
               ชื่อความจำ
-              <input name="title" maxLength={120} required />
+              <input name="title" maxLength={120} placeholder="เช่น รูปแบบการสรุปบันทึกประชุม" required />
             </label>
             <label>
               ประเภท
@@ -1672,6 +1678,7 @@ export function Chat({
                 name="body"
                 rows={7}
                 maxLength={4000}
+                placeholder="เช่น สรุปเป็นตาราง แยกผู้รับผิดชอบและกำหนดส่ง"
                 defaultValue={remember.body.slice(0, 4000)}
                 required
               />

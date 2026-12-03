@@ -401,6 +401,319 @@ function OpenRouterSettings({ host }: { host: Host }) {
   );
 }
 
+type FeedbackStatus = 'new' | 'reviewing' | 'resolved' | 'dismissed';
+type FeedbackCategory = 'problem' | 'idea' | 'answer';
+type AdminFeedbackItem = {
+  id: string;
+  reference: string;
+  category: FeedbackCategory;
+  text: string;
+  answer: string;
+  senderName: string;
+  senderTeam: string;
+  senderEmail: string;
+  errorCode: string;
+  status: FeedbackStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string;
+};
+type AdminFeedbackResponse = {
+  enabled: boolean;
+  counts: Record<FeedbackStatus, number> & { total: number };
+  ratings: {
+    recentDays: number;
+    today: { good: number; fix: number };
+    recent: { good: number; fix: number };
+    total: { good: number; fix: number };
+  };
+  items: AdminFeedbackItem[];
+};
+const FEEDBACK_STATUSES: FeedbackStatus[] = ['new', 'reviewing', 'resolved', 'dismissed'];
+const FEEDBACK_CATEGORY_LABEL: Record<FeedbackCategory, string> = {
+  problem: 'ปัญหาการใช้งาน',
+  idea: 'ข้อเสนอแนะ',
+  answer: 'คำตอบไม่ถูกต้อง',
+};
+const FEEDBACK_STATUS_LABEL: Record<FeedbackStatus, string> = {
+  new: 'ใหม่',
+  reviewing: 'กำลังดู',
+  resolved: 'แก้แล้ว',
+  dismissed: 'ปิดเรื่อง',
+};
+
+function CloudFeedback({ host }: { host: Host }) {
+  const [data, setData] = useState<AdminFeedbackResponse | null>(null);
+  const [statusFilter, setStatusFilter] = useState<FeedbackStatus | 'all'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<FeedbackCategory | 'all'>('all');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [reload, setReload] = useState(0);
+  const [drafts, setDrafts] = useState<Record<string, { status: FeedbackStatus; adminNote: string }>>({});
+  const [savingId, setSavingId] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    void host
+      .call<AdminFeedbackResponse>('cloud.feedback', { status: statusFilter, category: categoryFilter })
+      .then(
+        (res) => {
+          if (!active) return;
+          setData(res);
+          const nextDrafts: Record<string, { status: FeedbackStatus; adminNote: string }> = {};
+          for (const item of res.items)
+            nextDrafts[item.id] = { status: item.status, adminNote: item.adminNote };
+          setDrafts(nextDrafts);
+        },
+        () => {
+          if (active) setError('โหลดความเห็นและข้อเสนอแนะไม่สำเร็จ');
+        },
+      )
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [host, statusFilter, categoryFilter, reload]);
+
+  async function saveItem(item: AdminFeedbackItem) {
+    const draft = drafts[item.id];
+    if (!draft) return;
+    setSavingId(item.id);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await host.call<AdminFeedbackItem>('cloud.feedback.update', {
+        id: item.id,
+        status: draft.status,
+        adminNote: draft.adminNote.trim(),
+      });
+      setNotice('บันทึกสถานะแล้ว');
+      setData((current) => {
+        if (!current) return current;
+        const counts = { ...current.counts };
+        if (updated.status !== item.status) {
+          counts[item.status] = Math.max(0, counts[item.status] - 1);
+          counts[updated.status] = counts[updated.status] + 1;
+        }
+        const items =
+          statusFilter !== 'all' && updated.status !== statusFilter
+            ? current.items.filter((entry) => entry.id !== item.id)
+            : current.items.map((entry) => (entry.id === item.id ? updated : entry));
+        return { ...current, counts, items };
+      });
+      setDrafts((current) => ({
+        ...current,
+        [item.id]: { status: updated.status, adminNote: updated.adminNote },
+      }));
+    } catch {
+      setError('บันทึกสถานะความเห็นไม่สำเร็จ');
+    } finally {
+      setSavingId('');
+    }
+  }
+
+  return (
+    <section className="cloud-feedback">
+      <div className="section-heading">
+        <h3>ความเห็นและข้อเสนอแนะ</h3>
+        <button
+          className="quiet"
+          disabled={loading}
+          onClick={() => {
+            setNotice('');
+            setReload((n) => n + 1);
+          }}
+        >
+          {loading ? 'กำลังโหลด…' : 'โหลดข้อมูลอีกครั้ง'}
+        </button>
+      </div>
+      <p className="muted small">
+        เรื่องที่ส่งจากหน้าเว็บนี้ (ส่งสำเนาไป Google Sheet กลางควบคู่กัน) และสรุปคะแนนคำตอบแบบไม่ระบุตัวตน
+      </p>
+      {error && (
+        <p className="report-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!data && loading && <p className="muted">กำลังโหลด…</p>}
+      {data && (
+        <>
+          <div className="usage-grid">
+            <div className="metric">
+              <span>เรื่องที่รอดูแล</span>
+              <strong>{number(data.counts.new + data.counts.reviewing)} เรื่อง</strong>
+              <small>
+                ใหม่ {number(data.counts.new)} · กำลังดู {number(data.counts.reviewing)} · ทั้งหมด{' '}
+                {number(data.counts.total)}
+              </small>
+            </div>
+            <div className="metric">
+              <span>คะแนนคำตอบ ({number(data.ratings.recentDays)} วัน)</span>
+              <strong>
+                ดี {number(data.ratings.recent.good)} · ต้องแก้ {number(data.ratings.recent.fix)}
+              </strong>
+              <small>
+                วันนี้ ดี {number(data.ratings.today.good)} · ต้องแก้ {number(data.ratings.today.fix)}
+              </small>
+            </div>
+            <div className="metric">
+              <span>จัดการแล้ว</span>
+              <strong>{number(data.counts.resolved)} เรื่อง</strong>
+              <small>
+                ปิดเรื่อง {number(data.counts.dismissed)} · สะสม ดี {number(data.ratings.total.good)} /
+                ต้องแก้ {number(data.ratings.total.fix)}
+              </small>
+            </div>
+          </div>
+          {!data.enabled ? (
+            <div className="settings-card">
+              <p className="muted">ระบบจัดเก็บความเห็นบนเครื่องยังไม่ได้เปิดใช้งาน</p>
+            </div>
+          ) : (
+            <>
+              <div className="feedback-admin-filters">
+                <select
+                  aria-label="กรองตามสถานะความเห็น"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setNotice('');
+                    setStatusFilter(e.target.value as FeedbackStatus | 'all');
+                  }}
+                >
+                  <option value="all">ทุกสถานะ ({number(data.counts.total)})</option>
+                  {FEEDBACK_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {FEEDBACK_STATUS_LABEL[s]} ({number(data.counts[s])})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="กรองตามประเภทความเห็น"
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setNotice('');
+                    setCategoryFilter(e.target.value as FeedbackCategory | 'all');
+                  }}
+                >
+                  <option value="all">ทุกประเภท</option>
+                  <option value="problem">{FEEDBACK_CATEGORY_LABEL.problem}</option>
+                  <option value="idea">{FEEDBACK_CATEGORY_LABEL.idea}</option>
+                  <option value="answer">{FEEDBACK_CATEGORY_LABEL.answer}</option>
+                </select>
+              </div>
+              {notice && (
+                <p className="muted small" role="status">
+                  {notice}
+                </p>
+              )}
+              <div className="settings-card feedback-admin-list">
+                {data.items.length === 0 ? (
+                  <p className="muted">
+                    {data.counts.total === 0
+                      ? 'ยังไม่มีเรื่องแจ้งปัญหาหรือข้อเสนอแนะจากเว็บนี้'
+                      : 'ไม่มีความเห็นที่ตรงกับตัวกรองนี้'}
+                  </p>
+                ) : (
+                  data.items.map((item) => {
+                    const draft = drafts[item.id] ?? { status: item.status, adminNote: item.adminNote };
+                    const dirty = draft.status !== item.status || draft.adminNote.trim() !== item.adminNote;
+                    const sender = item.senderName
+                      ? `${item.senderName}${item.senderTeam ? ' · ' + item.senderTeam : ''}${
+                          item.senderEmail ? ` (${item.senderEmail})` : ''
+                        }`
+                      : 'ไม่ระบุชื่อ';
+                    return (
+                      <article className="feedback-admin-item" key={item.id}>
+                        <div className="feedback-admin-head">
+                          <span className="badge">{FEEDBACK_CATEGORY_LABEL[item.category]}</span>
+                          <span className={`badge feedback-status-${item.status}`}>
+                            {FEEDBACK_STATUS_LABEL[item.status]}
+                          </span>
+                          <span className="muted small">
+                            #{item.reference} · {when(item.createdAt)}
+                          </span>
+                        </div>
+                        <p className="feedback-admin-text">{item.text}</p>
+                        {item.answer && (
+                          <details className="feedback-admin-answer">
+                            <summary>คำตอบของ AI ที่แนบ</summary>
+                            <pre>{item.answer}</pre>
+                          </details>
+                        )}
+                        <p className="muted small">
+                          ผู้ส่ง: {sender}
+                          {item.errorCode && <> · รหัส {item.errorCode}</>}
+                          {item.updatedBy && (
+                            <>
+                              {' '}
+                              · อัปเดตโดย {item.updatedBy} ({when(item.updatedAt)})
+                            </>
+                          )}
+                        </p>
+                        <div className="feedback-admin-controls">
+                          <select
+                            aria-label={`สถานะของ ${item.reference}`}
+                            disabled={savingId === item.id}
+                            value={draft.status}
+                            onChange={(e) => {
+                              const status = e.target.value as FeedbackStatus;
+                              setNotice('');
+                              setDrafts((current) => ({
+                                ...current,
+                                [item.id]: { ...draft, status },
+                              }));
+                            }}
+                          >
+                            {FEEDBACK_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {FEEDBACK_STATUS_LABEL[s]}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            maxLength={1000}
+                            disabled={savingId === item.id}
+                            placeholder="หมายเหตุผู้ดูแล เช่น แก้ไขแล้วในรุ่นถัดไป"
+                            aria-label={`หมายเหตุผู้ดูแลของ ${item.reference}`}
+                            value={draft.adminNote}
+                            onChange={(e) => {
+                              const adminNote = e.target.value;
+                              setNotice('');
+                              setDrafts((current) => ({
+                                ...current,
+                                [item.id]: { ...draft, adminNote },
+                              }));
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="quiet"
+                            disabled={savingId === item.id || !dirty}
+                            onClick={() => void saveItem(item)}
+                          >
+                            {savingId === item.id ? 'กำลังบันทึก…' : 'บันทึก'}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** The administrator's page: today at a glance, whether the machine's parts answer, then the members. */
 export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
   const [health, setHealth] = useState<Health | null>(null);
@@ -504,6 +817,7 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
         </>
       )}
       <OpenRouterSettings host={host} />
+      <CloudFeedback host={host} />
       <h3>สมาชิก</h3>
       <CloudMembers host={host} onError={onError} />
     </div>

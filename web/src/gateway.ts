@@ -884,6 +884,27 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('POST', '/api/admin/invites', { email: String(input.email ?? '') });
           case 'cloud.uninvite':
             return request('DELETE', `/api/admin/invites/${encodeURIComponent(String(input.email ?? ''))}`);
+          case 'cloud.feedback': {
+            const params = new URLSearchParams();
+            if (typeof input.status === 'string' && input.status && input.status !== 'all')
+              params.set('status', input.status);
+            if (typeof input.category === 'string' && input.category && input.category !== 'all')
+              params.set('category', input.category);
+            if (typeof input.limit === 'number' && Number.isFinite(input.limit))
+              params.set('limit', String(input.limit));
+            const qs = params.toString();
+            return request('GET', `/api/admin/feedback${qs ? `?${qs}` : ''}`);
+          }
+          case 'cloud.feedback.update': {
+            const body: { status?: unknown; adminNote?: unknown } = {};
+            if (input.status !== undefined) body.status = input.status;
+            if (input.adminNote !== undefined) body.adminNote = input.adminNote;
+            return request(
+              'PATCH',
+              `/api/admin/feedback/${encodeURIComponent(String(input.id ?? ''))}`,
+              body,
+            );
+          }
           case 'google.state':
             return request('GET', '/api/google');
           case 'google.connect':

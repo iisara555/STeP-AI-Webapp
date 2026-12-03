@@ -180,7 +180,10 @@ export function SettingsView({
             title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก',
             icon: Users,
             terms:
-              'สมาชิก เชิญ admin ' + (cloud ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ' : ''),
+              'สมาชิก เชิญ admin ' +
+              (cloud
+                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback'
+                : ''),
           },
         ]
       : []),
@@ -694,7 +697,7 @@ export function SettingsView({
           >
             <label>
               อีเมลบัญชี Google
-              <input type="email" name="email" autoFocus required />
+              <input type="email" name="email" placeholder="ชื่อ@step.cmu.ac.th" autoFocus required />
             </label>
             <label>
               สิทธิ์
