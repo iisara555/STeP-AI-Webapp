@@ -350,7 +350,7 @@ test('a runtime with work in flight is not stopped as idle', async () => {
   });
 });
 
-test('a run the person allowed Google asks the Manager for each read over the private channel; the runtime holds no token', async () => {
+test('a natural-language meeting question reads the connected calendar through the Manager', async () => {
   await withWorkspaces(async (manager, provider) => {
     const w = await manager.create('alice', { name: 'Google' });
     const calls: { ownerId: string; workspaceId: string; method: string; params: any }[] = [];
@@ -378,7 +378,7 @@ test('a run the person allowed Google asks the Manager for each read over the pr
             '\n```',
     );
     const result = await manager.ask('alice', w.id, {
-      text: 'วันนี้ฉันมีนัดอะไรบ้าง',
+      text: 'วันนี้มีประชุมไหม',
       google: { account: 'alice@step.example', services: ['calendar-read'] },
     });
     assert.equal(result.status, 'review', String(result.code));
@@ -390,7 +390,18 @@ test('a run the person allowed Google asks the Manager for each read over the pr
     assert.equal(calls[0].params.sessionId, result.sessionId);
     assert.equal(calls[0].params.operation, 'calendar.events');
 
-    // The next request of the same conversation, without the OK, has no Google tool and reads nothing.
+    // A connected conversation can answer unrelated requests without reading Google.
+    provider.script(() => 'สี่');
+    const general = await manager.ask('alice', w.id, {
+      text: 'สองบวกสองได้เท่าไร',
+      sessionId: result.sessionId,
+      google: { account: 'alice@step.example', services: ['calendar-read'] },
+    });
+    assert.equal(general.answer, 'สี่');
+    assert.equal(calls.length, 1);
+    provider.script(undefined);
+
+    // A subsequent run without an active connection has no Google tool.
     const next = await manager.ask('alice', w.id, { text: 'ขอบคุณ', sessionId: result.sessionId });
     assert.equal(next.answer, 'คำตอบทดสอบ');
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));

@@ -370,19 +370,20 @@ test('without a credential the sign-in screen offers Google’s own button, not 
 });
 
 test(
-  'a mobile request can opt into Google once, including the first request from home',
+  'mobile sends a calendar question from home and a follow-up without a Google checkbox',
   { tag: '@mobile' },
   async ({ page }) => {
     await signInCloud(page);
     await page.route('**/api/google', (route) =>
       route.fulfill({ json: { configured: true, status: 'ready', services: ['calendar-read'] } }),
     );
-    const sent: boolean[] = [];
+    const sent: string[] = [];
     // The browser contract only: a completed synthetic run, without contacting Google.
     await page.route('**/api/workspaces/*/runs', (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       const body = route.request().postDataJSON();
-      sent.push(body.useGoogle);
+      expect(body).not.toHaveProperty('useGoogle');
+      sent.push(body.text);
       return route.fulfill({
         json: {
           id: 'run_' + '4'.repeat(32),
@@ -394,18 +395,17 @@ test(
       });
     });
     await page.goto(APP);
-    const google = page.getByRole('checkbox', { name: /อ่าน Google เฉพาะคำขอนี้/ });
-    await expect(google).not.toBeChecked();
-    await google.check();
+    const google = page.getByRole('checkbox', { name: /อ่าน Google/ });
+    await expect(google).toHaveCount(0);
     const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
-    await text.fill('ช่วยดูปฏิทินวันนี้');
+    await text.fill('วันนี้มีประชุมไหม');
     await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-    await expect.poll(() => sent.slice()).toEqual([true]);
+    await expect.poll(() => sent.slice()).toEqual(['วันนี้มีประชุมไหม']);
     await expect(text).toHaveValue('');
-    await expect(google).not.toBeChecked();
-    await text.fill('ช่วยร่างบันทึกข้อความ');
+    await expect(google).toHaveCount(0);
+    await text.fill('แล้วพรุ่งนี้ล่ะ');
     await text.press('Enter');
-    await expect.poll(() => sent.slice()).toEqual([true, false]);
+    await expect.poll(() => sent.slice()).toEqual(['วันนี้มีประชุมไหม', 'แล้วพรุ่งนี้ล่ะ']);
     await expect(page.getByRole('dialog', { name: 'ข้อมูลที่จะให้ AI อ่าน' })).toHaveCount(0);
   },
 );

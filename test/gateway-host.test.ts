@@ -608,7 +608,7 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       assert.equal(back.status, 303);
       assert.match(back.headers.get('location') ?? '', /\/settings\?tab=google&google=connected$/);
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'ready');
-      // The consent dialog offers reading Google for the request; ticked, the run carries the grant.
+      // Existing clients can still inspect the connection. New clients start a run directly.
       const plan = await h.call<GooglePlan>('context.plan', { message: 'นัดวันนี้' });
       assert.deepEqual([plan.google, plan.googleOptional, plan.googleLabel], [true, true, 'Calendar']);
       const task = await h.call<{ id: string }>('session.create', {
@@ -617,10 +617,25 @@ test('Settings connects Google read-only through the Gateway, and the morning br
         visibility: 'private',
         title: 'นัด',
       });
-      await h.call('run.start', { session: task.id, message: 'นัดวันนี้', googleConsent: true });
-      const asked = await until(async () => runtime.asks.at(-1));
-      assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
-      runtime.answer(String(asked.sessionId), 'ไม่มีนัด');
+      for (const [turn, message] of ['วันนี้มีประชุมไหม', 'แล้วพรุ่งนี้ล่ะ'].entries()) {
+        const run = await h.call<Run>('run.start', { session: task.id, message });
+        const asked = await until(async () => runtime.asks[turn]);
+        assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
+        const events = await runtime.host('googleRead', {
+          sessionId: asked.sessionId,
+          operation: 'calendar.events',
+          params: {
+            calendarId: 'primary',
+            timeMin: `2026-12-0${2 + turn}T00:00:00+07:00`,
+            timeMax: `2026-12-0${3 + turn}T00:00:00+07:00`,
+          },
+        });
+        assert.deepEqual(events, { items: [] });
+        runtime.answer(String(asked.sessionId), 'ไม่มีนัด');
+        await until(
+          async () => (await h.call<Run>('run.read', { id: run.id })).status === 'completed' || undefined,
+        );
+      }
       const ran = await h.call<{ brief?: { events: unknown[] }; tasks: boolean }>('brief.run', {});
       assert.deepEqual(ran.brief?.events, []);
       assert.equal(ran.tasks, false);
@@ -629,6 +644,14 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       await h.call('google.control', { state: 'disconnect' });
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'none');
       await assert.rejects(h.call('brief.run', {}), { code: 'GOOGLE_NOT_CONNECTED' });
+      const plain = await h.call<Run>('run.start', { session: task.id, message: 'ช่วยร่างข้อความ' });
+      const disconnected = await until(async () => runtime.asks[2]);
+      assert.equal(disconnected.google, undefined);
+      runtime.answer(String(disconnected.sessionId), 'ร่างข้อความ');
+      await until(
+        async () => (await h.call<Run>('run.read', { id: plain.id })).status === 'completed' || undefined,
+      );
+      await h.signOut();
     },
     undefined,
     undefined,

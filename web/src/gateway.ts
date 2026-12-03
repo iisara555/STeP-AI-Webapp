@@ -54,7 +54,7 @@ export const cloudMode = () => Boolean(gatewayConfig());
 
 /** The one organization a Cloud Workspace user belongs to; the Gateway checks membership itself. */
 /** The Google a person allowed, as the consent dialog names it. */
-export const GOOGLE_LABELS: Record<string, string> = {
+const GOOGLE_LABELS: Record<string, string> = {
   'calendar-read': 'Calendar',
   'tasks-read': 'Tasks',
   'gmail-read': 'Gmail',
@@ -909,7 +909,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
               ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
               useMemory: input.useMemory === true,
-              useGoogle: input.googleConsent === true,
+              ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
             });
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);

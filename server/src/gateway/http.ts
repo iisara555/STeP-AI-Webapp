@@ -92,8 +92,8 @@ const SaveProfile = z.object({
 });
 const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
-  /** The person's explicit choice for this request to read their own Google (read only). */
-  useGoogle: z.boolean().default(false),
+  /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
+  useGoogle: z.boolean().optional(),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
 /** A receipt result is small; this leaves room for Thai text in every field. */
@@ -609,8 +609,9 @@ export function createGateway(options: GatewayOptions) {
         const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // The run may read only what the person's connection allows, and only while it is on.
-        const connection = useGoogle ? await googleService().connection(who.userId) : null;
-        if (useGoogle && !connection) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+        const connection = useGoogle === false ? null : await google?.connection(who.userId);
+        if (useGoogle && !connection)
+          throw new GatewayError(google ? 'GOOGLE_NOT_CONNECTED' : 'GOOGLE_NOT_CONFIGURED');
         // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
         const preferences = runPreferences((await profiles?.get(who.userId)) ?? null);
