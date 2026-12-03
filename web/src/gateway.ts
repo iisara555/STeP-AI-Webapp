@@ -269,6 +269,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   const activity = new Map<string, string>();
   const finished = new Map<string, Finished>();
   const streams = new Map<string, AbortController>();
+  const textListeners = new Map<string, Set<(text: string) => void>>();
+  const notifyText = (id: string) => textListeners.get(id)?.forEach((fn) => fn(partial.get(id) ?? ''));
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
   const pendingUploads = new Map<string, { workspaceId: string; name: string; saved?: DocumentRecord }>();
   /**
@@ -434,7 +436,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               const type = field('event');
               if (!type) continue;
               lastId = Number(field('id')) || lastId;
-              apply(type, JSON.parse(field('data') || '{}'));
+              apply(workspaceId, type, JSON.parse(field('data') || '{}'));
             }
             if (!watching()) {
               await reader.cancel();
@@ -454,7 +456,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     })();
   }
 
-  function apply(type: string, data: any) {
+  function apply(workspaceId: string, type: string, data: any) {
     const runId = typeof data.runId === 'string' ? data.runId : typeof data.id === 'string' ? data.id : '';
     if (type === 'activity' && runId && typeof data.text === 'string')
       activity.set(runId, data.text.slice(0, 200));
@@ -467,9 +469,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       finished.set(runId, { answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] });
     // A reset means older events are gone; finished results are read from the conversation instead.
     else if (type === 'reset') {
-      partial.clear();
-      activity.clear();
+      for (const [id, ws] of runWorkspace) {
+        if (ws !== workspaceId) continue;
+        partial.delete(id);
+        activity.delete(id);
+        notifyText(id);
+      }
     }
+    if (runId && (type === 'delta' || type === 'discard')) notifyText(runId);
   }
 
   async function toRun(run: GatewayRun, result: unknown = null): Promise<Run> {
@@ -516,35 +523,43 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function snapshot(): Promise<Snapshot> {
-    const me = await whoAmI();
-    const [list, skills, memories, profile] = await Promise.all([
-      request<GatewayWorkspace[]>('GET', '/api/workspaces'),
+    const workspaces = request<GatewayWorkspace[]>('GET', '/api/workspaces');
+    const [me, list, groups, files, skills, memories, profile] = await Promise.all([
+      whoAmI(),
+      workspaces,
+      workspaces.then((rows) =>
+        Promise.all(
+          rows.map((ws) =>
+            request<{ id: string; title: string; status?: string; updatedAt?: string; pinned?: boolean }[]>(
+              'GET',
+              `/api/workspaces/${ws.id}/conversations`,
+            ),
+          ),
+        ),
+      ),
+      workspaces.then(([first]) =>
+        first ? request<GatewayFile[]>('GET', `/api/workspaces/${first.id}/files`) : [],
+      ),
       request<Skill[]>('GET', '/api/skills'),
       request<Memory[]>('GET', '/api/memories'),
       request<MemberProfile | null>('GET', '/api/profile'),
     ]);
     const home = list[0]?.id;
-    const sessions: Conversation[] = [];
-    for (const ws of list) {
-      const conversations = await request<
-        { id: string; title: string; status?: string; updatedAt?: string; pinned?: boolean }[]
-      >('GET', `/api/workspaces/${ws.id}/conversations`);
-      for (const c of conversations)
-        sessions.push({
-          id: conversationId(ws.id, c.id),
-          tenant_id: CLOUD_TENANT,
-          owner_id: me.userId,
-          // The first Workspace holds the tasks of the home screen; the rest are chosen in the Workspace switcher.
-          workspace_id: ws.id === home ? null : ws.id,
-          visibility: 'private',
-          title: c.title || 'เริ่มงานใหม่',
-          version: 1,
-          draft: '',
-          created_at: c.updatedAt ?? ws.createdAt,
-          ...(c.status ? { status: c.status } : {}),
-          ...(c.pinned ? { pinned: true } : {}),
-        });
-    }
+    const sessions = groups.flatMap((group, i) =>
+      group.map((c): Conversation => ({
+        id: conversationId(list[i].id, c.id),
+        tenant_id: CLOUD_TENANT,
+        owner_id: me.userId,
+        workspace_id: list[i].id === home ? null : list[i].id,
+        visibility: 'private',
+        title: c.title || 'เริ่มงานใหม่',
+        version: 1,
+        draft: '',
+        created_at: c.updatedAt ?? list[i].createdAt,
+        ...(c.status ? { status: c.status } : {}),
+        ...(c.pinned ? { pinned: true } : {}),
+      })),
+    );
     sessions.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     return {
       user: { id: me.userId, email: me.email, name: me.email.split('@')[0] },
@@ -581,11 +596,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         })),
       sessions,
       memories,
-      documents: home
-        ? (await request<GatewayFile[]>('GET', `/api/workspaces/${home}/files`)).map((file) =>
-            documentRecord(home, me.userId, file),
-          )
-        : [],
+      documents: files.map((file) => documentRecord(home, me.userId, file)),
       skills,
       profiles: profile ? [profile] : [],
     };
@@ -600,13 +611,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   return {
     demo: false,
+    watchRunText(id, listener) {
+      const listeners = textListeners.get(id) ?? new Set();
+      listeners.add(listener);
+      textListeners.set(id, listeners);
+      listener(partial.get(id) ?? '');
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) textListeners.delete(id);
+      };
+    },
     async signIn() {
       // Signing in happens in the Google button on the sign-in screen (see GoogleSignIn in App.tsx).
     },
     async signOut() {
       // Stops following runs; the runs themselves go on in their Workspaces.
       for (const controller of streams.values()) controller.abort();
-      for (const map of [streams, runWorkspace, partial, activity, finished, pendingCopies, preparedCopies])
+      for (const map of [
+        streams,
+        runWorkspace,
+        partial,
+        activity,
+        finished,
+        textListeners,
+        pendingCopies,
+        preparedCopies,
+      ])
         map.clear();
       identity = undefined;
       await clearGatewaySession(options.baseUrl, http);
@@ -641,6 +671,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'snapshot':
             return snapshot();
           case 'workspace.create': {
+            // The first workspace is the personal inbox. A new user's first named project must appear in the switcher.
+            await homeWorkspace();
             const ws = await request<GatewayWorkspace>('POST', '/api/workspaces', {
               name: String(input.name ?? ''),
             });
@@ -667,19 +699,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'session.read': {
             const { workspaceId, sessionId } = splitConversation(input.id);
-            const [rows, runs, list, draft] = await Promise.all([
+            const [rows, runs, list, draft, conversations] = await Promise.all([
               messages(workspaceId, sessionId),
               request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`),
               request<GatewayWorkspace[]>('GET', '/api/workspaces'),
               request<GatewayDraft>('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`),
+              request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
             ]);
             const mine = runs.filter((run) => run.sessionId === sessionId).reverse();
             for (const run of mine) runWorkspace.set(run.id, workspaceId);
             if (mine.some((run) => run.status === 'running')) follow(workspaceId);
-            const conversations = await request<{ id: string; title: string }[]>(
-              'GET',
-              `/api/workspaces/${workspaceId}/conversations`,
-            );
             return {
               session: {
                 id: String(input.id),
@@ -691,6 +720,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...draftFields(draft),
               } satisfies Conversation,
               messages: rows,
+              documentTool: draft.documentTool,
               // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
               runs: await Promise.all(
                 mine.map(async (run) => ({
@@ -699,6 +729,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 })),
               ),
             };
+          }
+          case 'session.fork': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const forked = await request<{ sessionId: string }>(
+              'POST',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/fork`,
+            );
+            return { id: conversationId(workspaceId, forked.sessionId) };
           }
           // Desktop's task-row actions and answer ratings.
           case 'session.rename':

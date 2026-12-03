@@ -133,6 +133,20 @@ async function until<T>(check: () => Promise<T | undefined>, ms = 3_000): Promis
   }
 }
 
+test('creating a named project before the first chat keeps it selectable and its tasks scoped', async () => {
+  await withGateway(async ({ host: make }) => {
+    const host = make();
+    const project = await host.call<{ id: string }>('workspace.create', { name: 'โครงการจากมือถือ' });
+    const task = await host.call<Conversation>('session.create', { workspace: project.id });
+    const snapshot = await host.call<Snapshot>('snapshot');
+    assert.deepEqual(
+      snapshot.workspaces.map((w) => w.id),
+      [project.id],
+    );
+    assert.equal(snapshot.sessions.find((s) => s.id === task.id)?.workspace_id, project.id);
+  });
+});
+
 test('the existing screens work through the Gateway: tasks, streaming, answers and reopening after a reload', async () => {
   await withGateway(async ({ host: make, runtime }) => {
     const host = make();

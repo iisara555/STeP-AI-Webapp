@@ -275,6 +275,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
     await writeIndex();
     return { sessionId };
   },
+  async forkConversation(params) {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const forked = engine.store.fork(sessionId);
+    await writeIndex();
+    return { sessionId: forked.id };
+  },
   cancel(params) {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');

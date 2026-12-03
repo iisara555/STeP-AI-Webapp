@@ -6,6 +6,7 @@ import '@fontsource/ibm-plex-sans-thai/600.css';
 import '@fontsource/ibm-plex-sans-thai/700.css';
 import './styles.css';
 import './desktop-ui.css';
+import './touch-layout.css';
 import { App } from './App.tsx';
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

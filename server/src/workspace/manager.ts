@@ -223,6 +223,11 @@ export class RuntimeManager {
     return this.call(actor, workspaceId, (handle) => handle.call('newConversation', {}));
   }
 
+  async forkConversation(actor: string, workspaceId: string, sessionId: string): Promise<SessionRef> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('forkConversation', ref));
+  }
+
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));

@@ -37,7 +37,7 @@ import type {
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
-import { ApiError, saveBlob } from './host.ts';
+import { ApiError, saveBlob, type Host } from './host.ts';
 import { uploadFile } from './uploads.ts';
 import { formatElapsed, runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
@@ -132,6 +132,33 @@ const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
 };
+/** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
+function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
+  const [streamed, setStreamed] = useState<string>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let latest = '';
+    const detach = host.watchRunText?.(run.id, (text) => {
+      latest = text;
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        setStreamed(latest);
+      }, 80);
+    });
+    return () => {
+      detach?.();
+      clearTimeout(timer);
+    };
+  }, [host, run.id]);
+  const text = streamed ?? run.partial;
+  return text && !text.includes('<document_draft>') ? <ChatAnswer text={text} /> : null;
+}
+
+function ActivityTimer({ since }: { since: number }) {
+  const elapsed = useElapsed(since);
+  return <span className="activity-detail">{elapsed || '0:00'}</span>;
+}
+
 export function Chat({
   host,
   data,
@@ -250,7 +277,10 @@ export function Chat({
     const id = session.id;
     let active = true;
     void host
-      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[] }>('session.read', { tenant, id })
+      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string }>(
+        'session.read',
+        { tenant, id },
+      )
       .then((result) => {
         if (!active) return;
         setMessages(result.messages);
@@ -259,7 +289,10 @@ export function Chat({
           current?.id === id && current.version <= result.session.version ? result.session : current,
         );
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
-        const tool = handoff?.documentTool || result.runs.find((r) => r.document_tool)?.document_tool;
+        const tool =
+          handoff?.documentTool ||
+          result.documentTool ||
+          result.runs.find((r) => r.document_tool)?.document_tool;
         setDocumentTool(isDocumentTool(tool) ? tool : undefined);
         setRun(
           result.runs.find((r) => ['queued', 'running', 'waiting_approval'].includes(r.status)) ||
@@ -353,13 +386,11 @@ export function Chat({
     runClock.set(startedAt);
     return () => runClock.set(0);
   }, [startedAt]);
-  const elapsed = useElapsed(startedAt);
   // Desktop's one working line: the run's latest step, else what it is waiting on; each replaces the last.
   const working =
     run?.status === 'queued'
       ? 'กำลังรอคิว AI'
       : run?.activity || (run?.partial ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
-  const live = active && run?.partial && !run.partial.includes('<document_draft>') ? run.partial : '';
   const lastAnswer = messages.map((m) => m.role).lastIndexOf('assistant');
   const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
   // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.
@@ -588,6 +619,24 @@ export function Chat({
       fail(e);
     }
   };
+  const forkSession = async () => {
+    if (!session || active || busy || draftState?.saving) return;
+    const generation = navigation.current;
+    setMenu(false);
+    setBusy(true);
+    try {
+      const saved = await drafts.save(session, (input) => host.call<Conversation>('session.draft', input));
+      if (!saved || navigation.current !== generation) return;
+      const { id } = await host.call<{ id: string }>('session.fork', { tenant, id: session.id });
+      await refresh();
+      if (navigation.current === generation)
+        setSession({ ...saved, id, title: saved.title + ' (fork)', status: 'idle' });
+    } catch (error) {
+      if (navigation.current === generation) fail(error);
+    } finally {
+      if (navigation.current === generation) setBusy(false);
+    }
+  };
   const saveDraft = async () => {
     if (!session) return;
     const id = session.id,
@@ -656,9 +705,20 @@ export function Chat({
                       if (e.key === 'Escape') setMenu(false);
                     }}
                   >
+                    {cloud && (
+                      <button
+                        role="menuitem"
+                        autoFocus
+                        disabled={active || busy || draftState?.saving}
+                        onClick={() => void forkSession()}
+                      >
+                        <Copy size={15} />
+                        ทำสำเนาเป็นงานใหม่
+                      </button>
+                    )}
                     <button
                       role="menuitem"
-                      autoFocus
+                      autoFocus={!cloud}
                       onClick={() => {
                         setMenu(false);
                         saveBlob(
@@ -889,11 +949,11 @@ export function Chat({
             {active && (
               // As on Desktop: the answer streams in place, with one quiet working line under it.
               <article className="message assistant" aria-label={assistant}>
-                {live && <ChatAnswer text={live} />}
+                {run && <StreamingAnswer key={run.id} host={host} run={run} />}
                 <div className="activity" role="status" aria-live="polite">
                   <ThinkingScribble kind={waitingKind(working)} />
                   <span>{working}</span>
-                  <span className="activity-detail">{elapsed || '0:00'}</span>
+                  <ActivityTimer since={startedAt} />
                 </div>
               </article>
             )}
@@ -1017,6 +1077,7 @@ export function Chat({
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
+                enterKeyHint="send"
                 aria-controls={activeSlash ? 'composer-skills' : undefined}
                 aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
                 placeholder={
@@ -1135,7 +1196,7 @@ export function Chat({
                 </div>
               </div>
             </form>
-            {!session && workspace && (
+            {!cloud && !session && workspace && (
               <p className="composer-note">
                 ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
               </p>

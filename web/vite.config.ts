@@ -35,6 +35,14 @@ export default defineConfig({
             const chunk = bundle[name];
             if (chunk.type === 'chunk') chunk.viteMetadata?.importedCss.forEach((css) => answerOnly.add(css));
           }
+        // Document readers and exporters can be large on cellular. Cache only their public build files on first use.
+        const documentTools = Object.keys(bundle)
+          .filter((name) =>
+            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|DraftExport|jszip\.min)-.+\.m?js$/.test(
+              name,
+            ),
+          )
+          .map((name) => '/' + name);
         const shell = [
           '/',
           '/index.html',
@@ -53,6 +61,7 @@ export default defineConfig({
                 /\.(js|css|woff2|webp)$/.test(n) &&
                 !/(^|\/)avatar-\d+/.test(n) &&
                 !answerOnly.has(n) &&
+                !documentTools.includes('/' + n) &&
                 !/(^|\/)KaTeX_/.test(n),
             )
             .map((n) => '/' + n),
@@ -63,9 +72,13 @@ export default defineConfig({
           fileName: 'sw.js',
           source: template
             .replace('__APP_SHELL__', JSON.stringify(shell))
+            .replace('__DOCUMENT_TOOLS__', JSON.stringify(documentTools))
             .replace(
               '__CACHE_VERSION__',
-              createHash('sha256').update(JSON.stringify(shell)).digest('hex').slice(0, 16),
+              createHash('sha256')
+                .update(JSON.stringify([shell, documentTools]))
+                .digest('hex')
+                .slice(0, 16),
             ),
         });
       },

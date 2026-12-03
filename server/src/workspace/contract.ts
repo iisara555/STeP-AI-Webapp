@@ -209,6 +209,7 @@ export type RuntimeCalls = {
   conversations: { params: Record<string, never>; result: ConversationSummary[] };
   /** A new, empty conversation, so a caller knows its id before the first answer arrives. */
   newConversation: { params: Record<string, never>; result: SessionRef };
+  forkConversation: { params: SessionRef; result: SessionRef };
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };
   messages: { params: SessionRef; result: ConversationMessage[] };

@@ -480,6 +480,15 @@ export function createGateway(options: GatewayOptions) {
       },
     ],
     [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/fork$`),
+      async ({ who, params }) => {
+        const forked = await manager.forkConversation(who.userId, params[0], params[1]);
+        audit({ actor: who.userId, action: 'conversation.fork', workspaceId: params[0], outcome: 'created' });
+        return forked;
+      },
+    ],
+    [
       'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/messages$`),
       async ({ who, params }) => manager.messages(who.userId, params[0], params[1]),

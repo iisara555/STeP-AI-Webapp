@@ -12,6 +12,8 @@ export class ApiError extends Error {
 export interface Host {
   demo: boolean;
   call<T = unknown>(action: string, input?: Record<string, unknown>): Promise<T>;
+  /** Receives partial text already delivered by the Cloud event stream. Other hosts use run.read. */
+  watchRunText?(id: string, listener: (text: string) => void): () => void;
   upload(path: string, file: File): Promise<void>;
   download(path: string): Promise<Blob>;
   signIn(): Promise<void>;

@@ -70,6 +70,14 @@ function scriptedDriver(): RuntimeDriver {
             });
             return { sessionId };
           }
+          if (method === 'forkConversation') {
+            const source = conversations.get(params.sessionId);
+            if (!source) throw new Error('CONVERSATION_NOT_FOUND');
+            if (running.has(params.sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+            const sessionId = `e2e${++next}`;
+            conversations.set(sessionId, { ...structuredClone(source), title: source.title + ' (fork)' });
+            return { sessionId };
+          }
           if (method === 'conversations')
             return [...conversations].map(([id, c]) => ({
               id,

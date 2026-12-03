@@ -1532,14 +1532,6 @@ summary {
   cursor: pointer;
 }
 /* As on Desktop: the send and stop buttons name themselves. */
-@container composer (max-width: 36rem) {
-  .composer-tools {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .composer-submit {
-    justify-content: flex-end;
-  }
-}
 .send {
   gap: var(--space-1-5);
   min-height: var(--space-8);
@@ -2769,7 +2761,7 @@ summary {
     max-height: 45vh;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
   .titlebar-command kbd,
   .desktop-only {
     display: none;
@@ -3301,4 +3293,30 @@ summary {
 }
 .report-error {
   color: var(--danger);
+}
+
+.settings-finder {
+  margin-bottom: var(--space-4);
+}
+.settings-finder .search {
+  width: min(100%, 420px);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+.settings-finder .search:focus-within {
+  border-color: var(--focus);
+}
+.settings-finder .search input {
+  min-width: 0;
+  outline: none;
+}
+.settings-finder [role='region'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.task-touch-options {
+  display: none;
 }

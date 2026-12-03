@@ -416,7 +416,13 @@ test(
   async ({ page }) => {
     await signInCloud(page, 'e2e-admin');
     await page.goto(APP + '/settings');
-    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    const finder = page.getByRole('searchbox', { name: 'ค้นหาการตั้งค่า' });
+    await finder.fill('credit');
+    await page
+      .getByRole('region', { name: 'ผลค้นหาการตั้งค่า' })
+      .getByRole('button', { name: 'ผู้ดูแลระบบ' })
+      .click();
+    await expect(page.getByRole('tab', { name: 'ผู้ดูแลระบบ' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText(/74\.75/)).toBeVisible();
     await expect(page.getByText(/วงเงิน.*20\.00.*เหลือ.*14\.00/)).toBeVisible();
     const model = page.getByRole('combobox', { name: 'โมเดลสำหรับ Cloud Workspace ของทุกคน' });
@@ -426,6 +432,112 @@ test(
     await page.reload();
     await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
     await expect(model).toHaveValue('step-long');
+  },
+);
+
+test(
+  'iPhone sized screens keep chat controls reachable and expose task actions to touch',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page);
+    await page.goto(APP);
+    const send = page.getByRole('button', { name: 'ส่งคำขอ' });
+    const attach = page.getByRole('button', { name: 'แนบไฟล์', exact: true });
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [430, 932],
+      [932, 430],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByRole('button', { name: 'เปิดเมนู', exact: true })).toBeVisible();
+      await expect(send).toBeInViewport();
+      const addBox = (await attach.boundingBox())!;
+      const sendBox = (await send.boundingBox())!;
+      expect(addBox.height).toBeGreaterThanOrEqual(44);
+      expect(sendBox.height).toBeGreaterThanOrEqual(44);
+      expect(Math.abs(addBox.y - sendBox.y)).toBeLessThan(3);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'สร้าง workspace', exact: true }).tap();
+    const createProject = page.getByRole('dialog', { name: 'สร้าง workspace' });
+    await createProject.getByLabel('ชื่อ workspace').fill('โครงการจาก iPhone');
+    await createProject.getByRole('button', { name: 'สร้าง workspace' }).tap();
+    await expect(createProject).toHaveCount(0);
+    const selectedProject = page.getByRole('combobox', { name: 'เลือก workspace' });
+    const workspaceId = await selectedProject.inputValue();
+    expect(workspaceId).toMatch(/^ws_/);
+    await composer.fill('ทดสอบสำเนางานจากมือถือ');
+    // Simulate Safari shrinking/panning only the visual viewport for the software keyboard.
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport!, {
+        height: { configurable: true, value: 370 },
+        offsetTop: { configurable: true, value: 24 },
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    const box = (await send.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(394);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      Reflect.deleteProperty(visualViewport!, 'offsetTop');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    // A slow status poll must not delay text already arriving over the workspace stream.
+    let release!: () => void;
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    await page.route('**/runs/run_*', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await send.tap();
+    try {
+      await expect(
+        page
+          .locator('.message.assistant')
+          .getByText(/ติดต่อฝ่ายบุคคล/)
+          .first(),
+      ).toBeVisible({ timeout: 15000 });
+    } finally {
+      release();
+    }
+    await expect(page.getByRole('button', { name: 'จำสิ่งนี้' }).first()).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: 'ตัวเลือกงานนี้' }).tap();
+    await page.getByRole('menuitem', { name: 'ทำสำเนาเป็นงานใหม่' }).tap();
+    await expect(selectedProject).toHaveValue(workspaceId);
+    const copyTitle = page.locator('.topbar-name');
+    await expect(copyTitle).toHaveText(/ทดสอบสำเนางานจากมือถือ.*\(fork\)/);
+    await expect(page.locator('.message.assistant').first()).toBeVisible();
+    await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).tap();
+    const actions = page
+      .getByRole('button', { name: 'จัดการงาน ' + (await copyTitle.innerText()), exact: true })
+      .first();
+    await actions.tap();
+    const group = page.getByRole('group', { name: /^คำสั่งสำหรับ .*\(fork\)/ }).first();
+    await group.getByRole('button', { name: 'เปลี่ยนชื่อ' }).tap();
+    const rename = page.getByRole('textbox', { name: 'ชื่องาน' });
+    await rename.fill('สำเนาสำหรับมือถือ');
+    await rename.press('Enter');
+    await page
+      .getByRole('button', { name: /^สำเนาสำหรับมือถือ/ })
+      .first()
+      .tap();
+    await expect(copyTitle).toHaveText('สำเนาสำหรับมือถือ');
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).tap();
+    await page.getByRole('menuitem', { name: /^การตั้งค่า/ }).tap();
+    const finder = page.getByRole('searchbox', { name: 'ค้นหาการตั้งค่า' });
+    await finder.fill('OpenRouter');
+    await expect(page.getByText('ไม่พบหมวดที่ตรงกับคำค้น')).toBeVisible();
+    await finder.fill('theme');
+    await finder.press('Enter');
+    await expect(page.getByRole('tab', { name: 'บัญชีและองค์กร' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'กลับไปทำงาน' }).tap();
+    await expect(copyTitle).toHaveText('สำเนาสำหรับมือถือ');
   },
 );
 
