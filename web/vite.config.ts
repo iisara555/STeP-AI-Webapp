@@ -2,9 +2,23 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'desktop-browser-shims',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (
+          importer &&
+          importer.replace(/\\/g, '/').includes('/harness/desktop/src/') &&
+          (source === './app-shared' || source === './app-shared.tsx')
+        ) {
+          return fileURLToPath(new URL('./src/desktop-app-shared-shim.ts', import.meta.url));
+        }
+      },
+    },
     {
       name: 'private-safe-app-shell',
       generateBundle(_, bundle) {
@@ -61,6 +75,7 @@ export default defineConfig({
                 /\.(js|css|woff2|webp)$/.test(n) &&
                 !/(^|\/)avatar-\d+/.test(n) &&
                 !answerOnly.has(n) &&
+                !/(?:ReceiptPacketBridge|receipt-packet)/.test(n) &&
                 !documentTools.includes('/' + n) &&
                 !/(^|\/)KaTeX_/.test(n),
             )

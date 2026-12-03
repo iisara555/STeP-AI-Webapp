@@ -42,8 +42,9 @@ import type {
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
-import { ApiError, saveBlob, type Host } from './host.ts';
+import { ApiError, saveBlob, type Host, type HostQuestion } from './host.ts';
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
@@ -229,6 +230,7 @@ export function Chat({
     [fixing, setFixing] = useState<ChatMessage | null>(null),
     [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
+  const [questions, setQuestions] = useState<HostQuestion[]>([]);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     [attached, setAttached] = useState<{ id: string; name: string }[]>([]),
@@ -237,6 +239,14 @@ export function Chat({
   const filePicker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const uploadGeneration = useRef<number | null>(null);
+  useEffect(() => {
+    const off = host.watchQuestions?.(setQuestions);
+    return () => off?.();
+  }, [host]);
+  useEffect(() => {
+    if (!cloud || !session?.id) return;
+    void host.call('question.list', { sessionId: session.id }).catch(() => {});
+  }, [cloud, host, session?.id]);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -1003,6 +1013,22 @@ export function Chat({
                 <h1>เริ่มจากเรื่องไหนดี</h1>
               </div>
             )}
+            {session?.id &&
+              questions
+                .filter((q) => q.sessionId === session.id)
+                .map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    onAnswer={async (answer) => {
+                      await host.call('question.respond', {
+                        sessionId: session.id,
+                        questionId: q.id,
+                        answer,
+                      });
+                    }}
+                  />
+                ))}
             <form
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {

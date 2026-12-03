@@ -810,3 +810,77 @@ test('administrators view answer ratings and manage feedback without breaking an
     await adminContext.close();
   }
 });
+
+test('desktop parity: white top bar, looped font, official icon, STeP knowledge base, workspace file preview, rich answers/ask_user, and receipt packets', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (!['127.0.0.1', 'localhost'].includes(url.hostname)) return route.abort();
+    return route.continue();
+  });
+
+  await signInCloud(page);
+  await page.goto(APP + '/');
+
+  // Items 2, 3, 4: white theme-color, Noto Sans Thai Looped default UI font, and official STeP icon.
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#ffffff');
+  const fontFamily = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  expect(fontFamily).toContain('Noto Sans Thai Looped');
+  const iconRes = await page.request.get(APP + '/icon.svg');
+  expect(iconRes.ok()).toBe(true);
+  const iconSvg = await iconRes.text();
+  expect(iconSvg).toContain('#FFC709');
+  expect(iconSvg).toContain('#1B1819');
+
+  // Item 5: STeP organization knowledge base inside Settings.
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'คลังความรู้ STeP' }).click();
+  await expect(page.getByRole('heading', { name: /เอกสารองค์กรที่ลงทะเบียน/ })).toBeVisible();
+  await page.getByRole('button', { name: 'เปิดอ่าน' }).first().click();
+  const docModal = page.getByRole('dialog');
+  await expect(docModal).toBeVisible();
+  await docModal.getByRole('button', { name: 'ปิด', exact: true }).click();
+  await expect(docModal).toHaveCount(0);
+
+  // Item 6: Workspace read-only file preview pane.
+  await page.goto(APP + '/documents');
+  await page.getByLabel('เลือกไฟล์อัปโหลด').setInputFiles({
+    name: 'บันทึกพรีวิว.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# หัวข้อพรีวิวทดสอบ\n\nเนื้อหาสังเคราะห์สำหรับพรีวิว'),
+  });
+  await page.getByRole('button', { name: 'ดูไฟล์ บันทึกพรีวิว.md' }).click();
+  const preview = page.locator('section.file-preview');
+  await expect(preview).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'หัวข้อพรีวิวทดสอบ' })).toBeVisible();
+  await preview.getByRole('button', { name: 'ดูข้อความดิบ' }).click();
+  await expect(preview.locator('pre.file-preview-raw')).toContainText('# หัวข้อพรีวิวทดสอบ');
+
+  // Item 7: QuestionCard (ask_user), callout alert, KaTeX math, and Mermaid SVG diagram.
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('__E2E_RICH_QUESTION__');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  const questionCard = page.locator('section.tool-question');
+  await expect(questionCard).toBeVisible({ timeout: 15000 });
+  await questionCard.getByRole('button', { name: /แบบตารางสรุป/ }).click();
+  await expect(questionCard).toHaveCount(0, { timeout: 10000 });
+  const assistantMessage = page.locator('.message.assistant').last();
+  await expect(assistantMessage.locator('.chat-alert.alert-note')).toContainText('แบบตารางสรุป', {
+    timeout: 15000,
+  });
+  await expect(assistantMessage.locator('.katex').first()).toBeVisible();
+  await expect(assistantMessage.locator('figure.chat-diagram svg')).toBeVisible({ timeout: 15000 });
+
+  // Item 1: Receipt Packet workspace ("ชุดเอกสารเบิกจ่าย").
+  await page.goto(APP + '/receipt');
+  await page.getByRole('button', { name: 'ชุดเอกสารเบิกจ่าย' }).click();
+  const packets = page.locator('section.receipt-packets');
+  await expect(packets).toBeVisible();
+  await packets.getByRole('button', { name: 'เรื่องใหม่' }).click();
+  await expect(packets.locator('.case-list li')).toHaveCount(1, { timeout: 10000 });
+
+  expect(pageErrors).toEqual([]);
+});

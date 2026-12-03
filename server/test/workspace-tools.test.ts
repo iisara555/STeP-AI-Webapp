@@ -56,7 +56,7 @@ test('a Workspace run reads a STeP document and its own file on the server, then
     const session = engine.store.create('central', 'cc');
     await engine.work.run(
       session.id,
-      'ชื่อผู้ซื้อในใบเสร็จต้องเป็นอะไร เทียบกับ notes.md',
+      'ช่วยตรวจสอบจากไฟล์ notes.md และเทียบกับชื่อผู้ซื้อในใบเสร็จ STeP',
       '',
       true,
       undefined,

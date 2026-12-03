@@ -12,7 +12,7 @@ import type {
   SourceRef,
   Workspace,
 } from '../../packages/harness-core/src/contracts.ts';
-import { ApiError, type Host } from './host.ts';
+import { ApiError, saveBlob, type Host, type HostQuestion, type HostWorkspaceEvent } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
 
@@ -282,6 +282,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   const streams = new Map<string, AbortController>();
   const textListeners = new Map<string, Set<(text: string) => void>>();
   const notifyText = (id: string) => textListeners.get(id)?.forEach((fn) => fn(partial.get(id) ?? ''));
+  const openQuestions = new Map<string, HostQuestion>();
+  const questionListeners = new Set<(questions: HostQuestion[]) => void>();
+  const notifyQuestions = () => {
+    const list = [...openQuestions.values()];
+    questionListeners.forEach((fn) => fn(list));
+  };
+  const eventListeners = new Set<(event: HostWorkspaceEvent) => void>();
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
   const pendingUploads = new Map<string, { workspaceId: string; name: string; saved?: DocumentRecord }>();
   /**
@@ -469,6 +476,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   function apply(workspaceId: string, type: string, data: any) {
     const runId = typeof data.runId === 'string' ? data.runId : typeof data.id === 'string' ? data.id : '';
+    const fullSession =
+      typeof data.sessionId === 'string' && data.sessionId
+        ? conversationId(workspaceId, data.sessionId)
+        : undefined;
     if (type === 'activity' && runId && typeof data.text === 'string')
       activity.set(runId, data.text.slice(0, 200));
     else if (type === 'delta' && runId)
@@ -476,8 +487,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     else if (type === 'discard' && runId) {
       const text = partial.get(runId) ?? '';
       partial.set(runId, text.slice(0, Math.max(0, text.length - Number(data.count ?? 0))));
-    } else if (type === 'run' && runId && data.status && data.status !== 'running')
+    } else if (type === 'question' && data.question && fullSession) {
+      openQuestions.set(data.question.id, { ...data.question, sessionId: fullSession });
+      notifyQuestions();
+    } else if (type === 'question-close' && typeof data.questionId === 'string') {
+      if (openQuestions.delete(data.questionId)) notifyQuestions();
+    } else if (type === 'run' && runId && data.status && data.status !== 'running') {
       finished.set(runId, { answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] });
+      if (fullSession) {
+        let changed = false;
+        for (const [qid, q] of openQuestions) {
+          if (q.sessionId === fullSession) {
+            openQuestions.delete(qid);
+            changed = true;
+          }
+        }
+        if (changed) notifyQuestions();
+      }
+    }
     // A reset means older events are gone; finished results are read from the conversation instead.
     else if (type === 'reset') {
       for (const [id, ws] of runWorkspace) {
@@ -488,6 +515,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       }
     }
     if (runId && (type === 'delta' || type === 'discard')) notifyText(runId);
+    eventListeners.forEach((fn) =>
+      fn({
+        type,
+        sessionId: fullSession,
+        ...(typeof data.text === 'string' ? { text: data.text } : {}),
+        ...(typeof data.count === 'number' ? { count: data.count } : {}),
+        ...(typeof data.status === 'string' ? { status: data.status } : {}),
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
+      }),
+    );
   }
 
   async function toRun(run: GatewayRun, result: unknown = null): Promise<Run> {
@@ -541,10 +578,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       workspaces.then((rows) =>
         Promise.all(
           rows.map((ws) =>
-            request<{ id: string; title: string; status?: string; updatedAt?: string; pinned?: boolean }[]>(
-              'GET',
-              `/api/workspaces/${ws.id}/conversations`,
-            ),
+            request<
+              {
+                id: string;
+                title: string;
+                status?: string;
+                updatedAt?: string;
+                pinned?: boolean;
+                claimPacketId?: string;
+              }[]
+            >('GET', `/api/workspaces/${ws.id}/conversations`),
           ),
         ),
       ),
@@ -557,19 +600,21 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     ]);
     const home = list[0]?.id;
     const sessions = groups.flatMap((group, i) =>
-      group.map((c): Conversation => ({
-        id: conversationId(list[i].id, c.id),
-        tenant_id: CLOUD_TENANT,
-        owner_id: me.userId,
-        workspace_id: list[i].id === home ? null : list[i].id,
-        visibility: 'private',
-        title: c.title || 'เริ่มงานใหม่',
-        version: 1,
-        draft: '',
-        created_at: c.updatedAt ?? list[i].createdAt,
-        ...(c.status ? { status: c.status } : {}),
-        ...(c.pinned ? { pinned: true } : {}),
-      })),
+      group
+        .filter((c: { claimPacketId?: string }) => !c.claimPacketId)
+        .map((c): Conversation => ({
+          id: conversationId(list[i].id, c.id),
+          tenant_id: CLOUD_TENANT,
+          owner_id: me.userId,
+          workspace_id: list[i].id === home ? null : list[i].id,
+          visibility: 'private',
+          title: c.title || 'เริ่มงานใหม่',
+          version: 1,
+          draft: '',
+          created_at: c.updatedAt ?? list[i].createdAt,
+          ...(c.status ? { status: c.status } : {}),
+          ...(c.pinned ? { pinned: true } : {}),
+        })),
     );
     sessions.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     return {
@@ -631,6 +676,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         listeners.delete(listener);
         if (!listeners.size) textListeners.delete(id);
       };
+    },
+    watchQuestions(listener) {
+      questionListeners.add(listener);
+      listener([...openQuestions.values()]);
+      return () => void questionListeners.delete(listener);
+    },
+    watchEvents(listener) {
+      eventListeners.add(listener);
+      return () => void eventListeners.delete(listener);
     },
     async signIn() {
       // Signing in happens in the Google button on the sign-in screen (see GoogleSignIn in App.tsx).
@@ -975,6 +1029,208 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             if (!isReceiptId(id)) throw new ApiError('ACCESS_DENIED');
             const check = await request<GatewayReceipt>('GET', `/api/receipts/${id}`);
             return check.review ? { review: check.review, reviewed_at: check.reviewedAt } : null;
+          }
+          case 'knowledge.list':
+            return request('GET', '/api/knowledge');
+          case 'knowledge.read':
+            return request('GET', `/api/knowledge/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'knowledge.refresh':
+            return request('POST', '/api/knowledge/refresh', {});
+          case 'knowledge.reset':
+            return request('POST', '/api/knowledge/reset', {});
+          case 'document.preview': {
+            const { workspaceId, encoded } = splitDocument(input.id);
+            return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
+          }
+          case 'question.list': {
+            const { workspaceId } = splitConversation(input.sessionId);
+            const rows = await request<HostQuestion[]>('GET', `/api/workspaces/${workspaceId}/questions`);
+            const normalized = rows.map((q) => ({
+              ...q,
+              sessionId: conversationId(workspaceId, q.sessionId),
+            }));
+            for (const q of normalized) openQuestions.set(q.id, q);
+            notifyQuestions();
+            return normalized;
+          }
+          case 'question.respond': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            const id = String(input.questionId ?? '');
+            const res = await request(
+              'POST',
+              `/api/workspaces/${workspaceId}/questions/${encodeURIComponent(id)}`,
+              {
+                sessionId,
+                answer: input.answer === null ? null : String(input.answer ?? ''),
+              },
+            );
+            openQuestions.delete(id);
+            notifyQuestions();
+            return res;
+          }
+          case 'receiptPacketList':
+            return request('GET', '/api/receipt-packets');
+          case 'receiptPacketCreate':
+            return request('POST', '/api/receipt-packets', {});
+          case 'receiptPacketGet':
+            return request('GET', `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'receiptPacketSave': {
+            const packet = input.packet as { id?: string } | undefined;
+            if (!packet?.id) throw new ApiError('INVALID_INPUT');
+            return request('PUT', `/api/receipt-packets/${encodeURIComponent(packet.id)}`, { packet });
+          }
+          case 'receiptPacketDelete':
+            return request('DELETE', `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'receiptPacketRemoveSource':
+            return request(
+              'DELETE',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}?revision=${Number(input.revision)}`,
+            );
+          case 'receiptPacketRead':
+            return request(
+              'POST',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}/read`,
+              {},
+            );
+          case 'receiptPacketImportDisbursement':
+            return request(
+              'POST',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/import-disbursement`,
+              { revision: Number(input.revision) },
+            );
+          case 'receiptPacketPrivacyPreview':
+            return request('POST', '/api/receipt-packets/privacy-preview', {
+              text: String(input.text ?? ''),
+            });
+          case 'receiptPacketAdd': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const files = Array.isArray(input.files)
+              ? (input.files as { name: string; bytes: Uint8Array }[])
+              : [];
+            if (!files.length) throw new ApiError('INVALID_INPUT');
+            let revision = Number(input.revision);
+            let latestPacket: any = null;
+            const skipped: string[] = [];
+            for (const file of files) {
+              try {
+                const res = await gatewayFetch(
+                  'POST',
+                  `/api/receipt-packets/${packetId}/sources?name=${encodeURIComponent(file.name)}&revision=${revision}`,
+                  { file: new Blob([new Uint8Array(file.bytes)]) },
+                  120_000,
+                );
+                const payload = (await res.json()) as { packet: { revision: number }; skipped?: string[] };
+                latestPacket = payload.packet;
+                revision = latestPacket.revision;
+                if (payload.skipped?.length) skipped.push(...payload.skipped);
+              } catch (err) {
+                if (err instanceof ApiError && err.code === 'PACKET_DUPLICATE_SOURCE') {
+                  skipped.push(file.name);
+                  continue;
+                }
+                throw err;
+              }
+            }
+            if (!latestPacket) throw new ApiError('PACKET_DUPLICATE_SOURCE');
+            return { packet: latestPacket, skipped };
+          }
+          case 'receiptPacketAddReview': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const { workspaceId, encoded } = splitDocument(input.documentId);
+            return request('POST', `/api/receipt-packets/${packetId}/sources`, {
+              revision: Number(input.revision),
+              workspaceId,
+              fileName: decodeURIComponent(encoded),
+              review: input.review,
+            });
+          }
+          case 'receiptPacketExport': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const response = await gatewayFetch(
+              'POST',
+              `/api/receipt-packets/${packetId}/export`,
+              { json: { revision: Number(input.revision), format: String(input.format ?? '') } },
+              120_000,
+            );
+            const disposition = response.headers.get('content-disposition') ?? '';
+            const filename =
+              /filename="([^"]+)"/.exec(disposition)?.[1] ||
+              (String(input.format).endsWith('docx') ? 'document.docx' : 'receipt-packet.pdf');
+            saveBlob(await response.blob(), filename);
+            return { path: filename };
+          }
+          case 'claimChat.list': {
+            const ws = await homeWorkspace();
+            const list = await request<
+              { id: string; title: string; status: string; updatedAt?: string; claimPacketId?: string }[]
+            >('GET', `/api/workspaces/${ws}/conversations`);
+            const mine = list.filter((c) => Boolean(c.claimPacketId));
+            const runs = await request<GatewayRun[]>('GET', `/api/workspaces/${ws}/runs`).catch(() => []);
+            const activeIds = new Set(runs.filter((r) => r.status === 'running').map((r) => r.sessionId));
+            if (activeIds.size) {
+              for (const r of runs.filter((run) => run.status === 'running')) runWorkspace.set(r.id, ws);
+              follow(ws);
+            }
+            return Promise.all(
+              mine.map(async (c) => {
+                const msgs = await messages(ws, c.id).catch(() => []);
+                const id = conversationId(ws, c.id);
+                return {
+                  id,
+                  connectionId: 'organization',
+                  project: 'ผู้ช่วยเบิกจ่าย',
+                  title: c.title || 'เรื่องเบิกจ่าย',
+                  claimPacketId: c.claimPacketId,
+                  status: activeIds.has(c.id) ? 'running' : c.status || 'idle',
+                  messages: msgs.map((m) => ({
+                    role: m.role,
+                    text: m.body,
+                    at: m.created_at,
+                    ...(m.ms ? { ms: m.ms } : {}),
+                    ...(m.thinking ? { thinking: m.thinking } : {}),
+                    ...(m.feedback ? { feedback: m.feedback } : {}),
+                  })),
+                  draft: '',
+                  proposals: [],
+                  versions: [],
+                  revision: 0,
+                };
+              }),
+            );
+          }
+          case 'claimChat.open': {
+            const ws = await homeWorkspace();
+            const created = await request<{ sessionId: string }>(
+              'POST',
+              `/api/workspaces/${ws}/conversations`,
+              {
+                claimPacketId: String(input.packetId ?? ''),
+                ...(typeof input.title === 'string' && input.title.trim()
+                  ? { title: input.title.trim() }
+                  : {}),
+              },
+            );
+            return conversationId(ws, created.sessionId);
+          }
+          case 'claimChat.send': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
+              text: String(input.text ?? ''),
+              sessionId,
+              claimPacketId: String(input.packetId ?? ''),
+              sourceText: String(input.sourceText ?? ''),
+              useMemory: false,
+            });
+            runWorkspace.set(run.id, workspaceId);
+            follow(workspaceId);
+            return run;
+          }
+          case 'claimChat.cancel': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const runs = await request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`);
+            const active = runs.find((r) => r.sessionId === sessionId && r.status === 'running');
+            if (active) await request('POST', `/api/workspaces/${workspaceId}/runs/${active.id}/cancel`);
+            return { ok: true };
           }
           case 'run.start': {
             if (input.kind === 'receipt') {

@@ -21,6 +21,9 @@ import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
+import { KnowledgeService } from '../../src/gateway/knowledge.ts';
+import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
+import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import type {
   AskResult,
   ConversationMessage,
@@ -45,6 +48,7 @@ function scriptedDriver(): RuntimeDriver {
       document?: DraftState['document'];
       revision: number;
       pinned?: boolean;
+      claimPacketId?: string;
       updatedAt: string;
     }
   >();
@@ -55,6 +59,7 @@ function scriptedDriver(): RuntimeDriver {
       const listeners = new Set<(event: RuntimeEvent) => void>();
       let exit: (code: number | null) => void = () => {};
       const emit = (event: RuntimeEvent) => listeners.forEach((listener) => listener(event));
+      const questions = new Questions((event) => emit(event as unknown as RuntimeEvent));
       return {
         health: async () => ({ ok: true, workspaceId: '' }),
         onExit: (listener) => void (exit = listener),
@@ -65,10 +70,11 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'newConversation') {
             const sessionId = `e2e${++next}`;
             conversations.set(sessionId, {
-              title: '',
+              title: params?.title || '',
               messages: [],
               draft: '',
               revision: 0,
+              ...(params?.claimPacketId ? { claimPacketId: params.claimPacketId } : {}),
               updatedAt: new Date().toISOString(),
             });
             return { sessionId };
@@ -88,6 +94,7 @@ function scriptedDriver(): RuntimeDriver {
               status: running.has(id) ? 'running' : c.messages.length ? 'review' : 'idle',
               updatedAt: c.updatedAt,
               ...(c.pinned ? { pinned: true } : {}),
+              ...(c.claimPacketId ? { claimPacketId: c.claimPacketId } : {}),
             }));
           if (method === 'messages')
             return (conversations.get(params.sessionId)?.messages ?? []).map((m, index) => ({ ...m, index }));
@@ -130,6 +137,10 @@ function scriptedDriver(): RuntimeDriver {
               document: conversation.document,
             };
           }
+          if (method === 'answerQuestion') {
+            questions.respond(params.id, params.answer);
+            return { ok: true };
+          }
           if (method === 'cancel') {
             running.get(params.sessionId)?.();
             return { ok: true };
@@ -140,6 +151,53 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
+              const abort = new AbortController();
+              running.set(params.sessionId, () => abort.abort());
+              return (async (): Promise<AskResult> => {
+                try {
+                  const picked = await questions.ask(
+                    params.sessionId,
+                    'ต้องการสรุปข้อมูลในรูปแบบไหน',
+                    ['แบบตารางสรุป', 'แบบรายการสั้น'],
+                    abort.signal,
+                  );
+                  if (abort.signal.aborted) {
+                    return {
+                      sessionId: params.sessionId,
+                      status: 'cancelled',
+                      code: 'CANCELLED',
+                      sources: [],
+                    };
+                  }
+                  const rich = [
+                    '> [!NOTE]',
+                    '> เลือกรูปแบบ: ' + (picked || 'ไม่ได้เลือก'),
+                    '',
+                    'ค่าใช้จ่ายรวม $100 + 25 = 125$ บาท',
+                    '',
+                    '```mermaid',
+                    'flowchart TD',
+                    '  A[เริ่มต้น] --> B[ตรวจเอกสาร]',
+                    '```',
+                  ].join('\n');
+                  emit({ sessionId: params.sessionId, type: 'delta', text: rich });
+                  const ms = Date.now() - started;
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: rich,
+                    at: new Date().toISOString(),
+                    ms,
+                  });
+                  conversation.updatedAt = new Date().toISOString();
+                  return { sessionId: params.sessionId, status: 'review', answer: rich, sources: [] };
+                } catch {
+                  return { sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] };
+                } finally {
+                  running.delete(params.sessionId);
+                }
+              })();
+            }
             return new Promise<AskResult>((done) => {
               let index = 0;
               const timer = setInterval(() => {
@@ -280,6 +338,8 @@ createGateway({
     },
   }),
   feedbackStore,
+  knowledge: new KnowledgeService({ dataRoot }),
+  receiptPackets: new ReceiptPacketService({ dataRoot }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,

@@ -10,6 +10,7 @@ import {
   DraftImageAdd,
   HostCalls,
   WorkspaceError,
+  WorkspaceId,
   WorkspaceName,
 } from '../workspace/contract.ts';
 import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
@@ -36,6 +37,9 @@ import {
   type FeedbackStore,
 } from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
+import type { KnowledgeService } from './knowledge.ts';
+import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
+import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -79,6 +83,10 @@ export type GatewayOptions = {
   /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
   feedbackStore?: FeedbackStore;
   /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
+  /** Organization knowledge registry + optional administrator-refreshed Knowledge Pack overlay. */
+  knowledge?: KnowledgeService;
+  /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
+  receiptPackets?: ReceiptPacketService;
   sessions?: {
     store: SessionStore;
     invited: () => Set<string> | Promise<Set<string>>;
@@ -206,6 +214,32 @@ const STATUS: Record<string, number> = {
   RUNTIME_CAPACITY: 503,
   PROVIDER_NOT_CONNECTED: 503,
   AUTH_KEYS_UNAVAILABLE: 503,
+  KNOWLEDGE_NOT_FOUND: 404,
+  KNOWLEDGE_PACK_DISABLED: 403,
+  KNOWLEDGE_PACK_INVALID: 502,
+  KNOWLEDGE_PACK_CHECKSUM_FAILED: 502,
+  KNOWLEDGE_PACK_DOWNLOAD_FAILED: 502,
+  KNOWLEDGE_PACK_LIMIT: 502,
+  KNOWLEDGE_PACK_PROXY_UNAVAILABLE: 502,
+  COMPONENT_BUSY: 409,
+  PREVIEW_UNSUPPORTED: 415,
+  PREVIEW_UNREADABLE: 422,
+  PREVIEW_LIMIT: 413,
+  FILE_LIMIT: 413,
+  APPROVAL_EXPIRED: 409,
+  TASK_LIMIT: 429,
+  PACKET_NOT_FOUND: 404,
+  PACKET_CONFLICT: 409,
+  PACKET_DUPLICATE_SOURCE: 409,
+  PACKET_DOCUMENT_LIMIT: 413,
+  PACKET_PAGE_LIMIT: 413,
+  PACKET_SOURCE_LIMIT: 413,
+  PACKET_PDF_UNREADABLE: 400,
+  PACKET_PDF_LIMIT: 400,
+  PACKET_REVIEW_STALE: 409,
+  PACKET_EMPTY: 400,
+  INVALID_EXPORT: 400,
+  PACKET_SOURCE_NOT_FOUND: 404,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -237,6 +271,8 @@ export function createGateway(options: GatewayOptions) {
     system,
     feedback,
     feedbackStore,
+    knowledge,
+    receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
@@ -286,6 +322,29 @@ export function createGateway(options: GatewayOptions) {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
   };
+  const knowledgeService = () => {
+    if (!knowledge) throw new GatewayError('NOT_FOUND');
+    return knowledge;
+  };
+  const packetService = () => {
+    if (!receiptPackets) throw new GatewayError('NOT_FOUND');
+    return receiptPackets;
+  };
+  const AnswerQuestion = z.object({
+    sessionId: z.string().min(1).max(200),
+    answer: z.string().max(2000).nullable(),
+  });
+  const PacketImportBody = z.object({ revision: z.number().int().min(0) });
+  const PacketExportBody = z.object({
+    revision: z.number().int().min(0),
+    format: z.enum([
+      'packet-pdf',
+      'voucher-docx',
+      'blank-docx',
+      'disbursement-docx',
+      'blank-disbursement-docx',
+    ]),
+  });
   const fileStore = () => {
     if (!files) throw new GatewayError('NOT_FOUND');
     return files;
@@ -567,8 +626,19 @@ export function createGateway(options: GatewayOptions) {
     [
       'POST',
       new RegExp(`^/api/workspaces/${WS}/conversations$`),
-      async ({ who, params }) => {
-        const conversation = await manager.newConversation(who.userId, params[0]);
+      async ({ req, who, params }) => {
+        const hasBody =
+          Number(req.headers['content-length'] ?? 0) > 0 || Boolean(req.headers['transfer-encoding']);
+        const raw = hasBody ? await readJson(req) : {};
+        const parsed = parseBody(
+          z.object({
+            claimPacketId: z.uuid().optional(),
+            title: z.string().trim().max(120).optional(),
+          }),
+          raw,
+        );
+        if (parsed.claimPacketId) await packetService().get(who.userId, parsed.claimPacketId);
+        const conversation = await manager.newConversation(who.userId, params[0], parsed);
         audit({
           actor: who.userId,
           action: 'conversation.create',
@@ -707,6 +777,27 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/files/([^/]+)/preview$`),
+      async ({ who, params }) => fileStore().preview(who.userId, params[0], fileName(params[1])),
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/questions$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        return runs.pendingQuestions(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/questions/${TASK}$`),
+      async ({ req, who, params }) => {
+        const { sessionId, answer } = parseBody(AnswerQuestion, await readJson(req));
+        return runs.answerQuestion(who.userId, params[0], sessionId, params[1], answer);
+      },
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/files/([^/]+)$`),
       async ({ res, who, params }) => {
         const name = fileName(params[1]);
@@ -743,6 +834,7 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
         const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
+        if (input.claimPacketId) await packetService().get(who.userId, input.claimPacketId);
         if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // The run may read only what the person's connection allows, and only while it is on.
@@ -971,6 +1063,172 @@ export function createGateway(options: GatewayOptions) {
           id,
           title,
         }));
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/knowledge$/,
+      async ({ who }) => {
+        const overview = await knowledgeService().list();
+        return { ...overview, canManage: Boolean(who.admin || admins.has(who.email)) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/knowledge\/([a-z0-9_-]{1,80})$/i,
+      async ({ params }) => ({ document: await knowledgeService().read(params[0]) }),
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/refresh$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().refresh();
+        audit({
+          actor: who.userId,
+          action: 'knowledge.refresh',
+          outcome: result.status.updated ? 'updated' : 'current',
+        });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/reset$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().reset();
+        audit({ actor: who.userId, action: 'knowledge.reset', outcome: 'reset' });
+        return result;
+      },
+    ],
+    ['GET', /^\/api\/receipt-packets$/, async ({ who }) => packetService().list(who.userId)],
+    [
+      'POST',
+      /^\/api\/receipt-packets$/,
+      async ({ res, who }) => {
+        const created = await packetService().create(who.userId);
+        audit({ actor: who.userId, action: 'receipt-packet.create', outcome: 'created' });
+        res.statusCode = 201;
+        return created;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/receipt-packets\/privacy-preview$/,
+      async ({ req }) => {
+        const { text } = parseBody(z.object({ text: z.string().max(4000) }), await readJson(req));
+        return packetService().privacyPreview(text);
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => packetService().get(who.userId, params[0]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ req, who, params }) => {
+        const body = (await readJson(req, DRAFT_BODY_LIMIT)) as { packet?: unknown };
+        const packet = (body && typeof body === 'object' && 'packet' in body ? body.packet : body) as any;
+        if (!packet || typeof packet !== 'object' || packet.id !== params[0])
+          throw new GatewayError('INVALID_INPUT');
+        return packetService().save(who.userId, packet);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => {
+        await packetService().delete(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'receipt-packet.delete', outcome: 'deleted' });
+        return true;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources$`),
+      async ({ req, who, params }) => {
+        const svc = packetService();
+        const url = new URL(req.url ?? '/', 'http://gateway');
+        const ctype = String(req.headers['content-type'] || '');
+        if (ctype.includes('application/json')) {
+          const parsed = parseBody(
+            z.object({
+              revision: z.number().int().min(0),
+              workspaceId: WorkspaceId,
+              fileName: z.string().min(1).max(400),
+              review: z.any().optional(),
+            }),
+            await readJson(req, REVIEW_BODY_LIMIT),
+          );
+          const bytes = await fileStore().read(
+            who.userId,
+            parsed.workspaceId,
+            fileName(parsed.fileName),
+            PACKET_LIMITS.sourceBytes,
+          );
+          return svc.addSources(
+            who.userId,
+            params[0],
+            parsed.revision,
+            [{ name: parsed.fileName, bytes }],
+            parsed.review,
+          );
+        }
+        const revision = Number(url.searchParams.get('revision') ?? NaN);
+        const name = url.searchParams.get('name') ?? '';
+        if (!Number.isSafeInteger(revision) || revision < 0 || !name || name.length > 400)
+          throw new GatewayError('INVALID_INPUT');
+        const bytes = Buffer.from(await readBytes(req, PACKET_LIMITS.sourceBytes));
+        return svc.addSources(who.userId, params[0], revision, [{ name, bytes }]);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}$`),
+      async ({ req, who, params }) => {
+        const revision = Number(
+          new URL(req.url ?? '/', 'http://gateway').searchParams.get('revision') ?? NaN,
+        );
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new GatewayError('INVALID_INPUT');
+        return packetService().removeSource(who.userId, params[0], revision, params[1]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}/read$`),
+      async ({ who, params }) => packetService().readSource(who.userId, params[0], params[1]),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/import-disbursement$`),
+      async ({ req, who, params }) => {
+        const { revision } = parseBody(PacketImportBody, await readJson(req));
+        return packetService().importDisbursement(who.userId, params[0], revision);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/export$`),
+      async ({ req, res, who, params }) => {
+        const { revision, format } = parseBody(PacketExportBody, await readJson(req));
+        const exported = await packetService().exportPacket(
+          who.userId,
+          params[0],
+          revision,
+          format as PacketExportFormat,
+        );
+        res.writeHead(200, {
+          'Content-Type': exported.mime,
+          'Content-Length': String(exported.bytes.length),
+          'Content-Disposition': `attachment; filename="${exported.filename}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end(exported.bytes);
+        return undefined;
       },
     ],
     [

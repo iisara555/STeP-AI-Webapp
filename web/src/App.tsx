@@ -785,7 +785,14 @@ export function App() {
                   onReport={intake ? setReport : undefined}
                 />
               )}
-              {page === 'documents' && <Documents {...props} />}
+              {page === 'documents' && (
+                <Documents
+                  {...props}
+                  onUseInChat={(text) =>
+                    void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
+                  }
+                />
+              )}
               {page === 'memory' && <Memories {...props} />}
               {page === 'receipt' && <ReceiptView {...props} />}
               {page === 'schedules' && (
