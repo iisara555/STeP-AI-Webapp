@@ -95,10 +95,8 @@ test('dropping files over the conversation attaches supported files without send
   await send.click();
   expect((await posted).postDataJSON().text).toBe('ช่วยอ่านไฟล์ที่แนบ\n\nไฟล์แนบ: บันทึกจากการลาก.txt');
   await expect(note).toHaveCount(0);
-  const stop = page.getByRole('button', { name: 'หยุดงาน' });
-  await expect(stop).toBeVisible();
-  await stop.click();
-  await expect(stop).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
 });
 
 test(
