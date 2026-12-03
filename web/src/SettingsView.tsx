@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Brain,
   ChevronRight,
   Search,
@@ -19,16 +20,17 @@ import {
 import type { AiService, Membership } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
 import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
-import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
+import { FontStyleChoice, ThemeChoice, useFontStyle, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
 import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
+import { KnowledgeSection } from './KnowledgeSection.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy', 'usage', 'team']);
+const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
 /** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
 const CLOUD_GOOGLE: [string, string][] = [
@@ -78,6 +80,7 @@ export function SettingsView({
     /** Cloud Workspace: the Google services to ask for on the next connect. */
     [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
+  const [fontStyle, setFontStyle] = useFontStyle();
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
     admin = own?.role === 'owner' || own?.role === 'admin';
@@ -153,12 +156,18 @@ export function SettingsView({
       icon: SlidersHorizontal,
       terms: 'ชื่อ ทีม รูป โปรไฟล์ ผู้ช่วย ภาษา สไตล์ profile language',
     },
+    {
+      key: 'knowledge',
+      title: 'คลังความรู้ STeP',
+      icon: BookOpen,
+      terms: 'คลังความรู้ ระเบียบ คู่มือ เอกสารองค์กร ประกาศ อัปเดต SHA-256 knowledge pack',
+    },
     { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles, terms: 'โมเดล model Gemini OpenRouter ทดลอง วงเงิน' },
     {
       key: 'account',
       title: 'บัญชีและองค์กร',
       icon: Users,
-      terms: 'ธีม สี สว่าง มืด ออกจากระบบ theme account',
+      terms: 'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ theme font account',
     },
     {
       key: 'google',
@@ -319,6 +328,10 @@ export function SettingsView({
                   <span aria-hidden="true">ธีมหน้าจอ</span>
                   <ThemeChoice theme={theme} onChange={onTheme} />
                 </div>
+                <div className="theme-field">
+                  <span aria-hidden="true">แบบอักษรภาษาไทย</span>
+                  <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
+                </div>
                 <button onClick={onLogout}>
                   <LogOut size={16} />
                   ออกจากระบบในเครื่องนี้
@@ -326,6 +339,7 @@ export function SettingsView({
               </div>
             </>
           )}
+          {tab === 'knowledge' && cloud && <KnowledgeSection host={host} fail={fail} />}
           {tab === 'ai' && (
             <>
               <h2 className="sr-only">เชื่อมต่อ AI</h2>

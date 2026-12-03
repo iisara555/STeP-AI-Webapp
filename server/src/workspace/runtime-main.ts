@@ -39,6 +39,7 @@ import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
+import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
@@ -78,7 +79,11 @@ const hostCall = (method: string, params: unknown) =>
     hostPending.set(nonce, { done, fail });
     reply({ type: 'host', nonce, method, params });
   });
-const FORWARDED = new Set(['delta', 'discard', 'activity', 'status']);
+const FORWARDED = new Set(['delta', 'discard', 'activity', 'status', 'question', 'question-close']);
+const questions = new Questions((event) => {
+  if (!FORWARDED.has(event.type)) return;
+  reply({ type: 'event', event: event as RuntimeEvent });
+});
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
@@ -91,6 +96,8 @@ const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
   ...(tools ? { workspaceTools: { filesDir: join(dir, 'files') } } : {}),
+  ...(process.env.STEP_KNOWLEDGE_DIR ? { knowledgePackDir: process.env.STEP_KNOWLEDGE_DIR } : {}),
+  ask: (sid, question, options, signal) => questions.ask(sid, question, options, signal),
   runtime: async (connection) => {
     const local = connection.id === 'local';
     return {
@@ -155,6 +162,7 @@ const listConversations = (): ConversationSummary[] =>
     status: s.status,
     ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
     ...(s.pinned ? { pinned: true } : {}),
+    ...(s.claimPacketId ? { claimPacketId: s.claimPacketId } : {}),
   }));
 /** Keeps <dir>/conversations.json current, so the Manager can list this Workspace after it stops. */
 let indexing: Promise<void> = Promise.resolve();
@@ -233,6 +241,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
       sessionId,
       skill,
       documentTool,
+      claimPacketId,
+      sourceText = '',
       memories,
       preferences,
       scheduled,
@@ -250,6 +260,10 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
     const current = engine.store.session(id);
+    if (claimPacketId && !current.claimPacketId) {
+      current.claimPacketId = claimPacketId;
+      engine.store.put('session', id, current);
+    }
     if (current.connectionId !== connectionId) {
       current.connectionId = connectionId;
       delete current.model;
@@ -289,7 +303,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
                 [],
                 documentTool ? { documentTool } : {},
               )
-            : engine.work.run(id, text, '', true, skill, 'chat');
+            : engine.work.run(id, text, sourceText, true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
@@ -325,10 +339,39 @@ const methods: Record<string, (params: unknown) => unknown> = {
       sources: done.loadedContext ?? [],
     };
   },
-  async newConversation() {
+  async newConversation(params: unknown) {
+    const { claimPacketId, title } = z
+      .object({
+        claimPacketId: z.uuid().optional(),
+        title: z.string().trim().max(120).optional(),
+      })
+      .parse(params || {});
+    if (claimPacketId) {
+      const existing = engine.store
+        .list('session')
+        .find((s: any) => s.claimPacketId === claimPacketId) as any;
+      if (existing) return { sessionId: existing.id };
+    }
     const sessionId = engine.store.create('central', 'cc').id;
+    if (claimPacketId || title) {
+      const session = engine.store.session(sessionId) as any;
+      if (claimPacketId) session.claimPacketId = claimPacketId;
+      if (title) session.title = title;
+      engine.store.put('session', sessionId, session);
+    }
     await writeIndex();
     return { sessionId };
+  },
+  answerQuestion(params: unknown) {
+    const { questionId, answer } = z
+      .object({
+        sessionId: z.string().min(1).max(200),
+        questionId: z.uuid(),
+        answer: z.string().max(2000).nullable(),
+      })
+      .parse(params);
+    questions.respond(questionId, answer);
+    return { ok: true as const };
   },
   async forkConversation(params) {
     const { sessionId } = SessionRef.parse(params);
@@ -474,6 +517,7 @@ process.on('message', async (message: RuntimeRequest) => {
 });
 // The Manager going away is the same as a stop: no runtime outlives its supervisor.
 process.on('disconnect', () => {
+  questions.close();
   engine.close();
   process.exit(0);
 });

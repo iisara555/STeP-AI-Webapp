@@ -2,7 +2,7 @@
 // it: closing the browser ends only the event stream, the runtime keeps working, and a client that comes back
 // replays what it missed from the Workspace's feed and can still cancel.
 import { randomUUID } from 'node:crypto';
-import type { AskInput, AskResult, RuntimeEvent } from '../workspace/contract.ts';
+import type { AskInput, AskResult, QuestionPrompt, RuntimeEvent } from '../workspace/contract.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { QuotaStore } from './quota-store.ts';
@@ -24,7 +24,7 @@ type OwnedRun = Run & { ownerId: string; dispatched: Promise<void>; google?: boo
 
 export type FeedEvent = {
   id: number;
-  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset';
+  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close';
   data: unknown;
 };
 
@@ -82,6 +82,7 @@ export class RunService {
   /** Running run per conversation: `${owner}/${workspace}/${session}` → run id. */
   private readonly active = new Map<string, string>();
   private readonly daily = new Map<string, number>();
+  private readonly questions = new Map<string, QuestionPrompt>();
   private today = {
     day: '',
     started: 0,
@@ -109,6 +110,8 @@ export class RunService {
       | 'sessionId'
       | 'skill'
       | 'documentTool'
+      | 'claimPacketId'
+      | 'sourceText'
       | 'memories'
       | 'preferences'
       | 'scheduled'
@@ -224,6 +227,29 @@ export class RunService {
       .map((run) => this.view(run));
   }
 
+  pendingQuestions(actor: string, workspaceId: string): QuestionPrompt[] {
+    const prefix = `${actor}/${workspaceId}/`;
+    const list: QuestionPrompt[] = [];
+    for (const [key, q] of this.questions) {
+      if (key.startsWith(prefix)) list.push(q);
+    }
+    return list;
+  }
+
+  async answerQuestion(
+    actor: string,
+    workspaceId: string,
+    sessionId: string,
+    questionId: string,
+    answer: string | null,
+  ) {
+    await this.manager.get(actor, workspaceId);
+    await this.manager.answerQuestion(actor, workspaceId, { sessionId, questionId, answer });
+    const qKey = this.sessionKey(actor, workspaceId, sessionId);
+    if (this.questions.get(qKey)?.id === questionId) this.questions.delete(qKey);
+    return { ok: true as const };
+  }
+
   /** Asks the runtime to stop; the run ends as `cancelled` when the engine has stopped it. */
   async cancel(actor: string, workspaceId: string, runId: string): Promise<Run> {
     const run = this.owned(actor, workspaceId, runId);
@@ -274,7 +300,13 @@ export class RunService {
     if (failure) run.code = failure;
     if (status === 'cancelled') run.code = 'CANCELLED';
     run.finishedAt = new Date(this.now()).toISOString();
-    this.active.delete(this.sessionKey(run.ownerId, run.workspaceId, run.sessionId));
+    const sKey = this.sessionKey(run.ownerId, run.workspaceId, run.sessionId);
+    const openQuestion = this.questions.get(sKey);
+    if (openQuestion) {
+      this.questions.delete(sKey);
+      feed.push('question-close', { runId: run.id, sessionId: run.sessionId, questionId: openQuestion.id });
+    }
+    this.active.delete(sKey);
     this.count(status, failure);
     // The answer goes to the owner's feed; the audit trail keeps only the outcome.
     feed.push('run', {
@@ -308,13 +340,20 @@ export class RunService {
   }
 
   private relay(actor: string, workspaceId: string, feed: Feed, event: RuntimeEvent) {
-    const runId = this.active.get(this.sessionKey(actor, workspaceId, event.sessionId));
+    const sKey = this.sessionKey(actor, workspaceId, event.sessionId);
+    const runId = this.active.get(sKey);
     if (!runId || event.type === 'status') return;
+    if (event.type === 'question' && event.question) this.questions.set(sKey, event.question);
+    if (event.type === 'question-close' && event.questionId) {
+      if (this.questions.get(sKey)?.id === event.questionId) this.questions.delete(sKey);
+    }
     feed.push(event.type, {
       runId,
       sessionId: event.sessionId,
       ...(event.text !== undefined ? { text: event.text } : {}),
       ...(event.count !== undefined ? { count: event.count } : {}),
+      ...(event.question ? { question: event.question } : {}),
+      ...(event.questionId ? { questionId: event.questionId } : {}),
     });
   }
 

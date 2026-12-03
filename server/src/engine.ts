@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { Store } from '../../harness/desktop/electron/store.ts';
 import { WorkService, type Harness } from '../../harness/desktop/electron/service.ts';
 import { defaultPolicy, type Policy } from '../../harness/desktop/electron/policy.ts';
+import { KnowledgePackManager } from '../../harness/desktop/electron/knowledge-pack.ts';
 import { searchPublicWeb } from '../../harness/desktop/electron/public-search.ts';
 import type { ProviderAdapter, ProviderContext } from '../../harness/desktop/electron/providers.ts';
 import type { Connection, RunEvent } from '../../harness/desktop/src/types.ts';
@@ -61,6 +62,10 @@ export type EngineOptions = {
   publicWeb?: { fetchPage?: PublicWebOptions['fetchPage'] };
   /** A Cloud Workspace's read-only tool loop over its own files folder (workspace-tools.ts). */
   workspaceTools?: { filesDir: string };
+  /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
+  knowledgePackDir?: string;
+  /** Ask the employee a structured question with options (ask_user card). */
+  ask?: Harness['ask'];
 };
 
 const load = (root: string, path: string) => import(pathToFileURL(join(root, path)).href);
@@ -73,6 +78,8 @@ export async function createEngine({
   root = HARNESS_ROOT,
   publicWeb,
   workspaceTools,
+  knowledgePackDir,
+  ask,
   publicSearch = (query, signal) => searchPublicWeb(query, signal, policy.network?.proxyUrl),
 }: EngineOptions) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -85,6 +92,9 @@ export async function createEngine({
     load(root, 'src/modules/skills/catalog.js'),
   ]);
   const store = new Store(join(dataDir, 'workspace.sqlite'));
+  const knowledgePack = knowledgePackDir
+    ? new KnowledgePackManager(knowledgePackDir, root, () => policy)
+    : undefined;
   if (!store.settings().workspace) store.put('settings', 'main', { ...store.settings(), workspace: dataDir });
   // As in electron/main.ts, without the Vault masking (vault is off on the server) and without Electron paths.
   const scanText = (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options);
@@ -113,8 +123,14 @@ export async function createEngine({
       return found;
     },
     catalog: skillCatalog.createSkillCatalog(root),
-    documentMetadata: routing.loadDocumentContextMetadata,
-    documentCatalog: routing.loadDocumentCatalog,
+    ...(knowledgePack ? { knowledgeRoot: () => knowledgePack.activeRoot() } : {}),
+    ...(ask ? { ask } : {}),
+    documentMetadata: knowledgePack
+      ? (ids) => knowledgePack.overlayDocumentMetadata(ids, routing.loadDocumentContextMetadata)
+      : routing.loadDocumentContextMetadata,
+    documentCatalog: knowledgePack
+      ? async () => (await knowledgePack.overlayDocumentCatalog()) || routing.loadDocumentCatalog()
+      : routing.loadDocumentCatalog,
     // A run marked web-first (a current public question with the organization's search) answers without tools.
     toolLoop: () => Boolean((publicWeb || workspaceTools) && policy.features.toolLoop && !inWebFirstRun()),
     ...(publicWeb && policy.features.toolLoop

@@ -330,7 +330,14 @@ test('a current public question in a Workspace is answered from the organization
     // The next question in the same process is back on the tool loop.
     answers.length = 0;
     const third = engine.store.create('central', 'cc');
-    await engine.work.run(third.id, 'ชื่อผู้ซื้อในใบเสร็จต้องเป็นอะไร', '', true, undefined, 'chat');
+    await engine.work.run(
+      third.id,
+      'ช่วยตรวจจากไฟล์ใน workspace ว่าชื่อผู้ซื้อในใบเสร็จต้องเป็นอะไร',
+      '',
+      true,
+      undefined,
+      'chat',
+    );
     assert.ok(answers.some((a) => a.system.includes('Tools in this Cloud Workspace')));
   } finally {
     engine.close();

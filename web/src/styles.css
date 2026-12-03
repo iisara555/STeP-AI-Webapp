@@ -27,7 +27,7 @@
 }
 body {
   margin: 0;
-  font-family: 'IBM Plex Sans Thai', 'Leelawadee UI', 'Thonburi', system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-synthesis: none;
   font-size: var(--text-base);
   line-height: 1.7;
@@ -3664,4 +3664,86 @@ summary {
   .feedback-admin-answer summary {
     padding: 11px 0;
   }
+}
+
+/* Workspace file preview split layout & Knowledge base modal */
+.document-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.document-workspace.has-preview {
+  grid-template-columns: minmax(280px, 0.95fr) minmax(320px, 1.25fr);
+}
+@media (max-width: 900px) {
+  .document-workspace.has-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.document-open-link {
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+}
+.document-open-link:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+.workspace-file-preview {
+  margin-top: 0;
+  max-height: 75vh;
+  overflow: auto;
+}
+.file-preview-raw {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+.pdf-preview-wrap {
+  display: grid;
+  gap: var(--space-2-5);
+  justify-items: center;
+}
+.pdf-preview-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.file-preview-pdf-canvas {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+.knowledge-doc-body {
+  max-height: 62vh;
+  overflow: auto;
+}
+.receipt-app-shell .receipt-modes {
+  display: flex;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.receipt-app-shell .receipt-modes button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--muted);
+  margin-bottom: -1px;
+}
+.receipt-app-shell .receipt-modes button[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.packet-toast {
+  margin-bottom: var(--space-3);
 }

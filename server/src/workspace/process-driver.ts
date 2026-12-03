@@ -1,6 +1,7 @@
 // Development driver: optionally runs the synthetic trial inside Linux namespaces with restricted mounts.
 // The default is unsandboxed for CLI tests; the gateway opts into the sandbox and never falls back.
 import { fork, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import {
@@ -30,6 +31,7 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     NODE_ENV: 'production',
     STEP_WORKSPACE_ID: spec.workspaceId,
     STEP_WORKSPACE_DIR: spec.dir,
+    ...(spec.knowledgeDir ? { STEP_KNOWLEDGE_DIR: spec.knowledgeDir } : {}),
     // The one switch an operator sets on the Gateway that the runtime must see: 0 turns the Workspace tool loop off.
     ...(process.env.STEP_WORKSPACE_TOOLS === '0' ? { STEP_WORKSPACE_TOOLS: '0' } : {}),
     // The organization's search front, only when it is a loopback address (docs/web-search.md).
@@ -68,6 +70,7 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec): string[] {
     resolve(appRoot, 'server/package.json'),
     resolve(appRoot, 'package.json'),
     resolve(appRoot, 'harness'),
+    ...(spec.knowledgeDir && existsSync(spec.knowledgeDir) ? [spec.knowledgeDir] : []),
   ];
   return [
     '--unshare-all',

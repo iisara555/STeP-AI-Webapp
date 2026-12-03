@@ -41,6 +41,8 @@ export type RuntimeSpec = {
   /** /data/users/<user>/workspaces/<workspace>; holds workspace.sqlite, files/ and snapshots/. */
   dir: string;
   filesDir: string;
+  /** Shared read-only Knowledge Pack overlay directory, when configured. */
+  knowledgeDir?: string;
 };
 
 /**
@@ -86,6 +88,10 @@ export const AskInput = z.object({
   aiSource: AiSource.optional(),
   /** Continue this conversation of the Workspace; a new one is created when absent. */
   sessionId: z.string().min(1).max(200).optional(),
+  /** When set, binds this conversation to one Claim Package case (ผู้ช่วยเบิกจ่าย). */
+  claimPacketId: z.uuid().optional(),
+  /** Case context for Claim Package chats (caseContext(packet)). */
+  sourceText: z.string().max(40_000).optional(),
   /** A Skill the person picked; the Gateway checks it is one staff may use before the run starts. */
   skill: z
     .string()
@@ -191,6 +197,8 @@ export type ConversationSummary = {
   updatedAt?: string;
   /** Kept at the top of the task list, as on Desktop. */
   pinned?: boolean;
+  /** Claim Package id when this conversation belongs to a disbursement case. */
+  claimPacketId?: string;
 };
 
 /** Desktop's thinking record of an answer (harness/desktop/src/thinking.ts): stages and the reasoning in each. */
@@ -234,11 +242,20 @@ export type MessageFeedback = z.infer<typeof MessageFeedback>;
  * Progress of a run, pushed by the runtime while it works. `text` is the answer as it streams (delta) or a short
  * progress line (activity); it goes only to the Workspace's owner, never to logs or the audit trail.
  */
+export type QuestionPrompt = {
+  id: string;
+  sessionId: string;
+  question: string;
+  options: string[];
+};
+
 export type RuntimeEvent = {
   sessionId: string;
-  type: 'delta' | 'discard' | 'activity' | 'status';
+  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close';
   text?: string;
   count?: number;
+  question?: QuestionPrompt;
+  questionId?: string;
 };
 
 /** Requests a runtime answers over its private channel; the Manager is the only caller. */
@@ -247,7 +264,11 @@ export type RuntimeCalls = {
   ask: { params: AskInput; result: AskResult };
   conversations: { params: Record<string, never>; result: ConversationSummary[] };
   /** A new, empty conversation, so a caller knows its id before the first answer arrives. */
-  newConversation: { params: Record<string, never>; result: SessionRef };
+  newConversation: { params: { claimPacketId?: string; title?: string }; result: SessionRef };
+  answerQuestion: {
+    params: { sessionId: string; questionId: string; answer: string | null };
+    result: { ok: true };
+  };
   forkConversation: { params: SessionRef; result: SessionRef };
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };

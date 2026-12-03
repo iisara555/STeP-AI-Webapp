@@ -103,3 +103,25 @@ test('application has install icons and never precaches API URLs', async () => {
   const sw = await readFile('web/sw-template.js', 'utf8');
   assert.ok(sw.includes("event.request.headers.has('authorization')"));
 });
+
+test('PWA uses the official STeP logo icons and white top bar theme colour', async () => {
+  const manifest = JSON.parse(await readFile('web/public/manifest.webmanifest', 'utf8'));
+  assert.equal(manifest.theme_color, '#ffffff');
+  assert.equal(manifest.background_color, '#ffffff');
+  const html = await readFile('web/index.html', 'utf8');
+  assert.match(html, /<meta name="theme-color" content="#ffffff" \/>/);
+  const svg = await readFile('web/public/icon.svg', 'utf8');
+  assert.doesNotMatch(svg, /#f3ba24/i);
+  assert.match(svg, /#ffc609/i);
+  assert.match(svg, /#231f20/i);
+  for (const [name, expected] of [
+    ['icon-180.png', 180],
+    ['icon-192.png', 192],
+    ['icon-512.png', 512],
+  ] as const) {
+    const buf = await readFile('web/public/' + name);
+    assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', name);
+    assert.equal(buf.readUInt32BE(16), expected, name);
+    assert.equal(buf.readUInt32BE(20), expected, name);
+  }
+});

@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-03 · Desktop Parity 7 รายการ (ชุดเอกสารเบิกจ่าย, โลโก้/ธีม/ฟอนต์ PWA, คลังความรู้ STeP, ดูไฟล์ workspace, Mermaid/KaTeX/Callout/QuestionCard)
+
+- อัปเดต submodule `harness/` เป็น `desktop-v0.6.50` (`2422c0f`) พร้อมซิงก์ `web/src/theme.css`, `web/src/chat-rich.css` และ `web/src/desktop-ui.css` (รวมสไตล์ `work.css` สำหรับตัวอย่างไฟล์และการ์ดคำถาม)
+- ปรับ PWA: ใช้ไอคอนโลโก้ STeP อย่างเป็นทางการบนพื้นขาวทึบ (`icon.svg`, `icon-180.png`, `icon-192.png`, `icon-512.png`), เปลี่ยน `theme-color` แทบบนเป็นสีขาว `#ffffff` (ปรับเป็น `#1b1819` ตาม Dark mode), และตั้งฟอนต์หลักเป็น `Noto Sans Thai Looped` (มีตัวเลือกสลับ `มีหัว / ไม่มีหัว` ในการตั้งค่า)
+- เพิ่ม **ชุดเอกสารเบิกจ่าย** (`ReceiptPacketService` + `ReceiptPacketBridge` ครอบ `ReceiptPacketApp` และ `ClaimCaseChat`) รองรับสร้างชุดเรื่อง แนบ/คัดแยกหลักฐานใบเสร็จ/PDF ตรวจความสอดคล้อง ร่าง FM-AF-014 และใบสำคัญจ่าย AFP ส่งออก Word (`.docx`) และ PDF รวมชุด (ฟอนต์ไทย Sarabun) โดยแยก chunk ออกจาก service worker shell
+- เพิ่ม **คลังความรู้องค์กร STeP** (`KnowledgeService` + แท็บ `คลังความรู้ STeP`) ให้พนักงานค้นหาและเปิดอ่านเอกสารระเบียบที่ลงทะเบียน และให้ผู้ดูแลระบบสั่งอัปเดต Knowledge Pack ที่ตรวจ SHA-256 หรือย้อนกลับเป็นชุดติดมากับแอปได้
+- เพิ่ม **ดูตัวอย่างไฟล์ใน Workspace** (`FileStore.preview` + `FilePreviewPane`) รองรับ Word/Excel/PowerPoint (โครงสร้าง+ตาราง), รูปภาพ, Markdown (พร้อมสลับดูข้อความดิบ), ข้อความ/CSV และ PDF (เรนเดอร์ทีละหน้าด้วย `pdfjs-dist`) พร้อมปุ่มใช้เนื้อหาต่อในแชต
+- เชื่อมต่อเครื่องมือ `ask_user` (`Questions` → SSE `question`/`question-close` → `QuestionCard`) และปรับคำแนะนำผลลัพธ์สำหรับ Mermaid, KaTeX math และ callout alerts ให้แสดงผลแบบเดียวกับ Desktop
+- เพิ่มการทดสอบ `server/test/desktop-parity.test.ts` (4/4), อัปเดต `test/pwa.test.ts` และเพิ่ม E2E flow ใน `test/e2e/cloud-workspace.spec.ts`; ตรวจรันชุดคำสั่ง `check`, `check:engine-pin`, `harness:reference`, `test`, `test:db`, `test:engine` และ `build` บน Linux (`ik-node-01`)
+
 ## 2026-12-03 · ลดจังหวะหน่วงในแชตและตัวแก้ไขร่าง
 
 - แยกการแสดงข้อความที่บันทึกแล้วจากการพิมพ์ในแชตและการแก้ร่าง และคำนวณเวลาตอบครั้งเดียวต่อข้อความเมื่อประวัติเปลี่ยน

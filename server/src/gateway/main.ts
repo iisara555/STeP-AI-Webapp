@@ -20,6 +20,8 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
+import { ReceiptPacketService } from './receipt-packets.ts';
+import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
@@ -190,6 +192,12 @@ const server = createGateway({
     ai: grant,
     reserve: (ownerId) => runs.reserveDaily(ownerId),
   }),
+  receiptPackets: new ReceiptPacketService({
+    dataRoot,
+    ocrUrl,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+  }),
+  knowledge: new KnowledgeService({ dataRoot }),
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),

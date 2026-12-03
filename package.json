@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "npm run dev -w web",
     "build": "npm run build -w web",
-    "check": "tsc --noEmit && node scripts/check-server-types.mjs && prettier --check .",
+    "check": "node scripts/check-types.mjs && node scripts/check-server-types.mjs && prettier --check .",
     "check:engine-pin": "node scripts/check-engine-pin.mjs",
     "format": "prettier --write .",
     "test": "tsx --test test/*.test.ts",
