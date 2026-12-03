@@ -415,6 +415,12 @@ export function errorView(code: string): ErrorView {
       action: 'ดูเอกสาร',
       retry: false,
     },
+    FILE_UNSUPPORTED: {
+      title: 'ไฟล์ชนิดนี้ยังแนบไม่ได้',
+      detail: 'เลือก PDF, รูป PNG/JPG/WebP, TXT, Markdown, CSV หรือไฟล์ Word, Excel, PowerPoint รุ่นปัจจุบัน',
+      action: 'เลือกไฟล์ใหม่',
+      retry: false,
+    },
     FILE_INVALID: {
       title: 'เปิดไฟล์นี้ไม่ได้',
       detail: 'ตรวจว่าไฟล์เปิดได้ในเครื่อง และบันทึกใหม่เป็น PDF รูปภาพ หรือไฟล์ Office ที่รองรับ',

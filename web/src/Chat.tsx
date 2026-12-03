@@ -39,7 +39,7 @@ import type {
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
-import { uploadFile } from './uploads.ts';
+import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { formatElapsed, runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
@@ -161,6 +161,9 @@ function ActivityTimer({ since }: { since: number }) {
   return <span className="activity-detail">{elapsed || '0:00'}</span>;
 }
 
+const carriesFiles = (transfer: DataTransfer) =>
+  transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
+
 export function Chat({
   host,
   data,
@@ -241,8 +244,11 @@ export function Chat({
     [slashAtCaret, setSlashAtCaret] = useState(false),
     [attached, setAttached] = useState<{ id: string; name: string }[]>([]),
     [attaching, setAttaching] = useState(false),
+    [draggingFiles, setDraggingFiles] = useState(false),
     [copied, setCopied] = useState('');
   const filePicker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const uploadGeneration = useRef<number | null>(null);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -293,6 +299,9 @@ export function Chat({
     setMenu(false);
     setGoogleConsent(false);
     setAttached([]);
+    setAttaching(false);
+    dragDepth.current = 0;
+    setDraggingFiles(false);
     setDraftOpen(
       Boolean(
         session && ((handoff && session.draft) || drafts.get(session).text !== drafts.get(session).savedText),
@@ -462,26 +471,31 @@ export function Chat({
     setSlashIndex(0);
     setTimeout(() => composer.current?.focus(), 0);
   };
-  // As Desktop's +: the file goes to this task's Workspace, where its AI reads it; the request names it.
-  const attach = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const canAttach = cloud && !active && !attaching && !busy;
+  // The picker, drop and paste all attach to the same private Workspace and never start a run.
+  const attach = async (files: File[]) => {
+    const generation = navigation.current;
+    if (!canAttach || !files.length || uploadGeneration.current === generation) return;
+    const id = session?.id;
+    const workspaceId = (session ? session.workspace_id : workspace?.id) ?? null;
+    const current = () => navigation.current === generation && currentSession.current === id;
+    uploadGeneration.current = generation;
     setAttaching(true);
     try {
-      for (const file of [...files]) {
-        const doc = await uploadFile(
-          host,
-          tenant,
-          session?.workspace_id ?? workspace?.id ?? null,
-          'private',
-          file,
-        );
-        setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+      let error: unknown;
+      for (const file of files) {
+        if (!current()) break;
+        try {
+          const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
+          if (current()) setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+        } catch (e) {
+          error ??= e;
+        }
       }
-    } catch (e) {
-      fail(e);
+      if (error && current()) fail(error);
     } finally {
-      setAttaching(false);
-      if (filePicker.current) filePicker.current.value = '';
+      if (uploadGeneration.current === generation) uploadGeneration.current = null;
+      if (current()) setAttaching(false);
     }
   };
   const request = () =>
@@ -518,7 +532,8 @@ export function Chat({
     }
   };
   const send = async () => {
-    if (!text.trim() || busy || attaching) return;
+    if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
+      return;
     if (session) return preview(session.id, request(), documents);
     setBusy(true);
     try {
@@ -690,7 +705,30 @@ export function Chat({
   const home = !messages.length;
   return (
     <div className="chat-layout">
-      <div className="conversation-col">
+      <div
+        className="conversation-col"
+        onDragEnter={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current++;
+          setDraggingFiles(true);
+        }}
+        onDragOver={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none';
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current && --dragDepth.current === 0) setDraggingFiles(false);
+        }}
+        onDrop={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current = 0;
+          setDraggingFiles(false);
+          void attach(transferredFiles(event.dataTransfer));
+        }}
+      >
         {/* As on Desktop, the bar is there on the home screen too, naming the task once there is one. */}
         {
           <header className="topbar">
@@ -1034,12 +1072,18 @@ export function Chat({
               </div>
             )}
             <form
-              className="composer"
+              className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
               }}
             >
+              {draggingFiles && canAttach && (
+                <div className="composer-drop-hint" role="status">
+                  <Paperclip size={18} aria-hidden="true" />
+                  วางไฟล์เพื่อแนบ
+                </div>
+              )}
               {skill && (
                 // As on Desktop: the chosen Skill, then its / command.
                 <div className="skill-chip">
@@ -1122,6 +1166,13 @@ export function Chat({
                 }}
                 onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
                 onBlur={() => setSlashAtCaret(false)}
+                onPaste={(event) => {
+                  if (!cloud) return;
+                  const files = transferredFiles(event.clipboardData);
+                  if (!files.length) return;
+                  if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+                  void attach(files);
+                }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   const atSlash =
@@ -1162,8 +1213,8 @@ export function Chat({
                         type="button"
                         className="icon-button composer-add composer-attach"
                         aria-label="แนบไฟล์"
-                        title="แนบไฟล์ให้ AI อ่าน"
-                        disabled={active || attaching || busy}
+                        title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
+                        disabled={!canAttach}
                         onClick={() => filePicker.current?.click()}
                       >
                         {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
@@ -1173,9 +1224,13 @@ export function Chat({
                         type="file"
                         hidden
                         multiple
-                        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.docx,.xlsx,.pptx"
+                        accept={uploadAccept}
                         aria-label="เลือกไฟล์แนบ"
-                        onChange={(e) => void attach(e.currentTarget.files)}
+                        onChange={(event) => {
+                          const files = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = '';
+                          void attach(files);
+                        }}
                       />
                       <select
                         className="composer-ai-source"
