@@ -138,7 +138,7 @@ function scriptedDriver(): RuntimeDriver {
             };
           }
           if (method === 'answerQuestion') {
-            questions.respond(params.id, params.answer);
+            questions.respond(params.questionId, params.answer);
             return { ok: true };
           }
           if (method === 'cancel') {
