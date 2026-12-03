@@ -421,6 +421,62 @@ test(
 );
 
 test(
+  'a mobile administrator exports a formatted draft after granting a Google account access',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    const recipient = 'invitee+draft@step.example';
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP });
+    await signInCloud(page, 'e2e-admin');
+    await page.goto(APP + '/settings');
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('textbox', { name: 'อีเมลพนักงานที่จะเชิญ' }).fill(recipient);
+    await page.getByRole('button', { name: 'เชิญ', exact: true }).click();
+
+    const draft = page.getByRole('dialog', { name: 'อีเมลเชิญเข้าใช้งาน' });
+    await expect(draft.getByText('ยินดีต้อนรับสู่ STeP AI')).toBeVisible();
+    await expect(draft.getByRole('link', { name: 'เปิด Cloud Workspace' })).toHaveAttribute(
+      'href',
+      APP + '/',
+    );
+    const compose = await draft.getByRole('link', { name: 'เปิดแอปอีเมล' }).getAttribute('href');
+    const mail = new URL(compose!);
+    expect(decodeURIComponent(mail.pathname)).toBe(recipient);
+    expect(mail.searchParams.get('subject')).toBe('คำเชิญ STeP AI');
+    expect(mail.searchParams.get('body')).toContain('ลงชื่อเข้าใช้ด้วยบัญชี Google ' + recipient);
+
+    await draft.getByRole('button', { name: 'คัดลอกแบบจัดรูปแบบ' }).click();
+    await expect(draft.getByRole('status')).toContainText('คัดลอกแล้ว');
+    const clipboard = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return (await item.getType('text/html')).text();
+    });
+    expect(clipboard).toContain('ยินดีต้อนรับสู่ STeP AI');
+    expect(clipboard).toContain(recipient);
+
+    const downloadReady = page.waitForEvent('download');
+    await draft.getByRole('button', { name: 'ดาวน์โหลด .eml' }).click();
+    const download = await downloadReady;
+    expect(download.suggestedFilename()).toBe('STeP-AI-invitation.eml');
+    const file = await readFile(await download.path(), 'utf8');
+    expect(file).toContain(`To: ${recipient}\r\n`);
+    expect(file).toContain('X-Unsent: 1');
+    const html =
+      /Content-Type: text\/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)--step-ai-invitation--/.exec(
+        file,
+      );
+    expect(html).not.toBeNull();
+    const content = Buffer.from(html![1], 'base64').toString('utf8');
+    expect(content).toContain(`href="${APP}/"`);
+    expect(content).toContain(recipient);
+
+    await draft.getByRole('button', { name: 'ปิด' }).click();
+    const member = page.locator('.cloud-members > div').filter({ hasText: recipient });
+    await member.getByRole('button', { name: 'อีเมลเชิญ' }).click();
+    await expect(draft.getByText('ลงชื่อเข้าใช้ด้วยบัญชี Google ' + recipient)).toBeVisible();
+  },
+);
+
+test(
   'a mobile administrator reads OpenRouter credit and saves the Cloud model',
   { tag: '@mobile' },
   async ({ page }) => {

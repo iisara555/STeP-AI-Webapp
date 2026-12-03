@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Host } from './host.ts';
 import { number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
+import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
 const bytes = (n: number) => {
@@ -83,6 +84,7 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState('');
+  const [invitation, setInvitation] = useState('');
   const load = () => host.call<Members>('cloud.members').then(setData, onError);
   useEffect(() => {
     void load();
@@ -101,11 +103,12 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
   };
   const invite = (event: FormEvent) => {
     event.preventDefault();
-    const next = email.trim();
+    const next = email.trim().toLowerCase();
     if (!next) return;
     void change(async () => {
       await host.call('cloud.invite', { email: next });
       setEmail('');
+      setInvitation(next);
     });
   };
   if (!data) return <p className="muted">กำลังโหลด…</p>;
@@ -120,6 +123,7 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
             placeholder="ชื่อ@step.cmu.ac.th"
             aria-label="อีเมลพนักงานที่จะเชิญ"
             autoComplete="off"
+            maxLength={254}
             required
           />
           <button className="primary" disabled={busy || !email.trim()}>
@@ -128,7 +132,8 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
         </form>
       )}
       <p className="muted">
-        เข้าได้ทันทีเมื่อล็อกอินด้วยบัญชีนี้ ไม่ส่งอีเมลอัตโนมัติ เอาออกแล้วเข้าไม่ได้ตั้งแต่คำขอถัดไป
+        ผู้ที่ได้รับเชิญเข้าใช้ได้ทันทีด้วยบัญชี Google ที่ระบุ เมื่อเอาชื่อออก
+        สิทธิ์จะสิ้นสุดตั้งแต่คำขอถัดไป
       </p>
       <div className="settings-card member-list cloud-members">
         {data.members.map((m) => (
@@ -150,9 +155,7 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
                 <p>ยังไม่เคยเข้าใช้</p>
               )}
             </div>
-            {m.admin ? (
-              <span className="badge">ผู้ดูแล</span>
-            ) : removing === m.email ? (
+            {removing === m.email ? (
               <span className="member-confirm">
                 <button
                   className="danger"
@@ -166,15 +169,37 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
                 </button>
               </span>
             ) : (
-              data.editable && (
-                <button className="quiet" disabled={busy} onClick={() => setRemoving(m.email)}>
-                  เอาออก
-                </button>
-              )
+              <span className="member-confirm">
+                {!m.you && isInviteEmail(m.email) && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() => setInvitation(m.email)}
+                  >
+                    อีเมลเชิญ
+                  </button>
+                )}
+                {m.admin ? (
+                  <span className="badge">ผู้ดูแล</span>
+                ) : (
+                  data.editable && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={busy}
+                      onClick={() => setRemoving(m.email)}
+                    >
+                      เอาออก
+                    </button>
+                  )
+                )}
+              </span>
             )}
           </div>
         ))}
       </div>
+      {isInviteEmail(invitation) && <InviteEmail email={invitation} onClose={() => setInvitation('')} />}
     </>
   );
 }
