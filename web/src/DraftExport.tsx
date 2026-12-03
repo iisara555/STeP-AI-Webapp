@@ -299,6 +299,7 @@ export function DraftExport({
                 <input
                   maxLength={500}
                   value={presentation.headerText}
+                  placeholder="เช่น อุทยานวิทยาศาสตร์และเทคโนโลยี มช. (เว้นไว้ได้)"
                   onChange={(e) => update({ headerText: e.target.value })}
                 />
               </label>
@@ -307,6 +308,7 @@ export function DraftExport({
                 <input
                   maxLength={500}
                   value={presentation.footerText}
+                  placeholder="เช่น เอกสารร่างเพื่อพิจารณา (เว้นไว้ได้)"
                   onChange={(e) => update({ footerText: e.target.value })}
                 />
               </label>

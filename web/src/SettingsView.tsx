@@ -697,7 +697,7 @@ export function SettingsView({
           >
             <label>
               อีเมลบัญชี Google
-              <input type="email" name="email" autoFocus required />
+              <input type="email" name="email" placeholder="ชื่อ@step.cmu.ac.th" autoFocus required />
             </label>
             <label>
               สิทธิ์

@@ -24,6 +24,11 @@ const CATEGORIES = [
   ['idea', 'ข้อเสนอแนะ'],
   ['answer', 'คำตอบไม่ถูกต้อง'],
 ] as const;
+const REPORT_EXAMPLES: Record<(typeof CATEGORIES)[number][0], string> = {
+  problem: 'เช่น กดส่งออก Word ในหน้าร่าง TOR แล้วไฟล์ไม่ดาวน์โหลด (ห้ามใส่ข้อมูลส่วนบุคคล)',
+  idea: 'เช่น อยากให้เลือกแม่แบบที่ใช้บ่อยในหน้าร่างเอกสารได้',
+  answer: 'เช่น คำตอบอ้างระเบียบฉบับเก่า หรือสรุปตัวเลขไม่ตรงเอกสารแนบ (ห้ามใส่ข้อมูลส่วนบุคคล)',
+};
 
 /**
  * Desktop's "แจ้งปัญหา / เสนอแนะ" (desktop/src/feedback.tsx ReportDialog): a problem, an idea or a wrong answer, to the
@@ -145,6 +150,7 @@ export function ReportDialog({
             value={text}
             rows={5}
             maxLength={2000}
+            placeholder={REPORT_EXAMPLES[category]}
             onChange={(e) => setText(e.target.value)}
           />
         </label>

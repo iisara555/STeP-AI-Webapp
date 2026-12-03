@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
-import { RunService } from '../../src/gateway/runs.ts';
+import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
@@ -226,7 +226,7 @@ const ai = createAiProxy({
 });
 await new Promise<void>((done) => ai.listen(0, '127.0.0.1', done));
 const audit = () => {};
-const runs = new RunService(manager, audit);
+const runs = new RunService(manager, audit, { ...DEFAULT_QUOTAS, activeRunsPerUser: 10 });
 // Desktop's own privacy gate from the pinned harness, as main.ts loads it.
 const privacy = await import('../../../harness/src/modules/privacy/index.js');
 const schedules = new ScheduleService({
