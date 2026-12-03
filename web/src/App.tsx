@@ -163,11 +163,10 @@ export function App() {
   const authenticatedUser = useRef('');
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
-  useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftScope = useRef(drafts);
   draftScope.current = drafts;
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
-  const hasUnsaved = drafts.hasUnsaved();
+  const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
   // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
   useEffect(() => {

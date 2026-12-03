@@ -1,14 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Download, SlidersHorizontal } from './icons.tsx';
 import { saveBlob } from './host.ts';
-import { documentImageIds, markdownDocument, type DraftNode } from '../../harness/desktop/src/draft.ts';
+import { markdownDocument, type DraftNode } from '../../harness/desktop/src/draft.ts';
 import { draftImages, type DraftImageLoader } from './draft-images.ts';
-import {
-  exportDocx,
-  type DocumentImage,
-  escapeHtml,
-  exportPdfHtml,
-} from '../../packages/harness-core/vendor/desktop/document-export.ts';
 import {
   DOCUMENT_FONTS,
   probeDocumentFont,
@@ -34,7 +28,7 @@ const FACES: [string, string][] = [
   ['TH SarabunPSK', 'sarabun-psk'],
 ];
 /** Installed copies first; otherwise the bundled files, so the page and PDF look the same on every device. */
-const fontFaces = () =>
+export const fontFaces = () =>
   FACES.flatMap(([family, file]) =>
     (
       [
@@ -50,14 +44,8 @@ const fontFaces = () =>
         }"),url("${location.origin}/document-fonts/${file}-${face}.ttf")}`,
     ),
   ).join('');
-// On screen the page is drawn as an A4 sheet; print uses the page's own @page rules.
-const SCREEN_PAGE = (garuda: boolean) =>
-  `@media screen{html{background:#e7e5e0}body{width:21cm;min-height:29.7cm;margin:12px auto;padding:${
-    garuda ? 1.5 : 2.5
-  }cm 2cm 2cm 3cm;box-sizing:border-box;background:#fff;color:#000;box-shadow:0 1px 4px rgba(0,0,0,.25)}}`;
-
 export type ExportChoice = { font: string; garuda: 'auto' | 'none' };
-const layoutOptions = (documentTool: DocumentToolId | undefined, choice: ExportChoice) => ({
+export const layoutOptions = (documentTool: DocumentToolId | undefined, choice: ExportChoice) => ({
   documentTool,
   ...(choice.font !== 'auto' ? { font: choice.font } : {}),
   garuda: choice.garuda,
@@ -70,114 +58,20 @@ const fileName = (title: string, extension: string) =>
   '.' +
   extension;
 
-/** The draft as its A4 page: Garuda, letterhead, roles and font as the Word and PDF files lay them out. */
-export function DraftPage({
-  draft,
-  richDocument,
-  loadImage,
-  documentTool,
-  choice,
-  presentation,
-}: {
-  draft: string;
-  richDocument?: DraftNode;
-  loadImage?: DraftImageLoader;
-  documentTool?: DocumentToolId;
-  choice: ExportChoice;
-  presentation: DocumentPresentation;
-}) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const layout = resolveDocumentLayout(
-    documentTool,
-    choice.font === 'auto' ? undefined : choice.font,
-    choice.garuda,
-  );
-  const documentWithImages = useMemo(
-    () => richDocument ?? (draft.includes('step-asset:') ? markdownDocument(draft) : undefined),
-    [draft, richDocument],
-  );
-  const hasImages = Boolean(documentWithImages && documentImageIds(documentWithImages).length);
-  const [assets, setAssets] = useState<{ document: DraftNode; images?: Map<string, DocumentImage> }>();
-  useEffect(() => {
-    if (!documentWithImages || !hasImages) return;
-    let active = true;
-    void draftImages(documentWithImages, loadImage).then(
-      (images) => {
-        if (active) setAssets({ document: documentWithImages, images });
-      },
-      () => {
-        if (active) setAssets({ document: documentWithImages });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [documentWithImages, hasImages, loadImage]);
-  const images = assets?.document === documentWithImages ? assets?.images : undefined;
-  const html = useMemo(() => {
-    if (hasImages && !images) return '';
-    try {
-      return exportPdfHtml(draft, {
-        ...layoutOptions(documentTool, choice),
-        document: richDocument,
-        images,
-        presentation,
-        fontFaces: fontFaces(),
-      }).replace('</style>', SCREEN_PAGE(Boolean(layout.garudaHeightCm)) + '</style>');
-    } catch {
-      return '';
-    }
-  }, [draft, richDocument, images, hasImages, documentTool, choice, presentation, layout.garudaHeightCm]);
-  useEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    // Fit the 21 cm sheet to the pane's width.
-    const fit = () => {
-      const root = element.contentDocument?.documentElement;
-      if (root) root.style.zoom = String(Math.min(1, element.clientWidth / (794 + 24)));
-    };
-    element.addEventListener('load', fit);
-    const observer = new ResizeObserver(fit);
-    observer.observe(element);
-    return () => {
-      element.removeEventListener('load', fit);
-      observer.disconnect();
-    };
-  }, [html]);
-  if (hasImages && !images)
-    return (
-      <p className="draft-page-empty muted">
-        {assets?.document === documentWithImages ? 'โหลดรูปภาพของร่างไม่สำเร็จ' : 'กำลังโหลดรูปภาพของร่าง'}
-      </p>
-    );
-  if (!html) return <p className="draft-page-empty muted">ร่างยาวเกินกว่าจะแสดงเป็นหน้ากระดาษ</p>;
-  return (
-    <iframe
-      ref={frame}
-      className="draft-page"
-      title="ตัวอย่างหน้ากระดาษ"
-      sandbox="allow-same-origin"
-      srcDoc={html}
-    />
-  );
-}
-
 /** Print the page HTML; the browser's print dialog saves it as PDF with the A4 margins. */
 function printHtml(html: string, title: string) {
   return new Promise<void>((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.setAttribute('aria-hidden', 'true');
     frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
-    // Printing needs modals; scripts stay off, and the title is escaped like every other draft text.
+    // Printing needs modals. The frame remains script-free.
     frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
-    frame.srcdoc = html.replace(
-      '<meta charset="utf-8">',
-      `<meta charset="utf-8"><title>${escapeHtml(title)}</title>`,
-    );
+    frame.srcdoc = html;
     frame.onload = async () => {
       const view = frame.contentWindow;
       if (!view) return reject(new Error('PRINT_UNAVAILABLE'));
       try {
+        view.document.title = title;
         await view.document.fonts.ready;
         const previous = document.title;
         document.title = title;
@@ -260,7 +154,11 @@ export function DraftExport({
       }
       const imageSource =
         richDocument ?? (draft.includes('step-asset:') ? markdownDocument(draft) : undefined);
-      const rich = { document: richDocument, images: await draftImages(imageSource, loadImage) };
+      const [{ exportDocx, exportPdfHtml }, images] = await Promise.all([
+        import('../../packages/harness-core/vendor/desktop/document-export.ts'),
+        draftImages(imageSource, loadImage),
+      ]);
+      const rich = { document: richDocument, images };
       if (format === 'pdf') {
         const used = resolveDocumentLayout(
           documentTool,

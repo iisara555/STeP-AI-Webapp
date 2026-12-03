@@ -38,7 +38,7 @@ export default defineConfig({
         // Document readers and exporters can be large on cellular. Cache only their public build files on first use.
         const documentTools = Object.keys(bundle)
           .filter((name) =>
-            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|DraftExport|DraftEditor|draft-editor|tiptap|prosemirror|jszip\.min)-.+\.m?js$/.test(
+            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|document-export|DraftExport|DraftPage|DraftEditor|draft-editor|tiptap|prosemirror|jszip\.min)-.+\.m?js$/.test(
               name,
             ),
           )

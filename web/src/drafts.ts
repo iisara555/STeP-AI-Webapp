@@ -45,9 +45,10 @@ export class DraftBook {
   get(session: Conversation): Readonly<Draft> {
     return this.entries.get(session.id) || fromSession(session);
   }
-  hasUnsaved() {
-    return [...this.entries.values()].some((d) => d.saving || draftDirty(d));
-  }
+  hasUnsaved = () => {
+    for (const draft of this.entries.values()) if (draft.saving || draftDirty(draft)) return true;
+    return false;
+  };
   receive(session: Conversation) {
     if (session.tenant_id !== this.tenant) return;
     const current = this.entries.get(session.id);
