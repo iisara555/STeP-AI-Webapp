@@ -46,6 +46,7 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
 import { ApiError, saveBlob, type Host, type HostQuestion } from './host.ts';
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
+import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
@@ -113,6 +114,8 @@ export type PreparedText = {
   aiSource?: AiSource;
   documents?: string[];
   documentTool?: string;
+  /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
+  images?: VisionImage[];
 };
 /** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
 const trailingSkillToken = (value: string) => {
@@ -193,7 +196,7 @@ export function Chat({
   consumePrepared: () => void;
   onPrepare: (
     work: PreparedWork,
-    options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'>,
+    options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
   ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
@@ -233,7 +236,8 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
-    [attached, setAttached] = useState<{ id: string; name: string }[]>([]),
+    // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
+    [attached, setAttached] = useState<{ id: string; name: string; file?: File }[]>([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -378,6 +382,7 @@ export function Chat({
               tool: isDocumentTool(tool) ? tool : undefined,
               hasAnswer: false,
               source: handoff.aiSource,
+              images: handoff.images,
             });
           } else void preview(id, handoff.text, handoff.documents || []);
         }
@@ -524,7 +529,11 @@ export function Chat({
         if (!current()) break;
         try {
           const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
-          if (current()) setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+          if (current())
+            setAttached((list) => [
+              ...list,
+              { id: doc.id, name: doc.name || file.name, ...(mayCarryPictures(file.name) ? { file } : {}) },
+            ]);
         } catch (e) {
           error ??= e;
         }
@@ -571,12 +580,28 @@ export function Chat({
   const send = async () => {
     if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
       return;
-    if (session) return preview(session.id, request(), documents);
+    // Photos and scanned PDF pages go to the AI as pictures, as on Desktop (the organization's reader reads them).
+    const pictureFiles = cloud ? attached.flatMap((f) => (f.file ? [f.file] : [])) : [];
+    let images: VisionImage[] = [];
+    if (pictureFiles.length) {
+      setBusy(true);
+      try {
+        images = await visionImages(pictureFiles);
+      } catch (e) {
+        setBusy(false);
+        return fail(e);
+      }
+      setBusy(false);
+    }
+    if (session)
+      return images.length
+        ? submit(request(), { id: session.id, documentIds: documents, images })
+        : preview(session.id, request(), documents);
     setBusy(true);
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents, aiSource },
+        { submit: true, documents, aiSource, ...(images.length ? { images } : {}) },
       );
     } catch (e) {
       fail(e);
@@ -593,6 +618,7 @@ export function Chat({
       source = aiSource,
       tool = documentTool,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
+      images,
     }: {
       id?: string;
       documentIds?: string[];
@@ -600,6 +626,7 @@ export function Chat({
       source?: AiSource;
       tool?: DocumentToolId;
       hasAnswer?: boolean;
+      images?: VisionImage[];
     } = {},
   ) => {
     if (!id) return;
@@ -619,6 +646,7 @@ export function Chat({
         consent: true,
         providerConsent,
         ...(cloud ? { aiSource: source } : { googleConsent }),
+        ...(cloud && images?.length ? { images } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);

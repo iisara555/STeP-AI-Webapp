@@ -366,8 +366,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    timeoutMs?: number,
   ): Promise<T> {
-    const response = await gatewayFetch(method, path, body === undefined ? undefined : { json: body });
+    const response = await gatewayFetch(
+      method,
+      path,
+      body === undefined ? undefined : { json: body },
+      timeoutMs,
+    );
     if (response.status === 204) return undefined as T;
     return (await response.json().catch(() => {
       throw new ApiError('SERVER_ERROR');
@@ -1251,15 +1257,23 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return toReceiptRun((await response.json()) as GatewayReceipt);
             }
             const { workspaceId, sessionId } = splitConversation(input.session);
-            const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
-              text: String(input.message ?? ''),
-              sessionId,
-              ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
-              ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
-              useMemory: input.useMemory === true,
-              ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
-              ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
-            });
+            const pictures = Array.isArray(input.images) && input.images.length > 0;
+            const run = await request<GatewayRun>(
+              'POST',
+              `/api/workspaces/${workspaceId}/runs`,
+              {
+                text: String(input.message ?? ''),
+                sessionId,
+                ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
+                ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
+                useMemory: input.useMemory === true,
+                ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
+                ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
+                ...(pictures ? { images: input.images } : {}),
+              },
+              // Pictures of a scanned PDF can be several megabytes on a slow connection.
+              pictures ? 120_000 : undefined,
+            );
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);
             return toRun(run);

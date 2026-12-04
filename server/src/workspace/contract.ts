@@ -87,6 +87,31 @@ export type ProviderGrant = z.input<typeof ProviderGrant>;
 /** The document tools of STeP Desktop that the web offers (harness/desktop/src/document-tools.ts). */
 export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes'] as const;
 
+/** Pictures one request may carry, as Desktop sends an attached picture or a scanned PDF's pages (pdf-pages.ts). */
+export const VISION_IMAGES_MAX = 30;
+/** Decoded bytes of all pictures in one request (Desktop's pdf-pages.ts TOTAL_BYTES). */
+export const VISION_BYTES_MAX = 15_000_000;
+const base64Bytes = (data: string) =>
+  Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+export const VisionImages = z
+  .array(
+    z
+      .object({
+        mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+        data: z
+          .string()
+          .min(16)
+          .max(Math.ceil(VISION_BYTES_MAX / 3) * 4)
+          .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(VISION_IMAGES_MAX)
+  .refine((images) => images.reduce((n, i) => n + base64Bytes(i.data), 0) <= VISION_BYTES_MAX, {
+    message: 'pictures too large',
+  });
+
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),
@@ -135,6 +160,11 @@ export const AskInput = z.object({
    * Desktop's scheduled tasks are (draft only, organization documents allowed).
    */
   scheduled: z.object({ title: z.string().trim().min(1).max(120) }).optional(),
+  /**
+   * Pictures the person attached to this turn (a photo, or the pages of a scanned PDF drawn in the browser). They go to
+   * the organization's AI gateway as image parts; the gateway sends them to its picture reader (routes.images).
+   */
+  images: VisionImages.optional(),
   /**
    * Read-only services from the owner's active connection, supplied by the Gateway for an interactive run.
    * The runtime requests each needed read through HostCalls.googleRead and never receives a Google token.

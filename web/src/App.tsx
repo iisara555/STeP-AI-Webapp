@@ -393,7 +393,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'> = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>

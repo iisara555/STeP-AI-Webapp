@@ -270,6 +270,18 @@ export function errorView(code: string): ErrorView {
       action: 'ดูการตั้งค่า',
       retry: false,
     },
+    VISION_LOCAL_UNSUPPORTED: {
+      title: 'Local LLM อ่านภาพไม่ได้',
+      detail: 'เลือก AI ขององค์กรเพื่อให้อ่านภาพหรือ PDF สแกน แล้วส่งใหม่',
+      action: 'เลือก AI ขององค์กร',
+      retry: false,
+    },
+    ATTACH_IMAGES_LIMIT: {
+      title: 'ภาพที่แนบมากเกินไป',
+      detail: 'ส่งได้ครั้งละไม่เกิน 30 ภาพหรือหน้า PDF สแกน แบ่งส่งเป็นหลายข้อความ',
+      action: 'แบ่งไฟล์',
+      retry: false,
+    },
     LOCAL_AI_NOT_CONFIGURED: {
       title: 'ยังไม่ได้ตั้งค่า Local LLM',
       detail: 'ให้ผู้ดูแลเปิดบริการ Local LLM บนเซิร์ฟเวอร์ หรือลองใหม่โดยเลือก AI ขององค์กร',

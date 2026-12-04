@@ -24,6 +24,8 @@ async function syntheticProvider() {
     maxTokens?: number;
     prompt: string;
     system: string;
+    /** Picture parts the request carried (OpenAI image_url). */
+    images: string[];
   }[] = [];
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
@@ -32,8 +34,24 @@ async function syntheticProvider() {
     let body = '';
     for await (const chunk of req) body += chunk;
     const parsed = JSON.parse(body);
-    const messages = parsed.messages as { role: string; content: string }[];
+    // A turn with pictures has content parts; the tests read its text and count its pictures.
+    const parts = (parsed.messages as { role: string; content: unknown }[]).map((m) => ({
+      role: m.role,
+      parts: Array.isArray(m.content)
+        ? (m.content as { type: string; text?: string; image_url?: { url: string } }[])
+        : [],
+      content: Array.isArray(m.content)
+        ? (m.content as { type: string; text?: string }[])
+            .filter((p) => p.type === 'text')
+            .map((p) => p.text ?? '')
+            .join('\n')
+        : String(m.content),
+    }));
+    const messages = parts.map(({ role, content }) => ({ role, content }));
     requests.push({
+      images: parts.flatMap((m) =>
+        m.parts.filter((p) => p.type === 'image_url').map((p) => p.image_url!.url),
+      ),
       authorization: req.headers.authorization,
       model: parsed.model,
       maxTokens: parsed.max_tokens,
@@ -445,6 +463,37 @@ test('memories the Gateway chose reach the AI for that run only, as untrusted co
     await manager.ask('alice', w.id, { text: 'ขออีกสามชื่อ', sessionId: first.sessionId });
     const next = provider.requests.at(-1)!;
     assert.doesNotMatch(next.prompt + next.system, /ไม่เกินห้าข้อ/, 'the next run did not ask for memories');
+  });
+});
+
+test('pictures the person attached reach the AI as image parts for that turn only', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const picture = Buffer.from('synthetic jpeg bytes for a test').toString('base64');
+    const first = await manager.ask('alice', w.id, {
+      text: 'ช่วยอ่านข้อความในภาพนี้ (ข้อมูลสังเคราะห์)',
+      images: [{ mime: 'image/jpeg', data: picture }],
+    });
+    assert.equal(first.status, 'review', String(first.code));
+    assert.deepEqual(provider.requests.at(-1)!.images, [`data:image/jpeg;base64,${picture}`]);
+
+    await manager.ask('alice', w.id, { text: 'สรุปให้สั้นลง', sessionId: first.sessionId });
+    assert.deepEqual(provider.requests.at(-1)!.images, [], 'the next turn sends no picture again');
+
+    await assert.rejects(
+      manager.ask('alice', w.id, {
+        text: 'อ่านภาพ',
+        images: [{ mime: 'image/gif', data: picture }],
+      } as never),
+      /INVALID_INPUT/,
+    );
+    await assert.rejects(
+      manager.ask('alice', w.id, {
+        text: 'อ่านภาพ',
+        images: Array.from({ length: 31 }, () => ({ mime: 'image/jpeg' as const, data: picture })),
+      }),
+      /INVALID_INPUT/,
+    );
   });
 });
 

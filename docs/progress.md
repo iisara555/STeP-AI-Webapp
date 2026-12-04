@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-04 · เว็บส่งภาพและหน้า PDF สแกนให้ AI อ่าน (เหมือน Desktop)
+
+- เดิมบน Cloud Workspace ไฟล์ภาพแนบได้แต่ AI ไม่เห็นเนื้อหา (`files` อ่านแค่ไฟล์ข้อความ) และ PDF สแกนไม่มีข้อความให้อ่าน
+- ตอนกดส่ง เบราว์เซอร์วาดภาพที่แนบ (PNG/JPG/WebP) และหน้า PDF ที่ไม่มีชั้นข้อความ เป็น JPEG ด้านยาวไม่เกิน 1,600 px (1,280 px เมื่อเกิน 20 หน้า) ไม่เกิน 30 ภาพและ 15 MB ต่อครั้ง ตามเกณฑ์ `pdf-pages.ts` ของ Desktop (`web/src/vision-images.ts`) PDF ที่มีข้อความยังอ่านผ่าน `doc_outline`/`doc_section` เหมือนเดิม ไฟล์ต้นฉบับไม่เปลี่ยน
+- `AskInput.images` ส่งภาพไปกับรอบนั้นรอบเดียว runtime ส่งเป็น image part ให้ engine (`options.images` แบบ Desktop) แล้ว AI gateway ส่งต่อให้โมเดลอ่านภาพ (`routes.images`) ภาพไม่ถูกส่งซ้ำในรอบถัดไป
+- Local LLM อ่านภาพไม่ได้: Gateway ตอบ `VISION_LOCAL_UNSUPPORTED` และงานตั้งเวลาไม่รับภาพ
+- ข้อจำกัด: ข้อมูลส่วนบุคคลในภาพปิดบังไม่ได้ (ข้อความยังผ่านการตรวจเหมือนเดิม) ภาพไปที่ OpenRouter แบบ ZDR ตามที่ AI gateway บังคับ ต้องตั้งโมเดลอ่านภาพใน `ai-gateway.json` ก่อนใช้งานจริง
+- เพิ่มการทดสอบใน `server/test/workspace-engine.test.ts` และ `server/test/gateway.test.ts` ตรวจในเบราว์เซอร์จริงด้วยไฟล์สังเคราะห์ (ภาพ 2400×1800 → 1600×1200, PDF สแกน 3 หน้า → 3 ภาพ, PDF ข้อความ → ไม่มีภาพ, 31 ภาพ → `ATTACH_IMAGES_LIMIT`)
+
 ## 2026-12-04 · ย้าย engine (`harness/`) ไป Desktop 0.6.51
 
 - อัปเดต submodule `harness/` เป็น `desktop-v0.6.51` (`778902d`) เว็บได้หนึ่งขั้นของ AI รอได้ 20 นาที (เดิม 10 นาที) และตัวส่งคำขอแบบ OpenAI-compatible รอได้ 20 นาที เหมือน Desktop รวมถึงหมวด A (A1–A19) ในชุดเอกสารเบิกจ่ายที่ใช้โค้ดร่วมกับ Desktop

@@ -250,8 +250,11 @@ const methods: Record<string, (params: unknown) => unknown> = {
       scheduled,
       google,
       aiSource = 'organization',
+      images,
     } = AskInput.parse(params);
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
+    if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
+    if (images && scheduled) throw new Error('INVALID_INPUT');
     const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
@@ -307,18 +310,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
               allowKnowledge: true,
             })
           : drafting
-            ? engine.work.run(
-                id,
-                text,
-                '',
-                true,
-                skill,
-                'draft',
-                undefined,
-                [],
-                documentTool ? { documentTool } : {},
-              )
-            : engine.work.run(id, text, sourceText, true, skill, 'chat');
+            ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
+                ...(documentTool ? { documentTool } : {}),
+                ...(images ? { images } : {}),
+              })
+            : images
+              ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
+                engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
+              : engine.work.run(id, text, sourceText, true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
