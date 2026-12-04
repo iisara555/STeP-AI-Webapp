@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-04 · เปิด Skill ฉบับร่าง "นัดประชุมลงปฏิทินองค์กร" บนเว็บ
+
+- เพิ่ม `step-calendar-scheduler` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และชื่อไทยใน `packages/harness-core/src/skill-labels.ts` ตามที่เจ้าของขอเพิ่ม Skill นัดหมายลง Google Calendar ยังคงสถานะ draft ไม่ได้อนุมัติแทนผู้มีอำนาจ
+- Skill อยู่ใน Harness PR "Add step-calendar-scheduler draft Skill" จะขึ้นบนหน้า Skills ของเว็บเมื่อเลื่อน harness pin ไป Desktop release ที่มี Skill นี้ ก่อนหน้านั้นรายการนี้ไม่มีผล
+- ทดสอบ: `server/test/gateway.test.ts`
+
 ## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop
 
 - เพิ่ม `server/src/tool-format.ts` (`normalizingToolAdapter`, `normalizeToolTagReply`, `stripStreamingToolTags`) และต่อเข้า `server/src/workspace/runtime-main.ts` เพื่อแปลงแท็ก `<tool_use>` / `<tool_call>` ที่โมเดลบางรุ่นส่งออกมา (เช่นระหว่างเปิด `reference` หรือ `browser`) ให้เป็น `step-tool` JSON ให้ ToolLoop ทำงานจริงและไม่หลุดแท็กดิบออกแชท

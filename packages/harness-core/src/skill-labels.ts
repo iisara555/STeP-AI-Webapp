@@ -11,6 +11,7 @@ export const THAI_NAMES: Record<string, string> = {
   'document-review': 'ตรวจเอกสารทั่วไปก่อนส่ง',
   'evidence-before-approval': 'ตรวจหลักฐานก่อนอนุมัติ',
   'google-workspace': 'ทำงานกับ Google Workspace',
+  'step-calendar-scheduler': 'นัดประชุมลงปฏิทินองค์กร',
   'hr-policy-lookup': 'ถามสิทธิและระเบียบงานบุคคล',
   'iso9001-audit-readiness': 'เตรียมตรวจประเมิน ISO 9001',
   'lab-result-review': 'ทบทวนผลทดสอบในห้องปฏิบัติการ',
