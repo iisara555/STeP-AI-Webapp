@@ -32,12 +32,17 @@ import { KnowledgeSection } from './KnowledgeSection.tsx';
 const cloud = cloudMode();
 const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
-/** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
+/** Google Workspace permissions a Cloud Workspace person can grant (writes always ask per-action confirmation). */
 const CLOUD_GOOGLE: [string, string][] = [
   ['calendar-read', 'อ่านนัดหมายใน Google Calendar'],
+  ['calendar', 'สร้างและแก้ไขนัดหมายใน Google Calendar'],
   ['tasks-read', 'อ่านงานใน Google Tasks'],
+  ['tasks', 'สร้างและแก้ไขงานใน Google Tasks'],
   ['gmail-read', 'อ่านอีเมลใน Gmail'],
+  ['gmail-draft', 'สร้างและแก้ไขฉบับร่างอีเมลใน Gmail'],
+  ['gmail-send', 'ส่งอีเมลผ่าน Gmail'],
   ['drive-read', 'อ่านไฟล์ใน Google Drive'],
+  ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides และ Drive'],
 ];
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
@@ -471,34 +476,26 @@ export function SettingsView({
                 </div>
                 <ul className="plain-list">
                   {cloud ? (
-                    // Before connecting the person picks what to allow (Gmail and Drive are off unless picked);
-                    // after, the list is what Google actually granted.
-                    CLOUD_GOOGLE.map(([id, label]) =>
-                      google && google.status !== 'none' ? (
-                        google.services?.includes(id) && (
-                          <li key={id}>
-                            <CheckCircle2 size={17} />
-                            {label}
-                          </li>
-                        )
-                      ) : (
-                        <li key={id}>
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={chosen.includes(id)}
-                              disabled={chosen.length === 1 && chosen.includes(id)}
-                              onChange={(e) =>
-                                setChosen((old) =>
-                                  e.target.checked ? [...old, id] : old.filter((value) => value !== id),
-                                )
-                              }
-                            />
-                            {label}
-                          </label>
-                        </li>
-                      ),
-                    )
+                    CLOUD_GOOGLE.map(([id, label]) => (
+                      <li key={id}>
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(id)}
+                            disabled={chosen.length === 1 && chosen.includes(id)}
+                            onChange={(e) =>
+                              setChosen((old) =>
+                                e.target.checked ? [...old, id] : old.filter((value) => value !== id),
+                              )
+                            }
+                          />
+                          <span>{label}</span>
+                          {google?.status === 'ready' && google.services?.includes(id) && (
+                            <CheckCircle2 size={15} aria-label="อนุญาตแล้ว" />
+                          )}
+                        </label>
+                      </li>
+                    ))
                   ) : (
                     <>
                       <li>

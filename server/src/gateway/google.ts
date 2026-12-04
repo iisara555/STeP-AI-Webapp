@@ -5,11 +5,18 @@
 // (desktop/electron/google-operations.ts), limited to the read-only ones of the services the person granted.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { googleInvocation, type GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
+import { hasGoogleScope } from '../../../harness/desktop/src/google-services.ts';
 import type { Audit } from './audit.ts';
 import { GatewayError } from './runs.ts';
 import { UserJsonFile } from './user-json.ts';
-import { CLOUD_GOOGLE_SERVICES, GOOGLE_READS, type CloudGoogleService } from '../google-reads.ts';
+import {
+  CLOUD_GOOGLE_SERVICES,
+  GOOGLE_OPERATION_SERVICES,
+  GOOGLE_READS,
+  cloudGoogleInvocation,
+  type CloudGoogleRequest,
+  type CloudGoogleService,
+} from '../google-reads.ts';
 import { googleMailContent } from '../../../harness/desktop/electron/google-mail.ts';
 
 const AUTH = 'https://www.googleapis.com/auth/';
@@ -17,7 +24,7 @@ export { CLOUD_GOOGLE_SERVICES, type CloudGoogleService };
 export const GoogleServices = z
   .array(z.enum(Object.keys(CLOUD_GOOGLE_SERVICES) as [CloudGoogleService, ...CloudGoogleService[]]))
   .min(1)
-  .max(4);
+  .max(9);
 const READS = GOOGLE_READS;
 
 export type GoogleStatus = 'none' | 'ready' | 'paused' | 'reauth_required';
@@ -94,7 +101,7 @@ export class GoogleService {
       scope: [
         'openid',
         'email',
-        ...services.flatMap((s) => CLOUD_GOOGLE_SERVICES[s].map((x) => AUTH + x)),
+        ...new Set(services.flatMap((s) => CLOUD_GOOGLE_SERVICES[s].map((x) => AUTH + x))),
       ].join(' '),
       state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
@@ -152,7 +159,7 @@ export class GoogleService {
     }
     const granted = String(tokens.scope ?? '').split(/\s+/);
     const services = pending.services.filter((s) =>
-      CLOUD_GOOGLE_SERVICES[s].every((scope) => granted.includes(AUTH + scope)),
+      CLOUD_GOOGLE_SERVICES[s].every((scope) => hasGoogleScope(granted, AUTH + scope)),
     );
     if (!services.length) {
       await this.revoke(tokens.refresh_token);
@@ -206,13 +213,13 @@ export class GoogleService {
       : null;
   }
 
-  /** One of Desktop's read operations on this person's account. */
-  async read(userId: string, request: GoogleRequest): Promise<unknown> {
-    const service = READS[request.operation];
-    if (!service) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+  /** One of the supported Google read operations on this person's account. */
+  async read(userId: string, request: CloudGoogleRequest): Promise<unknown> {
+    const allowed = GOOGLE_OPERATION_SERVICES[request.operation];
+    if (!allowed || !(request.operation in READS)) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
     let invocation;
     try {
-      invocation = googleInvocation(request);
+      invocation = cloudGoogleInvocation(request);
     } catch {
       throw new GatewayError('INVALID_GOOGLE_INPUT');
     }
@@ -222,7 +229,8 @@ export class GoogleService {
     if (!stored) throw new GatewayError('GOOGLE_NOT_CONNECTED');
     if (stored.status === 'paused') throw new GatewayError('GOOGLE_PAUSED');
     if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
-    if (!stored.services.includes(service)) throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    if (!allowed.some((service) => stored.services.includes(service)))
+      throw new GatewayError('GOOGLE_SCOPE_MISSING');
     for (let attempt = 0; ; attempt++) {
       const token = await this.accessToken(userId, stored);
       const response = await this.fetch(invocation.url, {
@@ -252,6 +260,70 @@ export class GoogleService {
         return request.operation === 'gmail.get' ? googleMailContent(data) : data;
       } catch {
         throw new GatewayError('GOOGLE_SERVICE_ERROR');
+      }
+    }
+  }
+
+  /** One of the supported Google write/edit operations on this person's account (confirmed per action in tool loop). */
+  async write(userId: string, request: CloudGoogleRequest): Promise<unknown> {
+    const allowed = GOOGLE_OPERATION_SERVICES[request.operation];
+    if (!allowed || request.operation in READS) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+    let invocation;
+    try {
+      invocation = cloudGoogleInvocation(request);
+    } catch {
+      throw new GatewayError('INVALID_GOOGLE_INPUT');
+    }
+    if (!invocation.write || invocation.method === 'GET')
+      throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+    const stored = await this.file.read(userId);
+    if (!stored) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+    if (stored.status === 'paused') throw new GatewayError('GOOGLE_PAUSED');
+    if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
+    if (!allowed.some((service) => stored.services.includes(service)))
+      throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    const serializedBody =
+      typeof invocation.payload === 'string'
+        ? invocation.payload
+        : invocation.body !== undefined
+          ? JSON.stringify(invocation.body)
+          : undefined;
+    const contentType =
+      invocation.contentType || (serializedBody !== undefined ? 'application/json' : undefined);
+    for (let attempt = 0; ; attempt++) {
+      const token = await this.accessToken(userId, stored);
+      const response = await this.fetch(invocation.url, {
+        method: invocation.method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(contentType ? { 'content-type': contentType } : {}),
+        },
+        ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (response.status === 401 && attempt === 0) {
+        this.tokens.delete(userId);
+        continue;
+      }
+      if (!response.ok)
+        throw new GatewayError(
+          response.status === 401
+            ? 'GOOGLE_REAUTH_REQUIRED'
+            : response.status === 403
+              ? 'GOOGLE_POLICY_BLOCKED'
+              : response.status === 429
+                ? 'GOOGLE_RATE_LIMIT'
+                : 'GOOGLE_SERVICE_ERROR',
+        );
+      if (response.status === 204) return { ok: true };
+      const text = await response.text();
+      if (text.length > RESULT_LIMIT) throw new GatewayError('GOOGLE_RESULT_TOO_LARGE');
+      if (!text.trim()) return { ok: true };
+      try {
+        return JSON.parse(text);
+      } catch {
+        return { ok: true };
       }
     }
   }

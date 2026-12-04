@@ -19,7 +19,13 @@ import {
   enrichDelimitedAttachmentText,
   formatWorkbookForAttachment,
 } from '../../harness/desktop/electron/spreadsheet-attachment.ts';
-import { googleInstructions, googleOperations, runGoogle } from './google-tool.ts';
+import { cloudGoogleInvocation } from './google-reads.ts';
+import {
+  formatGoogleWriteConfirmation,
+  googleInstructions,
+  googleOperations,
+  runGoogle,
+} from './google-tool.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
 export type WorkspaceToolsOptions = {
@@ -336,20 +342,45 @@ export function workspaceToolsHost(
           return { path: within, ...page(text, a.offset) };
         }
         case 'google_workspace': {
-          // The Gateway checks the owner's active run, saved connection and service scope before reading.
+          // The Gateway checks the owner's active run, saved connection and service scope before running.
+          // Writes always require explicit per-action confirmation from the employee in chat (ADR 0002).
           if (!google) throw new Error('TOOL_DENIED');
           if (a.action === 'list')
             return { account: google.grant.account, operations: googleOperations(google.grant) };
           if (
-            a.body !== undefined ||
-            (a.params !== undefined && (typeof a.params !== 'object' || Array.isArray(a.params)))
+            (a.params !== undefined &&
+              (typeof a.params !== 'object' || a.params === null || Array.isArray(a.params))) ||
+            (a.body !== undefined && (typeof a.body !== 'object' || a.body === null || Array.isArray(a.body)))
           )
             throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
-          if (!googleOperations(google.grant).some((op) => op.operation === target))
+          const op = googleOperations(google.grant).find((entry) => entry.operation === target);
+          if (!op)
             throw new Error(
               /^[a-z]+\./.test(target) ? 'GOOGLE_SCOPE_MISSING' : 'GOOGLE_OPERATION_UNSUPPORTED',
             );
-          return { operation: target, data: await google.read(target, a.params as Record<string, unknown>) };
+          const params = a.params as Record<string, unknown> | undefined;
+          const body = a.body as Record<string, unknown> | undefined;
+          if (!op.write) {
+            if (body !== undefined) throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
+            return { operation: target, data: await google.read(target, params) };
+          }
+          if (!google.write || !harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+          // Validate payload shape before bothering the user with a confirmation card.
+          cloudGoogleInvocation({ operation: target, params, body });
+          const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
+          const answer = await harness.ask(
+            scope.sessionId,
+            confirmPrompt,
+            ['ยืนยันดำเนินการ', 'ยกเลิก'],
+            signal,
+          );
+          if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
+            throw new Error('GOOGLE_WRITE_CANCELLED');
+          return {
+            operation: target,
+            confirmed: true,
+            data: await google.write(target, params, body),
+          };
         }
         case 'doc_outline':
         case 'doc_section': {
@@ -404,7 +435,7 @@ export function workspaceToolsHost(
             : tool === 'ask_user'
               ? 'รอคำตอบจากคุณ'
               : tool === 'google_workspace'
-                ? 'กำลังอ่านข้อมูล Google'
+                ? 'กำลังทำงานกับ Google Workspace'
                 : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };

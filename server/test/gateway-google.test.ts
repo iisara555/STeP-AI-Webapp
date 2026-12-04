@@ -299,7 +299,7 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
       status: 'none',
       services: [],
     });
-    assert.equal((await call('POST', '/api/google/connect', { services: ['gmail-send'] })).status, 400);
+    assert.equal((await call('POST', '/api/google/connect', { services: ['chat'] })).status, 400);
     const { url } = await (await call('POST', '/api/google/connect', { services: ['calendar-read'] })).json();
     const state = new URL(url).searchParams.get('state')!;
 

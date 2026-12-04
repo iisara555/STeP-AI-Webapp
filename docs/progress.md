@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-04 · เปิดอีเมลองค์กร (@step.cmu.ac.th) และเพิ่มสิทธิ์เขียน/แก้ไข Google Workspace (ADR 0002)
+
+- เพิ่ม `org-email-privacy.ts` (`STEP_ORG_EMAIL_DOMAINS` ค่าเริ่มต้น `step.cmu.ac.th`) ครอบ `scanText` ใน Workspace runtime เพื่อไม่ให้ปิดบังอีเมลทางการของบุคลากรองค์กร ขณะที่ยังปิดบังอีเมลส่วนตัว เบอร์โทรไทย เลขบัตรประชาชน และคีย์/โทเคนตามเดิม
+- ขยายการเชื่อมต่อและเครื่องมือ `google_workspace` ให้รองรับการเขียนและแก้ไขบน Google Calendar (สร้าง/แก้ไข/ลบนัดหมาย), Tasks (สร้าง/แก้ไข/ทำเสร็จ/ลบ), Gmail (ร่าง/แก้ไข/ลบฉบับร่าง และส่งอีเมล) และ Drive/Docs/Sheets/Slides (สร้าง/แก้ไข/อัปโหลด)
+- บังคับยืนยันทีละคำสั่งผ่านการ์ดถามผู้ใช้ในแชตทุกครั้งก่อนเขียน/แก้ไขข้อมูลภายนอกตาม ADR 0002 (ไม่จำข้ามคำสั่ง และปิดการเขียนในงานตั้งเวลา)
+- อัปเดตหน้า `การตั้งค่า → Google` ให้เลือกสิทธิ์อ่านและเขียน/แก้ไขแยกตามบริการพร้อมปุ่ม `อัปเดตสิทธิ์ Google`
+- เพิ่มการทดสอบ `server/test/org-email-and-google-writes.test.ts` และรัน `check`, `check:engine-pin`, `harness:reference`, `test`, `test:db`, `test:engine` และ `build` บน Linux (`ik-node-01`)
+
 ## 2026-12-03 · Desktop Parity 7 รายการ (ชุดเอกสารเบิกจ่าย, โลโก้/ธีม/ฟอนต์ PWA, คลังความรู้ STeP, ดูไฟล์ workspace, Mermaid/KaTeX/Callout/QuestionCard)
 
 - อัปเดต submodule `harness/` เป็น `desktop-v0.6.50` (`2422c0f`) พร้อมซิงก์ `web/src/theme.css`, `web/src/chat-rich.css` และ `web/src/desktop-ui.css` (รวมสไตล์ `work.css` สำหรับตัวอย่างไฟล์และการ์ดคำถาม)
