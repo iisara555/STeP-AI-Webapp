@@ -1,15 +1,20 @@
-// Receipt checks in Cloud Workspace (the web's "ตรวจใบเสร็จ AFP"). The organization's Thai OCR on this machine
-// (Typhoon OCR V2 0.8B with a PaddleOCR number check, STeP-AI-Harness experiments/local-thai-ocr) reads the receipt;
-// the organization's AI then sorts that text into the receipt checks, with the owner's own AI token as each runtime
-// gets. The image never goes to the AI. Results stay in one file per person, outside every Workspace, and only the
-// person who started a check can read or review it.
+// Receipt checks in Cloud Workspace (the web's "ตรวจใบเสร็จ AFP"). When the organization's AI says its model reads
+// pictures (the AI gateway sends them to its picture reader, docs/ai-gateway.md), the AI reads the receipt itself, with
+// the owner's own AI token as each runtime gets. Otherwise, or when that reading fails, the organization's Thai OCR on
+// this machine (Typhoon OCR V2 0.8B with a PaddleOCR number check, STeP-AI-Harness experiments/local-thai-ocr) reads
+// it and the AI sorts only that text into the receipt checks. Results stay in one file per person, outside every
+// Workspace, and only the person who started a check can read or review it.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { RECEIPT_BUYER, SYSTEM_RULES } from '../../../packages/harness-core/src/index.ts';
 import { receiptOcrHint } from '../../../packages/harness-core/src/receipt-ocr.ts';
-import { normalizeReceipt, receiptSchema } from '../../../supabase/functions/_shared/receipt.ts';
+import {
+  normalizeReceipt,
+  RECEIPT_IMAGE_PROMPT,
+  receiptSchema,
+} from '../../../supabase/functions/_shared/receipt.ts';
 import { parse, UserId, type ProviderGrant } from '../workspace/contract.ts';
 import { codeOf, GatewayError } from './runs.ts';
 
@@ -26,7 +31,7 @@ export type ReceiptCheck = {
   startedAt: string;
   finishedAt?: string;
   result?: ReceiptResult;
-  /** What the OCR reported about its reading; never the text itself. */
+  /** What the OCR reported about its reading; never the text itself. None when the AI read the picture. */
   ocr?: { engine: string; reviewLines: number };
   /** The person's own corrected and confirmed result. */
   review?: ReceiptResult;
@@ -35,8 +40,10 @@ export type ReceiptCheck = {
 
 export type ReceiptOptions = {
   dataRoot: string;
-  /** The Thai OCR service; without it no check can start (RECEIPT_OCR_UNAVAILABLE). */
+  /** The Thai OCR service: the reader when the AI cannot read pictures, and the fallback when it fails. */
   ocrUrl?: string;
+  /** Let the AI read the receipt picture itself when its model lists image input (STEP_RECEIPT_VISION, default on). */
+  vision?: boolean;
   /** The same AI address, model and owner's token a runtime gets. */
   ai: (ownerId: string) => ProviderGrant | Promise<ProviderGrant>;
   /** Counts the check as one of the person's runs today; throws when none is left. */
@@ -52,6 +59,16 @@ export type ReceiptOptions = {
 export const RECEIPT_HISTORY = 100;
 /** Largest receipt file the OCR is given (the web prepares images well below this). */
 export const RECEIPT_MAX_BYTES = 25 * 1024 * 1024;
+/** Largest receipt the AI is sent as a picture; as base64 it stays under the AI gateway's 24 MiB request limit. */
+export const RECEIPT_VISION_MAX_BYTES = 15 * 1024 * 1024;
+const MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
+/** How long a model's listed input kinds are trusted before asking again. */
+const MODALITIES_TTL_MS = 10 * 60_000;
 
 const EXTENSIONS: [string, (b: Uint8Array) => boolean][] = [
   ['jpg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
@@ -88,8 +105,19 @@ OCR>>>`;
 
 const SIGNATURE_NOTE = 'ลายเซ็นตรวจจากข้อความไม่ได้ ให้ดูจากภาพต้นฉบับ';
 
-/** The AI's answer as a checked receipt result; the signature is never taken as seen from text alone. */
-export function receiptFromAnswer(content: string): ReceiptResult {
+/** The receipt as the AI is sent it: a picture as an image, a PDF as a file, always under a fixed name. */
+export function receiptPart(bytes: Uint8Array, extension: string) {
+  const data = `data:${MIME[extension]};base64,${Buffer.from(bytes).toString('base64')}`;
+  return extension === 'pdf'
+    ? { type: 'file', file: { filename: 'receipt.pdf', file_data: data } }
+    : { type: 'image_url', image_url: { url: data } };
+}
+
+/**
+ * The AI's answer as a checked receipt result. From OCR text the signature is never taken as seen; from the picture
+ * the AI may report one, and normalizeReceipt still notes that it does not confirm who signed.
+ */
+export function receiptFromAnswer(content: string, fromPicture = false): ReceiptResult {
   const start = content.indexOf('{');
   const end = content.lastIndexOf('}');
   if (start < 0 || end <= start) throw new GatewayError('RECEIPT_AI_INVALID');
@@ -100,13 +128,15 @@ export function receiptFromAnswer(content: string): ReceiptResult {
     throw new GatewayError('RECEIPT_AI_INVALID');
   }
   if (!parsed || typeof parsed !== 'object') throw new GatewayError('RECEIPT_AI_INVALID');
-  parsed.signature = 'uncertain';
-  if (Array.isArray(parsed.checks))
-    for (const check of parsed.checks)
-      if (check && /ลายเซ็น|signature/i.test(String(check.field)) && check.status === 'found')
-        check.status = 'uncertain';
-  if (Array.isArray(parsed.warnings) && !parsed.warnings.includes(SIGNATURE_NOTE))
-    parsed.warnings = [SIGNATURE_NOTE, ...parsed.warnings].slice(0, 15);
+  if (!fromPicture) {
+    parsed.signature = 'uncertain';
+    if (Array.isArray(parsed.checks))
+      for (const check of parsed.checks)
+        if (check && /ลายเซ็น|signature/i.test(String(check.field)) && check.status === 'found')
+          check.status = 'uncertain';
+    if (Array.isArray(parsed.warnings) && !parsed.warnings.includes(SIGNATURE_NOTE))
+      parsed.warnings = [SIGNATURE_NOTE, ...parsed.warnings].slice(0, 15);
+  }
   try {
     return normalizeReceipt(parsed);
   } catch {
@@ -140,6 +170,8 @@ export class ReceiptService {
   /** One OCR at a time: it uses most of the machine's CPU for about a minute a page. */
   private ocrQueue: Promise<unknown> = Promise.resolve();
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** Whether each AI address and model reads pictures, as its /models listing said, and when that was asked. */
+  private readonly modalities = new Map<string, { pictures: boolean; at: number }>();
 
   constructor(private readonly options: ReceiptOptions) {
     this.http = options.fetch ?? fetch.bind(globalThis);
@@ -147,12 +179,12 @@ export class ReceiptService {
   }
 
   get available() {
-    return Boolean(this.options.ocrUrl);
+    return Boolean(this.options.ocrUrl || this.options.vision);
   }
 
   /** Starts a check of `bytes`, the receipt itself or the web's prepared copy of it; the reading goes on alone. */
   async start(userId: string, workspaceId: string, file: string, bytes: Uint8Array): Promise<ReceiptCheck> {
-    if (!this.options.ocrUrl) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
+    if (!this.available) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
     if (!bytes.length) throw new GatewayError('FILE_EMPTY');
     if (bytes.length > RECEIPT_MAX_BYTES) throw new GatewayError('FILE_TOO_LARGE');
     const extension = receiptExtension(bytes);
@@ -236,10 +268,56 @@ export class ReceiptService {
   }
 
   private async read(userId: string, bytes: Uint8Array, extension: string) {
+    const grant = await this.options.ai(userId);
+    if (
+      this.options.vision &&
+      bytes.length <= RECEIPT_VISION_MAX_BYTES &&
+      (await this.readsPictures(grant))
+    ) {
+      try {
+        const content = await this.ask(grant, {
+          model: grant.model,
+          stream: false,
+          temperature: 0,
+          max_tokens: 4096,
+          messages: [
+            { role: 'system', content: SYSTEM_RULES },
+            {
+              role: 'user',
+              content: [{ type: 'text', text: RECEIPT_IMAGE_PROMPT }, receiptPart(bytes, extension)],
+            },
+          ],
+        });
+        return { result: receiptFromAnswer(content, true) };
+      } catch (error) {
+        // The Thai OCR reads it instead when the AI service failed or answered out of shape; a used-up AI limit
+        // would stop the text reading too, so it ends the check here.
+        if (!this.options.ocrUrl || !['AI_SERVICE_ERROR', 'RECEIPT_AI_INVALID'].includes(codeOf(error)))
+          throw error;
+      }
+    }
+    if (!this.options.ocrUrl) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
     const ocrResult = await this.queueOcr(() => this.ocr(bytes, extension));
     const hint = receiptOcrHint(ocrResult as Parameters<typeof receiptOcrHint>[0]);
     if (!hint) throw new GatewayError('RECEIPT_UNREADABLE');
-    const grant = await this.options.ai(userId);
+    const content = await this.ask(grant, {
+      model: grant.model,
+      stream: false,
+      temperature: 0,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_RULES },
+        { role: 'user', content: receiptPrompt(hint.text, hint.engine) },
+      ],
+    });
+    return {
+      result: receiptFromAnswer(content),
+      ocr: { engine: hint.engine, reviewLines: hint.reviewLines },
+    };
+  }
+
+  /** One answer from the organization's AI, with the owner's own token. */
+  private async ask(grant: ProviderGrant, request: object): Promise<string> {
     let response: Response;
     try {
       response = await this.http(`${grant.baseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -248,16 +326,7 @@ export class ReceiptService {
           'Content-Type': 'application/json',
           ...(grant.token ? { Authorization: `Bearer ${grant.token}` } : {}),
         },
-        body: JSON.stringify({
-          model: grant.model,
-          stream: false,
-          temperature: 0,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: SYSTEM_RULES },
-            { role: 'user', content: receiptPrompt(hint.text, hint.engine) },
-          ],
-        }),
+        body: JSON.stringify(request),
         signal: AbortSignal.timeout(this.options.aiTimeoutMs ?? 5 * 60_000),
       });
     } catch {
@@ -271,10 +340,38 @@ export class ReceiptService {
     } | null;
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string') throw new GatewayError('RECEIPT_AI_INVALID');
-    return {
-      result: receiptFromAnswer(content),
-      ocr: { engine: hint.engine, reviewLines: hint.reviewLines },
-    };
+    return content;
+  }
+
+  /**
+   * Whether the AI's model takes pictures, from its /models listing (input_modalities, as Desktop reads it). A model
+   * that lists none, or a listing that cannot be read, counts as text only, so the OCR reads the receipt.
+   */
+  private async readsPictures(grant: ProviderGrant) {
+    const base = grant.baseUrl.replace(/\/$/, '');
+    const key = `${base} ${grant.model}`;
+    const known = this.modalities.get(key);
+    if (known && this.now() - known.at < MODALITIES_TTL_MS) return known.pictures;
+    let pictures = false;
+    try {
+      const response = await this.http(`${base}/models`, {
+        headers: grant.token ? { Authorization: `Bearer ${grant.token}` } : {},
+        signal: AbortSignal.timeout(15_000),
+      });
+      const listing = response.ok
+        ? ((await response.json()) as {
+            data?: { id?: unknown; architecture?: { input_modalities?: unknown } }[];
+          })
+        : null;
+      const modalities = listing?.data?.find((model) => model?.id === grant.model)?.architecture
+        ?.input_modalities;
+      pictures = Array.isArray(modalities) && modalities.includes('image');
+    } catch {
+      // Unreachable just now: the OCR reads this one, and the next check asks again.
+      return false;
+    }
+    this.modalities.set(key, { pictures, at: this.now() });
+    return pictures;
   }
 
   private async ocr(bytes: Uint8Array, extension: string) {

@@ -199,6 +199,8 @@ const server = createGateway({
   receipts: new ReceiptService({
     dataRoot,
     ocrUrl,
+    // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
+    vision: process.env.STEP_RECEIPT_VISION !== 'off',
     ai: grant,
     reserve: (ownerId) => runs.reserveDaily(ownerId),
   }),
