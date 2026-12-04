@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-05 · AI ตอบกลับมาว่าง ถามซ้ำ 1 ครั้งก่อนขึ้น PROVIDER_STREAM_INCOMPLETE
+
+- อาการ (2026-12-04 17:26 UTC, :10000): แชตเบิกค่าเดินทางถามต่อ "จาก step ไปหอประชุม มช" แล้วขึ้น "ทำรายการไม่สำเร็จ" `PROVIDER_STREAM_INCOMPLETE` หลังเครื่องมือ 4 ครั้ง ledger ของ AI gateway บันทึกรอบสุดท้ายว่า `ok` (out 422 token) แต่ไม่มีข้อความคำตอบเลย คือ DeepSeek (step-chat) ส่งความคิด (reasoning) อย่างเดียวแล้วปิด stream ปกติ engine (`compatible.js`) จึงโยน error ทันที แชตเดียวกันเคยเป็นแบบเดียวกันตอน 16:06 UTC และกดลองใหม่แล้วผ่าน
+- `server/src/empty-answer-retry.ts` (`emptyAnswerRetryAdapter`) ครอบ adapter ใน `server/src/workspace/runtime-main.ts`: ถ้าได้ `PROVIDER_STREAM_INCOMPLETE` ถามคำขอเดิมซ้ำ 1 ครั้ง ข้อความที่แสดงไปแล้ว (stream ขาดกลางทาง) ถูกถอนก่อน ถ้าถอนไม่ได้จะไม่ถามซ้ำ token ของรอบที่ล้มยังนับรวม ยกเลิกแล้วไม่ถามซ้ำ ล้มซ้ำ 2 ครั้งยังขึ้น error เดิม
+- AI gateway (`server/src/ai-proxy/proxy.ts`) log บรรทัด `ai stream empty answer <model> <finish_reason> reasoning=<chars>` เมื่อ stream จบปกติแต่ไม่มีคำตอบและไม่มี tool call (นับขนาดอย่างเดียว ไม่เก็บข้อความ)
+- ทดสอบ: `server/test/empty-answer-retry.test.ts`
+- ยังไม่ทำ: Desktop ใช้ engine เดียวกันและอาจเจอแบบเดียวกันบน "AI ขององค์กร" ถ้าจะแก้ต้องเป็น Harness PR
+
 ## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop
 
 - เพิ่ม `server/src/tool-format.ts` (`normalizingToolAdapter`, `normalizeToolTagReply`, `stripStreamingToolTags`) และต่อเข้า `server/src/workspace/runtime-main.ts` เพื่อแปลงแท็ก `<tool_use>` / `<tool_call>` ที่โมเดลบางรุ่นส่งออกมา (เช่นระหว่างเปิด `reference` หรือ `browser`) ให้เป็น `step-tool` JSON ให้ ToolLoop ทำงานจริงและไม่หลุดแท็กดิบออกแชท
