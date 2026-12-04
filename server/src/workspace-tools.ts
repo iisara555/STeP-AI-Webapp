@@ -99,7 +99,7 @@ export const WORKSPACE_TOOLS = [
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
 Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 {"tool":"reference","input":"document-id"}
-\`\`\` then stop and wait for <tool_results>.
+\`\`\` then stop and wait for <tool_results>. NEVER wrap tool requests in XML tags like <tool_use> or <tool_call>.
 - skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md or examples/...md reads one scoped file of that Skill).
 - reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section; args.action=catalog with empty input lists documents).
 - files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. The privacy check applies.

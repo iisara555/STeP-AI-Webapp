@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop
+
+- เพิ่ม `server/src/tool-format.ts` (`normalizingToolAdapter`, `normalizeToolTagReply`, `stripStreamingToolTags`) และต่อเข้า `server/src/workspace/runtime-main.ts` เพื่อแปลงแท็ก `<tool_use>` / `<tool_call>` ที่โมเดลบางรุ่นส่งออกมา (เช่นระหว่างเปิด `reference` หรือ `browser`) ให้เป็น `step-tool` JSON ให้ ToolLoop ทำงานจริงและไม่หลุดแท็กดิบออกแชท
+- ทดสอบ: `server/test/tool-format.test.ts` (รวมเคส `afp-category-a` outline -> ตอบภาษาไทยจริง)
+
 ## 2026-12-04 · เพิ่มเครื่องมือ AI tool loop บน Cloud Workspace เทียบเท่า Desktop
 
 - ขยาย `workspaceToolsHost` (`server/src/workspace-tools.ts`, `server/src/engine.ts`, `server/src/workspace/runtime-main.ts`) ให้รองรับ `web_search`, `web_fetch`, `browser`, `web_extract` (ใช้ `publicUrl` + `fetchPublic` DNS-pinned + `extractWeb` ของ Desktop ป้องกัน SSRF และตรวจ PII ในคำค้นและ URL), `search_files`, `sheet_read`, `session_search`, `plan`/`plan_update` และ `artifact_save`/`artifact_read` ในโฟลเดอร์ของ Workspace นั้น
