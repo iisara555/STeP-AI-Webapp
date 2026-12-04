@@ -126,23 +126,23 @@ Docker socket หรือ SQLite
 - `GET /api/admin/health` สำหรับผู้ดูแลตาม `STEP_ADMINS`: นับ runtime และงานรายวัน ไม่มีชื่อ เจ้าของ หรือเนื้อหา และผู้ดูแลก็ยังเปิด
   Workspace ของคนอื่นไม่ได้
 
-| Method | Path                                                  | ทำอะไร                                                                                  |
-| ------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| GET    | `/healthz`                                            | liveness ไม่ต้อง login                                                                  |
-| GET    | `/api/me`                                             | ตัวตนที่ Gateway เห็น                                                                   |
-| GET    | `/api/workspaces`                                     | Workspace ของตัวเอง                                                                     |
-| POST   | `/api/workspaces`                                     | สร้าง `{ name }`                                                                        |
-| GET    | `/api/workspaces/:ws`                                 | สถานะ                                                                                   |
-| POST   | `/api/workspaces/:ws/start` · `/stop`                 | เปิด/หยุด runtime (ข้อมูลอยู่ครบ)                                                       |
-| GET    | `/api/workspaces/:ws/conversations`                   | บทสนทนา (Workspace ที่หยุดอยู่อ่านจากดัชนี ไม่ปลุก runtime)                             |
-| POST   | `/api/workspaces/:ws/conversations`                   | สร้างบทสนทนาเปล่า                                                                       |
-| GET    | `/api/workspaces/:ws/conversations/:session/messages` | ข้อความในบทสนทนา                                                                        |
-| POST   | `/api/workspaces/:ws/runs`                            | เริ่มงาน `{ text, sessionId? }` ได้ 202 ทันที                                           |
-| GET    | `/api/workspaces/:ws/runs` · `/runs/:run`             | สถานะงาน                                                                                |
-| POST   | `/api/workspaces/:ws/runs/:run/cancel`                | ยกเลิก                                                                                  |
-| GET    | `/api/workspaces/:ws/events`                          | SSE: `run`, `delta`, `discard`, `activity`                                              |
-| GET    | `/api/skills` · `/api/skills/:key`                    | Skill ขององค์กรจาก harness ที่ pin (ไม่รวม draft/retired และ Skill ของผู้ดูแล/นักพัฒนา) |
-| GET    | `/api/admin/health`                                   | ตัวเลขสำหรับผู้ดูแล                                                                     |
+| Method | Path                                                  | ทำอะไร                                                                                                                               |
+| ------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/healthz`                                            | liveness ไม่ต้อง login                                                                                                               |
+| GET    | `/api/me`                                             | ตัวตนที่ Gateway เห็น                                                                                                                |
+| GET    | `/api/workspaces`                                     | Workspace ของตัวเอง                                                                                                                  |
+| POST   | `/api/workspaces`                                     | สร้าง `{ name }`                                                                                                                     |
+| GET    | `/api/workspaces/:ws`                                 | สถานะ                                                                                                                                |
+| POST   | `/api/workspaces/:ws/start` · `/stop`                 | เปิด/หยุด runtime (ข้อมูลอยู่ครบ)                                                                                                    |
+| GET    | `/api/workspaces/:ws/conversations`                   | บทสนทนา (Workspace ที่หยุดอยู่อ่านจากดัชนี ไม่ปลุก runtime)                                                                          |
+| POST   | `/api/workspaces/:ws/conversations`                   | สร้างบทสนทนาเปล่า                                                                                                                    |
+| GET    | `/api/workspaces/:ws/conversations/:session/messages` | ข้อความในบทสนทนา                                                                                                                     |
+| POST   | `/api/workspaces/:ws/runs`                            | เริ่มงาน `{ text, sessionId? }` ได้ 202 ทันที                                                                                        |
+| GET    | `/api/workspaces/:ws/runs` · `/runs/:run`             | สถานะงาน                                                                                                                             |
+| POST   | `/api/workspaces/:ws/runs/:run/cancel`                | ยกเลิก                                                                                                                               |
+| GET    | `/api/workspaces/:ws/events`                          | SSE: `run`, `delta`, `discard`, `activity`                                                                                           |
+| GET    | `/api/skills` · `/api/skills/:key`                    | Skill ขององค์กรจาก harness ที่ pin (ไม่รวม draft/retired และ Skill ของผู้ดูแล/นักพัฒนา ยกเว้น draft ที่เปิดไว้ใน `WEB_DRAFT_SKILLS`) |
+| GET    | `/api/admin/health`                                   | ตัวเลขสำหรับผู้ดูแล                                                                                                                  |
 
 ```bash
 STEP_DATA_ROOT=/srv/step/data \

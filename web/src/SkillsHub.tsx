@@ -107,7 +107,8 @@ export function SkillsHub({
                 ? 'ทีม ' + String(s.metadata.owner).toUpperCase()
                 : 'ใช้ได้ทุกทีม',
               typeof s.metadata.stage === 'string' &&
-                (s.metadata.stage === 'pilot' ? 'ทดลอง' : s.metadata.stage),
+                (({ pilot: 'ทดลอง', draft: 'ฉบับร่าง' } as Record<string, string>)[s.metadata.stage] ??
+                  s.metadata.stage),
             ]
               .filter(Boolean)
               .join(' · ')}

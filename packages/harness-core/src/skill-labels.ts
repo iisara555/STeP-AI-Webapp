@@ -34,6 +34,7 @@ export const THAI_NAMES: Record<string, string> = {
   'designer-brief': 'บรีฟงานออกแบบ',
   'event-concept': 'ออกแบบแนวคิดงานอีเวนต์',
   'event-run-of-show': 'ลำดับงานบนเวที (Run of Show)',
+  'sustainable-event': 'จัดงานอีเวนต์ยั่งยืนและคาร์บอนต่ำ',
   'presentation-design': 'ออกแบบงานนำเสนอ',
   'step-image-prompt': 'เขียน Prompt สร้างภาพ',
   'assumption-challenger': 'ทดสอบสมมติฐาน',
