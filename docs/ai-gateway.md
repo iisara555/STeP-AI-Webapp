@@ -87,6 +87,12 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้เท่ากับ `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` (เช่น `32000`)
 ถ้าไม่ตั้ง engine จะขอคำตอบได้ไม่เกิน 8,192 token และร่างยาวเช่น TOR จะถูกตัด Desktop อ่านค่านี้จาก `/v1/models` เอง
 
+งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
+เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`
+Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 token (ค่าเริ่มต้นของ engine คือ 8,192) โดย AI Gateway ยังตัดตามเพดานในไฟล์ตั้งค่าของตัวเอง
+โมเดล Cloud Workspace ที่ผู้ดูแลเลือกในหน้าตั้งค่าใช้แทนเฉพาะโมเดลแชตหลัก ไม่แทน `step-long`
+ตั้ง `STEP_AI_DOCUMENT_MODEL=none` ใน environment ของ Gateway เพื่อให้ทุกงานใช้ `STEP_AI_MODEL` เหมือนเดิม
+
 ## ดูยอดและเปลี่ยนโมเดลจากเว็บ
 
 บน Cloud Workspace ที่เชื่อมกับ AI gateway ตามค่าด้านบน เปิด **การตั้งค่า → ผู้ดูแลระบบ → OpenRouter**

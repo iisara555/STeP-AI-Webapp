@@ -18,7 +18,13 @@ const TOKEN = 'synthetic-token-for-tests';
  * Nothing leaves the machine. `hold` keeps a request open until released, to stand for a long job.
  */
 async function syntheticProvider() {
-  const requests: { authorization?: string; prompt: string; system: string; maxTokens?: number }[] = [];
+  const requests: {
+    authorization?: string;
+    model?: string;
+    maxTokens?: number;
+    prompt: string;
+    system: string;
+  }[] = [];
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
   let script: ((system: string, prompt: string) => string | undefined) | undefined;
@@ -29,6 +35,7 @@ async function syntheticProvider() {
     const messages = parsed.messages as { role: string; content: string }[];
     requests.push({
       authorization: req.headers.authorization,
+      model: parsed.model,
       maxTokens: parsed.max_tokens,
       prompt: messages.find((m) => m.role === 'user')?.content ?? '',
       system: messages.find((m) => m.role === 'system')?.content ?? '',
@@ -74,7 +81,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
-  grantExtra: { maxOutputTokens?: number } = {},
+  extraGrant: { documentModel?: string; maxOutputTokens?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -87,7 +94,7 @@ async function withWorkspaces(
       baseUrl: provider.baseUrl,
       model: 'synthetic',
       token: TOKEN,
-      ...grantExtra,
+      ...extraGrant,
       ...(local
         ? { local: { baseUrl: local.baseUrl, model: 'synthetic-local', token: 'synthetic-local-secret' } }
         : {}),
@@ -564,4 +571,32 @@ test('a natural-language meeting question reads the connected calendar through t
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));
     assert.equal(calls.length, 1);
   });
+});
+
+test('official-document work runs on the organization document model for that run only, as on Desktop', async () => {
+  await withWorkspaces(
+    async (manager, provider) => {
+      const w = await manager.create('alice', { name: 'เอกสาร' });
+      const { sessionId } = await manager.newConversation('alice', w.id);
+      const drafted = await manager.ask('alice', w.id, {
+        text: 'ช่วยร่างบันทึกข้อความขอใช้ห้องประชุม (ข้อมูลสังเคราะห์)',
+        sessionId,
+        skill: 'thai-official-documents',
+        documentTool: 'memo',
+      });
+      assert.equal(drafted.status, 'review', String(drafted.code));
+      assert.ok(provider.requests.length);
+      assert.deepEqual([...new Set(provider.requests.map((r) => r.model))], ['step-long']);
+      // The document model's full answer allowance, not the engine's 8,192-token default.
+      assert.ok(provider.requests.every((r) => r.maxTokens === 32_000));
+
+      // Plain chat stays on the chat model, also right after a drafting run.
+      const before = provider.requests.length;
+      const chat = await manager.ask('alice', w.id, { text: 'สวัสดี' });
+      assert.equal(chat.answer, 'คำตอบทดสอบ', chat.code ?? '');
+      assert.deepEqual([...new Set(provider.requests.slice(before).map((r) => r.model))], ['synthetic']);
+    },
+    undefined,
+    { documentModel: 'step-long' },
+  );
 });

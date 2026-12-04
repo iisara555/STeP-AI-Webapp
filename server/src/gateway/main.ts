@@ -81,6 +81,10 @@ const runtimeToken = (ownerId: string) => {
   return { token: tokens.sign({ userId: ownerId, email }) };
 };
 
+// Official-document work uses the organization's document model (step-long), as Desktop does on "AI ขององค์กร". On with
+// the organization's AI gateway; STEP_AI_DOCUMENT_MODEL=none keeps every run on STEP_AI_MODEL.
+const documentModel =
+  tokens && process.env.STEP_AI_DOCUMENT_MODEL?.trim() !== 'none' ? 'step-long' : undefined;
 // The answer length the AI gateway allows for STEP_AI_MODEL (its maxOutputTokens); unset keeps the engine's 8,192.
 const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
   ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
@@ -88,6 +92,7 @@ const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
+  ...(documentModel ? { documentModel } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...runtimeToken(ownerId),
 });

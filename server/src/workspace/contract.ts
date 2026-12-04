@@ -76,6 +76,8 @@ export const LocalProviderGrant = EndpointGrant.extend({
 export const AiSource = z.enum(['organization', 'local']);
 
 export const ProviderGrant = EndpointGrant.extend({
+  /** The organization's document model (step-long), used for official-document work as on Desktop. */
+  documentModel: z.string().trim().min(1).max(160).optional(),
   local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),
