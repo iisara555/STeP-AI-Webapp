@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createBrowserServer } from '../src/browser/service.ts';
 import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
-import { workspaceToolsHost } from '../src/workspace-tools.ts';
+import { smartExtractWeb, wantsInteractiveBrowser, workspaceToolsHost } from '../src/workspace-tools.ts';
+import { runtimeEnv } from '../src/workspace/process-driver.ts';
 
 test('web_search, web_fetch, browser, and web_extract work with SSRF/PII blocking and limits', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'step-web-tools-'));
@@ -68,7 +70,7 @@ test('web_search, web_fetch, browser, and web_extract work with SSRF/PII blockin
       /PRIVACY_REVIEW_REQUIRED/,
     );
 
-    // Public fetch & browser alias work
+    // Public fetch & browser work
     const fetched: any = await host.execute(
       { tool: 'web_fetch', input: 'https://example.org/info' },
       controller.signal,
@@ -116,6 +118,176 @@ test('web_search, web_fetch, browser, and web_extract work with SSRF/PII blockin
     assert.equal(fetchedUrls.includes('http://127.0.0.1:8080/secret'), false);
   } finally {
     engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('smartExtractWeb falls back to full document extraction when <main> has only brief widgets', () => {
+  const html =
+    '<html><head><title>STeP Home</title></head><body><section><h2>ข่าวและกิจกรรมล่าสุด</h2><p>เปิดตัวโครงการนวัตกรรมใหม่ 2569</p><a href="https://www.step.cmu.ac.th/activities">กิจกรรมทั้งหมด</a></section><main><h1>2.7K</h1><p>Projects</p></main></body></html>';
+  const ext = smartExtractWeb(html, 'https://www.step.cmu.ac.th/');
+  assert.match(ext.text, /ข่าวและกิจกรรมล่าสุด/);
+  assert.match(ext.text, /เปิดตัวโครงการนวัตกรรมใหม่/);
+  assert.ok(ext.links.some((l) => l.url === 'https://www.step.cmu.ac.th/activities'));
+});
+
+test('browser & browser_control use headless browser sidecar with SSRF check, reject credential actions, and fall back cleanly', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-browser-sidecar-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+
+  const { server, close } = createBrowserServer({
+    renderPage: async (req) => ({
+      url: req.url,
+      title: 'STeP Activities (Chromium)',
+      text: `ข่าวกิจกรรม: ${req.clickText || 'หน้าแรก'}`,
+      headings: [{ level: 1, text: 'กิจกรรมล่าสุด' }],
+      tables: [],
+      links: [{ text: 'รายละเอียด', url: 'https://www.step.cmu.ac.th/activities/1' }],
+      truncated: false,
+      provenance: 'external-untrusted' as const,
+      fetchedAt: new Date().toISOString(),
+      renderedBy: 'chromium' as const,
+    }),
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  const browserUrl = `http://127.0.0.1:${port}`;
+
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: {
+      filesDir: files,
+      allowWeb: () => true,
+      browserUrl,
+      fetchPage: (async (url: string) => ({
+        url,
+        text: '<html><head><title>Fallback</title></head><body><main><p>เนื้อหาสำรอง</p></main></body></html>',
+      })) as any,
+    },
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const host = await engine.harness.tools!({
+    query: 'เปิดเว็บ STeP',
+    sessionId: 's1',
+    team: 'cc',
+    connection: {} as any,
+    contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+    signal: controller.signal,
+    cancel() {},
+    activity() {},
+    search: async () => '',
+  });
+
+  try {
+    const health = await (await fetch(`${browserUrl}/health`)).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.engine, 'chromium');
+
+    // Direct sidecar SSRF check returns 403 WEB_ADDRESS_BLOCKED
+    const blockedRes = await fetch(`${browserUrl}/render`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'http://127.0.0.1:8787/' }),
+    });
+    assert.equal(blockedRes.status, 403);
+
+    const rendered: any = await host.execute(
+      {
+        tool: 'browser_control',
+        input: 'open',
+        args: { action: 'click', url: 'https://www.step.cmu.ac.th/', clickText: 'Activities' },
+      },
+      controller.signal,
+    );
+    assert.equal(rendered.renderedBy, 'chromium');
+    assert.match(rendered.text, /Activities/);
+
+    // Credential / script / write browser actions are refused
+    for (const act of ['fill', 'submit', 'evaluate', 'cookies']) {
+      await assert.rejects(
+        () =>
+          host.execute(
+            { tool: 'browser_control', input: 'https://www.step.cmu.ac.th/', args: { action: act } },
+            controller.signal,
+          ),
+        /BROWSER_ACTION_UNSUPPORTED/,
+      );
+    }
+
+    // wantsInteractiveBrowser routes explicit site/news/browse requests away from web-first
+    assert.equal(wantsInteractiveBrowser('เช็คข่าวหน้าเว็บ https://www.step.cmu.ac.th/ หน่อย'), true);
+    assert.equal(wantsInteractiveBrowser('เข้าเว็บ step.cmu.ac.th ดูข่าวล่าสุด'), true);
+    assert.equal(wantsInteractiveBrowser('เปิดเว็บ STeP ดูประกาศล่าสุด'), true);
+    assert.equal(wantsInteractiveBrowser('วันหยุดราชการปี 2569 มีวันไหนบ้าง'), false);
+
+    // renderBrowser test seam works through createEngine forwarding
+    let seamCalled = false;
+    const seamEngine = await createEngine({
+      dataDir: dir + '-seam',
+      runtime: async () => ({}) as any,
+      policy: serverPolicy({ workspaceTools: true }),
+      workspaceTools: {
+        filesDir: files,
+        allowWeb: () => true,
+        renderBrowser: async (req) => {
+          seamCalled = true;
+          return {
+            url: req.url,
+            title: 'Seam Page',
+            text: 'rendered by test seam',
+            headings: [],
+            tables: [],
+            links: [],
+            truncated: false,
+            provenance: 'external-untrusted',
+            fetchedAt: new Date().toISOString(),
+            renderedBy: 'chromium',
+          };
+        },
+      },
+      publicSearch: async () => '',
+    });
+    const seamHost = await seamEngine.harness.tools!({
+      query: 'เปิดเว็บ',
+      sessionId: 's-seam',
+      team: 'cc',
+      connection: {} as any,
+      contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+      signal: controller.signal,
+      cancel() {},
+      activity() {},
+      search: async () => '',
+    });
+    const seamRes: any = await seamHost.execute(
+      { tool: 'browser', input: 'https://www.step.cmu.ac.th/' },
+      controller.signal,
+    );
+    assert.equal(seamCalled, true);
+    assert.equal(seamRes.renderedBy, 'chromium');
+    seamEngine.close();
+    await rm(dir + '-seam', { recursive: true, force: true });
+
+    // runtimeEnv forwards only loopback STEP_BROWSER_URL
+    const before = process.env.STEP_BROWSER_URL;
+    try {
+      process.env.STEP_BROWSER_URL = 'http://127.0.0.1:8895';
+      assert.equal(
+        runtimeEnv({ workspaceId: 'w', dir: '/tmp/w' } as any).STEP_BROWSER_URL,
+        'http://127.0.0.1:8895',
+      );
+      process.env.STEP_BROWSER_URL = 'http://169.254.169.254/';
+      assert.equal(runtimeEnv({ workspaceId: 'w', dir: '/tmp/w' } as any).STEP_BROWSER_URL, undefined);
+    } finally {
+      if (before === undefined) delete process.env.STEP_BROWSER_URL;
+      else process.env.STEP_BROWSER_URL = before;
+    }
+  } finally {
+    engine.close();
+    await close();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -244,7 +416,7 @@ test('search_files, sheet_read, session_search, plan/plan_update, and artifact_s
       /ATTACH_UNSUPPORTED/,
     );
 
-    // Direct workspaceToolsHost without allowWeb still denies web_fetch (local AI safety)
+    // Direct workspaceToolsHost without allowWeb still denies web_fetch, browser_control, web_search
     const restricted = workspaceToolsHost(
       {
         query: 'q',
@@ -260,14 +432,12 @@ test('search_files, sheet_read, session_search, plan/plan_update, and artifact_s
       engine.harness,
       { filesDir: files, privacy: (t) => ({ action: 'pass', redactedText: t }) },
     );
-    await assert.rejects(
-      () => restricted.execute({ tool: 'web_search', input: 'test' }, controller.signal),
-      /TOOL_DENIED/,
-    );
-    await assert.rejects(
-      () => restricted.execute({ tool: 'web_fetch', input: 'https://example.org/' }, controller.signal),
-      /TOOL_DENIED/,
-    );
+    for (const denied of ['web_search', 'web_fetch', 'browser_control'] as const) {
+      await assert.rejects(
+        () => restricted.execute({ tool: denied, input: 'https://example.org/' }, controller.signal),
+        /TOOL_DENIED/,
+      );
+    }
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });

@@ -68,7 +68,9 @@ export type EngineOptions = {
   workspaceTools?: {
     filesDir: string;
     allowWeb?: () => boolean;
+    browserUrl?: string;
     fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
+    renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
@@ -163,7 +165,9 @@ export async function createEngine({
                 history: store,
                 allowWeb: workspaceTools.allowWeb ?? (() => true),
                 proxyUrl: policy.network?.proxyUrl,
+                ...(workspaceTools.browserUrl ? { browserUrl: workspaceTools.browserUrl } : {}),
                 ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
+                ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
               }),
           }
         : {}),

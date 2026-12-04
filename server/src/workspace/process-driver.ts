@@ -41,6 +41,9 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     ...(localSearchUrl(process.env.STEP_WEB_SEARCH_URL)
       ? { STEP_WEB_SEARCH_URL: localSearchUrl(process.env.STEP_WEB_SEARCH_URL)! }
       : {}),
+    ...(localSearchUrl(process.env.STEP_BROWSER_URL)
+      ? { STEP_BROWSER_URL: localSearchUrl(process.env.STEP_BROWSER_URL)! }
+      : {}),
   };
 }
 

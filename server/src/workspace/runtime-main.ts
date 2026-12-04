@@ -42,6 +42,7 @@ import { documentModelForRun } from './document-model.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
+import { wantsInteractiveBrowser } from '../workspace-tools.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -93,6 +94,7 @@ const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...in
 const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
 // The organization's own web search on this machine (docs/web-search.md); unset means no web search, as before.
 const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
+const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
 const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
@@ -100,10 +102,11 @@ const engine = await createEngine({
     ? {
         workspaceTools: {
           filesDir: join(dir, 'files'),
+          ...(browserUrl ? { browserUrl } : {}),
           allowWeb: () =>
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl &&
-            Boolean(webSearchUrl || grant?.publicSearch),
+            Boolean(webSearchUrl || browserUrl || grant?.publicSearch),
         },
       }
     : {}),
@@ -337,6 +340,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
         aiSource === 'organization' &&
         webSearchUrl &&
         !syntheticBaseUrl &&
+        !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
       if (publicQuestion) await runWebFirst(run);

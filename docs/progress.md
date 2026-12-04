@@ -4,6 +4,7 @@
 
 - ขยาย `workspaceToolsHost` (`server/src/workspace-tools.ts`, `server/src/engine.ts`, `server/src/workspace/runtime-main.ts`) ให้รองรับ `web_search`, `web_fetch`, `browser`, `web_extract` (ใช้ `publicUrl` + `fetchPublic` DNS-pinned + `extractWeb` ของ Desktop ป้องกัน SSRF และตรวจ PII ในคำค้นและ URL), `search_files`, `sheet_read`, `session_search`, `plan`/`plan_update` และ `artifact_save`/`artifact_read` ในโฟลเดอร์ของ Workspace นั้น
 - คงขอบเขตความปลอดภัยเดิม: ปิดการค้นและดึงเว็บเมื่อใช้ `local` AI หรือเมื่อไม่มีสิทธิ์ค้นเว็บ, จำกัดขอบเขต `filesDir` ห้าม `..` และ symlink, และปิด `terminal`/`repl_eval`/`browser_vault` บน Cloud
+- เพิ่ม isolated headless Chromium sidecar (`server/src/browser/`, `deploy/browser/`) + `browser_control` (คลิก/รอผลแบบอ่านอย่างเดียว ปฏิเสธ action กรอกรหัส/คุกกี้/eval และตรวจ SSRF ทั้งระดับ DNS และ Chromium routing) + `smartExtractWeb` (ดึงเนื้อหาเต็มหน้าเมื่อ `<main>` มีแค่วิดเจ็ตสั้น) และส่งต่อ `STEP_BROWSER_URL` ผ่าน `engine.ts`/`runtime-main.ts` ให้คำขอเปิดเว็บใช้ tool loop จริง
 - เพิ่มชุดทดสอบ `server/test/workspace-tools-parity.test.ts` และรัน `check`, `check:engine-pin`, `harness:reference`, `test`, `test:db`, `test:engine` และ `build` บน Linux (`ik-node-01`)
 
 ## 2026-12-04 · AI gateway ส่งคลังความรู้ที่แก้จากเว็บให้ Desktop
