@@ -56,9 +56,14 @@ export const cloudMode = () => Boolean(gatewayConfig());
 /** The Google a person allowed, as the consent dialog names it. */
 const GOOGLE_LABELS: Record<string, string> = {
   'calendar-read': 'Calendar',
+  calendar: 'Calendar',
   'tasks-read': 'Tasks',
+  tasks: 'Tasks',
   'gmail-read': 'Gmail',
+  'gmail-draft': 'Gmail',
+  'gmail-send': 'Gmail',
   'drive-read': 'Drive',
+  drive: 'Drive',
 };
 export const CLOUD_TENANT = 'cloud';
 
@@ -865,7 +870,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 : [],
               google: googleServices.length > 0,
               googleOptional: true,
-              googleLabel: googleServices.map((s) => GOOGLE_LABELS[s] ?? s).join(', '),
+              googleLabel: [...new Set(googleServices.map((s) => GOOGLE_LABELS[s] ?? s))].join(', '),
               // The saved profile goes with every run, as Desktop's settings do.
               profile: Boolean(await request<MemberProfile | null>('GET', '/api/profile')),
             };

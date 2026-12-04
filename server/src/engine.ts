@@ -12,6 +12,7 @@ import type { ProviderAdapter, ProviderContext } from '../../harness/desktop/ele
 import type { Connection, RunEvent } from '../../harness/desktop/src/types.ts';
 import { PUBLIC_WEB_INSTRUCTIONS, publicWebHost, type PublicWebOptions } from './public-web.ts';
 import { workspaceInstructions, workspaceToolsHost } from './workspace-tools.ts';
+import { parseOrgEmailDomains, wrapOrgEmailPrivacy } from './org-email-privacy.ts';
 import { inWebFirstRun } from './web-search/evidence.ts';
 
 export const HARNESS_ROOT = resolve(import.meta.dirname, '../../harness');
@@ -97,7 +98,10 @@ export async function createEngine({
     : undefined;
   if (!store.settings().workspace) store.put('settings', 'main', { ...store.settings(), workspace: dataDir });
   // As in electron/main.ts, without the Vault masking (vault is off on the server) and without Electron paths.
-  const scanText = (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options);
+  const scanText = wrapOrgEmailPrivacy(
+    (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options),
+    parseOrgEmailDomains(process.env.STEP_ORG_EMAIL_DOMAINS),
+  );
   const harness: Harness = {
     permissionMode: () => 'ask',
     memoryDir: () => dataDir,

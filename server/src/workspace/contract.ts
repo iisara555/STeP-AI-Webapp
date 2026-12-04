@@ -139,9 +139,21 @@ export const AskInput = z.object({
     .object({
       account: z.string().max(200),
       services: z
-        .array(z.enum(['calendar-read', 'tasks-read', 'gmail-read', 'drive-read']))
+        .array(
+          z.enum([
+            'calendar-read',
+            'calendar',
+            'tasks-read',
+            'tasks',
+            'gmail-read',
+            'gmail-draft',
+            'gmail-send',
+            'drive-read',
+            'drive',
+          ]),
+        )
         .min(1)
-        .max(4),
+        .max(9),
     })
     .optional(),
 });
@@ -293,6 +305,12 @@ export const HostCalls = {
     sessionId: z.string().min(1).max(200),
     operation: z.string().min(1).max(80),
     params: z.record(z.string(), z.unknown()).optional(),
+  }),
+  googleWrite: z.object({
+    sessionId: z.string().min(1).max(200),
+    operation: z.string().min(1).max(80),
+    params: z.record(z.string(), z.unknown()).optional(),
+    body: z.record(z.string(), z.unknown()).optional(),
   }),
 };
 export type HostCall = {

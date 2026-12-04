@@ -316,7 +316,15 @@ const methods: Record<string, (params: unknown) => unknown> = {
       else if (google)
         await withGoogle(
           google,
-          (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+          {
+            read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+            ...(scheduled
+              ? {}
+              : {
+                  write: (operation, params, body) =>
+                    hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                }),
+          },
           () => runSource.run(aiSource, run),
         );
       else await runSource.run(aiSource, run);

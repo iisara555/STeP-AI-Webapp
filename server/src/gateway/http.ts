@@ -13,7 +13,7 @@ import {
   WorkspaceId,
   WorkspaceName,
 } from '../workspace/contract.ts';
-import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
+import type { CloudGoogleRequest } from '../google-reads.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -285,7 +285,7 @@ export function createGateway(options: GatewayOptions) {
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
     try {
       const data = await googleService().read(ownerId, {
-        operation: read.data.operation as GoogleRequest['operation'],
+        operation: read.data.operation as CloudGoogleRequest['operation'],
         ...(read.data.params ? { params: read.data.params } : {}),
       });
       audit({ actor: ownerId, action: 'google.read', workspaceId, runId, outcome: 'read' });

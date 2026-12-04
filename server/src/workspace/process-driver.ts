@@ -32,6 +32,9 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     STEP_WORKSPACE_ID: spec.workspaceId,
     STEP_WORKSPACE_DIR: spec.dir,
     ...(spec.knowledgeDir ? { STEP_KNOWLEDGE_DIR: spec.knowledgeDir } : {}),
+    ...(process.env.STEP_ORG_EMAIL_DOMAINS
+      ? { STEP_ORG_EMAIL_DOMAINS: process.env.STEP_ORG_EMAIL_DOMAINS }
+      : {}),
     // The one switch an operator sets on the Gateway that the runtime must see: 0 turns the Workspace tool loop off.
     ...(process.env.STEP_WORKSPACE_TOOLS === '0' ? { STEP_WORKSPACE_TOOLS: '0' } : {}),
     // The organization's search front, only when it is a loopback address (docs/web-search.md).
