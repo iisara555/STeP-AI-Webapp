@@ -15,7 +15,7 @@ import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.t
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
 import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
-import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evidence.ts';
+import { localSearchUrl, runWebFirst, searchingAdapter, webEvidence } from '../web-search/evidence.ts';
 import { section } from '../../../harness/desktop/electron/prompt.ts';
 import { createEngine, serverPolicy } from '../engine.ts';
 import {
@@ -96,7 +96,17 @@ const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
 const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
-  ...(tools ? { workspaceTools: { filesDir: join(dir, 'files') } } : {}),
+  ...(tools
+    ? {
+        workspaceTools: {
+          filesDir: join(dir, 'files'),
+          allowWeb: () =>
+            runSource.getStore() !== 'local' &&
+            !syntheticBaseUrl &&
+            Boolean(webSearchUrl || grant?.publicSearch),
+        },
+      }
+    : {}),
   ...(process.env.STEP_KNOWLEDGE_DIR ? { knowledgePackDir: process.env.STEP_KNOWLEDGE_DIR } : {}),
   ask: (sid, question, options, signal) => questions.ask(sid, question, options, signal),
   runtime: async (connection) => {
@@ -113,10 +123,13 @@ const engine = await createEngine({
       context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
     };
   },
-  publicSearch: async (query, signal) =>
-    runSource.getStore() !== 'local' && grant?.publicSearch
-      ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl)
-      : '',
+  publicSearch: async (query, signal) => {
+    if (runSource.getStore() === 'local') return '';
+    if (webSearchUrl && !syntheticBaseUrl) {
+      return webEvidence(query, signal, { url: webSearchUrl, proxyUrl: engine.policy.network?.proxyUrl });
+    }
+    return grant?.publicSearch ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl) : '';
+  },
   // Only the answer as it streams and short progress lines go to the Manager, for the Workspace's owner.
   emit: (event) => {
     if (!FORWARDED.has(event.type) || !event.sessionId) return;

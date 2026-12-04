@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-04 · เพิ่มเครื่องมือ AI tool loop บน Cloud Workspace เทียบเท่า Desktop
+
+- ขยาย `workspaceToolsHost` (`server/src/workspace-tools.ts`, `server/src/engine.ts`, `server/src/workspace/runtime-main.ts`) ให้รองรับ `web_search`, `web_fetch`, `browser`, `web_extract` (ใช้ `publicUrl` + `fetchPublic` DNS-pinned + `extractWeb` ของ Desktop ป้องกัน SSRF และตรวจ PII ในคำค้นและ URL), `search_files`, `sheet_read`, `session_search`, `plan`/`plan_update` และ `artifact_save`/`artifact_read` ในโฟลเดอร์ของ Workspace นั้น
+- คงขอบเขตความปลอดภัยเดิม: ปิดการค้นและดึงเว็บเมื่อใช้ `local` AI หรือเมื่อไม่มีสิทธิ์ค้นเว็บ, จำกัดขอบเขต `filesDir` ห้าม `..` และ symlink, และปิด `terminal`/`repl_eval`/`browser_vault` บน Cloud
+- เพิ่มชุดทดสอบ `server/test/workspace-tools-parity.test.ts` และรัน `check`, `check:engine-pin`, `harness:reference`, `test`, `test:db`, `test:engine` และ `build` บน Linux (`ik-node-01`)
+
 ## 2026-12-04 · AI gateway ส่งคลังความรู้ที่แก้จากเว็บให้ Desktop
 
 - `server/src/ai-proxy/knowledge-feed.ts`: เมื่อตั้ง `STEP_KNOWLEDGE_DATA_ROOT` แล้ว `GET /v1/knowledge/manifest.json` และไฟล์ที่ manifest ระบุจะใช้ได้กับผู้ที่ล็อกอิน Google ขององค์กรและได้รับเชิญ (ตรวจแบบเดียวกับคำขอ AI) ไฟล์ที่เลิกใช้แล้วจะไม่ถูกส่งออกไป ถ้ายังไม่มีคลังที่แก้จากเว็บจะตอบ 404 `knowledge_not_managed`

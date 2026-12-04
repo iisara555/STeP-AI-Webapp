@@ -65,7 +65,11 @@ export type EngineOptions = {
   /** Explicit per-run consent for the public-only CLI trial; absent for Workspace runtimes. */
   publicWeb?: { fetchPage?: PublicWebOptions['fetchPage'] };
   /** A Cloud Workspace's read-only tool loop over its own files folder (workspace-tools.ts). */
-  workspaceTools?: { filesDir: string };
+  workspaceTools?: {
+    filesDir: string;
+    allowWeb?: () => boolean;
+    fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
+  };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
   /** Ask the employee a structured question with options (ask_user card). */
@@ -148,11 +152,18 @@ export async function createEngine({
         }
       : workspaceTools && policy.features.toolLoop
         ? {
-            toolInstructions: () => workspaceInstructions(workspaceTools.filesDir, scanText),
+            toolInstructions: () =>
+              workspaceInstructions(workspaceTools.filesDir, scanText, {
+                webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
+              }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
                 privacy: (text) => scanText(text),
                 filesDir: workspaceTools.filesDir,
+                history: store,
+                allowWeb: workspaceTools.allowWeb ?? (() => true),
+                proxyUrl: policy.network?.proxyUrl,
+                ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
               }),
           }
         : {}),
