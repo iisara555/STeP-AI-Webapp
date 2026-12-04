@@ -6,6 +6,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { z } from 'zod';
+import type { KnowledgeFeedFile } from './knowledge-feed.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
@@ -91,6 +92,8 @@ export type AiProxyOptions = {
   /** Delays before asking OpenRouter for the cost of a request whose stream ended early (tests shorten them). */
   admins?: Set<string>;
   settleDelaysMs?: number[];
+  /** Web-edited organization knowledge for Desktop (knowledge-feed.ts); unset = no knowledge feed here. */
+  knowledge?: (path: string) => Promise<KnowledgeFeedFile | undefined>;
 };
 
 type Who = Identity & { cloud?: boolean; adminOnly?: boolean };
@@ -661,6 +664,19 @@ export function createAiProxy(options: AiProxyOptions) {
         });
       }
       if (req.method === 'POST' && path === '/v1/chat/completions') return await chat(req, res, who);
+      if (req.method === 'GET' && path.startsWith('/v1/knowledge/')) {
+        // 404 tells Desktop this server does not manage knowledge, so it keeps its usual Knowledge Pack source.
+        const file = await options.knowledge?.(path.slice('/v1/knowledge/'.length));
+        if (!file)
+          throw new ProxyError(404, 'knowledge_not_managed', 'ไม่มีคลังความรู้ขององค์กรบนเครื่องนี้');
+        res.writeHead(200, {
+          'content-type': file.type,
+          'content-length': String(file.body.length),
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        return void res.end(file.body);
+      }
       if (req.method === 'GET' && path === '/v1/images/models') {
         const config = await settings();
         const first = defaultImageModel(config);
