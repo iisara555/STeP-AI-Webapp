@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { RECEIPT_BUYER } from '../../../packages/harness-core/src/index.ts';
+/** What the AI is asked when it reads the receipt picture itself (the Supabase worker and Cloud Workspace). */
+export const RECEIPT_IMAGE_PROMPT = `อ่านข้อความและจัดกลุ่มข้อมูลจากใบเสร็จในภาพเท่านั้น ไม่เติมสิ่งที่มองไม่เห็น
+ตอบ JSON ตามรูปแบบนี้: {"document_type":"full_tax_invoice|abbreviated_tax_invoice|cash_bill|general_receipt|unknown","complete":"complete|incomplete|uncertain","signature":"present|absent|uncertain","checks":[{"field":"ชื่อช่องข้อมูล","status":"found|missing|uncertain|mismatch","value":null,"evidence":null}],"next_steps":["ต้องทำอะไรต่อ"],"warnings":[]}
+checks ต้องมีหัวข้อ วันที่ ชื่อผู้ขาย ที่อยู่ผู้ขาย รายการสินค้า/บริการ ยอดรวม เลขที่เอกสาร เลขภาษีผู้ขาย ชื่อผู้ซื้อ ที่อยู่ผู้ซื้อ เลขภาษีผู้ซื้อ ภาษีมูลค่าเพิ่ม และลายเซ็นผู้รับเงิน แยกคนละรายการ ตรวจตามประเภทใบเสร็จและสิ่งที่ปรากฏ ข้อที่อ่านไม่ชัดให้ uncertain และไม่สรุปว่าเบิกได้
+สำหรับข้อมูลผู้ซื้อเทียบกับ ${JSON.stringify(RECEIPT_BUYER)} ตัดขีดและช่องว่างของเลขภาษีก่อนเปรียบเทียบ
+ยอมรับคำย่อที่อยู่ที่หมายถึงสถานที่เดียวกัน แต่ห้ามยอมรับเลขที่ หมู่ ตำบล จังหวัดหรือรหัสไปรษณีย์ผิด
+แยกลายเซ็นผู้รับเงิน ผู้ขายและผู้ซื้อ ลายเซ็นที่ไม่ชัดให้ uncertain การพบลายเซ็นไม่ยืนยันตัวบุคคล
+evidence ต้องเป็นข้อความที่อ่านได้จากภาพ ถ้าไม่มีให้ null ห้ามแต่งข้อกำหนดการเบิกจ่ายหรือสรุปว่าอนุมัติให้เบิกได้ ให้ระบุข้อที่ยังต้องให้คนตรวจ
+สรุปสิ่งที่ต้องทำต่อให้กระชับ ไม่เกินห้าข้อ`;
 export const receiptSchema = z.object({
   document_type: z.enum([
     'full_tax_invoice',

@@ -17,6 +17,14 @@
 - ยังไม่ทำ: Desktop ดึงคลังความรู้จากเครื่ององค์กร (ต้องแก้ Desktop ให้ส่งการล็อกอิน Google องค์กร) และสำรองข้อมูลนอกเครื่อง `knowledge-org/` อยู่ใต้ dataRoot จึงรวมในไฟล์สำรองรายวันแล้ว
 - ทดสอบ: `server/test/gateway-knowledge.test.ts` และ e2e "an administrator adds, edits and restores organization knowledge from the web"
 
+## 2026-12-04 · หน้าตรวจใบเสร็จให้ AI อ่านภาพเอง Typhoon OCR เป็นตัวสำรอง
+
+- เจ้าของเลือก (2026-12-04) ให้หน้าตรวจใบเสร็จของ Cloud Workspace ส่งภาพให้ AI ขององค์กรอ่านตรง (Claude Haiku 5.5 ผ่าน `routes.images` ของ AI gateway) แทนการให้ Typhoon OCR อ่านก่อนทุกใบ (~1 นาทีต่อหน้า ทีละใบทั้งเครื่อง)
+- `server/src/gateway/receipts.ts`: ถาม `/models` ว่าโมเดลของ Gateway รับภาพไหม (จำ 10 นาที) ถ้ารับและไฟล์ไม่เกิน 15 MB ส่งภาพ (PDF ส่งทั้งไฟล์เป็น `file` ชื่อ `receipt.pdf`) พร้อม prompt ตัวเดียวกับ worker ของเว็บ Supabase (`RECEIPT_IMAGE_PROMPT` ย้ายไป `_shared/receipt.ts`) AI ล้มหรือตอบผิดรูปแล้วมี OCR อยู่ อ่านด้วย OCR ต่อ โควตา AI หมดจบที่นั่น
+- อ่านจากภาพ ลายเซ็นรายงานตามที่เห็นได้ (`normalizeReceipt` ยังเตือนว่าไม่ยืนยันตัวบุคคล) อ่านจาก OCR ยังเป็น "ยังระบุไม่ได้" เหมือนเดิม
+- ปิดทางภาพด้วย `STEP_RECEIPT_VISION=off` เพิ่ม 3 การทดสอบใน `server/test/gateway-receipts.test.ts`
+- รอ: deploy บน ik-node-01 (ต้องให้เจ้าของพิมพ์อนุมัติ) และฝั่ง Desktop ทำใน STeP-AI-Harness
+
 ## 2026-12-04 · เว็บส่งภาพและหน้า PDF สแกนให้ AI อ่าน (เหมือน Desktop)
 
 - เดิมบน Cloud Workspace ไฟล์ภาพแนบได้แต่ AI ไม่เห็นเนื้อหา (`files` อ่านแค่ไฟล์ข้อความ) และ PDF สแกนไม่มีข้อความให้อ่าน

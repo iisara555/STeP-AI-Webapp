@@ -31,7 +31,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     [warnings, setWarnings] = useState<string[]>([]),
     [history, setHistory] = useState<Run[]>([]),
     [rotation, setRotation] = useState(0),
-    // Cloud Workspace reads receipts with the organization's Thai OCR on its own server, when that is running.
+    // Cloud Workspace reads receipts with the organization's AI (pictures) or its Thai OCR, when either is on.
     [ocrReady, setOcrReady] = useState(true),
     [receiptMode, setReceiptMode] = useState<'review' | 'packet'>('review'),
     [packetOpened, setPacketOpened] = useState(false),
