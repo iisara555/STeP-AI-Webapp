@@ -18,7 +18,13 @@ const TOKEN = 'synthetic-token-for-tests';
  * Nothing leaves the machine. `hold` keeps a request open until released, to stand for a long job.
  */
 async function syntheticProvider() {
-  const requests: { authorization?: string; model?: string; prompt: string; system: string }[] = [];
+  const requests: {
+    authorization?: string;
+    model?: string;
+    maxTokens?: number;
+    prompt: string;
+    system: string;
+  }[] = [];
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
   let script: ((system: string, prompt: string) => string | undefined) | undefined;
@@ -30,6 +36,7 @@ async function syntheticProvider() {
     requests.push({
       authorization: req.headers.authorization,
       model: parsed.model,
+      maxTokens: parsed.max_tokens,
       prompt: messages.find((m) => m.role === 'user')?.content ?? '',
       system: messages.find((m) => m.role === 'system')?.content ?? '',
     });
@@ -567,6 +574,8 @@ test('official-document work runs on the organization document model for that ru
       assert.equal(drafted.status, 'review', String(drafted.code));
       assert.ok(provider.requests.length);
       assert.deepEqual([...new Set(provider.requests.map((r) => r.model))], ['step-long']);
+      // The document model's full answer allowance, not the engine's 8,192-token default.
+      assert.ok(provider.requests.every((r) => r.maxTokens === 32_000));
 
       // Plain chat stays on the chat model, also right after a drafting run.
       const before = provider.requests.length;

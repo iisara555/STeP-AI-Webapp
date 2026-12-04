@@ -42,6 +42,9 @@ export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: bo
   ] as const)
     policy.features[off] = false;
   policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
+  // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
+  // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
+  policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
   return policy;
 }
 

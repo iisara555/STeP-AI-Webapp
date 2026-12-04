@@ -4,6 +4,7 @@
 
 - ทดสอบร่างเอกสาร 12 โจทย์ด้วย AI เดียวกับ :10000 (`step-chat`) เว็บได้ร่าง 4 งาน Desktop 8 งาน เว็บไม่ได้ร่าง 7 งานเพราะชนเพดานคำตอบ 8,192 token ของ `step-chat`
 - Desktop ส่งงานเอกสารทางการไป `step-long` อยู่แล้ว (`organizationDocumentModel`) เว็บใช้กฎเดียวกันแล้ว: Gateway ส่ง `documentModel: step-long` ให้ Workspace เมื่อใช้ AI Gateway ขององค์กร และ runtime ใช้โมเดลนี้เฉพาะรอบที่เป็นงานร่างเอกสารหรือ Skill เอกสารทางการ แชตปกติยังใช้ `STEP_AI_MODEL`
+- `serverPolicy` ให้ `step-long` ขอคำตอบได้ 32,000 token เพราะ engine ขอแค่ 8,192 เมื่อไม่รู้เพดานของโมเดล (การรันซ้ำด้วย step-long ยังโดนตัดที่ 8,192 ด้วยเหตุนี้) Desktop บน AI ขององค์กรก็ติดเรื่องเดียวกัน ต้องแก้ใน Harness แยกต่างหาก
 - AI Gateway คงโมเดลที่ขอมาโดยตรง (ไม่ใช่โมเดลหลัก) ไว้ แม้ผู้ดูแลเลือกโมเดล Cloud Workspace ไว้ ปิดได้ด้วย `STEP_AI_DOCUMENT_MODEL=none`
 - เพิ่ม `server/test/document-model.test.ts` และกรณีทดสอบใน `workspace-engine.test.ts` กับ `ai-proxy.test.ts`
 - ยังไม่ได้ deploy บน ik-node-01 และต้องรันทดสอบ 12 โจทย์ซ้ำหลัง deploy ค่าใช้จ่ายต่องานขึ้นกับโมเดลจริงของ `step-long`
