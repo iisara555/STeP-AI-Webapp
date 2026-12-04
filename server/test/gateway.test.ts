@@ -12,7 +12,7 @@ import { MemoryStore } from '../src/gateway/memories.ts';
 import { FeedbackService } from '../src/gateway/feedback.ts';
 import { ProfileStore } from '../src/gateway/profiles.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
-import { skillLibrary, type SkillLibrary } from '../src/gateway/skills.ts';
+import { skillLibrary, WEB_DRAFT_SKILLS, type SkillLibrary } from '../src/gateway/skills.ts';
 import { DEFAULT_QUOTAS, RunService, type Quotas } from '../src/gateway/runs.ts';
 import type {
   AskResult,
@@ -405,12 +405,20 @@ test('the Skills page lists the pinned harness Skills staff may use, and a run c
   for (const skill of listed) {
     assert.equal(skill.instructions, '', 'the list leaves instructions out');
     assert.ok(!['ai-admin', 'developer'].includes(String(skill.metadata.owner)), skill.skill_key);
-    assert.notEqual(skill.metadata.stage, 'draft', skill.skill_key);
+    if (skill.metadata.stage === 'draft') assert.ok(WEB_DRAFT_SKILLS.has(skill.skill_key), skill.skill_key);
     assert.ok(!('paths' in skill.metadata), 'no harness paths reach the browser');
   }
   // A draft Skill of this pin (needs Desktop's browser anyway): neither listed nor readable.
   assert.ok(!keys.includes('browser-form-assistant'));
   assert.equal(await library.read('browser-form-assistant'), undefined);
+  // A draft Skill the owner opened to staff: listed, readable and usable, and still marked draft.
+  const sustainable = listed.find((skill) => skill.skill_key === 'sustainable-event');
+  assert.equal(sustainable?.metadata.stage, 'draft');
+  assert.equal(sustainable?.title, 'จัดงานอีเวนต์ยั่งยืนและคาร์บอนต่ำ');
+  assert.match((await library.read('sustainable-event'))?.instructions ?? '', /^---/);
+  assert.equal(await library.usable('sustainable-event'), true);
+  // Other drafts of this pin stay hidden.
+  assert.ok(!keys.includes('event-planner-pro'));
 
   await withGateway(
     async ({ call }) => {
