@@ -884,3 +884,55 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
 
   expect(pageErrors).toEqual([]);
 });
+
+test('an administrator adds, edits and restores organization knowledge from the web', async ({ page }) => {
+  const shots = process.env.KNOWLEDGE_SHOTS;
+  const shot = (name: string) =>
+    shots ? page.screenshot({ path: `${shots}/${name}.png` }) : Promise.resolve();
+  await signInCloud(page, 'e2e-admin');
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'คลังความรู้ STeP' }).click();
+  await page.getByRole('button', { name: 'เพิ่มเอกสาร' }).click();
+  const editor = page.getByRole('dialog', { name: 'เพิ่มเอกสาร' });
+  await editor.getByLabel('ชื่อเอกสาร').fill('แนวปฏิบัติการจองห้องประชุม (ตัวอย่างสังเคราะห์)');
+  await editor.getByLabel('คำค้น').fill('จองห้องประชุม, ห้องประชุม');
+  await editor
+    .getByLabel('เนื้อหาเอกสาร (Markdown)')
+    .fill(
+      '# การจองห้องประชุม\n\n- จองล่วงหน้าอย่างน้อย 2 วันทำการ\n- ยกเลิกก่อนเวลา 1 วัน\n\nติดต่อ นายสมมติ ทดสอบ โทร 081-234-5678',
+    );
+  await shot('1-add-document');
+  await editor.getByRole('button', { name: 'เผยแพร่' }).click();
+  // The privacy gate flags the phone number: nothing is published until the administrator confirms.
+  await expect(editor.getByRole('alert')).toContainText('เบอร์โทร');
+  await expect(editor.getByRole('button', { name: 'เผยแพร่' })).toBeDisabled();
+  await shot('2-privacy-check');
+  await editor.getByLabel('ตรวจแล้ว เผยแพร่ได้').check();
+  await editor.getByRole('button', { name: 'เผยแพร่' }).click();
+  await expect(page.getByText('เผยแพร่รุ่น 2 แล้ว ใช้ได้ทันที')).toBeVisible();
+  await expect(page.getByText(/แก้จากเว็บ รุ่น 2/)).toBeVisible();
+  await page.getByRole('searchbox', { name: 'ค้นหาเอกสารในคลังความรู้' }).fill('จองห้องประชุม');
+  await shot('3-published-list');
+
+  await page.getByRole('button', { name: /^แก้ไข แนวปฏิบัติการจองห้องประชุม/ }).click();
+  const edit = page.getByRole('dialog', { name: 'แก้ไขเอกสาร' });
+  await edit
+    .getByLabel('เนื้อหาเอกสาร (Markdown)')
+    .fill('# การจองห้องประชุม\n\n- จองล่วงหน้าอย่างน้อย 3 วันทำการ\n- ยกเลิกก่อนเวลา 1 วัน');
+  await edit.getByRole('tab', { name: 'ตัวอย่าง' }).click();
+  await expect(edit.getByRole('heading', { name: 'การจองห้องประชุม' })).toBeVisible();
+  await shot('4-edit-preview');
+  await edit.getByRole('button', { name: 'เผยแพร่' }).click();
+  await expect(page.getByText('เผยแพร่รุ่น 3 แล้ว ใช้ได้ทันที')).toBeVisible();
+
+  await page.getByRole('button', { name: 'ประวัติรุ่น' }).click();
+  const history = page.getByRole('dialog', { name: 'ประวัติรุ่น' });
+  await expect(history.getByText('ใช้อยู่')).toBeVisible();
+  await shot('5-history');
+  await history.getByRole('button', { name: 'ใช้รุ่นนี้' }).nth(0).click();
+  await expect(page.getByText('ใช้เนื้อหารุ่น 2 แล้ว (บันทึกเป็นรุ่น 4)')).toBeVisible();
+
+  // Staff read the published text; the edit controls are administrators' only.
+  await page.getByRole('button', { name: 'เปิดอ่าน' }).first().click();
+  await expect(page.getByRole('dialog')).toContainText('2 วันทำการ');
+});

@@ -252,6 +252,24 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    KNOWLEDGE_INVALID: {
+      title: 'บันทึกเอกสารไม่ได้',
+      detail: 'ตรวจว่ามีชื่อและเนื้อหา และไฟล์ไม่เกิน 512 KB',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_NOT_EDITABLE: {
+      title: 'เอกสารนี้แก้จากหน้านี้ไม่ได้',
+      detail: 'เอกสารนี้ไม่ได้อยู่ในคลังความรู้ที่แก้บนเว็บได้',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_MANAGED_HERE: {
+      title: 'คลังความรู้แก้จากเว็บแล้ว',
+      detail: 'ใช้ประวัติรุ่นเพื่อย้อนกลับแทนการดึงชุดจาก GitHub',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     INVITE_REQUIRED: {
       title: 'บัญชีนี้ยังไม่ได้รับเชิญ',
       detail: 'ขอให้ผู้ดูแล STeP เพิ่มบัญชี Google นี้ในรายชื่อพนักงาน',

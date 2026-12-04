@@ -39,6 +39,7 @@ import {
 } from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
 import type { KnowledgeService } from './knowledge.ts';
+import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
@@ -98,6 +99,20 @@ export type GatewayOptions = {
 };
 
 const InviteBody = z.object({ email: z.string().max(254) });
+const SaveKnowledge = z
+  .object({
+    title: z.string().min(1).max(KNOWLEDGE_LIMITS.titleChars),
+    keywords: z
+      .array(z.string().max(KNOWLEDGE_LIMITS.keywordChars))
+      .max(KNOWLEDGE_LIMITS.keywords)
+      .default([]),
+    owner: z.string().max(31).optional(),
+    content: z.string().min(1).max(KNOWLEDGE_LIMITS.contentBytes),
+    /** The administrator read what the privacy gate flagged and confirms the document may be used as it is. */
+    privacyConfirmed: z.boolean().optional(),
+  })
+  .strict();
+const RestoreKnowledge = z.object({ version: z.number().int().min(1).max(1_000_000) }).strict();
 const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
@@ -219,6 +234,10 @@ const STATUS: Record<string, number> = {
   PROVIDER_NOT_CONNECTED: 503,
   AUTH_KEYS_UNAVAILABLE: 503,
   KNOWLEDGE_NOT_FOUND: 404,
+  KNOWLEDGE_NOT_EDITABLE: 409,
+  KNOWLEDGE_INVALID: 400,
+  KNOWLEDGE_VERSION_NOT_FOUND: 404,
+  KNOWLEDGE_MANAGED_HERE: 409,
   KNOWLEDGE_PACK_DISABLED: 403,
   KNOWLEDGE_PACK_INVALID: 502,
   KNOWLEDGE_PACK_CHECKSUM_FAILED: 502,
@@ -424,6 +443,23 @@ export function createGateway(options: GatewayOptions) {
     const result = await response.json();
     if (body) audit({ actor: who.userId, action: 'openrouter.model', outcome: 'saved' });
     return { ...result, configured: true, defaultModel: ai.model };
+  };
+
+  /** Adds (no id) or replaces a knowledge document after the privacy gate; flagged text waits for confirmation. */
+  const saveKnowledge = async (who: Identity, id: string | undefined, raw: unknown) => {
+    adminOnly(who);
+    const { privacyConfirmed, ...input } = parseBody(SaveKnowledge, raw);
+    const service = knowledgeService();
+    const findings = await service.privacyFindings(`${input.title}\n${input.content}`);
+    if (findings.length && !privacyConfirmed) return { saved: false, privacy: findings };
+    const result = await service.editor.save(id, input, who.email);
+    audit({
+      actor: who.userId,
+      action: id ? 'knowledge.edit' : 'knowledge.add',
+      outcome: `v${result.version}`,
+      ...(findings.length ? { code: 'PRIVACY_CONFIRMED' } : {}),
+    });
+    return { saved: true, ...result };
   };
 
   const routes: Route[] = [
@@ -1105,6 +1141,54 @@ export function createGateway(options: GatewayOptions) {
         adminOnly(who);
         const result = await knowledgeService().reset();
         audit({ actor: who.userId, action: 'knowledge.reset', outcome: 'reset' });
+        return result;
+      },
+    ],
+    // Administrators edit organization knowledge here; each change is a new version on this server (knowledge-editor.ts).
+    [
+      'GET',
+      /^\/api\/admin\/knowledge\/history$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return knowledgeService().editor.history();
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        return knowledgeService().editor.source(params[0]);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/knowledge\/documents$/,
+      async ({ req, who }) => saveKnowledge(who, undefined, await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ req, who, params }) => saveKnowledge(who, params[0], await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const result = await knowledgeService().editor.withdraw(params[0], who.email);
+        audit({ actor: who.userId, action: 'knowledge.withdraw', outcome: `v${result.version}` });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/knowledge\/restore$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const { version } = parseBody(RestoreKnowledge, await readJson(req));
+        const result = await knowledgeService().editor.restore(version, who.email);
+        audit({ actor: who.userId, action: 'knowledge.restore', outcome: `v${result.version}` });
         return result;
       },
     ],

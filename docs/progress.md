@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-04 · ผู้ดูแลแก้คลังความรู้ STeP จากหน้าเว็บ เก็บบนเครื่ององค์กร (ไม่ผ่าน GitHub)
+
+- หน้า การตั้งค่า → คลังความรู้ STeP: ผู้ดูแลกด **เพิ่มเอกสาร** / **แก้ไข** / **เลิกใช้เอกสารนี้** ได้ เขียนเป็น Markdown หรือนำเข้าข้อความจากไฟล์ .md/.txt/.pdf/.docx มีแท็บดูตัวอย่าง และ **ประวัติรุ่น** สำหรับย้อนกลับ
+- ทุกการเผยแพร่เป็นรุ่นใหม่ใน `<dataRoot>/knowledge-org/versions/<n>/` (documents.yaml + docs/knowledge/*.md + `knowledge-pack-manifest.json` รูปแบบเดียวกับ Knowledge Pack ของ Desktop) แล้วติดตั้งเป็น `<dataRoot>/knowledge-pack/current` ที่ Gateway และ runtime ทุกตัวอ่านอยู่แล้ว จึงใช้ได้ทันทีโดยไม่ต้อง restart การแก้ครั้งแรกเก็บความรู้เดิมเป็นรุ่น 1 ไว้ก่อน รุ่นเก่าไม่ถูกแก้ การย้อนคือเผยแพร่รุ่นเก่าซ้ำเป็นรุ่นใหม่
+- แก้ได้เฉพาะเอกสารใน `docs/knowledge/` เลิกใช้ = `status: withdrawn` (ไฟล์ยังอยู่ ย้อนกลับได้) เอกสารใหม่ได้รหัส `org-YYYYMMDD-xxxxxx`
+- ผ่านตัวตรวจข้อมูลส่วนบุคคลของ Desktop ก่อนเผยแพร่ ถ้าพบเบอร์โทร อีเมล ชื่อบุคคล ฯลฯ ต้องติ๊ก "ตรวจแล้ว เผยแพร่ได้" ก่อน (บันทึกใน audit ว่า `PRIVACY_CONFIRMED`)
+- เมื่อแก้จากเว็บแล้ว ปุ่มดึงชุดจาก GitHub และกลับไปใช้ชุดติดมากับแอปจะถูกปิด (`KNOWLEDGE_MANAGED_HERE`) เพื่อไม่ให้ทับรุ่นที่แก้ไว้
+- API (ผู้ดูแลเท่านั้น): `GET /api/admin/knowledge/history`, `GET|PUT|DELETE /api/admin/knowledge/documents/:id`, `POST /api/admin/knowledge/documents`, `POST /api/admin/knowledge/restore`
+- ยังไม่ทำ: Desktop ดึงคลังความรู้จากเครื่ององค์กร (ต้องแก้ Desktop ให้ส่งการล็อกอิน Google องค์กร) และสำรองข้อมูลนอกเครื่อง `knowledge-org/` อยู่ใต้ dataRoot จึงรวมในไฟล์สำรองรายวันแล้ว
+- ทดสอบ: `server/test/gateway-knowledge.test.ts` และ e2e "an administrator adds, edits and restores organization knowledge from the web"
+
 ## 2026-12-04 · หน้าตรวจใบเสร็จให้ AI อ่านภาพเอง Typhoon OCR เป็นตัวสำรอง
 
 - เจ้าของเลือก (2026-12-04) ให้หน้าตรวจใบเสร็จของ Cloud Workspace ส่งภาพให้ AI ขององค์กรอ่านตรง (Claude Haiku 5.5 ผ่าน `routes.images` ของ AI gateway) แทนการให้ Typhoon OCR อ่านก่อนทุกใบ (~1 นาทีต่อหน้า ทีละใบทั้งเครื่อง)

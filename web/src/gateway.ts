@@ -1049,6 +1049,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('POST', '/api/knowledge/refresh', {});
           case 'knowledge.reset':
             return request('POST', '/api/knowledge/reset', {});
+          case 'knowledge.history':
+            return request('GET', '/api/admin/knowledge/history');
+          case 'knowledge.source':
+            return request(
+              'GET',
+              `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          case 'knowledge.save': {
+            const body = {
+              title: input.title,
+              keywords: input.keywords,
+              ...(input.owner ? { owner: input.owner } : {}),
+              content: input.content,
+              ...(input.privacyConfirmed ? { privacyConfirmed: true } : {}),
+            };
+            return input.id
+              ? request('PUT', `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id))}`, body)
+              : request('POST', '/api/admin/knowledge/documents', body);
+          }
+          case 'knowledge.withdraw':
+            return request(
+              'DELETE',
+              `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          case 'knowledge.restore':
+            return request('POST', '/api/admin/knowledge/restore', { version: input.version });
           case 'document.preview': {
             const { workspaceId, encoded } = splitDocument(input.id);
             return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
