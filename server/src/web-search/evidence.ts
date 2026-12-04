@@ -8,6 +8,7 @@ import { fetchPublic } from '../../../harness/desktop/electron/web-fetch.ts';
 import { extractWeb } from '../../../harness/desktop/electron/web-extract.ts';
 import type { Connection } from '../../../harness/desktop/src/types.ts';
 import { localSearchUrl } from './local-url.ts';
+import { webScope, webScopeFromEnv } from '../web-scope.ts';
 import type { SearchAnswer, SearchResult } from './service.ts';
 
 export { localSearchUrl };
@@ -100,7 +101,12 @@ export async function webEvidence(question: string, signal: AbortSignal, options
     });
   const fetchPage =
     options.fetchPage ??
-    ((url: string, s: AbortSignal) => fetchPublic(url, s, options.proxyUrl, undefined, 'html'));
+    ((url: string, s: AbortSignal) => {
+      // The organization's intranet stays out of reach here too (web-scope.ts).
+      const scope = webScope(webScopeFromEnv());
+      scope.assertUrl(url);
+      return fetchPublic(url, s, options.proxyUrl, scope.resolve, 'html');
+    });
   const answer = await fetchJson(
     `${base}/search?q=${encodeURIComponent(query)}`,
     AbortSignal.any([signal, AbortSignal.timeout(45_000)]),

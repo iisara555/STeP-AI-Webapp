@@ -10,17 +10,54 @@ function isOpenTagStart(lower: string, index: number): boolean {
   return OPEN_TAG_PREFIXES.some((prefix) => prefix.startsWith(slice) || slice.startsWith(prefix));
 }
 
-function tryNormalizeTag(rawBody: string): string | null {
-  const trimmed = rawBody.trim();
-  if (!trimmed.startsWith('{')) return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    if (typeof (parsed as { tool?: unknown }).tool !== 'string') return null;
-    return `\n\`\`\`step-tool\n${JSON.stringify(parsed)}\n\`\`\`\n`;
-  } catch {
-    return null;
+type ToolRequest = { tool: string; input?: string; content?: string; args?: Record<string, unknown> };
+
+const plainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The STeP request inside a tag. Besides {"tool":...}, models trained on native tool calls write
+ * {"name":...,"arguments":{...}} (Qwen, OpenAI style) or {"name":...,"input":{...}} (Anthropic style).
+ */
+function toolRequest(parsed: unknown): ToolRequest | null {
+  if (!plainObject(parsed)) return null;
+  if (typeof parsed.tool === 'string') return parsed as ToolRequest;
+  if (typeof parsed.name !== 'string' || !parsed.name.trim()) return null;
+  let fields: unknown = parsed.arguments ?? parsed.parameters ?? parsed.input ?? {};
+  if (typeof fields === 'string') {
+    try {
+      fields = JSON.parse(fields);
+    } catch {
+      // A plain string is the tool's input.
+      return { tool: parsed.name, input: fields as string };
+    }
   }
+  if (!plainObject(fields)) return null;
+  const { input, content, args, ...rest } = fields;
+  const extra = plainObject(args) ? { ...rest, ...args } : rest;
+  return {
+    tool: parsed.name,
+    input: typeof input === 'string' ? input : input === undefined ? '' : JSON.stringify(input),
+    ...(typeof content === 'string' ? { content } : {}),
+    ...(Object.keys(extra).length ? { args: extra } : {}),
+  };
+}
+
+const fence = (body: string) => `\n\`\`\`step-tool\n${body}\n\`\`\`\n`;
+
+/**
+ * A tag body as a step-tool fence. A body that is not a readable request still becomes a fence, so ToolLoop answers
+ * that the request could not be read and the model sends it again; the raw tag never reaches the employee.
+ */
+function normalizeTag(rawBody: string): string {
+  const trimmed = rawBody.trim();
+  try {
+    const request = toolRequest(JSON.parse(trimmed));
+    if (request) return fence(JSON.stringify(request));
+  } catch {
+    // Falls through to the unreadable fence below.
+  }
+  return fence(trimmed.replace(/```/g, ''));
 }
 
 /** Convert `<tool_use>{...}</tool_use>` and `<tool_call>{...}</tool_call>` outside code fences into ```step-tool blocks. */
@@ -30,7 +67,7 @@ export function normalizeToolTagReply(text: string): string {
     .split(/(```[\s\S]*?```)/g)
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
-      return segment.replace(TAG_RE, (full, _tag, body) => tryNormalizeTag(body) ?? full);
+      return segment.replace(TAG_RE, (_full, _tag, body) => normalizeTag(body));
     })
     .join('')
     .replace(/\n{3,}/g, '\n\n')
@@ -111,7 +148,7 @@ export function normalizingToolAdapter(inner: ProviderAdapter): ProviderAdapter 
             continue;
           }
           if (flushAll) {
-            // Do not leak a dangling <tool_use... at EOF; flush only short harmless `<t` if <9 chars? No, hold tool_use.
+            // A dangling, unfinished `<tool_use` at the end is dropped; anything else is ordinary text.
             if (/^<(?:tool_use|tool_call)\b/i.test(pending)) pending = '';
             else {
               forward(pending);

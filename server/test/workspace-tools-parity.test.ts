@@ -137,6 +137,11 @@ test('browser & browser_control use headless browser sidecar with SSRF check, re
   await mkdir(files);
 
   const { server, close } = createBrowserServer({
+    // No live DNS in tests: the allowed STeP site resolves into the university's range.
+    resolve: async (host) => {
+      if (host === 'www.step.cmu.ac.th') return [{ address: '202.28.24.40', family: 4 }];
+      throw new Error('ENOTFOUND');
+    },
     renderPage: async (req) => ({
       url: req.url,
       title: 'STeP Activities (Chromium)',
@@ -371,7 +376,7 @@ test('search_files, sheet_read, session_search, plan/plan_update, and artifact_s
     assert.equal(updated.remaining, 1);
     assert.equal(updated.tasks[0].status, 'done');
 
-    // artifact_save & artifact_read inside filesDir
+    // artifact_save keeps deliverables at the top of filesDir (listed on the web) and never replaces a file
     const saved: any = await host.execute(
       {
         tool: 'artifact_save',
@@ -381,16 +386,31 @@ test('search_files, sheet_read, session_search, plan/plan_update, and artifact_s
       controller.signal,
     );
     assert.equal(saved.saved, true);
-    assert.equal(saved.path, 'reports/summary.md');
-    const disk = await readFile(join(files, 'reports', 'summary.md'), 'utf8');
+    assert.equal(saved.path, 'summary.md');
+    const disk = await readFile(join(files, 'summary.md'), 'utf8');
     assert.match(disk, /สรุปผล/);
     const readArt: any = await host.execute(
-      { tool: 'artifact_read', input: 'reports/summary.md' },
+      { tool: 'artifact_read', input: 'summary.md' },
       controller.signal,
     );
     assert.match(readArt.text, /เรียบร้อย/);
 
-    // Traversal, symlink overwrite, and blocked PII must fail safely
+    // The employee's own file is kept: the AI's copy gets " (2)"
+    const again: any = await host.execute(
+      { tool: 'artifact_save', input: 'agenda.md', args: { content: 'ฉบับของ AI' } },
+      controller.signal,
+    );
+    assert.equal(again.path, 'agenda (2).md');
+    assert.match(again.note, /without replacing/);
+    assert.match(await readFile(join(files, 'agenda.md'), 'utf8'), /วาระที่ 1/);
+    assert.equal(await readFile(join(files, 'agenda (2).md'), 'utf8'), 'ฉบับของ AI');
+    const extensionless: any = await host.execute(
+      { tool: 'artifact_save', input: 'สรุปงบ', args: { content: 'a,b', kind: 'csv' } },
+      controller.signal,
+    );
+    assert.equal(extensionless.path, 'สรุปงบ.csv');
+
+    // Traversal fails; a link is never written through
     await assert.rejects(
       () =>
         host.execute(
@@ -399,14 +419,12 @@ test('search_files, sheet_read, session_search, plan/plan_update, and artifact_s
         ),
       /INVALID_PATH/,
     );
-    await assert.rejects(
-      () =>
-        host.execute(
-          { tool: 'artifact_save', input: 'escape-link.md', args: { content: 'bad' } },
-          controller.signal,
-        ),
-      /INVALID_PATH/,
+    const viaLink: any = await host.execute(
+      { tool: 'artifact_save', input: 'escape-link.md', args: { content: 'bad' } },
+      controller.signal,
     );
+    assert.equal(viaLink.path, 'escape-link (2).md');
+    assert.equal(await readFile(join(dir, 'outside.txt'), 'utf8'), 'ห้ามอ่านหรือเขียนทับ');
     await assert.rejects(
       () =>
         host.execute(

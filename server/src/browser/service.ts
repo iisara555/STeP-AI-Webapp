@@ -1,9 +1,18 @@
 // Isolated public-web headless Chromium rendering sidecar (reads public URLs only; never accesses loopback,
-// private networks, metadata endpoints, local files, or user credentials/cookies).
+// private networks, metadata endpoints, the organization's intranet (web-scope.ts), local files, or user
+// credentials/cookies). Chromium's every connection goes through egress-proxy.ts, which checks the address it
+// actually connects to; page.route below is a first, earlier refusal.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chromium, type Browser } from 'playwright-core';
 import { extractWeb } from '../../../harness/desktop/electron/web-extract.ts';
-import { privateHostName, publicUrl, resolvePublic } from '../../../harness/desktop/electron/web-fetch.ts';
+import {
+  privateHostName,
+  publicUrl,
+  resolvePublic,
+  type Resolve,
+} from '../../../harness/desktop/electron/web-fetch.ts';
+import { webScope, webScopeFromEnv } from '../web-scope.ts';
+import { createEgressProxy } from './egress-proxy.ts';
 
 export type BrowserRenderRequest = {
   url: string;
@@ -32,33 +41,53 @@ export type BrowserServerOptions = {
   /** Test seam replacing Playwright Chromium navigation. */
   renderPage?: (req: BrowserRenderRequest, signal: AbortSignal) => Promise<BrowserRenderResult>;
   chromiumPath?: string;
+  /** Hosts Chromium may reach; STEP_WEB_* env by default (web-scope.ts). */
+  scope?: ReturnType<typeof webScope>;
+  /** DNS seam for tests. */
+  resolve?: Resolve;
 };
-
-async function assertPublicDestination(rawUrl: string) {
-  let pre: URL;
-  try {
-    pre = new URL(rawUrl);
-  } catch {
-    throw new Error('INVALID_URL');
-  }
-  if (privateHostName(pre.hostname)) throw new Error('WEB_ADDRESS_BLOCKED');
-  const parsed = publicUrl(rawUrl);
-  await resolvePublic(parsed);
-  return parsed.href;
-}
 
 export function createBrowserServer(options: BrowserServerOptions = {}) {
   let sharedBrowser: Promise<Browser> | undefined;
   let active = 0;
+  const scope = options.scope ?? webScope(webScopeFromEnv(), options.resolve);
+  const proxy = createEgressProxy({ scope, ...(options.resolve ? { resolve: options.resolve } : {}) });
+  let proxyUrl: Promise<string> | undefined;
+
+  const assertPublicDestination = async (rawUrl: string) => {
+    let pre: URL;
+    try {
+      pre = new URL(rawUrl);
+    } catch {
+      throw new Error('INVALID_URL');
+    }
+    if (privateHostName(pre.hostname)) throw new Error('WEB_ADDRESS_BLOCKED');
+    const parsed = publicUrl(rawUrl);
+    scope.assertUrl(parsed.href);
+    await resolvePublic(parsed, options.resolve ?? scope.resolve);
+    return parsed.href;
+  };
 
   const getBrowser = () => {
     if (!sharedBrowser) {
       const executablePath = options.chromiumPath || process.env.CHROMIUM_PATH || undefined;
-      sharedBrowser = chromium.launch({
-        headless: true,
-        ...(executablePath ? { executablePath } : {}),
-        args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-background-networking'],
-      });
+      proxyUrl ??= proxy.listen();
+      sharedBrowser = proxyUrl.then((server) =>
+        chromium.launch({
+          headless: true,
+          ...(executablePath ? { executablePath } : {}),
+          proxy: { server, bypass: '<-loopback>' },
+          args: [
+            '--no-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-background-networking',
+            // WebRTC may not open UDP around the proxy.
+            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+            '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+          ],
+        }),
+      );
     }
     return sharedBrowser;
   };
@@ -100,7 +129,11 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
       if (waitMs > 0) await page.waitForTimeout(waitMs);
       if (typeof req.clickText === 'string' && req.clickText.trim()) {
         const needle = req.clickText.trim().slice(0, 120);
-        const locator = page.locator('a, button').filter({ hasText: needle }).first();
+        // Links and plain buttons only: a button inside a form could submit it, and this browser only reads.
+        const locator = page
+          .locator('a[href], button:not([type="submit"]):not(form *)')
+          .filter({ hasText: needle })
+          .first();
         if ((await locator.count()) > 0) {
           await locator.click({ timeout: 4_000 }).catch(() => {});
           await page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {});
@@ -158,7 +191,7 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/health') {
-        json(res, 200, { ok: true, engine: 'chromium', active });
+        json(res, 200, { ok: true, engine: 'chromium', active, blocked: proxy.blocked() });
         return;
       }
       if (req.method === 'POST' && req.url === '/render') {
@@ -166,17 +199,18 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
           json(res, 429, { error: 'BROWSER_BUSY' });
           return;
         }
-        const body = await readJson(req);
-        if (typeof body.url !== 'string' || !body.url.trim()) {
-          json(res, 400, { error: 'INVALID_URL' });
-          return;
-        }
-        // Always enforce SSRF/private-IP blocking upfront, even if a test seam is injected.
-        await assertPublicDestination(body.url.trim());
-        const ctrl = new AbortController();
-        res.on('close', () => ctrl.abort());
+        // Counted before any await, so two requests arriving together cannot both pass the limit.
         active++;
         try {
+          const body = await readJson(req);
+          if (typeof body.url !== 'string' || !body.url.trim()) {
+            json(res, 400, { error: 'INVALID_URL' });
+            return;
+          }
+          // Always enforce SSRF/private-IP blocking upfront, even if a test seam is injected.
+          await assertPublicDestination(body.url.trim());
+          const ctrl = new AbortController();
+          res.on('close', () => ctrl.abort());
           const rendered = await renderFn(
             {
               url: body.url.trim(),
@@ -213,6 +247,7 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
       await b?.close().catch(() => {});
       sharedBrowser = undefined;
     }
+    if (proxyUrl) await proxy.close();
   };
 
   return { server, close };
