@@ -42,6 +42,11 @@ const Model = z
     /** Another model id tried once when this one's providers are down or overloaded (never for quota errors). */
     fallback: z.string().optional(),
     /**
+     * Another model id that answers a streamed request when this one twice ends a normal stream with no answer (only
+     * reasoning, no text and no tool call): once as asked, once with reasoning off. Unset = no third try.
+     */
+    emptyAnswerFallback: z.string().optional(),
+    /**
      * Whether the upstream model reads pictures (and scanned PDF pages sent as pictures) itself. false sends a request
      * carrying one to routes.images even when this model was picked on purpose; unset keeps the older rule (only the
      * default model is routed). Desktop sees it as the model's input_modalities.
@@ -119,6 +124,12 @@ export const AiGatewayConfig = z
     for (const m of config.models)
       if (m.fallback !== undefined && (m.fallback === m.id || !ids.has(m.fallback)))
         issue(`model ${m.id}: fallback must be another model id`);
+    for (const m of config.models)
+      if (
+        m.emptyAnswerFallback !== undefined &&
+        (m.emptyAnswerFallback === m.id || !ids.has(m.emptyAnswerFallback))
+      )
+        issue(`model ${m.id}: emptyAnswerFallback must be another model id`);
     const imageIds = new Set(config.imageModels.map((m) => m.id));
     if (imageIds.size !== config.imageModels.length) issue('image model ids must be unique');
     if ([...imageIds].some((id) => ids.has(id)))
