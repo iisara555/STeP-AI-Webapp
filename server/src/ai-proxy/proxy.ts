@@ -753,6 +753,11 @@ async function stream(
   });
   let usage: unknown;
   let generationId: string | undefined;
+  // Sizes only, never the text: enough to tell an empty answer (reasoning and no reply) from a cut stream in the log.
+  let answerChars = 0;
+  let reasoningChars = 0;
+  let toolCalls = false;
+  let finishReason = '';
   let pending = '';
   const decoder = new TextDecoder();
   const reader = response.body!.getReader();
@@ -770,6 +775,15 @@ async function stream(
         const event = JSON.parse(data);
         if (typeof event.id === 'string') generationId ??= event.id;
         if (event.usage) usage = event.usage;
+        for (const choice of Array.isArray(event.choices) ? event.choices : []) {
+          const delta = choice?.delta;
+          if (typeof delta?.content === 'string') answerChars += delta.content.length;
+          if (typeof delta?.reasoning === 'string') reasoningChars += delta.reasoning.length;
+          else if (typeof delta?.reasoning_content === 'string')
+            reasoningChars += delta.reasoning_content.length;
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) toolCalls = true;
+          if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+        }
       } catch {
         // not ours to judge; the client parses the stream
       }
@@ -793,6 +807,13 @@ async function stream(
   }
   // Recording happens after the response has ended so a slow cost lookup never holds the client.
   const outcome = signal.aborted ? 'cancelled' : finished ? 'ok' : 'error';
+  if (outcome === 'ok' && !answerChars && !toolCalls)
+    console.error(
+      'ai stream empty answer',
+      model.id,
+      finishReason || 'no-finish',
+      `reasoning=${reasoningChars}`,
+    );
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
     (cost) => record(outcome, cost),
   );

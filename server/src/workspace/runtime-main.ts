@@ -44,6 +44,7 @@ import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
 import { wantsInteractiveBrowser } from '../workspace-tools.ts';
 import { normalizingToolAdapter } from '../tool-format.ts';
+import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -116,15 +117,18 @@ const engine = await createEngine({
   runtime: async (connection) => {
     const local = connection.id === 'local';
     return {
-      adapter: normalizingToolAdapter(
-        local
-          ? localAdapter
-          : webSearchUrl
-            ? searchingAdapter(new CompatibleAdapter(), {
-                url: webSearchUrl,
-                proxyUrl: engine.policy.network?.proxyUrl,
-              })
-            : new CompatibleAdapter(),
+      // An empty answer is asked once more before the run fails (empty-answer-retry.ts).
+      adapter: emptyAnswerRetryAdapter(
+        normalizingToolAdapter(
+          local
+            ? localAdapter
+            : webSearchUrl
+              ? searchingAdapter(new CompatibleAdapter(), {
+                  url: webSearchUrl,
+                  proxyUrl: engine.policy.network?.proxyUrl,
+                })
+              : new CompatibleAdapter(),
+        ),
       ),
       context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
     };
