@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Busy, Modal } from './components.tsx';
-import type { Host } from './host.ts';
+import { GoogleSignIn } from './GoogleSignIn.tsx';
+import { ApiError, type Host } from './host.ts';
 
 /** Where "แจ้งปัญหา / เสนอแนะ" was opened: from an answer (which can be attached) or from the menu. */
 export type ReportAsk = { answerOf?: string; index?: number; text?: string };
@@ -13,7 +14,7 @@ const ERRORS: Record<string, string> = {
   FEEDBACK_SUBMIT_REJECTED:
     'ช่องทางรับความเห็นยังไม่พร้อมรับเรื่องนี้ กรุณาลองใหม่ภายหลังหรือแจ้งผู้ดูแลโดยตรง',
   FEEDBACK_SUBMIT_SIGN_IN:
-    'ช่องทางนี้ยังไม่รับบัญชีที่เข้าสู่ระบบอยู่ ลองออกจากระบบแล้วเข้าใหม่ด้วยบัญชี Google ขององค์กร',
+    'การส่งเรื่องต้องยืนยันบัญชี Google ขององค์กรล่าสุด กรุณายืนยันด้านล่างแล้วกดส่งอีกครั้ง',
   FEEDBACK_SUBMIT_LIMIT: 'วันนี้ส่งครบจำนวนที่รับต่อวันแล้ว กรุณาส่งอีกครั้งพรุ่งนี้',
   FEEDBACK_PRIVACY: 'พบข้อมูลส่วนบุคคลหรือรหัสลับในข้อความ จึงยังส่งไม่ได้ กรุณาลบส่วนนั้นแล้วส่งอีกครั้ง',
   FEEDBACK_INVALID: 'กรุณาพิมพ์ว่าเกิดอะไรขึ้นหรืออยากให้ปรับอะไร',
@@ -23,6 +24,11 @@ const CATEGORIES = [
   ['idea', 'ข้อเสนอแนะ'],
   ['answer', 'คำตอบไม่ถูกต้อง'],
 ] as const;
+const REPORT_EXAMPLES: Record<(typeof CATEGORIES)[number][0], string> = {
+  problem: 'เช่น กดส่งออก Word ในหน้าร่าง TOR แล้วไฟล์ไม่ดาวน์โหลด (ห้ามใส่ข้อมูลส่วนบุคคล)',
+  idea: 'เช่น อยากให้เลือกแม่แบบที่ใช้บ่อยในหน้าร่างเอกสารได้',
+  answer: 'เช่น คำตอบอ้างระเบียบฉบับเก่า หรือสรุปตัวเลขไม่ตรงเอกสารแนบ (ห้ามใส่ข้อมูลส่วนบุคคล)',
+};
 
 /**
  * Desktop's "แจ้งปัญหา / เสนอแนะ" (desktop/src/feedback.tsx ReportDialog): a problem, an idea or a wrong answer, to the
@@ -36,6 +42,8 @@ export function ReportDialog({
   intake,
   userName,
   team,
+  googleClientId,
+  gatewayBaseUrl,
   onClose,
 }: {
   host: Host;
@@ -45,6 +53,8 @@ export function ReportDialog({
   intake: string;
   userName: string;
   team: string;
+  googleClientId?: string;
+  gatewayBaseUrl?: string;
   onClose: () => void;
 }) {
   const fromAnswer = Boolean(ask.answerOf) && ask.index !== undefined;
@@ -93,8 +103,8 @@ export function ReportDialog({
       <Modal title="ส่งเรื่องนี้ถึงผู้ดูแลแอป" onClose={() => setConfirming(false)}>
         <p>
           ระบบจะส่งข้อความของคุณ{fromAnswer && attachAnswer ? ' คำตอบของ AI ที่แนบ' : ''}
-          {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแลที่{' '}
-          {intake} ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
+          {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแล ({intake}{' '}
+          และหน้าผู้ดูแลระบบของเว็บนี้) ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
         </p>
         <p className="small muted">
           {includeName && userName
@@ -140,6 +150,7 @@ export function ReportDialog({
             value={text}
             rows={5}
             maxLength={2000}
+            placeholder={REPORT_EXAMPLES[category]}
             onChange={(e) => setText(e.target.value)}
           />
         </label>
@@ -163,6 +174,19 @@ export function ReportDialog({
           <p className="report-error" role="alert">
             {error}
           </p>
+        )}
+        {error === ERRORS.FEEDBACK_SUBMIT_SIGN_IN && googleClientId && gatewayBaseUrl && (
+          <GoogleSignIn
+            clientId={googleClientId}
+            baseUrl={gatewayBaseUrl}
+            autoSelect={false}
+            onSignedIn={() => setError('')}
+            onError={(e) =>
+              setError(
+                e instanceof ApiError && ERRORS[e.code] ? ERRORS[e.code] : ERRORS.FEEDBACK_SUBMIT_FAILED,
+              )
+            }
+          />
         )}
         <p className="small muted">
           ส่งเฉพาะข้อความนี้ ไม่ส่งบทสนทนา ไฟล์ หรือร่างอื่น ข้อความที่มีข้อมูลส่วนบุคคลจะส่งไม่ได้

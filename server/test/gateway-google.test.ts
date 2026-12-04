@@ -299,7 +299,7 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
       status: 'none',
       services: [],
     });
-    assert.equal((await call('POST', '/api/google/connect', { services: ['gmail-send'] })).status, 400);
+    assert.equal((await call('POST', '/api/google/connect', { services: ['chat'] })).status, 400);
     const { url } = await (await call('POST', '/api/google/connect', { services: ['calendar-read'] })).json();
     const state = new URL(url).searchParams.get('state')!;
 
@@ -328,8 +328,8 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
   }
 });
 
-test('a run reads Google only when the person allowed it for that request, and only through the Gateway', async () => {
-  const { dataRoot, service, audit } = await setup();
+test('interactive runs use the owner’s saved scopes on demand and respect a paused connection', async () => {
+  const { dataRoot, service, audit, google } = await setup();
   const people: Record<string, Identity> = {
     alice: { userId: 'alice', email: 'alice@step.example', admin: false },
     bob: { userId: 'bob', email: 'bob@step.example', admin: false },
@@ -362,12 +362,16 @@ test('a run reads Google only when the person allowed it for that request, and o
     );
     await connect(service, ['calendar-read']);
 
+    const beforeAsk = google.calls.length;
     const allowed = await (
-      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'นัดวันนี้', useGoogle: true })
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'วันนี้มีประชุมไหม' })
     ).json();
     while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
-    const asked = runtime.asks.at(-1)!;
-    assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
+    assert.deepEqual(runtime.asks.at(-1)!.google, {
+      account: 'alice@step.example',
+      services: ['calendar-read'],
+    });
+    assert.equal(google.calls.length, beforeAsk, 'starting a run does not fetch Google data');
     const read = (sessionId: string, operation = 'calendar.events', params: unknown = events) =>
       runtime.host('googleRead', { sessionId, operation, params });
     assert.deepEqual(await read(allowed.sessionId), { items: [] });
@@ -376,14 +380,16 @@ test('a run reads Google only when the person allowed it for that request, and o
       code: 'GOOGLE_OPERATION_UNSUPPORTED',
     });
     await assert.rejects(runtime.host('readFile', { path: '/etc/passwd' }), { code: 'TOOL_UNAVAILABLE' });
+    await service.control('alice', 'paused');
+    await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_PAUSED' });
     runtime.answer(allowed.sessionId, 'วันนี้ไม่มีนัด');
     // Wait for the run to finish, not for a fixed time: CI machines can be slower.
     while (runs.googleRun('alice', ws.id, allowed.sessionId))
       await new Promise((done) => setTimeout(done, 5));
-    // The OK ended with that request.
+    // Reads are tied to a running conversation.
     await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
 
-    // A request without the OK carries no grant, and its runtime cannot read on its own.
+    // Ordinary chat still starts while the connection is paused.
     const plain = await (
       await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, {
         text: 'ทั่วไป',
@@ -402,6 +408,7 @@ test('a run reads Google only when the person allowed it for that request, and o
         ['read', undefined],
         ['failed', 'GOOGLE_SCOPE_MISSING'],
         ['failed', 'GOOGLE_OPERATION_UNSUPPORTED'],
+        ['failed', 'GOOGLE_PAUSED'],
       ],
     );
     assert.ok(!JSON.stringify(audit).includes('primary'), 'no read details in the audit');

@@ -1,0 +1,253 @@
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, FileText, X } from './icons.tsx';
+import { ChatAnswer } from './ChatAnswer.tsx';
+import { Busy } from './components.tsx';
+
+type PreviewBlock =
+  | { kind: 'heading' | 'paragraph'; text: string }
+  | { kind: 'table'; rows: string[][] }
+  | { kind: 'section'; title: string };
+
+export type WorkspacePreviewData =
+  | { kind: 'document' | 'sheet' | 'slides'; blocks: PreviewBlock[]; truncated: boolean }
+  | { kind: 'image'; url: string }
+  | { kind: 'text'; text: string; markdown: boolean; truncated: boolean }
+  | { kind: 'pdf'; bytes: number };
+
+function previewBlocksText(data: WorkspacePreviewData): string {
+  if (data.kind === 'text') return data.text;
+  if (data.kind === 'image' || data.kind === 'pdf') return '';
+  return data.blocks
+    .map((b) =>
+      b.kind === 'table'
+        ? b.rows.map((r) => r.join('\t')).join('\n')
+        : b.kind === 'section'
+          ? `## ${data.kind === 'slides' ? `สไลด์ที่ ${b.title}` : b.title}`
+          : b.text,
+    )
+    .join('\n\n');
+}
+
+function PdfCanvasPreview({
+  loadBytes,
+  fail,
+}: {
+  loadBytes: () => Promise<Uint8Array>;
+  fail: (err: unknown) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [doc, setDoc] = useState<any>(null);
+  const [page, setPage] = useState(1);
+  const [numPages, setNumPages] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    let loadedTask: any = null;
+    setLoading(true);
+    setDoc(null);
+    setPage(1);
+    void (async () => {
+      try {
+        const [bytes, pdfjs] = await Promise.all([loadBytes(), import('pdfjs-dist')]);
+        if (cancelled) return;
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+          'pdfjs-dist/build/pdf.worker.min.mjs',
+          import.meta.url,
+        ).href;
+        loadedTask = pdfjs.getDocument({ data: bytes });
+        const pdfDoc = await loadedTask.promise;
+        if (cancelled) {
+          await loadedTask.destroy().catch(() => {});
+          return;
+        }
+        setNumPages(pdfDoc.numPages);
+        setDoc(pdfDoc);
+      } catch (err) {
+        if (!cancelled) fail(err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      void loadedTask?.destroy?.().catch(() => {});
+    };
+  }, [loadBytes, fail]);
+
+  useEffect(() => {
+    if (!doc || !canvasRef.current) return;
+    let active = true;
+    let renderTask: any = null;
+    void (async () => {
+      try {
+        const pdfPage = await doc.getPage(page);
+        if (!active || !canvasRef.current) return;
+        const viewport = pdfPage.getViewport({ scale: 1.4 });
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        renderTask = pdfPage.render({ canvasContext: ctx, viewport });
+        await renderTask.promise;
+      } catch (err) {
+        if (active && (err as { name?: string })?.name !== 'RenderingCancelledException') fail(err);
+      }
+    })();
+    return () => {
+      active = false;
+      renderTask?.cancel?.();
+    };
+  }, [doc, page, fail]);
+
+  if (loading) return <Busy label="กำลังเปิด PDF" />;
+  if (!doc) return <p className="muted small">ไม่สามารถแสดง PDF นี้ได้</p>;
+  return (
+    <div className="pdf-preview-wrap">
+      {numPages > 1 && (
+        <div className="pdf-preview-nav">
+          <button
+            type="button"
+            className="quiet"
+            disabled={page <= 1}
+            aria-label="หน้าก่อนหน้า"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <span className="small muted">
+            หน้า {page} / {numPages}
+          </span>
+          <button
+            type="button"
+            className="quiet"
+            disabled={page >= numPages}
+            aria-label="หน้าถัดไป"
+            onClick={() => setPage((p) => Math.min(numPages, p + 1))}
+          >
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
+      <canvas ref={canvasRef} className="file-preview-pdf-canvas" />
+    </div>
+  );
+}
+
+export function FilePreviewPane({
+  name,
+  data,
+  loading,
+  loadPdfBytes,
+  onDownload,
+  onUseInChat,
+  onClose,
+  fail,
+}: {
+  name: string;
+  data: WorkspacePreviewData | null;
+  loading: boolean;
+  loadPdfBytes: () => Promise<Uint8Array>;
+  onDownload: () => void;
+  onUseInChat?: (text: string) => void;
+  onClose: () => void;
+  fail: (err: unknown) => void;
+}) {
+  const [rawMarkdown, setRawMarkdown] = useState(false);
+  useEffect(() => setRawMarkdown(false), [name]);
+  const extracted = data ? previewBlocksText(data) : '';
+
+  return (
+    <section className="file-preview workspace-file-preview" aria-label={`ดูไฟล์ ${name}`}>
+      <header>
+        <strong title={name}>
+          <FileText size={15} /> {name}
+        </strong>
+        <div className="tool-actions">
+          {data && onUseInChat && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() =>
+                onUseInChat(
+                  extracted
+                    ? `ไฟล์: ${name}\n\n${extracted.slice(0, 12000)}`
+                    : `ช่วยอ่านและสรุปไฟล์ ${name} ใน Workspace นี้`,
+                )
+              }
+            >
+              ใช้เนื้อหาในแชต
+            </button>
+          )}
+          {data?.kind === 'text' && data.markdown && (
+            <button type="button" className="quiet" onClick={() => setRawMarkdown((v) => !v)}>
+              {rawMarkdown ? 'ดูแบบจัดรูปแบบ' : 'ดูข้อความดิบ'}
+            </button>
+          )}
+          <button type="button" className="quiet" onClick={onDownload} aria-label={`ดาวน์โหลด ${name}`}>
+            <Download size={14} />
+            ดาวน์โหลด
+          </button>
+          <button type="button" className="icon" onClick={onClose} aria-label="ปิดตัวอย่างไฟล์" title="ปิด">
+            <X size={16} />
+          </button>
+        </div>
+      </header>
+
+      {loading ? (
+        <Busy label="กำลังเตรียมตัวอย่างไฟล์" />
+      ) : !data ? (
+        <p className="muted small">
+          ไฟล์ชนิดนี้ยังแสดงตัวอย่างในเว็บไม่ได้ กดดาวน์โหลดเพื่อเปิดด้วยโปรแกรมในเครื่อง
+        </p>
+      ) : data.kind === 'image' ? (
+        <img className="file-preview-image" src={data.url} alt={name} />
+      ) : data.kind === 'pdf' ? (
+        <PdfCanvasPreview loadBytes={loadPdfBytes} fail={fail} />
+      ) : data.kind === 'text' ? (
+        <div className="file-preview-body text">
+          {data.markdown && !rawMarkdown ? (
+            <ChatAnswer text={data.text} />
+          ) : (
+            <pre className="file-preview-raw">{data.text}</pre>
+          )}
+          {data.truncated && <p className="muted small">ไฟล์ยาว แสดงเฉพาะส่วนต้น ดาวน์โหลดเพื่อดูทั้งหมด</p>}
+        </div>
+      ) : (
+        <div className={`file-preview-body ${data.kind}`}>
+          <p className="muted small">
+            ดูอย่างเดียว ตัวอักษร สี และรูปภาพในไฟล์อาจไม่แสดงตรงกับโปรแกรมต้นฉบับ
+          </p>
+          {data.blocks.length === 0 && <p className="muted small">ไม่พบข้อความในไฟล์นี้</p>}
+          {data.blocks.map((block, index) =>
+            block.kind === 'section' ? (
+              <h4 key={index}>{data.kind === 'slides' ? `สไลด์ที่ ${block.title}` : `ชีต ${block.title}`}</h4>
+            ) : block.kind !== 'table' ? (
+              block.kind === 'heading' ? (
+                <h5 key={index}>{block.text}</h5>
+              ) : (
+                <p key={index}>{block.text}</p>
+              )
+            ) : (
+              <div key={index} className="file-preview-table">
+                <table>
+                  <tbody>
+                    {block.rows.map((row, r) => (
+                      <tr key={r}>
+                        {row.map((cell, c) => (
+                          <td key={c}>{cell}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ),
+          )}
+          {data.truncated && <p className="muted small">ไฟล์ยาว แสดงเฉพาะส่วนต้น ดาวน์โหลดเพื่อดูทั้งหมด</p>}
+        </div>
+      )}
+    </section>
+  );
+}

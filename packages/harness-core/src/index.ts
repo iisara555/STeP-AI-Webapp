@@ -240,6 +240,18 @@ export function errorView(code: string): ErrorView {
       action: 'ลงชื่อเข้าใช้ใหม่',
       retry: false,
     },
+    INVITE_INVALID: {
+      title: 'เชิญอีเมลนี้ไม่ได้',
+      detail: 'ใช้อีเมลขององค์กรเท่านั้น และตรวจว่าพิมพ์ครบถูกต้อง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    INVITE_PROTECTED: {
+      title: 'เอาผู้ดูแลออกจากหน้านี้ไม่ได้',
+      detail: 'ผู้ดูแลระบบต้องเปลี่ยนที่การตั้งค่าบนเครื่อง เพื่อไม่ให้ล็อกตัวเองออก',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     INVITE_REQUIRED: {
       title: 'บัญชีนี้ยังไม่ได้รับเชิญ',
       detail: 'ขอให้ผู้ดูแล STeP เพิ่มบัญชี Google นี้ในรายชื่อพนักงาน',
@@ -256,6 +268,12 @@ export function errorView(code: string): ErrorView {
       title: 'AI ขององค์กรยังไม่พร้อมใช้',
       detail: 'ผู้ดูแลต้องตั้งค่าบริการ AI และวงเงินก่อนเริ่มใช้งาน',
       action: 'ดูการตั้งค่า',
+      retry: false,
+    },
+    LOCAL_AI_NOT_CONFIGURED: {
+      title: 'ยังไม่ได้ตั้งค่า Local LLM',
+      detail: 'ให้ผู้ดูแลเปิดบริการ Local LLM บนเซิร์ฟเวอร์ หรือลองใหม่โดยเลือก AI ขององค์กร',
+      action: 'ติดต่อผู้ดูแล',
       retry: false,
     },
     AI_PROVIDER_CHANGED: {
@@ -379,6 +397,24 @@ export function errorView(code: string): ErrorView {
       action: 'ดูเอกสาร',
       retry: false,
     },
+    DOCUMENT_IMAGE_INVALID: {
+      title: 'เปิดรูปสำหรับแทรกในร่างไม่ได้',
+      detail: 'เลือกรูป PNG หรือ JPEG ที่เปิดได้ตามปกติ',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_LIMIT: {
+      title: 'รูปภาพหรือพื้นที่รูปในร่างเกินขนาดที่รองรับ',
+      detail: 'ลองเลือกรูปขนาดเล็กลง',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_NOT_FOUND: {
+      title: 'ไม่พบรูปภาพของงานนี้',
+      detail: 'เปิดร่างและแทรกรูปที่ต้องการอีกครั้ง',
+      action: 'แก้ร่าง',
+      retry: false,
+    },
     DOCUMENT_FONT_UNAVAILABLE: {
       title: 'โหลดฟอนต์สำหรับฝังในไฟล์ไม่ได้',
       detail: 'ไฟล์ฟอนต์ไม่ครบหรือไม่ตรงกับที่ตรวจไว้ ปิด “ฝังฟอนต์” ในตั้งค่าส่งออกแล้วส่งออกใหม่ได้',
@@ -395,6 +431,12 @@ export function errorView(code: string): ErrorView {
       title: 'PDF มีมากกว่า 30 หน้า',
       detail: 'แบ่งเอกสารเป็นไฟล์ละไม่เกิน 30 หน้า แล้วอัปโหลดใหม่',
       action: 'ดูเอกสาร',
+      retry: false,
+    },
+    FILE_UNSUPPORTED: {
+      title: 'ไฟล์ชนิดนี้ยังแนบไม่ได้',
+      detail: 'เลือก PDF, รูป PNG/JPG/WebP, TXT, Markdown, CSV หรือไฟล์ Word, Excel, PowerPoint รุ่นปัจจุบัน',
+      action: 'เลือกไฟล์ใหม่',
       retry: false,
     },
     FILE_INVALID: {

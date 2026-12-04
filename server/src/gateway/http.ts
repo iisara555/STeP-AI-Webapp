@@ -3,8 +3,17 @@
 // identity, and a Workspace or run is found only under its owner.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { AskInput, DRAFT_MAX, HostCalls, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
-import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
+import {
+  AskInput,
+  DOC_IMAGE_MAX,
+  DraftEdit,
+  DraftImageAdd,
+  HostCalls,
+  WorkspaceError,
+  WorkspaceId,
+  WorkspaceName,
+} from '../workspace/contract.ts';
+import type { CloudGoogleRequest } from '../google-reads.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -17,7 +26,20 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
-import { SendFeedback, type FeedbackService } from './feedback.ts';
+import type { InviteList } from './invites.ts';
+import type { AccountUsage } from './quota-store.ts';
+import type { SystemStatus } from './system-status.ts';
+import { FEEDBACK_CATEGORIES, SendFeedback, type FeedbackService } from './feedback.ts';
+import {
+  FEEDBACK_STATUSES,
+  type FeedbackCategory,
+  type FeedbackStatus,
+  type FeedbackStore,
+} from './feedback-store.ts';
+import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
+import type { KnowledgeService } from './knowledge.ts';
+import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
+import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -44,13 +66,45 @@ export type GatewayOptions = {
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
   morningBrief?: MorningBriefService;
+  /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
+  accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  /** The invite list the administrator manages; without it invites can only be changed on the server. */
+  invites?: InviteList;
+  /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
+  admins?: Set<string>;
+  /** Disk, AI and OCR checks for the administrator's page; without it the page shows counts only. */
+  system?: () => Promise<SystemStatus>;
+  /** Organization AI gateway using runtime tokens. Unset for other AI providers. */
+  organizationAi?: { baseUrl: string; model: string; adminToken?: (who: Identity) => string };
+  /** Public metadata only, for the chat's source selector. The runtime gets the grant separately. */
+  localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
+  /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
+  feedbackStore?: FeedbackStore;
+  /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
+  /** Organization knowledge registry + optional administrator-refreshed Knowledge Pack overlay. */
+  knowledge?: KnowledgeService;
+  /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
+  receiptPackets?: ReceiptPacketService;
+  sessions?: {
+    store: SessionStore;
+    invited: () => Set<string> | Promise<Set<string>>;
+    admins?: Set<string>;
+    secure?: boolean;
+    onAuthenticated?: (who: Identity) => void;
+  };
 };
+
+const InviteBody = z.object({ email: z.string().max(254) });
+const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
+/** Days counted in the member page's "recent" column. */
+const RECENT_DAYS = 30;
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
-const DRAFT_BODY_LIMIT = 1024 * 1024;
+const DRAFT_BODY_LIMIT = 2 * 1024 * 1024;
+const DRAFT_IMAGE_BODY_LIMIT = Math.ceil(DOC_IMAGE_MAX / 3) * 4 + 100;
 
 const SaveProfile = z.object({
   display_name: z.string().max(60).default(''),
@@ -65,19 +119,25 @@ const SaveProfile = z.object({
 });
 const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
-  /** The person's OK, in the consent dialog, for this request to read their own Google (read only). */
-  useGoogle: z.boolean().default(false),
+  /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
+  useGoogle: z.boolean().optional(),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
 /** A receipt result is small; this leaves room for Thai text in every field. */
 const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
 
-const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
+const SaveDraft = DraftEdit.omit({ sessionId: true });
 const EditConversation = z
   .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
   .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
 const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
+const UpdateFeedback = z
+  .object({
+    status: z.enum(FEEDBACK_STATUSES).optional(),
+    adminNote: z.string().trim().max(1000).optional(),
+  })
+  .refine((patch) => patch.status !== undefined || patch.adminNote !== undefined);
 const STATUS: Record<string, number> = {
   FEEDBACK_INVALID: 400,
   FEEDBACK_PRIVACY: 422,
@@ -93,6 +153,10 @@ const STATUS: Record<string, number> = {
   INVALID_JSON: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  AI_GATEWAY_UNAVAILABLE: 503,
+  LOCAL_AI_NOT_CONFIGURED: 503,
+  INVITE_INVALID: 400,
+  INVITE_PROTECTED: 409,
   ORIGIN_DENIED: 403,
   NOT_FOUND: 404,
   WORKSPACE_NOT_FOUND: 404,
@@ -134,6 +198,11 @@ const STATUS: Record<string, number> = {
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
   DRAFT_CONFLICT: 409,
+  INVALID_DOCUMENT: 400,
+  DOCUMENT_IMAGE_INVALID: 400,
+  DOCUMENT_IMAGE_NOT_FOUND: 404,
+  DOCUMENT_IMAGE_LIMIT: 413,
+  VERSION_NOT_FOUND: 404,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
   RUN_NOT_ACTIVE: 409,
@@ -145,6 +214,32 @@ const STATUS: Record<string, number> = {
   RUNTIME_CAPACITY: 503,
   PROVIDER_NOT_CONNECTED: 503,
   AUTH_KEYS_UNAVAILABLE: 503,
+  KNOWLEDGE_NOT_FOUND: 404,
+  KNOWLEDGE_PACK_DISABLED: 403,
+  KNOWLEDGE_PACK_INVALID: 502,
+  KNOWLEDGE_PACK_CHECKSUM_FAILED: 502,
+  KNOWLEDGE_PACK_DOWNLOAD_FAILED: 502,
+  KNOWLEDGE_PACK_LIMIT: 502,
+  KNOWLEDGE_PACK_PROXY_UNAVAILABLE: 502,
+  COMPONENT_BUSY: 409,
+  PREVIEW_UNSUPPORTED: 415,
+  PREVIEW_UNREADABLE: 422,
+  PREVIEW_LIMIT: 413,
+  FILE_LIMIT: 413,
+  APPROVAL_EXPIRED: 409,
+  TASK_LIMIT: 429,
+  PACKET_NOT_FOUND: 404,
+  PACKET_CONFLICT: 409,
+  PACKET_DUPLICATE_SOURCE: 409,
+  PACKET_DOCUMENT_LIMIT: 413,
+  PACKET_PAGE_LIMIT: 413,
+  PACKET_SOURCE_LIMIT: 413,
+  PACKET_PDF_UNREADABLE: 400,
+  PACKET_PDF_LIMIT: 400,
+  PACKET_REVIEW_STALE: 409,
+  PACKET_EMPTY: 400,
+  INVALID_EXPORT: 400,
+  PACKET_SOURCE_NOT_FOUND: 404,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -171,8 +266,15 @@ export function createGateway(options: GatewayOptions) {
     schedules,
     google,
     morningBrief,
+    accounts,
+    invites,
+    system,
     feedback,
+    feedbackStore,
+    knowledge,
+    receiptPackets,
   } = options;
+  const admins = options.admins ?? new Set<string>();
   // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
   // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
@@ -183,7 +285,7 @@ export function createGateway(options: GatewayOptions) {
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
     try {
       const data = await googleService().read(ownerId, {
-        operation: read.data.operation as GoogleRequest['operation'],
+        operation: read.data.operation as CloudGoogleRequest['operation'],
         ...(read.data.params ? { params: read.data.params } : {}),
       });
       audit({ actor: ownerId, action: 'google.read', workspaceId, runId, outcome: 'read' });
@@ -220,6 +322,29 @@ export function createGateway(options: GatewayOptions) {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
   };
+  const knowledgeService = () => {
+    if (!knowledge) throw new GatewayError('NOT_FOUND');
+    return knowledge;
+  };
+  const packetService = () => {
+    if (!receiptPackets) throw new GatewayError('NOT_FOUND');
+    return receiptPackets;
+  };
+  const AnswerQuestion = z.object({
+    sessionId: z.string().min(1).max(200),
+    answer: z.string().max(2000).nullable(),
+  });
+  const PacketImportBody = z.object({ revision: z.number().int().min(0) });
+  const PacketExportBody = z.object({
+    revision: z.number().int().min(0),
+    format: z.enum([
+      'packet-pdf',
+      'voucher-docx',
+      'blank-docx',
+      'disbursement-docx',
+      'blank-disbursement-docx',
+    ]),
+  });
   const fileStore = () => {
     if (!files) throw new GatewayError('NOT_FOUND');
     return files;
@@ -236,8 +361,201 @@ export function createGateway(options: GatewayOptions) {
   const now = options.now ?? Date.now;
   const startedAt = now();
 
+  const inviteList = () => {
+    if (!invites) throw new GatewayError('NOT_FOUND');
+    return invites;
+  };
+  const adminOnly = (who: Identity) => {
+    if (!who.admin) throw new GatewayError('FORBIDDEN');
+  };
+  /** One person's numbers against their limits: counts and sizes only, never a name of a file or Workspace. */
+  const usageOf = async (userId: string) => {
+    const [stored, workspaces] = await Promise.all([
+      files ? files.usage(userId) : null,
+      manager.list(userId).catch(() => []),
+    ]);
+    const run = runs.usage(userId);
+    return {
+      files: stored,
+      runs: {
+        today: run.today,
+        perDay: run.quotas.runsPerUserPerDay,
+        active: run.active,
+        activeLimit: run.quotas.activeRunsPerUser,
+      },
+      workspaces: { count: workspaces.length, limit: run.quotas.workspacesPerUser },
+    };
+  };
+
+  const openRouterAdmin = async ({ who, req }: Context) => {
+    adminOnly(who);
+    const ai = options.organizationAi;
+    if (!ai && req.method === 'GET') return { configured: false };
+    if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    const body =
+      req.method === 'PUT'
+        ? parseBody(z.object({ model: z.string().min(1).max(160).nullable() }).strict(), await readJson(req))
+        : undefined;
+    const authorization =
+      req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+    if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+    const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/openrouter', {
+      method: req.method,
+      headers: {
+        authorization,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => {
+      throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 403) throw new GatewayError('FORBIDDEN');
+      if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+      throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    }
+    const result = await response.json();
+    if (body) audit({ actor: who.userId, action: 'openrouter.model', outcome: 'saved' });
+    return { ...result, configured: true, defaultModel: ai.model };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
+    ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
+    ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
+    ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    [
+      'GET',
+      /^\/api\/admin\/members$/,
+      // Invited people with their usage counts; someone who has not signed in yet has no numbers.
+      async ({ who }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const seen = new Map((accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email, a]));
+        const invited = [...(invites ? await invites.list() : new Set<string>())].sort();
+        return {
+          recentDays: RECENT_DAYS,
+          editable: Boolean(invites),
+          members: await Promise.all(
+            invited.map(async (email) => {
+              const account = seen.get(email);
+              return {
+                email,
+                admin: admins.has(email),
+                you: email === who.email,
+                ...(account
+                  ? {
+                      lastSeen: account.lastSeen,
+                      runsRecent: account.runsRecent,
+                      ...(await usageOf(account.userId)),
+                    }
+                  : {}),
+              };
+            }),
+          ),
+        };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/invites$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const { email } = parseBody(InviteBody, await readJson(req));
+        await inviteList().add(email);
+        audit({ actor: who.userId, action: 'invite.add', outcome: 'done' });
+        return { ok: true };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/invites\/([^/]{3,254})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        let email: string;
+        try {
+          email = decodeURIComponent(params[0]).toLowerCase();
+        } catch {
+          throw new GatewayError('INVITE_INVALID');
+        }
+        // An administrator stays invited, so no one can lock the organization out from this page.
+        if (admins.has(email) || email === who.email) throw new GatewayError('INVITE_PROTECTED');
+        await inviteList().remove(email);
+        options.sessions?.store.revokeEmail(email);
+        audit({ actor: who.userId, action: 'invite.remove', outcome: 'done' });
+        return { ok: true };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/feedback$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const search = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const statusRaw = search.get('status');
+        const status: FeedbackStatus | 'all' =
+          !statusRaw || statusRaw === 'all'
+            ? 'all'
+            : FEEDBACK_STATUSES.includes(statusRaw as FeedbackStatus)
+              ? (statusRaw as FeedbackStatus)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const categoryRaw = search.get('category');
+        const category: FeedbackCategory | 'all' =
+          !categoryRaw || categoryRaw === 'all'
+            ? 'all'
+            : FEEDBACK_CATEGORIES.includes(categoryRaw as FeedbackCategory)
+              ? (categoryRaw as FeedbackCategory)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const limitRaw = search.get('limit');
+        let limit = 100;
+        if (limitRaw !== null && limitRaw !== '') {
+          const parsed = Number(limitRaw);
+          if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 200)
+            throw new GatewayError('INVALID_INPUT');
+          limit = parsed;
+        }
+        const today = new Date(now()).toISOString().slice(0, 10);
+        if (!feedbackStore) {
+          return {
+            enabled: false,
+            counts: { total: 0, new: 0, reviewing: 0, resolved: 0, dismissed: 0 },
+            ratings: {
+              recentDays: RECENT_DAYS,
+              today: { good: 0, fix: 0 },
+              recent: { good: 0, fix: 0 },
+              total: { good: 0, fix: 0 },
+            },
+            items: [],
+          };
+        }
+        return {
+          enabled: true,
+          ...feedbackStore.list({ status, category, limit }),
+          ratings: feedbackStore.ratingSummary(today, RECENT_DAYS),
+        };
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/admin\/feedback\/([0-9a-f-]{36})$/,
+      async ({ req, who, params }) => {
+        adminOnly(who);
+        if (!feedbackStore) throw new GatewayError('NOT_FOUND');
+        const patch = parseBody(UpdateFeedback, await readJson(req));
+        const updated = feedbackStore.update(params[0], patch, who.email);
+        if (!updated) throw new GatewayError('NOT_FOUND');
+        audit({ actor: who.userId, action: 'feedback.update', outcome: updated.status });
+        return updated;
+      },
+    ],
     ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
     // The same list for every invited person: organization Skills only, no one's data.
     ['GET', /^\/api\/skills$/, async () => (skills ? skills.list() : [])],
@@ -308,8 +626,19 @@ export function createGateway(options: GatewayOptions) {
     [
       'POST',
       new RegExp(`^/api/workspaces/${WS}/conversations$`),
-      async ({ who, params }) => {
-        const conversation = await manager.newConversation(who.userId, params[0]);
+      async ({ req, who, params }) => {
+        const hasBody =
+          Number(req.headers['content-length'] ?? 0) > 0 || Boolean(req.headers['transfer-encoding']);
+        const raw = hasBody ? await readJson(req) : {};
+        const parsed = parseBody(
+          z.object({
+            claimPacketId: z.uuid().optional(),
+            title: z.string().trim().max(120).optional(),
+          }),
+          raw,
+        );
+        if (parsed.claimPacketId) await packetService().get(who.userId, parsed.claimPacketId);
+        const conversation = await manager.newConversation(who.userId, params[0], parsed);
         audit({
           actor: who.userId,
           action: 'conversation.create',
@@ -317,6 +646,15 @@ export function createGateway(options: GatewayOptions) {
           outcome: 'created',
         });
         return conversation;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/fork$`),
+      async ({ who, params }) => {
+        const forked = await manager.forkConversation(who.userId, params[0], params[1]);
+        audit({ actor: who.userId, action: 'conversation.fork', workspaceId: params[0], outcome: 'created' });
+        return forked;
       },
     ],
     [
@@ -333,16 +671,40 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ req, who, params }) => {
-        const { text, revision } = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
+        const edit = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
         const saved = await manager.saveDraft(who.userId, params[0], {
           sessionId: params[1],
-          text,
-          revision,
+          ...edit,
         });
         // Who and where only: the audit never holds the draft.
         audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
         return saved;
       },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/versions/([0-9]+)$`),
+      async ({ who, params }) =>
+        manager.draftVersion(who.userId, params[0], { sessionId: params[1], revision: Number(params[2]) }),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(
+          DraftImageAdd.omit({ sessionId: true }),
+          await readJson(req, DRAFT_IMAGE_BODY_LIMIT),
+        );
+        return manager.addDraftImage(who.userId, params[0], { sessionId: params[1], ...input });
+      },
+    ],
+    [
+      'GET',
+      new RegExp(
+        `^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images/([A-Fa-f0-9-]{36})$`,
+      ),
+      async ({ who, params }) =>
+        manager.draftImage(who.userId, params[0], { sessionId: params[1], assetId: params[2] }),
     ],
     // Desktop's task-row actions and answer ratings. The audit records who and where, never a title or the answer.
     [
@@ -382,6 +744,10 @@ export function createGateway(options: GatewayOptions) {
           index: Number(params[2]),
           rating,
         });
+        feedbackStore?.recordRating(
+          { userId: who.userId, workspaceId: params[0], sessionId: params[1], index: Number(params[2]) },
+          rating,
+        );
         audit({
           actor: who.userId,
           action: 'answer.feedback',
@@ -407,6 +773,27 @@ export function createGateway(options: GatewayOptions) {
         audit({ actor: who.userId, action: 'file.upload', workspaceId: params[0], outcome: 'saved' });
         res.statusCode = 201;
         return saved;
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/files/([^/]+)/preview$`),
+      async ({ who, params }) => fileStore().preview(who.userId, params[0], fileName(params[1])),
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/questions$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        return runs.pendingQuestions(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/questions/${TASK}$`),
+      async ({ req, who, params }) => {
+        const { sessionId, answer } = parseBody(AnswerQuestion, await readJson(req));
+        return runs.answerQuestion(who.userId, params[0], sessionId, params[1], answer);
       },
     ],
     [
@@ -447,10 +834,13 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
         const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
+        if (input.claimPacketId) await packetService().get(who.userId, input.claimPacketId);
+        if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // The run may read only what the person's connection allows, and only while it is on.
-        const connection = useGoogle ? await googleService().connection(who.userId) : null;
-        if (useGoogle && !connection) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+        const connection = useGoogle === false ? null : await google?.connection(who.userId);
+        if (useGoogle && !connection)
+          throw new GatewayError(google ? 'GOOGLE_NOT_CONNECTED' : 'GOOGLE_NOT_CONFIGURED');
         // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
         const preferences = runPreferences((await profiles?.get(who.userId)) ?? null);
@@ -608,9 +998,14 @@ export function createGateway(options: GatewayOptions) {
       async ({ req, who }) => {
         if (!feedback) throw new GatewayError('FEEDBACK_SUBMIT_UNAVAILABLE');
         const input = parseBody(SendFeedback, await readJson(req));
-        const identity = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        const extra =
+          typeof req.headers['x-step-google-id-token'] === 'string'
+            ? req.headers['x-step-google-id-token'].trim()
+            : '';
+        const identity = bearer || extra;
         try {
-          const sent = await feedback.send(who.userId, identity, input);
+          const sent = await feedback.send(who.userId, identity, input, who.email);
           audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
           return sent;
         } catch (error) {
@@ -672,16 +1067,191 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      /^\/api\/knowledge$/,
+      async ({ who }) => {
+        const overview = await knowledgeService().list();
+        return { ...overview, canManage: Boolean(who.admin || admins.has(who.email)) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/knowledge\/([a-z0-9_-]{1,80})$/i,
+      async ({ params }) => ({ document: await knowledgeService().read(params[0]) }),
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/refresh$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().refresh();
+        audit({
+          actor: who.userId,
+          action: 'knowledge.refresh',
+          outcome: result.status.updated ? 'updated' : 'current',
+        });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/reset$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().reset();
+        audit({ actor: who.userId, action: 'knowledge.reset', outcome: 'reset' });
+        return result;
+      },
+    ],
+    ['GET', /^\/api\/receipt-packets$/, async ({ who }) => packetService().list(who.userId)],
+    [
+      'POST',
+      /^\/api\/receipt-packets$/,
+      async ({ res, who }) => {
+        const created = await packetService().create(who.userId);
+        audit({ actor: who.userId, action: 'receipt-packet.create', outcome: 'created' });
+        res.statusCode = 201;
+        return created;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/receipt-packets\/privacy-preview$/,
+      async ({ req }) => {
+        const { text } = parseBody(z.object({ text: z.string().max(4000) }), await readJson(req));
+        return packetService().privacyPreview(text);
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => packetService().get(who.userId, params[0]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ req, who, params }) => {
+        const body = (await readJson(req, DRAFT_BODY_LIMIT)) as { packet?: unknown };
+        const packet = (body && typeof body === 'object' && 'packet' in body ? body.packet : body) as any;
+        if (!packet || typeof packet !== 'object' || packet.id !== params[0])
+          throw new GatewayError('INVALID_INPUT');
+        return packetService().save(who.userId, packet);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => {
+        await packetService().delete(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'receipt-packet.delete', outcome: 'deleted' });
+        return true;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources$`),
+      async ({ req, who, params }) => {
+        const svc = packetService();
+        const url = new URL(req.url ?? '/', 'http://gateway');
+        const ctype = String(req.headers['content-type'] || '');
+        if (ctype.includes('application/json')) {
+          const parsed = parseBody(
+            z.object({
+              revision: z.number().int().min(0),
+              workspaceId: WorkspaceId,
+              fileName: z.string().min(1).max(400),
+              review: z.any().optional(),
+            }),
+            await readJson(req, REVIEW_BODY_LIMIT),
+          );
+          const bytes = await fileStore().read(
+            who.userId,
+            parsed.workspaceId,
+            fileName(parsed.fileName),
+            PACKET_LIMITS.sourceBytes,
+          );
+          return svc.addSources(
+            who.userId,
+            params[0],
+            parsed.revision,
+            [{ name: parsed.fileName, bytes }],
+            parsed.review,
+          );
+        }
+        const revision = Number(url.searchParams.get('revision') ?? NaN);
+        const name = url.searchParams.get('name') ?? '';
+        if (!Number.isSafeInteger(revision) || revision < 0 || !name || name.length > 400)
+          throw new GatewayError('INVALID_INPUT');
+        const bytes = Buffer.from(await readBytes(req, PACKET_LIMITS.sourceBytes));
+        return svc.addSources(who.userId, params[0], revision, [{ name, bytes }]);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}$`),
+      async ({ req, who, params }) => {
+        const revision = Number(
+          new URL(req.url ?? '/', 'http://gateway').searchParams.get('revision') ?? NaN,
+        );
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new GatewayError('INVALID_INPUT');
+        return packetService().removeSource(who.userId, params[0], revision, params[1]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}/read$`),
+      async ({ who, params }) => packetService().readSource(who.userId, params[0], params[1]),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/import-disbursement$`),
+      async ({ req, who, params }) => {
+        const { revision } = parseBody(PacketImportBody, await readJson(req));
+        return packetService().importDisbursement(who.userId, params[0], revision);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/export$`),
+      async ({ req, res, who, params }) => {
+        const { revision, format } = parseBody(PacketExportBody, await readJson(req));
+        const exported = await packetService().exportPacket(
+          who.userId,
+          params[0],
+          revision,
+          format as PacketExportFormat,
+        );
+        res.writeHead(200, {
+          'Content-Type': exported.mime,
+          'Content-Length': String(exported.bytes.length),
+          'Content-Disposition': `attachment; filename="${exported.filename}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end(exported.bytes);
+        return undefined;
+      },
+    ],
+    [
+      'GET',
       /^\/api\/admin\/health$/,
       async ({ who }) => {
         if (!who.admin) throw new GatewayError('FORBIDDEN');
-        // Counts only: no Workspace names, owners, prompts or answers.
+        // Counts only: no Workspace names, owners, emails, prompts or answers.
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const seen = accounts?.accounts(today, 1) ?? [];
+        const invited = invites ? (await invites.list()).size : null;
         return {
           ok: true,
           uptimeSeconds: Math.round((now() - startedAt) / 1000),
           runtimes: manager.stats(),
           runs: runs.stats(),
           quotas,
+          people: {
+            invited,
+            signedIn: seen.length,
+            activeToday: seen.filter((a) => a.lastSeen.startsWith(today)).length,
+          },
+          system: system ? await system() : null,
         };
       },
     ],
@@ -710,15 +1280,87 @@ export function createGateway(options: GatewayOptions) {
       if (requestOrigin !== undefined) {
         if (!origin || requestOrigin !== origin) throw new GatewayError('ORIGIN_DENIED');
         res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
       }
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Last-Event-ID');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Authorization, Content-Type, Last-Event-ID, X-Step-Request, X-Step-Google-Id-Token',
+        );
         res.setHeader('Access-Control-Max-Age', '600');
         return send(res, 204);
       }
-      const who = await authenticate(req.headers.authorization);
+      const sessions = options.sessions;
+      const cookieSecure = sessions?.secure ?? (origin ?? '').startsWith('https://');
+      const requireCsrf = () => {
+        if (origin && req.headers.origin !== origin) throw new GatewayError('ORIGIN_DENIED');
+        if (req.headers['x-step-request'] !== '1') throw new GatewayError('ORIGIN_DENIED');
+      };
+      if (sessions && url.pathname === '/api/auth/session') {
+        if (req.method === 'POST') {
+          requireCsrf();
+          const { credential } = parseBody(SessionLoginBody, await readJson(req));
+          const who = await authenticate(`Bearer ${credential}`);
+          if (!who) throw new GatewayError('UNAUTHENTICATED');
+          const created = sessions.store.create({ userId: who.userId, email: who.email });
+          sessions.onAuthenticated?.(who);
+          res.setHeader(
+            'Set-Cookie',
+            sessionCookieHeader(created.token, {
+              maxAgeSeconds: Math.floor(sessions.store.ttlMs / 1000),
+              secure: cookieSecure,
+            }),
+          );
+          audit({ actor: who.userId, action: 'session.login', outcome: 'ok' });
+          return send(res, 200, { ...who, expiresAt: new Date(created.expiresAt).toISOString() });
+        }
+        if (req.method === 'DELETE') {
+          requireCsrf();
+          const cookieToken = parseCookie(req.headers.cookie);
+          if (cookieToken) {
+            const existing = sessions.store.peek(cookieToken);
+            sessions.store.revoke(cookieToken);
+            if (existing) audit({ actor: existing.userId, action: 'session.logout', outcome: 'ok' });
+          }
+          res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+          return send(res, 204);
+        }
+      }
+      let who: Identity | null = null;
+      if (sessions && !req.headers.authorization) {
+        const cookieToken = parseCookie(req.headers.cookie);
+        if (cookieToken) {
+          if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) requireCsrf();
+          const verified = sessions.store.verify(cookieToken);
+          if (!verified) {
+            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            throw new GatewayError('UNAUTHENTICATED');
+          }
+          if (!(await sessions.invited()).has(verified.email)) {
+            sessions.store.revoke(cookieToken);
+            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            throw new GatewayError('UNAUTHENTICATED');
+          }
+          who = {
+            userId: verified.userId,
+            email: verified.email,
+            admin: Boolean(sessions.admins?.has(verified.email)),
+          };
+          sessions.onAuthenticated?.(who);
+          if (verified.renewed) {
+            res.setHeader(
+              'Set-Cookie',
+              sessionCookieHeader(cookieToken, {
+                maxAgeSeconds: Math.floor(sessions.store.ttlMs / 1000),
+                secure: cookieSecure,
+              }),
+            );
+          }
+        }
+      }
+      if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);

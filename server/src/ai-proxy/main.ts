@@ -28,34 +28,32 @@ const list = (value: string) =>
 // The key may arrive after installation: it is read again (from the 0600 file) whenever the file changes, and until a
 // valid key is there every AI request gets 503 ai_not_ready instead of the gateway refusing to start.
 const KEY_PATTERN = /^sk-or-[\w-]{10,200}$/;
-const fixedKey = process.env.OPENROUTER_API_KEY?.trim();
-delete process.env.OPENROUTER_API_KEY;
-const keyFile = process.env.OPENROUTER_API_KEY_FILE;
-if (!keyFile && !fixedKey) {
+function keyReader(path: string | undefined, fixed: string | undefined) {
+  let cached: { at: string; key?: string } | undefined;
+  return async (): Promise<string | undefined> => {
+    if (!path) return fixed && KEY_PATTERN.test(fixed) ? fixed : undefined;
+    const info = await stat(path).catch(() => null);
+    if (!info) return undefined;
+    const at = `${info.mtimeMs}:${info.ino}:${info.size}:${info.mode}`;
+    if (cached?.at === at) return cached.key;
+    let key: string | undefined;
+    if (info.mode & 0o077) console.error('ไฟล์ key ต้องอ่านได้เฉพาะเจ้าของ (chmod 600) จึงยังไม่ใช้');
+    else {
+      const text = (await readFile(path, 'utf8').catch(() => '')).trim();
+      if (KEY_PATTERN.test(text)) key = text;
+      else if (text) console.error('OpenRouter key ในไฟล์ไม่ถูกรูปแบบ จึงยังไม่ใช้');
+    }
+    cached = { at, key };
+    return key;
+  };
+}
+if (!process.env.OPENROUTER_API_KEY_FILE && !process.env.OPENROUTER_API_KEY?.trim()) {
   console.error('ต้องตั้ง OPENROUTER_API_KEY_FILE (หรือ OPENROUTER_API_KEY)');
   process.exit(2);
 }
-let cachedKey: { at: string; key?: string } | undefined;
-async function openRouterKey(): Promise<string | undefined> {
-  if (!keyFile) return fixedKey && KEY_PATTERN.test(fixedKey) ? fixedKey : undefined;
-  let info;
-  try {
-    info = await stat(keyFile);
-  } catch {
-    return undefined;
-  }
-  const at = `${info.mtimeMs}:${info.size}:${info.mode}`;
-  if (cachedKey?.at === at) return cachedKey.key;
-  let key: string | undefined;
-  if (info.mode & 0o077) console.error('ไฟล์ key ต้องอ่านได้เฉพาะเจ้าของ (chmod 600) จึงยังไม่ใช้');
-  else {
-    const text = (await readFile(keyFile, 'utf8').catch(() => '')).trim();
-    if (KEY_PATTERN.test(text)) key = text;
-    else if (text) console.error('OpenRouter key ในไฟล์ไม่ถูกรูปแบบ จึงยังไม่ใช้');
-  }
-  cachedKey = { at, key };
-  return key;
-}
+const openRouterKey = keyReader(process.env.OPENROUTER_API_KEY_FILE, process.env.OPENROUTER_API_KEY?.trim());
+delete process.env.OPENROUTER_API_KEY;
+const managementKey = keyReader(process.env.OPENROUTER_MANAGEMENT_KEY_FILE, undefined);
 
 const dataRoot = resolve(env('STEP_DATA_ROOT'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
@@ -69,11 +67,15 @@ try {
 // One email per line; read on every request so removing a line revokes access without a restart.
 const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
 const secret = process.env.STEP_AI_INTERNAL_SECRET;
+const admins = list(process.env.STEP_ADMINS ?? '');
 
 const server = createAiProxy({
   key: openRouterKey,
+  managementKey,
+  cloudModelFile: resolve(dataRoot, 'cloud-model'),
   config,
   invited,
+  admins,
   ledger: new UsageLedger(dataRoot),
   ...(secret ? { internal: internalTokens(secret) } : {}),
   authenticate: googleIdTokenAuth({
@@ -81,7 +83,7 @@ const server = createAiProxy({
     clientId: [...list(env('STEP_GOOGLE_CLIENT_IDS'))],
     domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
     invited,
-    admins: list(process.env.STEP_ADMINS ?? ''),
+    admins,
   }),
 });
 const host = process.env.STEP_AI_GATEWAY_HOST ?? '127.0.0.1';

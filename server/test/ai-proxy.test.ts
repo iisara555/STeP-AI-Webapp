@@ -111,6 +111,8 @@ async function setup(
   const internal = options.internalSecret ? internalTokens(options.internalSecret, () => NOW) : undefined;
   const proxy = createAiProxy({
     key: options.key ?? KEY,
+    cloudModelFile: join(dir, 'cloud-model'),
+    managementKey: async () => 'synthetic-billing',
     authenticate,
     invited: () => invited,
     config: configFile(settingsPath),
@@ -785,4 +787,135 @@ test('settings reject an image model that reuses a text model name', () => {
       imageModels: [{ ...WITH_IMAGES.imageModels[0], id: 'step-chat' }],
     }),
   );
+});
+
+test('only admins see provider balances and change the persistent Cloud model', async () => {
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/key')
+        return res.end(
+          JSON.stringify({ data: { usage: 6, limit: 20, limit_remaining: 14, label: 'private' } }),
+        );
+      if (seen.path === '/credits')
+        return res.end(JSON.stringify({ data: { total_credits: 100, total_usage: 25.25 } }));
+      if (seen.path === '/models') return res.end(JSON.stringify({ data: [] }));
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret' },
+  );
+  const path = '/v1/admin/openrouter';
+  const token = t.internal!.sign(STAFF);
+  try {
+    for (const who of ['staff', token]) {
+      assert.equal((await t.call(path, who)).status, 403);
+      assert.equal((await t.call(path, who, { model: 'step-long' }, { method: 'PUT' })).status, 403);
+    }
+    assert.equal(t.upstream.seen.length, 0);
+    const view = await (await t.call(path, 'admin')).json();
+    assert.deepEqual(view.key, { used: 6, limit: 20, remaining: 14 });
+    assert.deepEqual(view.account, { used: 25.25, remaining: 74.75 });
+    assert.equal(t.upstream.seen.find((s) => s.path === '/key')?.authorization, 'Bearer ' + KEY);
+    assert.equal(
+      t.upstream.seen.find((s) => s.path === '/credits')?.authorization,
+      'Bearer synthetic-billing',
+    );
+    assert.doesNotMatch(JSON.stringify(view), /private|synthetic-billing|sk-or-/);
+    assert.equal((await t.call(path, 'admin', { model: 'anything' }, { method: 'PUT' })).status, 400);
+    assert.equal((await t.call(path, 'admin', { model: 'step-long' }, { method: 'PUT' })).status, 200);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, 'step-long');
+    assert.equal((await readFile(join(t.dir, 'cloud-model'), 'utf8')).trim(), 'step-long');
+    for (const [who, model] of [
+      [token, SETTINGS.models[0].upstream],
+      ['staff', SETTINGS.models[1].upstream],
+    ]) {
+      assert.equal(
+        (await t.call('/v1/chat/completions', who, ask('step-chat', { stream: false }))).status,
+        200,
+      );
+      assert.equal(t.upstream.seen.at(-1)?.body.model, model);
+    }
+    assert.equal((await t.call(path, 'admin', { model: null }, { method: 'PUT' })).status, 200);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, null);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the admin catalog exposes live text models and sets one for Workspace only', async () => {
+  const id = 'synthetic-provider/' + 'synthetic-chat-'.repeat(4);
+  const row = {
+    name: 'Synthetic Chat',
+    architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+    pricing: { prompt: '0.000001', completion: '0.000002' },
+    top_provider: { max_completion_tokens: 4096 },
+  };
+  const fallback = { ...SETTINGS, budget: { ...SETTINGS.budget, orgMonthlyUsd: 0 } };
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models')
+        return res.end(
+          JSON.stringify({
+            data: [
+              { ...row, id },
+              {
+                ...row,
+                id: 'synthetic/vision-only',
+                architecture: { ...row.architecture, output_modalities: ['image'] },
+              },
+              { ...row, id: 'synthetic/no-price', pricing: { ...row.pricing, prompt: '-1' } },
+            ],
+          }),
+        );
+      if (seen.path === '/key' || seen.path === '/credits') return res.end('{}');
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret', settings: SETTINGS },
+  );
+  const path = '/v1/admin/openrouter';
+  const choose = (model: string | null) => t.call(path, 'admin', { model }, { method: 'PUT' });
+  const askPath = '/v1/chat/completions';
+  try {
+    const view = await (await t.call(path, 'admin')).json();
+    assert.deepEqual(view.catalog, [{ id, label: row.name, upstream: id, price: { input: 1, output: 2 } }]);
+    assert.equal(t.upstream.seen.find((s) => s.path === '/models')?.authorization, 'Bearer ' + KEY);
+    assert.equal((await choose('synthetic/unknown')).status, 400);
+    assert.equal((await choose(id)).status, 200);
+    assert.equal((await readFile(join(t.dir, 'cloud-model'), 'utf8')).trim(), id);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, id);
+    const runtime = t.internal!.sign(STAFF);
+    const message = ask('step-chat', { stream: false, max_tokens: 9000 });
+    assert.equal((await t.call(askPath, runtime, message)).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, id);
+    assert.equal(t.upstream.seen.at(-1)?.body.max_tokens, 4096);
+    assert.deepEqual(t.upstream.seen.at(-1)?.body.provider, {
+      zdr: true,
+      data_collection: 'deny',
+      only: SETTINGS.providers,
+    });
+    assert.equal((await t.call(askPath, 'staff', message)).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, SETTINGS.models[1].upstream);
+    assert.equal((await t.call(askPath, 'staff', ask(id))).status, 400);
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/models').length, 1);
+    await writeFile(t.settingsPath, JSON.stringify(fallback));
+    assert.equal((await t.call(askPath, runtime, message)).status, 429);
+    assert.equal((await choose(null)).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('an unavailable account balance leaves an unlimited key visible', async () => {
+  const t = await setup((seen, res) => {
+    if (seen.path === '/key')
+      return res.end(JSON.stringify({ data: { usage: 0, limit: null, limit_remaining: null } }));
+    res.writeHead(403);
+    res.end();
+  });
+  try {
+    const view = await (await t.call('/v1/admin/openrouter', 'admin')).json();
+    assert.equal(view.account, null);
+    assert.deepEqual(view.key, { used: 0, limit: null, remaining: null });
+  } finally {
+    await t.close();
+  }
 });

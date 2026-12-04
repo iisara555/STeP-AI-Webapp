@@ -68,9 +68,9 @@ test('employee can create a private conversation, review consent and receive a r
   });
   await expect(page.getByRole('button', { name: 'เปิดในผลงาน' })).toBeVisible();
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).click();
-  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร' })).toHaveValue(/นี่คือคำตอบตัวอย่าง/);
+  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร' })).toContainText('นี่คือคำตอบตัวอย่าง');
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(page.getByText('ร่าง Markdown · บันทึกแล้ว')).toBeVisible();
+  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
   const downloaded = page.waitForEvent('download');
   await expect(page.getByLabel('รูปแบบไฟล์', { exact: true })).toHaveValue('docx');
   await page.getByRole('button', { name: 'ส่งออก', exact: true }).click();

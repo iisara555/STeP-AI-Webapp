@@ -1,26 +1,33 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
 import { processDriver } from '../workspace/process-driver.ts';
+import { LocalProviderGrant } from '../workspace/contract.ts';
 import { fileAudit } from './audit.ts';
 import { internalTokens } from '../ai-proxy/internal-token.ts';
 import { googleIdTokenAuth, type Authenticator } from './auth.ts';
 import { createGateway } from './http.ts';
 import { FeedbackService } from './feedback.ts';
+import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
+import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { skillLibrary } from './skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
+import { ReceiptPacketService } from './receipt-packets.ts';
+import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
+import { fileInvites } from './invites.ts';
+import { systemStatus } from './system-status.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -50,6 +57,15 @@ const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
 const quotaStore = new QuotaStore(join(dataRoot, 'gateway-quotas.sqlite'));
+const sessionTtlDays = number('STEP_SESSION_TTL_DAYS', DEFAULT_SESSION_TTL_DAYS);
+if (sessionTtlDays > 90) {
+  console.error('STEP_SESSION_TTL_DAYS ต้องอยู่ระหว่าง 1 ถึง 90');
+  process.exit(2);
+}
+const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'), {
+  ttlMs: sessionTtlDays * 86_400_000,
+});
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
 // With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
@@ -70,12 +86,26 @@ const grant = (ownerId: string) => ({
   model: env('STEP_AI_MODEL'),
   ...runtimeToken(ownerId),
 });
+const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
+const localModel = process.env.STEP_LOCAL_AI_MODEL;
+const localKey = process.env.STEP_LOCAL_AI_KEY;
+const localAi = (() => {
+  if (!localUrl && !localModel && !localKey) return undefined;
+  const parsed = LocalProviderGrant.safeParse({ baseUrl: localUrl, model: localModel, token: localKey });
+  if (!parsed.success) {
+    console.error(
+      'Local LLM: ตั้ง STEP_LOCAL_AI_BASE_URL เป็น http://127.0.0.1:<port>/v1 และตั้ง STEP_LOCAL_AI_MODEL',
+    );
+    process.exit(2);
+  }
+  return parsed.data;
+})();
 const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
-  grant,
+  grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
 const audit = fileAudit(dataRoot);
 const quotas = {
@@ -83,10 +113,25 @@ const quotas = {
   activeRunsPerUser: number('STEP_QUOTA_ACTIVE_RUNS', DEFAULT_QUOTAS.activeRunsPerUser),
   runsPerUserPerDay: number('STEP_QUOTA_DAILY_RUNS', DEFAULT_QUOTAS.runsPerUserPerDay),
 };
+/** When each person was last written down as seen; at most once every few minutes, not on every request. */
+const lastSeen = new Map<string, number>();
+const SEEN_EVERY_MS = 5 * 60_000;
+function recordIdentity(who: { userId: string; email: string }) {
+  emails.set(who.userId, who.email);
+  const at = Date.now();
+  if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
+    } catch {
+      // The member page shows an older time; signing in never fails because of it.
+    }
+  }
+}
 function remember(authenticate: Authenticator): Authenticator {
   return async (authorization) => {
     const who = await authenticate(authorization);
-    if (who) emails.set(who.userId, who.email);
+    if (who) recordIdentity(who);
     return who;
   };
 }
@@ -98,7 +143,10 @@ if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
   console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
   process.exit(2);
 }
-const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
+const domains = list(env('STEP_ALLOWED_DOMAINS'));
+const invites = fileInvites(invitesFile, domains);
+const invited = () => invites.list();
+const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
@@ -144,6 +192,12 @@ const server = createGateway({
     ai: grant,
     reserve: (ownerId) => runs.reserveDaily(ownerId),
   }),
+  receiptPackets: new ReceiptPacketService({
+    dataRoot,
+    ocrUrl,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+  }),
+  knowledge: new KnowledgeService({ dataRoot }),
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),
@@ -159,10 +213,12 @@ const server = createGateway({
         feedback: new FeedbackService({
           manager,
           profiles,
+          store: feedbackStore,
           privacy: (text) => privacy.evaluatePrivacyGate(text),
           url: process.env.STEP_FEEDBACK_URL || undefined,
         }),
       }),
+  feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
   files: new FileStore(manager, {
     fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
@@ -171,12 +227,30 @@ const server = createGateway({
   authenticate: remember(
     googleIdTokenAuth({
       clientId: env('STEP_GOOGLE_CLIENT_ID'),
-      domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
+      domains: [...domains],
       // One email per line; read on every request so removing a line revokes access without a restart.
       invited,
-      admins: list(process.env.STEP_ADMINS ?? ''),
+      admins,
     }),
   ),
+  sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
+  accounts: quotaStore,
+  localAi: localAi && { model: localAi.model },
+  organizationAi: tokens
+    ? {
+        baseUrl: env('STEP_AI_BASE_URL'),
+        model: env('STEP_AI_MODEL'),
+        adminToken: (who) => tokens.signAdmin(who),
+      }
+    : undefined,
+  system: systemStatus({
+    dataRoot,
+    aiBaseUrl: env('STEP_AI_BASE_URL'),
+    aiModel: env('STEP_AI_MODEL'),
+    ocrUrl,
+  }),
+  invites,
+  admins,
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
@@ -191,7 +265,9 @@ const shutdown = () => {
     .stop()
     .then(() => manager.shutdown())
     .finally(() => {
+      sessionStore.close();
       quotaStore.close();
+      feedbackStore.close();
       process.exit(0);
     });
 };

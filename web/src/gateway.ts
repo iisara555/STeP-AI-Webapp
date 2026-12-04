@@ -12,7 +12,7 @@ import type {
   SourceRef,
   Workspace,
 } from '../../packages/harness-core/src/contracts.ts';
-import { ApiError, type Host } from './host.ts';
+import { ApiError, saveBlob, type Host, type HostQuestion, type HostWorkspaceEvent } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
 
@@ -56,41 +56,106 @@ export const cloudMode = () => Boolean(gatewayConfig());
 /** The Google a person allowed, as the consent dialog names it. */
 const GOOGLE_LABELS: Record<string, string> = {
   'calendar-read': 'Calendar',
+  calendar: 'Calendar',
   'tasks-read': 'Tasks',
+  tasks: 'Tasks',
   'gmail-read': 'Gmail',
+  'gmail-draft': 'Gmail',
+  'gmail-send': 'Gmail',
   'drive-read': 'Drive',
+  drive: 'Drive',
 };
 export const CLOUD_TENANT = 'cloud';
 
-const CREDENTIAL_KEY = 'step-gateway-credential';
+const LEGACY_CREDENTIAL_KEY = 'step-gateway-credential';
 const HOME_NAME = 'งานของฉัน';
+/** Kept only in this tab's memory for ~1 hour so "แจ้งปัญหา / เสนอแนะ" can forward a fresh Google ID token. */
+let recentGoogleToken: string | null = null;
 
-/** The Google ID token for this tab, while it is still valid for at least a minute. */
-export function storedCredential(now = Date.now()) {
+function removeLegacyStoredCredential() {
   try {
-    const token = sessionStorage.getItem(CREDENTIAL_KEY);
-    if (!token) return null;
-    const claims = credentialClaims(token);
-    if (!claims || claims.exp * 1000 < now + 60_000) {
-      sessionStorage.removeItem(CREDENTIAL_KEY);
-      return null;
-    }
-    return { token, ...claims };
+    sessionStorage.removeItem(LEGACY_CREDENTIAL_KEY);
   } catch {
-    return null;
+    // Storage blocked: nothing was kept.
   }
 }
 
-export function storeCredential(token: string) {
-  if (!credentialClaims(token)) throw new ApiError('GOOGLE_LOGIN_FAILED');
-  sessionStorage.setItem(CREDENTIAL_KEY, token);
+function validRecentGoogleToken(now = Date.now()): string | null {
+  if (!recentGoogleToken) return null;
+  const claims = credentialClaims(recentGoogleToken);
+  if (!claims || claims.exp * 1000 < now + 60_000) {
+    recentGoogleToken = null;
+    return null;
+  }
+  return recentGoogleToken;
 }
 
-export function clearCredential() {
+export async function exchangeGatewaySession(
+  baseUrl: string,
+  credential: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<{ userId: string; email: string; admin: boolean; expiresAt: string }> {
+  if (!credentialClaims(credential)) throw new ApiError('GOOGLE_LOGIN_FAILED');
+  let response: Response;
   try {
-    sessionStorage.removeItem(CREDENTIAL_KEY);
+    response = await fetcher(`${baseUrl}/api/auth/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Step-Request': '1' },
+      body: JSON.stringify({ credential }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch {
-    // Storage blocked: nothing was kept.
+    throw new ApiError('NETWORK_ERROR');
+  }
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({ code: 'GOOGLE_LOGIN_FAILED' }));
+    const code = typeof result.code === 'string' ? result.code : 'GOOGLE_LOGIN_FAILED';
+    throw new ApiError(code === 'UNAUTHENTICATED' ? 'GOOGLE_LOGIN_FAILED' : code);
+  }
+  recentGoogleToken = credential;
+  removeLegacyStoredCredential();
+  return (await response.json()) as { userId: string; email: string; admin: boolean; expiresAt: string };
+}
+
+export async function fetchGatewaySession(
+  baseUrl: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<{ userId: string; email: string; admin: boolean } | null> {
+  removeLegacyStoredCredential();
+  let response: Response;
+  try {
+    response = await fetcher(`${baseUrl}/api/me`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new ApiError('NETWORK_ERROR');
+  }
+  if (response.status === 401) return null;
+  if (!response.ok) throw new ApiError('SERVER_ERROR');
+  return (await response.json()) as { userId: string; email: string; admin: boolean };
+}
+
+export async function clearGatewaySession(
+  baseUrl: string,
+  fetcher: typeof fetch = fetch.bind(globalThis),
+): Promise<void> {
+  recentGoogleToken = null;
+  removeLegacyStoredCredential();
+  try {
+    await fetcher(`${baseUrl}/api/auth/session`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: { 'X-Step-Request': '1' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // Clearing locally is enough when offline.
   }
 }
 
@@ -117,7 +182,13 @@ type GatewayRun = {
 };
 type Finished = { answer?: string; sources: string[] };
 type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string };
-type GatewayDraft = { text: string; revision: number; documentTool?: string };
+type GatewayDraft = {
+  text: string;
+  revision: number;
+  documentTool?: string;
+  document?: Conversation['draft_document'];
+  versions?: Conversation['draft_versions'];
+};
 type GatewayReceipt = {
   id: string;
   workspaceId: string;
@@ -166,12 +237,17 @@ const isTaskId = (id: unknown): id is string =>
   typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 
 /** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
-const draftFields = (draft: GatewayDraft) => ({ draft: draft.text, version: draft.revision + 1 });
+const draftFields = (draft: GatewayDraft) => ({
+  draft: draft.text,
+  version: draft.revision + 1,
+  draft_document: draft.document,
+  draft_versions: draft.versions,
+});
 
 export type GatewayHostOptions = GatewayConfig & {
-  /** The current Google ID token, or null when the tab has none. */
-  credential: () => string | null;
-  /** Called when the Gateway no longer accepts the credential. */
+  /** Optional Bearer credential provider for tests/CLI; browsers authenticate via HttpOnly session cookie. */
+  credential?: () => string | null;
+  /** Called when the Gateway no longer accepts the session. */
   onUnauthorized?: () => void;
   fetch?: typeof fetch;
   /** Wait before reopening a dropped event stream. */
@@ -209,6 +285,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   const activity = new Map<string, string>();
   const finished = new Map<string, Finished>();
   const streams = new Map<string, AbortController>();
+  const textListeners = new Map<string, Set<(text: string) => void>>();
+  const notifyText = (id: string) => textListeners.get(id)?.forEach((fn) => fn(partial.get(id) ?? ''));
+  const openQuestions = new Map<string, HostQuestion>();
+  const questionListeners = new Set<(questions: HostQuestion[]) => void>();
+  const notifyQuestions = () => {
+    const list = [...openQuestions.values()];
+    questionListeners.forEach((fn) => fn(list));
+  };
+  const eventListeners = new Set<(event: HostWorkspaceEvent) => void>();
   /** Uploads begun with document.create: provisional path → where it goes, then the file as saved. */
   const pendingUploads = new Map<string, { workspaceId: string; name: string; saved?: DocumentRecord }>();
   /**
@@ -236,14 +321,19 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     body?: { json: unknown } | { file: Blob },
     timeoutMs = 25_000,
   ): Promise<Response> {
-    const token = options.credential();
-    if (!token) throw new ApiError('UNAUTHENTICATED');
+    const token = options.credential ? options.credential() : null;
+    if (options.credential && !token) throw new ApiError('UNAUTHENTICATED');
+    const googleIdToken =
+      !token && method === 'POST' && path === '/api/feedback' ? validRecentGoogleToken() : null;
     let response: Response;
     try {
       response = await http(options.baseUrl + path, {
         method,
+        credentials: 'include',
         headers: {
-          Authorization: 'Bearer ' + token,
+          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(googleIdToken ? { 'X-Step-Google-Id-Token': googleIdToken } : {}),
+          'X-Step-Request': '1',
           ...(body && 'json' in body ? { 'Content-Type': 'application/json' } : {}),
           ...(body && 'file' in body ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
@@ -255,8 +345,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       throw new ApiError('NETWORK_ERROR');
     }
     if (response.status === 401) {
-      options.onUnauthorized?.();
-      throw new ApiError('UNAUTHENTICATED');
+      const result = await response.json().catch(() => ({ code: 'UNAUTHENTICATED' }));
+      const code = typeof result.code === 'string' ? result.code : 'UNAUTHENTICATED';
+      if (code === 'UNAUTHENTICATED') {
+        recentGoogleToken = null;
+        options.onUnauthorized?.();
+      }
+      throw new ApiError(code);
     }
     if (!response.ok) {
       const result = await response.json().catch(() => ({ code: 'SERVER_ERROR' }));
@@ -334,10 +429,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     void (async () => {
       while (!controller.signal.aborted && watching()) {
         try {
-          const token = options.credential();
-          if (!token) break;
+          const token = options.credential ? options.credential() : null;
+          if (options.credential && !token) break;
           const response = await http(`${options.baseUrl}/api/workspaces/${workspaceId}/events`, {
-            headers: { Authorization: 'Bearer ' + token, 'Last-Event-ID': String(lastId) },
+            credentials: 'include',
+            headers: {
+              ...(token ? { Authorization: 'Bearer ' + token } : {}),
+              'Last-Event-ID': String(lastId),
+            },
             cache: 'no-store',
             signal: controller.signal,
           });
@@ -360,7 +459,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               const type = field('event');
               if (!type) continue;
               lastId = Number(field('id')) || lastId;
-              apply(type, JSON.parse(field('data') || '{}'));
+              apply(workspaceId, type, JSON.parse(field('data') || '{}'));
             }
             if (!watching()) {
               await reader.cancel();
@@ -380,8 +479,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     })();
   }
 
-  function apply(type: string, data: any) {
+  function apply(workspaceId: string, type: string, data: any) {
     const runId = typeof data.runId === 'string' ? data.runId : typeof data.id === 'string' ? data.id : '';
+    const fullSession =
+      typeof data.sessionId === 'string' && data.sessionId
+        ? conversationId(workspaceId, data.sessionId)
+        : undefined;
     if (type === 'activity' && runId && typeof data.text === 'string')
       activity.set(runId, data.text.slice(0, 200));
     else if (type === 'delta' && runId)
@@ -389,13 +492,44 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     else if (type === 'discard' && runId) {
       const text = partial.get(runId) ?? '';
       partial.set(runId, text.slice(0, Math.max(0, text.length - Number(data.count ?? 0))));
-    } else if (type === 'run' && runId && data.status && data.status !== 'running')
+    } else if (type === 'question' && data.question && fullSession) {
+      openQuestions.set(data.question.id, { ...data.question, sessionId: fullSession });
+      notifyQuestions();
+    } else if (type === 'question-close' && typeof data.questionId === 'string') {
+      if (openQuestions.delete(data.questionId)) notifyQuestions();
+    } else if (type === 'run' && runId && data.status && data.status !== 'running') {
       finished.set(runId, { answer: data.answer, sources: Array.isArray(data.sources) ? data.sources : [] });
+      if (fullSession) {
+        let changed = false;
+        for (const [qid, q] of openQuestions) {
+          if (q.sessionId === fullSession) {
+            openQuestions.delete(qid);
+            changed = true;
+          }
+        }
+        if (changed) notifyQuestions();
+      }
+    }
     // A reset means older events are gone; finished results are read from the conversation instead.
     else if (type === 'reset') {
-      partial.clear();
-      activity.clear();
+      for (const [id, ws] of runWorkspace) {
+        if (ws !== workspaceId) continue;
+        partial.delete(id);
+        activity.delete(id);
+        notifyText(id);
+      }
     }
+    if (runId && (type === 'delta' || type === 'discard')) notifyText(runId);
+    eventListeners.forEach((fn) =>
+      fn({
+        type,
+        sessionId: fullSession,
+        ...(typeof data.text === 'string' ? { text: data.text } : {}),
+        ...(typeof data.count === 'number' ? { count: data.count } : {}),
+        ...(typeof data.status === 'string' ? { status: data.status } : {}),
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
+      }),
+    );
   }
 
   async function toRun(run: GatewayRun, result: unknown = null): Promise<Run> {
@@ -442,35 +576,51 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function snapshot(): Promise<Snapshot> {
-    const me = await whoAmI();
-    const [list, skills, memories, profile] = await Promise.all([
-      request<GatewayWorkspace[]>('GET', '/api/workspaces'),
+    const workspaces = request<GatewayWorkspace[]>('GET', '/api/workspaces');
+    const [me, list, groups, files, skills, memories, profile] = await Promise.all([
+      whoAmI(),
+      workspaces,
+      workspaces.then((rows) =>
+        Promise.all(
+          rows.map((ws) =>
+            request<
+              {
+                id: string;
+                title: string;
+                status?: string;
+                updatedAt?: string;
+                pinned?: boolean;
+                claimPacketId?: string;
+              }[]
+            >('GET', `/api/workspaces/${ws.id}/conversations`),
+          ),
+        ),
+      ),
+      workspaces.then(([first]) =>
+        first ? request<GatewayFile[]>('GET', `/api/workspaces/${first.id}/files`) : [],
+      ),
       request<Skill[]>('GET', '/api/skills'),
       request<Memory[]>('GET', '/api/memories'),
       request<MemberProfile | null>('GET', '/api/profile'),
     ]);
     const home = list[0]?.id;
-    const sessions: Conversation[] = [];
-    for (const ws of list) {
-      const conversations = await request<
-        { id: string; title: string; status?: string; updatedAt?: string; pinned?: boolean }[]
-      >('GET', `/api/workspaces/${ws.id}/conversations`);
-      for (const c of conversations)
-        sessions.push({
-          id: conversationId(ws.id, c.id),
+    const sessions = groups.flatMap((group, i) =>
+      group
+        .filter((c: { claimPacketId?: string }) => !c.claimPacketId)
+        .map((c): Conversation => ({
+          id: conversationId(list[i].id, c.id),
           tenant_id: CLOUD_TENANT,
           owner_id: me.userId,
-          // The first Workspace holds the tasks of the home screen; the rest are chosen in the Workspace switcher.
-          workspace_id: ws.id === home ? null : ws.id,
+          workspace_id: list[i].id === home ? null : list[i].id,
           visibility: 'private',
           title: c.title || 'เริ่มงานใหม่',
           version: 1,
           draft: '',
-          created_at: c.updatedAt ?? ws.createdAt,
+          created_at: c.updatedAt ?? list[i].createdAt,
           ...(c.status ? { status: c.status } : {}),
           ...(c.pinned ? { pinned: true } : {}),
-        });
-    }
+        })),
+    );
     sessions.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     return {
       user: { id: me.userId, email: me.email, name: me.email.split('@')[0] },
@@ -487,7 +637,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         },
       ],
       memberships: [
-        { tenant_id: CLOUD_TENANT, user_id: me.userId, role: 'member', active: true, email: me.email },
+        {
+          tenant_id: CLOUD_TENANT,
+          user_id: me.userId,
+          // STEP_ADMINS on the Gateway: the member page shows only for them, and the Gateway checks again.
+          role: me.admin ? 'admin' : 'member',
+          active: true,
+          email: me.email,
+        },
       ],
       workspaces: list
         .filter((ws) => ws.id !== home)
@@ -500,11 +657,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         })),
       sessions,
       memories,
-      documents: home
-        ? (await request<GatewayFile[]>('GET', `/api/workspaces/${home}/files`)).map((file) =>
-            documentRecord(home, me.userId, file),
-          )
-        : [],
+      documents: files.map((file) => documentRecord(home, me.userId, file)),
       skills,
       profiles: profile ? [profile] : [],
     };
@@ -519,16 +672,44 @@ export function gatewayHost(options: GatewayHostOptions): Host {
 
   return {
     demo: false,
+    watchRunText(id, listener) {
+      const listeners = textListeners.get(id) ?? new Set();
+      listeners.add(listener);
+      textListeners.set(id, listeners);
+      listener(partial.get(id) ?? '');
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) textListeners.delete(id);
+      };
+    },
+    watchQuestions(listener) {
+      questionListeners.add(listener);
+      listener([...openQuestions.values()]);
+      return () => void questionListeners.delete(listener);
+    },
+    watchEvents(listener) {
+      eventListeners.add(listener);
+      return () => void eventListeners.delete(listener);
+    },
     async signIn() {
       // Signing in happens in the Google button on the sign-in screen (see GoogleSignIn in App.tsx).
     },
     async signOut() {
       // Stops following runs; the runs themselves go on in their Workspaces.
       for (const controller of streams.values()) controller.abort();
-      for (const map of [streams, runWorkspace, partial, activity, finished, pendingCopies, preparedCopies])
+      for (const map of [
+        streams,
+        runWorkspace,
+        partial,
+        activity,
+        finished,
+        textListeners,
+        pendingCopies,
+        preparedCopies,
+      ])
         map.clear();
       identity = undefined;
-      clearCredential();
+      await clearGatewaySession(options.baseUrl, http);
     },
     async upload(path: string, file: File) {
       const original = pendingCopies.get(path);
@@ -560,6 +741,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'snapshot':
             return snapshot();
           case 'workspace.create': {
+            // The first workspace is the personal inbox. A new user's first named project must appear in the switcher.
+            await homeWorkspace();
             const ws = await request<GatewayWorkspace>('POST', '/api/workspaces', {
               name: String(input.name ?? ''),
             });
@@ -586,19 +769,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'session.read': {
             const { workspaceId, sessionId } = splitConversation(input.id);
-            const [rows, runs, list, draft] = await Promise.all([
+            const [rows, runs, list, draft, conversations] = await Promise.all([
               messages(workspaceId, sessionId),
               request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`),
               request<GatewayWorkspace[]>('GET', '/api/workspaces'),
               request<GatewayDraft>('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`),
+              request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
             ]);
             const mine = runs.filter((run) => run.sessionId === sessionId).reverse();
             for (const run of mine) runWorkspace.set(run.id, workspaceId);
             if (mine.some((run) => run.status === 'running')) follow(workspaceId);
-            const conversations = await request<{ id: string; title: string }[]>(
-              'GET',
-              `/api/workspaces/${workspaceId}/conversations`,
-            );
             return {
               session: {
                 id: String(input.id),
@@ -610,6 +790,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...draftFields(draft),
               } satisfies Conversation,
               messages: rows,
+              documentTool: draft.documentTool,
               // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
               runs: await Promise.all(
                 mine.map(async (run) => ({
@@ -618,6 +799,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 })),
               ),
             };
+          }
+          case 'session.fork': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const forked = await request<{ sessionId: string }>(
+              'POST',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/fork`,
+            );
+            return { id: conversationId(workspaceId, forked.sessionId) };
           }
           // Desktop's task-row actions and answer ratings.
           case 'session.rename':
@@ -681,7 +870,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 : [],
               google: googleServices.length > 0,
               googleOptional: true,
-              googleLabel: googleServices.map((s) => GOOGLE_LABELS[s] ?? s).join(', '),
+              googleLabel: [...new Set(googleServices.map((s) => GOOGLE_LABELS[s] ?? s))].join(', '),
               // The saved profile goes with every run, as Desktop's settings do.
               profile: Boolean(await request<MemberProfile | null>('GET', '/api/profile')),
             };
@@ -707,7 +896,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const saved = await request<GatewayDraft>(
               'PUT',
               `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`,
-              { text: String(input.draft ?? ''), revision: Math.max(0, Number(input.version) - 1) },
+              {
+                text: String(input.draft ?? ''),
+                revision: Math.max(0, Number(input.version) - 1),
+                document: input.document,
+              },
             );
             const [conversations, list] = await Promise.all([
               request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
@@ -722,6 +915,54 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
               ...draftFields(saved),
             } satisfies Conversation;
+          }
+          case 'session.draftVersion':
+          case 'session.draftImage':
+          case 'session.addDraftImage': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const path = `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`;
+            if (action === 'session.addDraftImage')
+              return request('POST', path + '/images', { data: input.data });
+            if (action === 'session.draftImage')
+              return request('GET', path + '/images/' + encodeURIComponent(String(input.assetId ?? '')));
+            return request('GET', path + '/versions/' + encodeURIComponent(String(input.revision ?? '')));
+          }
+          case 'cloud.aiSources':
+            return request('GET', '/api/ai-sources');
+          case 'cloud.usage':
+            return request('GET', '/api/usage');
+          case 'cloud.members':
+            return request('GET', '/api/admin/members');
+          case 'cloud.openrouter':
+            return request('GET', '/api/admin/openrouter');
+          case 'cloud.openrouter.model':
+            return request('PUT', '/api/admin/openrouter', { model: input.model });
+          case 'cloud.health':
+            return request('GET', '/api/admin/health');
+          case 'cloud.invite':
+            return request('POST', '/api/admin/invites', { email: String(input.email ?? '') });
+          case 'cloud.uninvite':
+            return request('DELETE', `/api/admin/invites/${encodeURIComponent(String(input.email ?? ''))}`);
+          case 'cloud.feedback': {
+            const params = new URLSearchParams();
+            if (typeof input.status === 'string' && input.status && input.status !== 'all')
+              params.set('status', input.status);
+            if (typeof input.category === 'string' && input.category && input.category !== 'all')
+              params.set('category', input.category);
+            if (typeof input.limit === 'number' && Number.isFinite(input.limit))
+              params.set('limit', String(input.limit));
+            const qs = params.toString();
+            return request('GET', `/api/admin/feedback${qs ? `?${qs}` : ''}`);
+          }
+          case 'cloud.feedback.update': {
+            const body: { status?: unknown; adminNote?: unknown } = {};
+            if (input.status !== undefined) body.status = input.status;
+            if (input.adminNote !== undefined) body.adminNote = input.adminNote;
+            return request(
+              'PATCH',
+              `/api/admin/feedback/${encodeURIComponent(String(input.id ?? ''))}`,
+              body,
+            );
           }
           case 'google.state':
             return request('GET', '/api/google');
@@ -794,6 +1035,208 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const check = await request<GatewayReceipt>('GET', `/api/receipts/${id}`);
             return check.review ? { review: check.review, reviewed_at: check.reviewedAt } : null;
           }
+          case 'knowledge.list':
+            return request('GET', '/api/knowledge');
+          case 'knowledge.read':
+            return request('GET', `/api/knowledge/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'knowledge.refresh':
+            return request('POST', '/api/knowledge/refresh', {});
+          case 'knowledge.reset':
+            return request('POST', '/api/knowledge/reset', {});
+          case 'document.preview': {
+            const { workspaceId, encoded } = splitDocument(input.id);
+            return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
+          }
+          case 'question.list': {
+            const { workspaceId } = splitConversation(input.sessionId);
+            const rows = await request<HostQuestion[]>('GET', `/api/workspaces/${workspaceId}/questions`);
+            const normalized = rows.map((q) => ({
+              ...q,
+              sessionId: conversationId(workspaceId, q.sessionId),
+            }));
+            for (const q of normalized) openQuestions.set(q.id, q);
+            notifyQuestions();
+            return normalized;
+          }
+          case 'question.respond': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            const id = String(input.questionId ?? '');
+            const res = await request(
+              'POST',
+              `/api/workspaces/${workspaceId}/questions/${encodeURIComponent(id)}`,
+              {
+                sessionId,
+                answer: input.answer === null ? null : String(input.answer ?? ''),
+              },
+            );
+            openQuestions.delete(id);
+            notifyQuestions();
+            return res;
+          }
+          case 'receiptPacketList':
+            return request('GET', '/api/receipt-packets');
+          case 'receiptPacketCreate':
+            return request('POST', '/api/receipt-packets', {});
+          case 'receiptPacketGet':
+            return request('GET', `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'receiptPacketSave': {
+            const packet = input.packet as { id?: string } | undefined;
+            if (!packet?.id) throw new ApiError('INVALID_INPUT');
+            return request('PUT', `/api/receipt-packets/${encodeURIComponent(packet.id)}`, { packet });
+          }
+          case 'receiptPacketDelete':
+            return request('DELETE', `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'receiptPacketRemoveSource':
+            return request(
+              'DELETE',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}?revision=${Number(input.revision)}`,
+            );
+          case 'receiptPacketRead':
+            return request(
+              'POST',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}/read`,
+              {},
+            );
+          case 'receiptPacketImportDisbursement':
+            return request(
+              'POST',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/import-disbursement`,
+              { revision: Number(input.revision) },
+            );
+          case 'receiptPacketPrivacyPreview':
+            return request('POST', '/api/receipt-packets/privacy-preview', {
+              text: String(input.text ?? ''),
+            });
+          case 'receiptPacketAdd': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const files = Array.isArray(input.files)
+              ? (input.files as { name: string; bytes: Uint8Array }[])
+              : [];
+            if (!files.length) throw new ApiError('INVALID_INPUT');
+            let revision = Number(input.revision);
+            let latestPacket: any = null;
+            const skipped: string[] = [];
+            for (const file of files) {
+              try {
+                const res = await gatewayFetch(
+                  'POST',
+                  `/api/receipt-packets/${packetId}/sources?name=${encodeURIComponent(file.name)}&revision=${revision}`,
+                  { file: new Blob([new Uint8Array(file.bytes)]) },
+                  120_000,
+                );
+                const payload = (await res.json()) as { packet: { revision: number }; skipped?: string[] };
+                latestPacket = payload.packet;
+                revision = latestPacket.revision;
+                if (payload.skipped?.length) skipped.push(...payload.skipped);
+              } catch (err) {
+                if (err instanceof ApiError && err.code === 'PACKET_DUPLICATE_SOURCE') {
+                  skipped.push(file.name);
+                  continue;
+                }
+                throw err;
+              }
+            }
+            if (!latestPacket) throw new ApiError('PACKET_DUPLICATE_SOURCE');
+            return { packet: latestPacket, skipped };
+          }
+          case 'receiptPacketAddReview': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const { workspaceId, encoded } = splitDocument(input.documentId);
+            return request('POST', `/api/receipt-packets/${packetId}/sources`, {
+              revision: Number(input.revision),
+              workspaceId,
+              fileName: decodeURIComponent(encoded),
+              review: input.review,
+            });
+          }
+          case 'receiptPacketExport': {
+            const packetId = encodeURIComponent(String(input.id ?? ''));
+            const response = await gatewayFetch(
+              'POST',
+              `/api/receipt-packets/${packetId}/export`,
+              { json: { revision: Number(input.revision), format: String(input.format ?? '') } },
+              120_000,
+            );
+            const disposition = response.headers.get('content-disposition') ?? '';
+            const filename =
+              /filename="([^"]+)"/.exec(disposition)?.[1] ||
+              (String(input.format).endsWith('docx') ? 'document.docx' : 'receipt-packet.pdf');
+            saveBlob(await response.blob(), filename);
+            return { path: filename };
+          }
+          case 'claimChat.list': {
+            const ws = await homeWorkspace();
+            const list = await request<
+              { id: string; title: string; status: string; updatedAt?: string; claimPacketId?: string }[]
+            >('GET', `/api/workspaces/${ws}/conversations`);
+            const mine = list.filter((c) => Boolean(c.claimPacketId));
+            const runs = await request<GatewayRun[]>('GET', `/api/workspaces/${ws}/runs`).catch(() => []);
+            const activeIds = new Set(runs.filter((r) => r.status === 'running').map((r) => r.sessionId));
+            if (activeIds.size) {
+              for (const r of runs.filter((run) => run.status === 'running')) runWorkspace.set(r.id, ws);
+              follow(ws);
+            }
+            return Promise.all(
+              mine.map(async (c) => {
+                const msgs = await messages(ws, c.id).catch(() => []);
+                const id = conversationId(ws, c.id);
+                return {
+                  id,
+                  connectionId: 'organization',
+                  project: 'ผู้ช่วยเบิกจ่าย',
+                  title: c.title || 'เรื่องเบิกจ่าย',
+                  claimPacketId: c.claimPacketId,
+                  status: activeIds.has(c.id) ? 'running' : c.status || 'idle',
+                  messages: msgs.map((m) => ({
+                    role: m.role,
+                    text: m.body,
+                    at: m.created_at,
+                    ...(m.ms ? { ms: m.ms } : {}),
+                    ...(m.thinking ? { thinking: m.thinking } : {}),
+                    ...(m.feedback ? { feedback: m.feedback } : {}),
+                  })),
+                  draft: '',
+                  proposals: [],
+                  versions: [],
+                  revision: 0,
+                };
+              }),
+            );
+          }
+          case 'claimChat.open': {
+            const ws = await homeWorkspace();
+            const created = await request<{ sessionId: string }>(
+              'POST',
+              `/api/workspaces/${ws}/conversations`,
+              {
+                claimPacketId: String(input.packetId ?? ''),
+                ...(typeof input.title === 'string' && input.title.trim()
+                  ? { title: input.title.trim() }
+                  : {}),
+              },
+            );
+            return conversationId(ws, created.sessionId);
+          }
+          case 'claimChat.send': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
+              text: String(input.text ?? ''),
+              sessionId,
+              claimPacketId: String(input.packetId ?? ''),
+              sourceText: String(input.sourceText ?? ''),
+              useMemory: false,
+            });
+            runWorkspace.set(run.id, workspaceId);
+            follow(workspaceId);
+            return run;
+          }
+          case 'claimChat.cancel': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const runs = await request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`);
+            const active = runs.find((r) => r.sessionId === sessionId && r.status === 'running');
+            if (active) await request('POST', `/api/workspaces/${workspaceId}/runs/${active.id}/cancel`);
+            return { ok: true };
+          }
           case 'run.start': {
             if (input.kind === 'receipt') {
               const document = String(input.document ?? '');
@@ -814,7 +1257,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
               ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
               useMemory: input.useMemory === true,
-              useGoogle: input.googleConsent === true,
+              ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
+              ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
             });
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);

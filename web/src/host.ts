@@ -9,9 +9,24 @@ export class ApiError extends Error {
     super(code);
   }
 }
+export type HostQuestion = { id: string; sessionId: string; question: string; options: string[] };
+export type HostWorkspaceEvent = {
+  type: string;
+  sessionId?: string;
+  text?: string;
+  count?: number;
+  status?: string;
+  code?: string;
+};
 export interface Host {
   demo: boolean;
   call<T = unknown>(action: string, input?: Record<string, unknown>): Promise<T>;
+  /** Receives partial text already delivered by the Cloud event stream. Other hosts use run.read. */
+  watchRunText?(id: string, listener: (text: string) => void): () => void;
+  /** Receives open ask_user questions pushed by the Cloud event stream. */
+  watchQuestions?(listener: (questions: HostQuestion[]) => void): () => void;
+  /** Receives normalized workspace runtime events (delta, discard, activity, run, question). */
+  watchEvents?(listener: (event: HostWorkspaceEvent) => void): () => void;
   upload(path: string, file: File): Promise<void>;
   download(path: string): Promise<Blob>;
   signIn(): Promise<void>;

@@ -31,7 +31,16 @@ import { createServer, type Server } from 'node:http';
 import { uploadFile } from '../web/src/uploads.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
 import { heldDriver } from '../server/test/support/held-driver.ts';
-import { CLOUD_TENANT, credentialClaims, gatewayHost } from '../web/src/gateway.ts';
+import { SessionStore } from '../server/src/gateway/sessions.ts';
+import { FeedbackService } from '../server/src/gateway/feedback.ts';
+import {
+  CLOUD_TENANT,
+  clearGatewaySession,
+  credentialClaims,
+  exchangeGatewaySession,
+  fetchGatewaySession,
+  gatewayHost,
+} from '../web/src/gateway.ts';
 
 async function withGateway(
   fn: (g: {
@@ -123,6 +132,20 @@ async function until<T>(check: () => Promise<T | undefined>, ms = 3_000): Promis
     await new Promise((done) => setTimeout(done, 20));
   }
 }
+
+test('creating a named project before the first chat keeps it selectable and its tasks scoped', async () => {
+  await withGateway(async ({ host: make }) => {
+    const host = make();
+    const project = await host.call<{ id: string }>('workspace.create', { name: 'โครงการจากมือถือ' });
+    const task = await host.call<Conversation>('session.create', { workspace: project.id });
+    const snapshot = await host.call<Snapshot>('snapshot');
+    assert.deepEqual(
+      snapshot.workspaces.map((w) => w.id),
+      [project.id],
+    );
+    assert.equal(snapshot.sessions.find((s) => s.id === task.id)?.workspace_id, project.id);
+  });
+});
 
 test('the existing screens work through the Gateway: tasks, streaming, answers and reopening after a reload', async () => {
   await withGateway(async ({ host: make, runtime }) => {
@@ -599,7 +622,7 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       assert.equal(back.status, 303);
       assert.match(back.headers.get('location') ?? '', /\/settings\?tab=google&google=connected$/);
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'ready');
-      // The consent dialog offers reading Google for the request; ticked, the run carries the grant.
+      // Existing clients can still inspect the connection. New clients start a run directly.
       const plan = await h.call<GooglePlan>('context.plan', { message: 'นัดวันนี้' });
       assert.deepEqual([plan.google, plan.googleOptional, plan.googleLabel], [true, true, 'Calendar']);
       const task = await h.call<{ id: string }>('session.create', {
@@ -608,10 +631,25 @@ test('Settings connects Google read-only through the Gateway, and the morning br
         visibility: 'private',
         title: 'นัด',
       });
-      await h.call('run.start', { session: task.id, message: 'นัดวันนี้', googleConsent: true });
-      const asked = await until(async () => runtime.asks.at(-1));
-      assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
-      runtime.answer(String(asked.sessionId), 'ไม่มีนัด');
+      for (const [turn, message] of ['วันนี้มีประชุมไหม', 'แล้วพรุ่งนี้ล่ะ'].entries()) {
+        const run = await h.call<Run>('run.start', { session: task.id, message });
+        const asked = await until(async () => runtime.asks[turn]);
+        assert.deepEqual(asked.google, { account: 'alice@step.example', services: ['calendar-read'] });
+        const events = await runtime.host('googleRead', {
+          sessionId: asked.sessionId,
+          operation: 'calendar.events',
+          params: {
+            calendarId: 'primary',
+            timeMin: `2026-12-0${2 + turn}T00:00:00+07:00`,
+            timeMax: `2026-12-0${3 + turn}T00:00:00+07:00`,
+          },
+        });
+        assert.deepEqual(events, { items: [] });
+        runtime.answer(String(asked.sessionId), 'ไม่มีนัด');
+        await until(
+          async () => (await h.call<Run>('run.read', { id: run.id })).status === 'completed' || undefined,
+        );
+      }
       const ran = await h.call<{ brief?: { events: unknown[] }; tasks: boolean }>('brief.run', {});
       assert.deepEqual(ran.brief?.events, []);
       assert.equal(ran.tasks, false);
@@ -620,6 +658,14 @@ test('Settings connects Google read-only through the Gateway, and the morning br
       await h.call('google.control', { state: 'disconnect' });
       assert.equal((await h.call<{ status: string }>('google.state')).status, 'none');
       await assert.rejects(h.call('brief.run', {}), { code: 'GOOGLE_NOT_CONNECTED' });
+      const plain = await h.call<Run>('run.start', { session: task.id, message: 'ช่วยร่างข้อความ' });
+      const disconnected = await until(async () => runtime.asks[2]);
+      assert.equal(disconnected.google, undefined);
+      runtime.answer(String(disconnected.sessionId), 'ร่างข้อความ');
+      await until(
+        async () => (await h.call<Run>('run.read', { id: plain.id })).status === 'completed' || undefined,
+      );
+      await h.signOut();
     },
     undefined,
     undefined,
@@ -659,4 +705,95 @@ test('the ID token is only read for who and until when; malformed ones are rejec
   });
   for (const bad of ['', 'only-one-part', 'h.%%%.s', `h.${Buffer.from('{"sub":1}').toString('base64url')}.s`])
     assert.equal(credentialClaims(bad), null, bad);
+});
+
+test('cookie session helpers exchange, read, clear, and keep FEEDBACK_SUBMIT_SIGN_IN from signing the tab out', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-web-cookie-'));
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const invited = new Set(['alice@step.example']);
+  const sessionStore = new SessionStore(join(dataRoot, 'sessions.sqlite'));
+  const authenticate: Authenticator = async (header) =>
+    header === `Bearer ${VALID_JWT}` ? { userId: 'g123', email: 'alice@step.example', admin: false } : null;
+  const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const VALID_JWT = `${part({ alg: 'RS256' })}.${part({
+    sub: '123',
+    email: 'alice@step.example',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}.sig`;
+  const profiles = new ProfileStore(dataRoot);
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    authenticate,
+    audit: () => {},
+    origin: 'http://127.0.0.1:5175',
+    profiles,
+    sessions: { store: sessionStore, invited: () => invited, secure: false },
+    feedback: new FeedbackService({
+      manager,
+      profiles,
+      privacy: (text) => ({ action: 'pass' }),
+      fetcher: async () => Response.json({ ok: true, id: 'FB-1' }),
+    }),
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let cookieHeader = '';
+  const cookieFetch: typeof fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set('Origin', 'http://127.0.0.1:5175');
+    if (cookieHeader) headers.set('Cookie', cookieHeader);
+    const res = await fetch(input, { ...init, headers });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) cookieHeader = setCookie.includes('Max-Age=0') ? '' : setCookie.split(';')[0];
+    return res;
+  };
+  try {
+    const created = await exchangeGatewaySession(baseUrl, VALID_JWT, cookieFetch);
+    assert.equal(created.userId, 'g123');
+    assert.ok(cookieHeader.startsWith('step_session='));
+    const me = await fetchGatewaySession(baseUrl, cookieFetch);
+    assert.deepEqual(me, { userId: 'g123', email: 'alice@step.example', admin: false });
+
+    let signedOut = 0;
+    const host = gatewayHost({
+      baseUrl,
+      clientId: 'synthetic',
+      fetch: cookieFetch,
+      onUnauthorized: () => signedOut++,
+    });
+    // Feedback succeeds when recentGoogleToken is in memory from exchangeGatewaySession.
+    assert.deepEqual(await host.call('feedback.send', { category: 'idea', text: 'ทดสอบ' }), {
+      reference: 'FB-1',
+    });
+    assert.equal(signedOut, 0);
+
+    // Clear recentGoogleToken by creating a new session after simulating missing in-memory Google token via clear+manual cookie:
+    const savedCookie = cookieHeader;
+    await clearGatewaySession(baseUrl, cookieFetch);
+    assert.equal(await fetchGatewaySession(baseUrl, cookieFetch), null);
+
+    // Re-login directly to get a cookie without populating recentGoogleToken in memory.
+    const direct = await cookieFetch(`${baseUrl}/api/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Step-Request': '1' },
+      body: JSON.stringify({ credential: VALID_JWT }),
+    });
+    assert.equal(direct.status, 200);
+    assert.notEqual(cookieHeader, savedCookie);
+    await assert.rejects(() => host.call('feedback.send', { category: 'idea', text: 'ทดสอบ' }), {
+      code: 'FEEDBACK_SUBMIT_SIGN_IN',
+    });
+    assert.equal(signedOut, 0, 'missing recent Google token for feedback must not sign the session out');
+
+    await host.signOut();
+    assert.equal(await fetchGatewaySession(baseUrl, cookieFetch), null);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await manager.shutdown();
+    sessionStore.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Brain,
+  ChevronRight,
+  Search,
   CheckCircle2,
   ExternalLink,
   FolderOpen,
@@ -17,22 +20,29 @@ import {
 import type { AiService, Membership } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
 import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
-import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
+import { FontStyleChoice, ThemeChoice, useFontStyle, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
+import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
+import { KnowledgeSection } from './KnowledgeSection.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy']);
+const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
-/** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
+/** Google Workspace permissions a Cloud Workspace person can grant (writes always ask per-action confirmation). */
 const CLOUD_GOOGLE: [string, string][] = [
   ['calendar-read', 'อ่านนัดหมายใน Google Calendar'],
+  ['calendar', 'สร้างและแก้ไขนัดหมายใน Google Calendar'],
   ['tasks-read', 'อ่านงานใน Google Tasks'],
+  ['tasks', 'สร้างและแก้ไขงานใน Google Tasks'],
   ['gmail-read', 'อ่านอีเมลใน Gmail'],
+  ['gmail-draft', 'สร้างและแก้ไขฉบับร่างอีเมลใน Gmail'],
+  ['gmail-send', 'ส่งอีเมลผ่าน Gmail'],
   ['drive-read', 'อ่านไฟล์ใน Google Drive'],
+  ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides และ Drive'],
 ];
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
@@ -48,12 +58,14 @@ export function SettingsView({
   refresh,
   fail,
   onLogout,
+  onBack,
   onTenantChange,
   initialTab,
   theme,
   onTheme,
 }: ViewProps & {
   onLogout: () => void;
+  onBack: () => void;
   onTenantChange: (id: string) => void;
   initialTab?: string;
   theme: Theme;
@@ -62,6 +74,7 @@ export function SettingsView({
   const [tab, setTab] = useState(
       initialTab && (!cloud || CLOUD_TABS.has(initialTab)) ? initialTab : 'profile',
     ),
+    [query, setQuery] = useState(''),
     [google, setGoogle] = useState<GoogleState | null>(null),
     [usage, setUsage] = useState<Usage | null>(null),
     [members, setMembers] = useState<Membership[]>([]),
@@ -72,6 +85,7 @@ export function SettingsView({
     /** Cloud Workspace: the Google services to ask for on the next connect. */
     [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
+  const [fontStyle, setFontStyle] = useFontStyle();
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
     admin = own?.role === 'owner' || own?.role === 'admin';
@@ -140,6 +154,63 @@ export function SettingsView({
   );
   const totalTokens = usage?.runs.reduce((n, r) => n + r.input_tokens + r.output_tokens, 0) || 0;
   const cost = usage?.runs.reduce((n, r) => n + r.reserved_cents, 0) || 0;
+  const tabs = [
+    {
+      key: 'profile',
+      title: 'ทั่วไป',
+      icon: SlidersHorizontal,
+      terms: 'ชื่อ ทีม รูป โปรไฟล์ ผู้ช่วย ภาษา สไตล์ profile language',
+    },
+    {
+      key: 'knowledge',
+      title: 'คลังความรู้ STeP',
+      icon: BookOpen,
+      terms: 'คลังความรู้ ระเบียบ คู่มือ เอกสารองค์กร ประกาศ อัปเดต SHA-256 knowledge pack',
+    },
+    { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles, terms: 'โมเดล model Gemini OpenRouter ทดลอง วงเงิน' },
+    {
+      key: 'account',
+      title: 'บัญชีและองค์กร',
+      icon: Users,
+      terms: 'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ theme font account',
+    },
+    {
+      key: 'google',
+      title: 'Google Workspace',
+      icon: Link2,
+      terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive',
+    },
+    { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck, terms: 'ข้อมูล privacy' },
+    {
+      key: 'usage',
+      title: 'ปริมาณการใช้',
+      icon: FolderOpen,
+      terms: 'พื้นที่ จำนวนครั้ง โควตา usage quota storage',
+    },
+    ...(admin
+      ? [
+          {
+            key: 'team',
+            title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก',
+            icon: Users,
+            terms:
+              'สมาชิก เชิญ admin ' +
+              (cloud
+                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback'
+                : ''),
+          },
+        ]
+      : []),
+  ].filter((item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)));
+  const term = query.trim().toLowerCase();
+  const matches = tabs.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
+  const selectTab = (key: string) => {
+    setTab(key);
+    setQuery('');
+    const button = document.getElementById('settings-tab-' + key);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   return (
     <>
       <div className="page-heading">
@@ -147,36 +218,61 @@ export function SettingsView({
           <h1>การตั้งค่า</h1>
           <p>จัดการบัญชี บริการที่เชื่อมต่อ และผู้ช่วยของคุณ</p>
         </div>
+        <button type="button" onClick={onBack}>
+          กลับไปทำงาน
+        </button>
       </div>
       {/* As on Desktop: one row of icon tabs, the open one underlined in yellow. */}
       <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-label="หมวดการตั้งค่า">
-          {[
-            { key: 'profile', title: 'ทั่วไป', icon: SlidersHorizontal },
-            { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles },
-            { key: 'account', title: 'บัญชีและองค์กร', icon: Users },
-            { key: 'google', title: 'Google Workspace', icon: Link2 },
-            { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck },
-            { key: 'usage', title: 'ปริมาณการใช้', icon: FolderOpen },
-            ...(admin ? [{ key: 'team', title: 'จัดการสมาชิก', icon: Users }] : []),
-          ]
-            .filter(
-              (item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)),
-            )
-            .map((item) => (
-              <button
-                key={item.key}
-                role="tab"
-                id={'settings-tab-' + item.key}
-                aria-controls="settings-panel"
-                aria-selected={tab === item.key}
-                className={tab === item.key ? 'active' : ''}
-                onClick={() => setTab(item.key)}
-              >
-                <item.icon size={15} />
-                {item.title}
-              </button>
-            ))}
+          {tabs.map((item) => (
+            <button
+              key={item.key}
+              role="tab"
+              id={'settings-tab-' + item.key}
+              aria-controls="settings-panel"
+              aria-selected={tab === item.key}
+              className={tab === item.key ? 'active' : ''}
+              onClick={() => selectTab(item.key)}
+            >
+              <item.icon size={15} />
+              {item.title}
+            </button>
+          ))}
+        </div>
+        <div className="settings-finder">
+          <label className="search">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="ค้นหาการตั้งค่า"
+              placeholder="ค้นหาการตั้งค่า เช่น ภาษา บัญชี Google"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && matches.length === 1) {
+                  selectTab(matches[0].key);
+                }
+              }}
+            />
+          </label>
+          {term && (
+            <div role="region" aria-label="ผลค้นหาการตั้งค่า">
+              {matches.length ? (
+                matches.map((item) => (
+                  <button key={item.key} onClick={() => selectTab(item.key)}>
+                    {item.title}
+                    <ChevronRight size={15} />
+                  </button>
+                ))
+              ) : (
+                <p className="muted small" role="status">
+                  ไม่พบหมวดที่ตรงกับคำค้น
+                </p>
+              )}
+            </div>
+          )}
         </div>
         <section
           className="settings-content"
@@ -237,6 +333,10 @@ export function SettingsView({
                   <span aria-hidden="true">ธีมหน้าจอ</span>
                   <ThemeChoice theme={theme} onChange={onTheme} />
                 </div>
+                <div className="theme-field">
+                  <span aria-hidden="true">แบบอักษรภาษาไทย</span>
+                  <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
+                </div>
                 <button onClick={onLogout}>
                   <LogOut size={16} />
                   ออกจากระบบในเครื่องนี้
@@ -244,6 +344,7 @@ export function SettingsView({
               </div>
             </>
           )}
+          {tab === 'knowledge' && cloud && <KnowledgeSection host={host} fail={fail} />}
           {tab === 'ai' && (
             <>
               <h2 className="sr-only">เชื่อมต่อ AI</h2>
@@ -351,7 +452,11 @@ export function SettingsView({
           {tab === 'google' && (
             <>
               <h2 className="sr-only">Google Workspace</h2>
-              <p className="muted">แยกจากการล็อกอินเข้า STeP คุณหยุดหรือยกเลิกสิทธิ์ได้</p>
+              <p className="muted">
+                {cloud
+                  ? 'เลือกบริการที่ต้องการให้ AI อ่านเมื่อถามในแชต คุณพักหรือยกเลิกการเชื่อมต่อได้ที่นี่'
+                  : 'แยกจากการล็อกอินเข้า STeP คุณหยุดหรือยกเลิกสิทธิ์ได้'}
+              </p>
               <div className="settings-card">
                 <div className="service-status">
                   <span className="google-letter">G</span>
@@ -371,34 +476,26 @@ export function SettingsView({
                 </div>
                 <ul className="plain-list">
                   {cloud ? (
-                    // Before connecting the person picks what to allow (Gmail and Drive are off unless picked);
-                    // after, the list is what Google actually granted.
-                    CLOUD_GOOGLE.map(([id, label]) =>
-                      google && google.status !== 'none' ? (
-                        google.services?.includes(id) && (
-                          <li key={id}>
-                            <CheckCircle2 size={17} />
-                            {label}
-                          </li>
-                        )
-                      ) : (
-                        <li key={id}>
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={chosen.includes(id)}
-                              disabled={chosen.length === 1 && chosen.includes(id)}
-                              onChange={(e) =>
-                                setChosen((old) =>
-                                  e.target.checked ? [...old, id] : old.filter((value) => value !== id),
-                                )
-                              }
-                            />
-                            {label}
-                          </label>
-                        </li>
-                      ),
-                    )
+                    CLOUD_GOOGLE.map(([id, label]) => (
+                      <li key={id}>
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(id)}
+                            disabled={chosen.length === 1 && chosen.includes(id)}
+                            onChange={(e) =>
+                              setChosen((old) =>
+                                e.target.checked ? [...old, id] : old.filter((value) => value !== id),
+                              )
+                            }
+                          />
+                          <span>{label}</span>
+                          {google?.status === 'ready' && google.services?.includes(id) && (
+                            <CheckCircle2 size={15} aria-label="อนุญาตแล้ว" />
+                          )}
+                        </label>
+                      </li>
+                    ))
                   ) : (
                     <>
                       <li>
@@ -457,7 +554,7 @@ export function SettingsView({
                     <strong>ความจำส่วนตัว</strong>
                     <p>
                       {cloud
-                        ? 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ใช้กับงานของเจ้าของที่เกี่ยวข้อง และแสดงในหน้าต่างยืนยันก่อนส่ง'
+                        ? 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ใช้กับงานของเจ้าของที่เกี่ยวข้อง'
                         : 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ไม่ใช้ในบทสนทนาที่แชร์โดยอัตโนมัติ'}
                     </p>
                   </li>
@@ -472,8 +569,9 @@ export function SettingsView({
                   <li>
                     <strong>การใช้ AI</strong>
                     <p>
-                      แอปแสดงข้อมูลและบริการ AI ที่จะรับข้อมูลก่อนเริ่มงาน เอกสารที่อัปโหลดยังไม่ถูกส่งไป AI
-                      ทันที
+                      {cloud
+                        ? 'เมื่อคำถามต้องใช้ข้อมูลจาก Google เช่น “วันนี้มีประชุมไหม” AI จะอ่านจากบริการที่คุณเชื่อมไว้'
+                        : 'แอปแสดงข้อมูลและบริการ AI ที่จะรับข้อมูลก่อนเริ่มงาน เอกสารที่อัปโหลดยังไม่ถูกส่งไป AI ทันที'}
                     </p>
                   </li>
                   <li>
@@ -493,7 +591,19 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'usage' && (
+          {cloud && tab === 'usage' && (
+            <>
+              <h2 className="sr-only">ปริมาณการใช้</h2>
+              <CloudUsage host={host} onError={fail} />
+            </>
+          )}
+          {cloud && tab === 'team' && admin && (
+            <>
+              <h2 className="sr-only">ผู้ดูแลระบบ</h2>
+              <CloudAdmin host={host} onError={fail} />
+            </>
+          )}
+          {!cloud && tab === 'usage' && (
             <>
               <h2 className="sr-only">ปริมาณการใช้</h2>
               <div className="usage-grid">
@@ -526,7 +636,7 @@ export function SettingsView({
               </div>
             </>
           )}
-          {tab === 'team' && admin && (
+          {!cloud && tab === 'team' && admin && (
             <>
               <div className="section-heading">
                 <h2>จัดการสมาชิก</h2>
@@ -598,7 +708,7 @@ export function SettingsView({
           >
             <label>
               อีเมลบัญชี Google
-              <input type="email" name="email" autoFocus required />
+              <input type="email" name="email" placeholder="ชื่อ@step.cmu.ac.th" autoFocus required />
             </label>
             <label>
               สิทธิ์

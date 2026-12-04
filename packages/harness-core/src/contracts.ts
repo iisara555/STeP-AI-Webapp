@@ -1,3 +1,5 @@
+import type { DraftNode } from '../vendor/desktop/draft.ts';
+
 export type Visibility = 'private' | 'workspace';
 export type MemberRole = 'owner' | 'admin' | 'member';
 export interface AiService {
@@ -96,6 +98,8 @@ export interface Conversation {
   title: string;
   version: number;
   draft: string;
+  draft_document?: DraftNode;
+  draft_versions?: { revision: number; at: string }[];
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
   /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */
@@ -125,6 +129,9 @@ export interface ChatMessage {
   /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
   thinking?: unknown;
 }
+/** The inference source for a Cloud Workspace chat request. */
+export type AiSource = 'organization' | 'local';
+
 export interface Run {
   id: string;
   tenant_id: string;

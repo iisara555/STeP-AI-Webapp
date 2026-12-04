@@ -1,34 +1,39 @@
-import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   Blocks,
   BookOpen,
-  Bookmark,
   Brain,
   CalendarClock,
-  Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
   FileText,
-  Heading2,
-  List,
   LoaderCircle,
   Paperclip,
   Plus,
   Save,
   Sparkles,
   Square,
-  Table,
-  ThumbsDown,
-  ThumbsUp,
   Trash2,
   X,
 } from './icons.tsx';
 import type {
+  AiSource,
   ChatMessage,
   Conversation,
   Run,
@@ -37,9 +42,11 @@ import type {
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
-import { ApiError, saveBlob } from './host.ts';
-import { uploadFile } from './uploads.ts';
-import { formatElapsed, runClock, useElapsed } from './run-clock.ts';
+import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { ApiError, saveBlob, type Host, type HostQuestion } from './host.ts';
+import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
+import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import type { ViewProps } from './App.tsx';
@@ -47,12 +54,16 @@ import type { ExportChoice } from './DraftExport.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
 import { teamLabel } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
-import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
-import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import {
+  documentTool as findDocumentTool,
+  type DocumentToolId,
+} from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
-import type { DraftBook } from './drafts.ts';
+import { draftDirty, type DraftBook } from './drafts.ts';
+import type { DraftImage, prepareDraftImage } from './draft-images.ts';
+import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
@@ -73,16 +84,14 @@ const QUICK_STARTS = [
   },
 ];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
-// Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
-const SavedThinking = lazy(() =>
-  import('../../harness/desktop/src/thinking-panel.tsx').then((m) => ({ default: m.SavedThinking })),
-);
 /** Desktop's request to answer again (desktop/electron/memory.ts REVISE_REQUEST, app-dialogs.tsx). */
 const reviseRequest = (note: string, answer: string, latest: boolean) => {
   const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
-const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
+const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
+const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
+const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
   provider: string;
   providerConsent: string;
@@ -96,22 +105,14 @@ type Plan = {
   /** True when the employee's own name and answer style travel with the request. */
   profile?: boolean;
 };
-/** Text handed to a newly created task; `submit` opens the consent preview right away. */
+/** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
   text: string;
   submit?: boolean;
+  aiSource?: AiSource;
   documents?: string[];
   documentTool?: string;
-};
-/** A document answer's two blocks, as Desktop separates them; null when the answer is ordinary chat. */
-const documentParts = (body: string, tool?: DocumentToolId) => {
-  if (!body.includes('<document_draft>')) return null;
-  try {
-    return parseDocumentOutput(body, tool || 'tor');
-  } catch {
-    return null;
-  }
 };
 /** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
 const trailingSkillToken = (value: string) => {
@@ -119,19 +120,40 @@ const trailingSkillToken = (value: string) => {
   return match ? { query: match[1], start: match.index + match[0].indexOf('/') } : undefined;
 };
 const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-/** How long an answer took, from the request to the reply, as Desktop's "ใช้เวลา" shows it. */
-const answerTime = (messages: ChatMessage[], index: number) => {
-  if (typeof messages[index].ms === 'number') return formatElapsed(messages[index].ms);
-  const answered = Date.parse(messages[index].created_at);
-  const asked = Date.parse(
-    [...messages.slice(0, index)].reverse().find((m) => m.role === 'user')?.created_at ?? '',
-  );
-  return answered > asked ? formatElapsed(answered - asked) : '';
-};
 const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
 };
+/** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
+function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
+  const [streamed, setStreamed] = useState<string>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let latest = '';
+    const detach = host.watchRunText?.(run.id, (text) => {
+      latest = text;
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        setStreamed(latest);
+      }, 80);
+    });
+    return () => {
+      detach?.();
+      clearTimeout(timer);
+    };
+  }, [host, run.id]);
+  const text = streamed ?? run.partial;
+  return text && !text.includes('<document_draft>') ? <ChatAnswer text={text} /> : null;
+}
+
+function ActivityTimer({ since }: { since: number }) {
+  const elapsed = useElapsed(since);
+  return <span className="activity-detail">{elapsed || '0:00'}</span>;
+}
+
+const carriesFiles = (transfer: DataTransfer) =>
+  transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
+
 export function Chat({
   host,
   data,
@@ -148,6 +170,8 @@ export function Chat({
   onReport,
   newSession,
   prepared,
+  aiSource,
+  onAiSourceChange,
   consumePrepared,
   onPrepare,
   artifactSlot,
@@ -164,8 +188,13 @@ export function Chat({
   onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
   prepared: PreparedText | null;
+  aiSource: AiSource;
+  onAiSourceChange: (source: AiSource) => void;
   consumePrepared: () => void;
-  onPrepare: (work: PreparedWork, options?: { submit?: boolean; documents?: string[] }) => Promise<void>;
+  onPrepare: (
+    work: PreparedWork,
+    options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'>,
+  ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
 }) {
@@ -173,7 +202,22 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
-  // As on Desktop there is no memory switch: the memories that apply are listed in the consent dialog before each run.
+  const [localModel, setLocalModel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    void host.call<{ localModel: string | null }>('cloud.aiSources').then(
+      (sources) => {
+        if (active) setLocalModel(sources.localModel);
+      },
+      () => {
+        if (active) setLocalModel(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [host]);
   const useMemory = true;
   const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
@@ -186,12 +230,23 @@ export function Chat({
     [fixing, setFixing] = useState<ChatMessage | null>(null),
     [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
+  const [questions, setQuestions] = useState<HostQuestion[]>([]);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     [attached, setAttached] = useState<{ id: string; name: string }[]>([]),
     [attaching, setAttaching] = useState(false),
-    [copied, setCopied] = useState('');
+    [draggingFiles, setDraggingFiles] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const uploadGeneration = useRef<number | null>(null);
+  useEffect(() => {
+    const off = host.watchQuestions?.(setQuestions);
+    return () => off?.();
+  }, [host]);
+  useEffect(() => {
+    if (!cloud || !session?.id) return;
+    void host.call('question.list', { sessionId: session.id }).catch(() => {});
+  }, [cloud, host, session?.id]);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -200,21 +255,60 @@ export function Chat({
   // Export layout follows the document tool, as on Desktop: official drafts start on the สารบรรณ page with page numbers.
   const [presentation, setPresentation] = useState(() => resolvePresentation()),
     [exportChoice, setExportChoice] = useState<ExportChoice>({ font: 'auto', garuda: 'auto' }),
-    [draftView, setDraftView] = useState<'edit' | 'page'>('edit');
+    [draftView, setDraftView] = useState<'edit' | 'page' | 'markdown'>('edit');
+  const [draftHistory, setDraftHistory] = useState(false);
+  const [draftReplacement, setDraftReplacement] = useState<{
+    text: string;
+    document?: Conversation['draft_document'];
+  }>();
+  const richDraft = cloud || host.demo;
   useEffect(() => {
     setPresentation(resolvePresentation({}, documentTool || false));
     setExportChoice({ font: 'auto', garuda: 'auto' });
   }, [session?.id, documentTool]);
-  const composer = useRef<HTMLTextAreaElement>(null),
-    autoPreview = useRef(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
+  useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';
-  const setDraft = (value: string | ((text: string) => string)) => {
-    if (session) drafts.edit(session, value);
+  const unsavedDraft = draftState && draftDirty(draftState);
+  const setDraft = (value: string, document?: Conversation['draft_document']) => {
+    if (session) drafts.edit(session, value, document);
   };
+  const openDraft = useCallback(
+    (value: { text: string; document?: Conversation['draft_document'] }) => {
+      if (!session) return;
+      const current = drafts.get(session);
+      if (draftDirty(current) && (value.text !== current.text || value.document !== current.document)) {
+        setDraftReplacement(value);
+        return;
+      }
+      drafts.edit(session, value.text, value.document);
+      setDraftOpen(true);
+      setDraftView('edit');
+      setDraftHistory(false);
+    },
+    [drafts, session],
+  );
+  const draftSessionId = session?.id;
+  const imageCache = useMemo(() => new Map<string, Promise<DraftImage>>(), [host, draftSessionId]);
+  const loadDraftImage = useCallback(
+    (assetId: string) => {
+      const existing = imageCache.get(assetId);
+      if (existing) return existing;
+      const pending = host
+        .call<DraftImage>('session.draftImage', { id: draftSessionId, assetId })
+        .catch((error) => {
+          imageCache.delete(assetId);
+          throw error;
+        });
+      imageCache.set(assetId, pending);
+      return pending;
+    },
+    [host, draftSessionId, imageCache],
+  );
   const denyRead = (error: unknown, id: string) => {
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
@@ -234,25 +328,30 @@ export function Chat({
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     setMessages([]);
     setRun(null);
-    setBusy(false);
+    setBusy(Boolean(handoff?.submit));
     setText(handoff ? handoff.text : '');
     if (handoff) consumePrepared();
-    autoPreview.current = Boolean(handoff?.submit);
     setDocuments(handoff?.documents || []);
     setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     setPlan(null);
     setMenu(false);
+    setGoogleConsent(false);
     setAttached([]);
-    setDraftOpen(
-      Boolean(
-        session && ((handoff && session.draft) || drafts.get(session).text !== drafts.get(session).savedText),
-      ),
-    );
+    setAttaching(false);
+    dragDepth.current = 0;
+    setDraggingFiles(false);
+    setDraftHistory(false);
+    setDraftReplacement(undefined);
+    setDraftView('edit');
+    setDraftOpen(Boolean(session && ((handoff && session.draft) || draftDirty(drafts.get(session)))));
     if (!session) return;
     const id = session.id;
     let active = true;
     void host
-      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[] }>('session.read', { tenant, id })
+      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string }>(
+        'session.read',
+        { tenant, id },
+      )
       .then((result) => {
         if (!active) return;
         setMessages(result.messages);
@@ -261,20 +360,31 @@ export function Chat({
           current?.id === id && current.version <= result.session.version ? result.session : current,
         );
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
-        const tool = handoff?.documentTool || result.runs.find((r) => r.document_tool)?.document_tool;
+        const tool =
+          handoff?.documentTool ||
+          result.documentTool ||
+          result.runs.find((r) => r.document_tool)?.document_tool;
         setDocumentTool(isDocumentTool(tool) ? tool : undefined);
         setRun(
           result.runs.find((r) => ['queued', 'running', 'waiting_approval'].includes(r.status)) ||
             result.runs[0] ||
             null,
         );
-        if (autoPreview.current && handoff) {
-          autoPreview.current = false;
-          void preview(id, handoff.text, handoff.documents || []);
+        if (handoff?.submit) {
+          if (cloud) {
+            void submit(handoff.text, {
+              id,
+              documentIds: handoff.documents ?? [],
+              tool: isDocumentTool(tool) ? tool : undefined,
+              hasAnswer: false,
+              source: handoff.aiSource,
+            });
+          } else void preview(id, handoff.text, handoff.documents || []);
         }
       })
       .catch((e) => {
         if (active) {
+          setBusy(false);
           denyRead(e, id);
           fail(e);
         }
@@ -317,7 +427,7 @@ export function Chat({
             // As on Desktop, a fresh document answer is staged in the draft pane for review; saving stays manual.
             const answer = [...result.messages].reverse().find((m) => m.role === 'assistant');
             const staged = documentTool && answer ? documentParts(answer.body, documentTool) : null;
-            if (staged?.draft) {
+            if (staged?.draft && !draftDirty(drafts.get(result.session))) {
               setDraft(staged.draft);
               setDraftOpen(true);
             }
@@ -348,14 +458,12 @@ export function Chat({
     runClock.set(startedAt);
     return () => runClock.set(0);
   }, [startedAt]);
-  const elapsed = useElapsed(startedAt);
   // Desktop's one working line: the run's latest step, else what it is waiting on; each replaces the last.
   const working =
     run?.status === 'queued'
       ? 'กำลังรอคิว AI'
       : run?.activity || (run?.partial ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
-  const live = active && run?.partial && !run.partial.includes('<document_draft>') ? run.partial : '';
-  const lastAnswer = messages.map((m) => m.role).lastIndexOf('assistant');
+  const lastAnswer = messages.findLastIndex((m) => m.role === 'assistant');
   const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
   // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.
   const slash = trailingSkillToken(text);
@@ -400,26 +508,31 @@ export function Chat({
     setSlashIndex(0);
     setTimeout(() => composer.current?.focus(), 0);
   };
-  // As Desktop's +: the file goes to this task's Workspace, where its AI reads it; the request names it.
-  const attach = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const canAttach = cloud && !active && !attaching && !busy;
+  // The picker, drop and paste all attach to the same private Workspace and never start a run.
+  const attach = async (files: File[]) => {
+    const generation = navigation.current;
+    if (!canAttach || !files.length || uploadGeneration.current === generation) return;
+    const id = session?.id;
+    const workspaceId = (session ? session.workspace_id : workspace?.id) ?? null;
+    const current = () => navigation.current === generation && currentSession.current === id;
+    uploadGeneration.current = generation;
     setAttaching(true);
     try {
-      for (const file of [...files]) {
-        const doc = await uploadFile(
-          host,
-          tenant,
-          session?.workspace_id ?? workspace?.id ?? null,
-          'private',
-          file,
-        );
-        setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+      let error: unknown;
+      for (const file of files) {
+        if (!current()) break;
+        try {
+          const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
+          if (current()) setAttached((list) => [...list, { id: doc.id, name: doc.name || file.name }]);
+        } catch (e) {
+          error ??= e;
+        }
       }
-    } catch (e) {
-      fail(e);
+      if (error && current()) fail(error);
     } finally {
-      setAttaching(false);
-      if (filePicker.current) filePicker.current.value = '';
+      if (uploadGeneration.current === generation) uploadGeneration.current = null;
+      if (current()) setAttaching(false);
     }
   };
   const request = () =>
@@ -431,9 +544,10 @@ export function Chat({
       (session?.visibility !== 'workspace' ||
         (d.visibility === 'workspace' && d.workspace_id === workspace?.id)),
   );
-  // Text typed on the home screen starts a private task; the consent preview opens before any AI call.
+  // Cloud sends directly. The Supabase pilot binds its review to the provider returned by context.plan.
   const preview = async (id = session?.id, message = text, documentIds = documents) => {
     if (!id || !message.trim() || active) return;
+    if (cloud) return submit(message, { id, documentIds });
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -455,13 +569,14 @@ export function Chat({
     }
   };
   const send = async () => {
-    if (!text.trim() || busy || attaching) return;
-    if (session) return preview(session.id, request());
+    if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
+      return;
+    if (session) return preview(session.id, request(), documents);
     setBusy(true);
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents },
+        { submit: true, documents, aiSource },
       );
     } catch (e) {
       fail(e);
@@ -469,9 +584,25 @@ export function Chat({
       setBusy(false);
     }
   };
-  const submit = async () => {
-    if (!session || !plan) return;
-    const id = session.id;
+  const submit = async (
+    message: string,
+    {
+      id = session?.id,
+      documentIds = documents,
+      providerConsent,
+      source = aiSource,
+      tool = documentTool,
+      hasAnswer = messages.some((m) => m.role === 'assistant'),
+    }: {
+      id?: string;
+      documentIds?: string[];
+      providerConsent?: string;
+      source?: AiSource;
+      tool?: DocumentToolId;
+      hasAnswer?: boolean;
+    } = {},
+  ) => {
+    if (!id) return;
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -480,21 +611,18 @@ export function Chat({
         session: id,
         kind: 'chat',
         requestId: crypto.randomUUID(),
-        message: request(),
+        message,
         skill: skill?.skill_key,
-        documentTool: turnDocumentTool(
-          documentTool,
-          text,
-          messages.some((m) => m.role === 'assistant'),
-        ),
-        documentIds: documents,
+        documentTool: turnDocumentTool(tool, message, hasAnswer),
+        documentIds,
         useMemory,
         consent: true,
-        providerConsent: plan.providerConsent,
-        googleConsent,
+        providerConsent,
+        ...(cloud ? { aiSource: source } : { googleConsent }),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
+      setGoogleConsent(false);
       setText('');
       setAttached([]);
       setRun(result);
@@ -519,46 +647,56 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
-  const openSource = async (ref: SourceRef) => {
-    try {
-      if (ref.kind === 'organization') {
-        const value = await host.call<{ title: string; body: string }>('knowledge.read', {
-          tenant,
-          key: ref.id,
-        });
-        setSource(value);
-      } else if (ref.kind === 'document') {
-        const doc = data.documents.find((d) => d.id === ref.id);
-        if (doc?.object_path) saveBlob(await host.download(doc.object_path), doc.name);
-      } else
-        setSource({
-          title: ref.title,
-          body: 'อ่านจาก Google Calendar ของบัญชีที่คุณเชื่อมต่อ ภายในช่วงเวลาที่ระบุในแหล่งอ้างอิง',
-        });
-    } catch (e) {
-      fail(e);
-    }
-  };
+  const openSource = useCallback(
+    async (ref: SourceRef) => {
+      try {
+        if (ref.kind === 'organization') {
+          const value = await host.call<{ title: string; body: string }>('knowledge.read', {
+            tenant,
+            key: ref.id,
+          });
+          setSource(value);
+        } else if (ref.kind === 'document') {
+          const doc = data.documents.find((d) => d.id === ref.id);
+          if (doc?.object_path) saveBlob(await host.download(doc.object_path), doc.name);
+        } else
+          setSource({
+            title: ref.title,
+            body: 'อ่านจาก Google Calendar ของบัญชีที่คุณเชื่อมต่อ ภายในช่วงเวลาที่ระบุในแหล่งอ้างอิง',
+          });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [data.documents, fail, host, tenant],
+  );
   // Desktop's 👍/👎: saved on the answer in the Workspace; the list shows it at once.
-  const rate = async (message: ChatMessage, rating: 'good' | 'fix' | null) => {
-    if (!session || typeof message.index !== 'number') return false;
-    const id = session.id;
-    try {
-      await host.call('message.feedback', { tenant, id, index: message.index, rating });
-      if (currentSession.current === id)
-        setMessages((list) =>
-          list.map((m) => {
-            if (m.id !== message.id) return m;
-            const { feedback: _old, ...rest } = m;
-            return rating ? { ...rest, feedback: rating } : rest;
-          }),
-        );
-      return true;
-    } catch (e) {
-      fail(e);
-      return false;
-    }
-  };
+  const rate = useCallback(
+    async (message: ChatMessage, rating: 'good' | 'fix' | null) => {
+      const id = draftSessionId;
+      if (!id || typeof message.index !== 'number') return false;
+      try {
+        await host.call('message.feedback', { tenant, id, index: message.index, rating });
+        if (currentSession.current === id)
+          setMessages((list) =>
+            list.map((m) => {
+              if (m.id !== message.id) return m;
+              const { feedback: _old, ...rest } = m;
+              return rating ? { ...rest, feedback: rating } : rest;
+            }),
+          );
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      }
+    },
+    [draftSessionId, fail, host, tenant],
+  );
+  const fixAnswer = useCallback((message: ChatMessage) => {
+    setFixNote('');
+    setFixing(message);
+  }, []);
   const removeSession = async () => {
     if (!session) return;
     const id = session.id;
@@ -569,6 +707,24 @@ export function Chat({
       await refresh();
     } catch (e) {
       fail(e);
+    }
+  };
+  const forkSession = async () => {
+    if (!session || active || busy || draftState?.saving) return;
+    const generation = navigation.current;
+    setMenu(false);
+    setBusy(true);
+    try {
+      const saved = await drafts.save(session, (input) => host.call<Conversation>('session.draft', input));
+      if (!saved || navigation.current !== generation) return;
+      const { id } = await host.call<{ id: string }>('session.fork', { tenant, id: session.id });
+      await refresh();
+      if (navigation.current === generation)
+        setSession({ ...saved, id, title: saved.title + ' (fork)', status: 'idle' });
+    } catch (error) {
+      if (navigation.current === generation) fail(error);
+    } finally {
+      if (navigation.current === generation) setBusy(false);
     }
   };
   const saveDraft = async () => {
@@ -596,7 +752,30 @@ export function Chat({
   const home = !messages.length;
   return (
     <div className="chat-layout">
-      <div className="conversation-col">
+      <div
+        className="conversation-col"
+        onDragEnter={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current++;
+          setDraggingFiles(true);
+        }}
+        onDragOver={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none';
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current && --dragDepth.current === 0) setDraggingFiles(false);
+        }}
+        onDrop={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current = 0;
+          setDraggingFiles(false);
+          void attach(transferredFiles(event.dataTransfer));
+        }}
+      >
         {/* As on Desktop, the bar is there on the home screen too, naming the task once there is one. */}
         {
           <header className="topbar">
@@ -639,9 +818,20 @@ export function Chat({
                       if (e.key === 'Escape') setMenu(false);
                     }}
                   >
+                    {cloud && (
+                      <button
+                        role="menuitem"
+                        autoFocus
+                        disabled={active || busy || draftState?.saving}
+                        onClick={() => void forkSession()}
+                      >
+                        <Copy size={15} />
+                        ทำสำเนาเป็นงานใหม่
+                      </button>
+                    )}
                     <button
                       role="menuitem"
-                      autoFocus
+                      autoFocus={!cloud}
                       onClick={() => {
                         setMenu(false);
                         saveBlob(
@@ -752,131 +942,26 @@ export function Chat({
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
-            {messages.map((m, index) => (
-              <article
-                key={m.id}
-                className={
-                  'message ' +
-                  (m.role === 'user' ? 'user' : 'assistant') +
-                  (index === lastAnswer && !active ? ' latest' : '')
-                }
-                aria-label={m.role === 'user' ? 'คุณ' : assistant}
-              >
-                {m.role === 'assistant' && documentParts(m.body, documentTool) ? (
-                  <>
-                    <p className="draft-staged">
-                      <FileText size={14} />
-                      ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
-                    </p>
-                    <ChatAnswer
-                      text={documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
-                    />
-                  </>
-                ) : m.role === 'assistant' ? (
-                  <>
-                    {Boolean(m.thinking) && (
-                      <Suspense fallback={null}>
-                        <SavedThinking value={m.thinking} />
-                      </Suspense>
-                    )}
-                    <ChatAnswer text={m.body} />
-                  </>
-                ) : (
-                  <div className="message-body">{m.body}</div>
-                )}
-                {m.sources?.length > 0 && (
-                  <div className="sources">
-                    {m.sources.map((s) => (
-                      <button key={s.id} onClick={() => void openSource(s)}>
-                        <BookOpen size={13} />
-                        {s.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {m.role === 'assistant' && (
-                  // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
-                  <div className="message-actions">
-                    <button
-                      className="icon-button"
-                      onClick={() =>
-                        void navigator.clipboard
-                          .writeText(m.body)
-                          .then(() => {
-                            setCopied(m.id);
-                            setTimeout(() => setCopied((id) => (id === m.id ? '' : id)), 1500);
-                          })
-                          .catch(fail)
-                      }
-                      aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
-                      title="คัดลอก"
-                    >
-                      {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
-                    </button>
-                    <button
-                      className="message-open"
-                      title="เปิดในผลงาน"
-                      onClick={() => {
-                        setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
-                        setDraftOpen(true);
-                      }}
-                    >
-                      <FileText size={15} />
-                      เปิดในผลงาน
-                    </button>
-                    <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
-                      {typeof m.index === 'number' && (
-                        <>
-                          <button
-                            className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}
-                            aria-label="ดี"
-                            aria-pressed={m.feedback === 'good'}
-                            title="คำตอบนี้ดี"
-                            onClick={() => void rate(m, m.feedback === 'good' ? null : 'good')}
-                          >
-                            <ThumbsUp size={15} />
-                          </button>
-                          <button
-                            className={'icon-button' + (m.feedback === 'fix' ? ' active' : '')}
-                            aria-label="ต้องแก้"
-                            aria-pressed={m.feedback === 'fix'}
-                            title="คำตอบนี้ต้องแก้"
-                            onClick={() => {
-                              if (m.feedback === 'fix') return void rate(m, null);
-                              setFixNote('');
-                              setFixing(m);
-                            }}
-                          >
-                            <ThumbsDown size={15} />
-                          </button>
-                        </>
-                      )}
-                      <button
-                        className="icon-button"
-                        onClick={() => setRemember(m)}
-                        aria-label="จำสิ่งนี้"
-                        title="จำสิ่งนี้ไว้ใช้กับงานถัดไป"
-                      >
-                        <Bookmark size={15} />
-                      </button>
-                    </span>
-                    {answerTime(messages, index) && (
-                      <span className="answer-time" title="เวลาตั้งแต่ส่งคำถามจนได้คำตอบ">
-                        ใช้เวลา {answerTime(messages, index)}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
+            <ChatTranscript
+              messages={messages}
+              assistant={assistant}
+              latest={active ? -1 : lastAnswer}
+              documentTool={documentTool}
+              onError={fail}
+              onSource={openSource}
+              onOpenDraft={openDraft}
+              onRate={rate}
+              onFix={fixAnswer}
+              onRemember={setRemember}
+            />
             {active && (
               // As on Desktop: the answer streams in place, with one quiet working line under it.
               <article className="message assistant" aria-label={assistant}>
-                {live && <ChatAnswer text={live} />}
+                {run && <StreamingAnswer key={run.id} host={host} run={run} />}
                 <div className="activity" role="status" aria-live="polite">
                   <ThinkingScribble kind={waitingKind(working)} />
                   <span>{working}</span>
-                  <span className="activity-detail">{elapsed || '0:00'}</span>
+                  <ActivityTimer since={startedAt} />
                 </div>
               </article>
             )}
@@ -928,13 +1013,35 @@ export function Chat({
                 <h1>เริ่มจากเรื่องไหนดี</h1>
               </div>
             )}
+            {session?.id &&
+              questions
+                .filter((q) => q.sessionId === session.id)
+                .map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    onAnswer={async (answer) => {
+                      await host.call('question.respond', {
+                        sessionId: session.id,
+                        questionId: q.id,
+                        answer,
+                      });
+                    }}
+                  />
+                ))}
             <form
-              className="composer"
+              className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
               }}
             >
+              {draggingFiles && canAttach && (
+                <div className="composer-drop-hint" role="status">
+                  <Paperclip size={18} aria-hidden="true" />
+                  วางไฟล์เพื่อแนบ
+                </div>
+              )}
               {skill && (
                 // As on Desktop: the chosen Skill, then its / command.
                 <div className="skill-chip">
@@ -1000,12 +1107,15 @@ export function Chat({
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
+                enterKeyHint="send"
                 aria-controls={activeSlash ? 'composer-skills' : undefined}
                 aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
                 placeholder={
-                  skill
-                    ? `บอกงานสำหรับ ${skill.title}…`
-                    : 'พิมพ์งานที่อยากให้ช่วย หรือพิมพ์ / เพื่อเลือก Skill'
+                  skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
+                    ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
+                    : documentTool
+                      ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
+                      : 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill'
                 }
                 value={text}
                 maxLength={20000}
@@ -1016,6 +1126,13 @@ export function Chat({
                 }}
                 onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
                 onBlur={() => setSlashAtCaret(false)}
+                onPaste={(event) => {
+                  if (!cloud) return;
+                  const files = transferredFiles(event.clipboardData);
+                  if (!files.length) return;
+                  if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+                  void attach(files);
+                }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                   const atSlash =
@@ -1056,8 +1173,8 @@ export function Chat({
                         type="button"
                         className="icon-button composer-add composer-attach"
                         aria-label="แนบไฟล์"
-                        title="แนบไฟล์ให้ AI อ่าน"
-                        disabled={active || attaching || busy}
+                        title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
+                        disabled={!canAttach}
                         onClick={() => filePicker.current?.click()}
                       >
                         {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
@@ -1067,10 +1184,29 @@ export function Chat({
                         type="file"
                         hidden
                         multiple
-                        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.docx,.xlsx,.pptx"
+                        accept={uploadAccept}
                         aria-label="เลือกไฟล์แนบ"
-                        onChange={(e) => void attach(e.currentTarget.files)}
+                        onChange={(event) => {
+                          const files = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = '';
+                          void attach(files);
+                        }}
                       />
+                      <select
+                        className="composer-ai-source"
+                        aria-label="แหล่ง AI สำหรับแชต"
+                        title={aiSource === 'local' && localModel ? localModel : 'แหล่ง AI สำหรับคำขอถัดไป'}
+                        value={aiSource}
+                        disabled={active || busy}
+                        onChange={(event) =>
+                          onAiSourceChange(event.currentTarget.value === 'local' ? 'local' : 'organization')
+                        }
+                      >
+                        <option value="organization">AI ขององค์กร</option>
+                        <option value="local" disabled={!localModel}>
+                          {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
+                        </option>
+                      </select>
                     </>
                   )}
                   {!cloud && (
@@ -1118,7 +1254,7 @@ export function Chat({
                 </div>
               </div>
             </form>
-            {!session && workspace && (
+            {!cloud && !session && workspace && (
               <p className="composer-note">
                 ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
               </p>
@@ -1201,58 +1337,115 @@ export function Chat({
               </button>
             </header>
             <div className="draft-title">
-              <span>{session.title}</span>
               <small>
-                {!draft.trim()
-                  ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
-                  : draftState?.saving
-                    ? 'กำลังบันทึกร่าง'
-                    : draft === draftState?.savedText
-                      ? 'ร่าง Markdown · บันทึกแล้ว'
-                      : 'ร่าง Markdown · ยังไม่บันทึก'}
+                {draftState?.saving
+                  ? 'กำลังบันทึกร่าง'
+                  : unsavedDraft
+                    ? 'ร่าง · ยังไม่บันทึก'
+                    : !draft.trim()
+                      ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
+                      : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
               </small>
+              {richDraft && (
+                <button
+                  className="icon-button"
+                  aria-label="ประวัติเวอร์ชัน"
+                  aria-pressed={draftHistory}
+                  title="ประวัติเวอร์ชัน"
+                  onClick={() => setDraftHistory(!draftHistory)}
+                >
+                  <History size={17} />
+                </button>
+              )}
             </div>
-            <div className="draft-toolbar" role="toolbar" aria-label="จัดรูปแบบร่าง">
-              <button onClick={() => setDraft((d) => d + '\n\n## หัวข้อ\n')}>
-                <Heading2 size={15} />
-                หัวข้อ
-              </button>
-              <button onClick={() => setDraft((d) => d + '\n- รายการ\n')}>
-                <List size={15} />
-                รายการ
-              </button>
-              <button
-                onClick={() =>
-                  setDraft((d) => d + '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n')
-                }
-              >
-                <Table size={15} />
-                ตาราง
-              </button>
-              <Segmented
-                label="มุมมองร่าง"
-                className="segmented draft-view"
-                value={draftView}
-                onChange={setDraftView}
-                options={[
-                  { value: 'edit', label: 'แก้ไข' },
-                  { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
-                ]}
-              />
-            </div>
-            {draftView === 'page' && draft.trim() ? (
-              <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
-                <DraftPage draft={draft} documentTool={documentTool} choice={exportChoice} />
+            {draftHistory && (
+              <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                <DraftHistory
+                  key={session.id}
+                  session={session}
+                  host={host}
+                  draft={draft}
+                  onRestore={openDraft}
+                />
               </Suspense>
-            ) : (
-              <textarea
-                className="draft-editor"
-                aria-label="ร่างเอกสาร"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
-              />
             )}
+            <Segmented
+              label="มุมมองร่าง"
+              className="segmented draft-view"
+              value={draftView}
+              onChange={setDraftView}
+              options={[
+                { value: 'edit', label: 'แก้ไข' },
+                { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
+                ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
+              ]}
+            />
+            <div className="draft-body">
+              {richDraft && (
+                <div className="rich-draft" hidden={draftView !== 'edit'}>
+                  {draftView === 'edit' || draftState?.document ? (
+                    <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                      <DraftEditor
+                        key={session.id}
+                        value={draftState!}
+                        onChange={(value) => setDraft(value.text, value.document)}
+                        onUnavailable={() => setDraftView('markdown')}
+                        onError={fail}
+                        loadImage={loadDraftImage}
+                        addImage={(image: Awaited<ReturnType<typeof prepareDraftImage>>) =>
+                          host.call('session.addDraftImage', { id: session.id, ...image })
+                        }
+                      />
+                    </Suspense>
+                  ) : null}
+                </div>
+              )}
+              {draftView === 'page' && draft.trim() ? (
+                <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                  <DraftPage
+                    draft={draft}
+                    richDocument={draftState?.document}
+                    loadImage={loadDraftImage}
+                    documentTool={documentTool}
+                    choice={exportChoice}
+                    presentation={presentation}
+                  />
+                </Suspense>
+              ) : (
+                (draftView === 'markdown' || !richDraft) && (
+                  <>
+                    {!richDraft && (
+                      <div className="draft-tools" role="toolbar" aria-label="จัดรูปแบบร่าง">
+                        {[
+                          { label: 'หัวข้อ', text: '\n\n## หัวข้อ\n' },
+                          { label: 'รายการ', text: '\n- รายการ\n' },
+                          {
+                            label: 'ตาราง',
+                            text: '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n',
+                          },
+                        ].map(({ label, text }) => (
+                          <button key={label} className="quiet" onClick={() => setDraft(draft + text)}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {draftState?.document && (
+                      <p className="draft-note">
+                        การแก้ใน Markdown จะแทนที่รูปแบบเฉพาะของเอกสาร เช่น ขนาดรูปและคำบรรยาย
+                      </p>
+                    )}
+                    <textarea
+                      className="draft-editor markdown-editor"
+                      aria-label={richDraft ? 'ร่าง Markdown' : 'ร่างเอกสาร'}
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
+                    />
+                  </>
+                )
+              )}
+            </div>
             <details className="draft-sources">
               <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
               {draftSources.length ? (
@@ -1270,11 +1463,6 @@ export function Chat({
                 <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
               )}
             </details>
-            <p className="draft-note">
-              {['memo', 'letter'].includes(documentTool || '')
-                ? 'ตราครุฑและการจัดหน้าเป็นแบบทำงานตามระเบียบงานสารบรรณ ตรวจกับแบบของหน่วยงานก่อนเสนอ'
-                : 'การจัดหน้าเป็นแบบทำงาน ตรวจกับแบบของหน่วยงานก่อนใช้'}
-            </p>
             <Suspense
               fallback={
                 <footer className="artifact-footer">
@@ -1283,7 +1471,10 @@ export function Chat({
               }
             >
               <DraftExport
+                key={session.id}
                 draft={draft}
+                richDocument={draftState?.document}
+                loadImage={loadDraftImage}
                 title={session.title}
                 documentTool={documentTool}
                 choice={exportChoice}
@@ -1292,7 +1483,7 @@ export function Chat({
                 onPresentation={setPresentation}
                 onError={fail}
                 leading={
-                  <button onClick={() => void saveDraft()} disabled={draftState?.saving}>
+                  <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
                     <Save size={15} />
                     บันทึก
                   </button>
@@ -1302,6 +1493,28 @@ export function Chat({
           </aside>,
           artifactSlot,
         )}
+      {draftReplacement && (
+        <Modal title="แทนที่ร่างที่ยังไม่บันทึก" onClose={() => setDraftReplacement(undefined)}>
+          <p>การแก้ไขที่ยังไม่ได้บันทึกจะถูกแทนที่ด้วยร่างที่เลือก</p>
+          <footer>
+            <button className="quiet" onClick={() => setDraftReplacement(undefined)}>
+              กลับไปแก้ร่าง
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                setDraft(draftReplacement.text, draftReplacement.document);
+                setDraftReplacement(undefined);
+                setDraftOpen(true);
+                setDraftView('edit');
+                setDraftHistory(false);
+              }}
+            >
+              แทนที่ร่าง
+            </button>
+          </footer>
+        </Modal>
+      )}
       {showFiles && (
         <Modal title="เอกสารที่ให้ AI อ่านในงานนี้" onClose={() => setShowFiles(false)}>
           <p className="muted">
@@ -1367,7 +1580,7 @@ export function Chat({
             <button
               className="primary"
               disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
-              onClick={() => void submit()}
+              onClick={() => void submit(request(), { providerConsent: plan.providerConsent })}
             >
               {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}
             </button>
@@ -1419,6 +1632,7 @@ export function Chat({
                 rows={3}
                 maxLength={1000}
                 value={fixNote}
+                placeholder="เช่น สรุปเป็นตาราง ตัดให้สั้นลง หรือใช้ภาษาทางการกว่านี้"
                 onChange={(e) => setFixNote(e.target.value)}
               />
             </label>
@@ -1472,7 +1686,7 @@ export function Chat({
             </p>
             <label>
               ชื่อความจำ
-              <input name="title" maxLength={120} required />
+              <input name="title" maxLength={120} placeholder="เช่น รูปแบบการสรุปบันทึกประชุม" required />
             </label>
             <label>
               ประเภท
@@ -1490,6 +1704,7 @@ export function Chat({
                 name="body"
                 rows={7}
                 maxLength={4000}
+                placeholder="เช่น สรุปเป็นตาราง แยกผู้รับผิดชอบและกำหนดส่ง"
                 defaultValue={remember.body.slice(0, 4000)}
                 required
               />

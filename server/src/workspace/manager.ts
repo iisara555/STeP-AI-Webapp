@@ -1,10 +1,15 @@
 // Runtime Manager (ADR 0001 §3, phases 1–2): create, start, stop, resume and health of Workspace runtimes. Every call
 // names the acting user, and a Workspace is reachable only through its owner; sharing by ACL comes later and must
 // be granted explicitly, never by being in the same tenant.
+import { join } from 'node:path';
+import type { z } from 'zod';
 import {
   AskInput,
   ConversationEdit,
   DraftEdit,
+  DraftImageAdd,
+  DraftImageRef,
+  DraftVersionRef,
   MessageFeedback,
   newWorkspaceId,
   ProviderGrant,
@@ -144,7 +149,10 @@ export class RuntimeManager {
     this.live.set(key, entry);
     entry.starting = (async () => {
       try {
-        const handle = await this.driver.start(workspacePaths(this.dataRoot, record.ownerId, record.id));
+        const handle = await this.driver.start({
+          ...workspacePaths(this.dataRoot, record.ownerId, record.id),
+          knowledgeDir: join(this.dataRoot, 'knowledge-pack'),
+        });
         try {
           const provider = await this.grant(record.ownerId, record.id);
           if (provider) await handle.call('connect', ProviderGrant.parse(provider));
@@ -219,8 +227,25 @@ export class RuntimeManager {
     return readConversationIndex(this.dataRoot, record.ownerId, record.id);
   }
 
-  async newConversation(actor: string, workspaceId: string): Promise<SessionRef> {
-    return this.call(actor, workspaceId, (handle) => handle.call('newConversation', {}));
+  async newConversation(
+    actor: string,
+    workspaceId: string,
+    params: { claimPacketId?: string; title?: string } = {},
+  ): Promise<SessionRef> {
+    return this.call(actor, workspaceId, (handle) => handle.call('newConversation', params));
+  }
+
+  async answerQuestion(
+    actor: string,
+    workspaceId: string,
+    params: { sessionId: string; questionId: string; answer: string | null },
+  ): Promise<{ ok: true }> {
+    return this.call(actor, workspaceId, (handle) => handle.call('answerQuestion', params));
+  }
+
+  async forkConversation(actor: string, workspaceId: string, sessionId: string): Promise<SessionRef> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('forkConversation', ref));
   }
 
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
@@ -236,6 +261,21 @@ export class RuntimeManager {
   async saveDraft(actor: string, workspaceId: string, edit: DraftEdit): Promise<DraftState> {
     const checked = parse(DraftEdit, edit, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('saveDraft', checked));
+  }
+
+  async draftVersion(actor: string, workspaceId: string, params: z.infer<typeof DraftVersionRef>) {
+    const ref = parse(DraftVersionRef, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draftVersion', ref));
+  }
+
+  async addDraftImage(actor: string, workspaceId: string, params: z.infer<typeof DraftImageAdd>) {
+    const input = parse(DraftImageAdd, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('addDraftImage', input));
+  }
+
+  async draftImage(actor: string, workspaceId: string, params: z.infer<typeof DraftImageRef>) {
+    const ref = parse(DraftImageRef, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draftImage', ref));
   }
 
   async editConversation(actor: string, workspaceId: string, edit: ConversationEdit) {

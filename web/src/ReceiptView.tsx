@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Download, FileImage, Receipt, RotateCw, ScanText, Upload } from './icons.tsx';
 import type { DocumentRecord, ReceiptResult, Run } from '../../packages/harness-core/src/contracts.ts';
 import { RECEIPT_BUYER, errorView } from '../../packages/harness-core/src/index.ts';
@@ -7,6 +7,10 @@ import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
 import { ApiError, saveBlob } from './host.ts';
 import { cloudMode } from './gateway.ts';
+import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.ts';
+const ReceiptPacketBridge = lazy(() =>
+  import('./ReceiptPacketBridge.tsx').then((m) => ({ default: m.ReceiptPacketBridge })),
+);
 const types: Record<ReceiptResult['document_type'], string> = {
   full_tax_invoice: 'ใบเสร็จรับเงิน/ใบกำกับภาษีแบบเต็มรูป',
   abbreviated_tax_invoice: 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ',
@@ -28,7 +32,10 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     [history, setHistory] = useState<Run[]>([]),
     [rotation, setRotation] = useState(0),
     // Cloud Workspace reads receipts with the organization's Thai OCR on its own server, when that is running.
-    [ocrReady, setOcrReady] = useState(true);
+    [ocrReady, setOcrReady] = useState(true),
+    [receiptMode, setReceiptMode] = useState<'review' | 'packet'>('review'),
+    [packetOpened, setPacketOpened] = useState(false),
+    [sourceToken, setSourceToken] = useState('');
   const cloud = cloudMode();
   const input = useRef<HTMLInputElement>(null),
     localFile = useRef<File | null>(null),
@@ -59,16 +66,22 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   useEffect(() => {
     if (!document?.object_path) {
       setPreview('');
+      setSourceToken('');
       return;
     }
     let active = true;
     let url = '';
     void host
       .download(document.object_path)
-      .then((blob) => {
-        if (active && blob.type.startsWith('image/')) {
+      .then(async (blob) => {
+        if (!active) return;
+        if (blob.type.startsWith('image/')) {
           url = URL.createObjectURL(blob);
           setPreview(url);
+        }
+        const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+        if (active) {
+          setSourceToken(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''));
         }
       })
       .catch(fail);
@@ -76,6 +89,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       active = false;
       if (url) URL.revokeObjectURL(url);
       setPreview('');
+      setSourceToken('');
     };
   }, [document?.id, host]);
   useEffect(() => {
@@ -238,14 +252,83 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     setConfirmed(false);
     setSaved(false);
   };
+  const fieldValue = (needle: string) =>
+    result?.checks.find((c) => c.field.includes(needle))?.value?.trim() || '';
+  const mappedKind: ReviewedReceipt['kind'] =
+    result?.document_type === 'full_tax_invoice'
+      ? 'tax_invoice'
+      : result?.document_type === 'abbreviated_tax_invoice'
+        ? 'abbreviated_tax_invoice'
+        : result?.document_type === 'cash_bill'
+          ? 'cash_bill'
+          : result?.document_type === 'general_receipt'
+            ? 'receipt'
+            : '';
+  const reviewedForPacket: ReviewedReceipt | undefined =
+    cloud && confirmed && result && document && sourceToken
+      ? {
+          sourceToken,
+          checked: true,
+          recipient: fieldValue('ผู้รับ') || fieldValue('ร้าน') || fieldValue('ผู้ออก'),
+          date: fieldValue('วันที่'),
+          description:
+            result.checks
+              .map((c) => c.value)
+              .filter(Boolean)
+              .slice(0, 2)
+              .join(' · ') || document.name,
+          total: fieldValue('ยอดรวม') || fieldValue('จำนวนเงิน'),
+          kind: mappedKind,
+        }
+      : undefined;
   return (
-    <>
+    <div className="receipt-app-shell">
       <div className="page-heading">
         <div>
-          <h1>ผู้ช่วยเบิกจ่าย</h1>
-          <p>ดูต้นฉบับ แก้ข้อมูลที่อ่านผิด แล้วตรวจยืนยันก่อนใช้ต่อ</p>
+          <h1>{receiptMode === 'packet' ? 'ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย' : 'ผู้ช่วยเบิกจ่าย'}</h1>
+          <p>
+            {receiptMode === 'packet'
+              ? 'จัดชุดเอกสารเบิกจ่าย ตรวจความสอดคล้อง ร่างใบสำคัญรับเงิน (FM-AF-014) และใบสำคัญจ่าย AFP'
+              : 'ดูต้นฉบับ แก้ข้อมูลที่อ่านผิด แล้วตรวจยืนยันก่อนใช้ต่อ'}
+          </p>
         </div>
       </div>
+      {cloud && (
+        <nav className="receipt-modes" aria-label="งานใบเสร็จและชุดเอกสาร">
+          <button
+            type="button"
+            aria-pressed={receiptMode === 'review'}
+            onClick={() => setReceiptMode('review')}
+          >
+            ตรวจใบเสร็จ
+          </button>
+          <button
+            type="button"
+            aria-pressed={receiptMode === 'packet'}
+            onClick={() => {
+              setPacketOpened(true);
+              setReceiptMode('packet');
+            }}
+          >
+            ชุดเอกสารเบิกจ่าย
+          </button>
+        </nav>
+      )}
+      {cloud && packetOpened && (
+        <div hidden={receiptMode !== 'packet'} className="receipt-app">
+          <Suspense fallback={<Busy label="กำลังเปิดชุดเอกสารเบิกจ่าย" />}>
+            <ReceiptPacketBridge
+              active={receiptMode === 'packet'}
+              host={host}
+              review={reviewedForPacket}
+              reviewedDocumentId={document?.object_path || document?.id}
+              aiName={data.ai?.displayName || 'AI ขององค์กร'}
+              onOpenAiSettings={() => {}}
+              onError={fail}
+            />
+          </Suspense>
+        </div>
+      )}
       <input
         aria-label="เลือกไฟล์อัปโหลด"
         className="visually-hidden"
@@ -256,7 +339,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           if (e.target.files?.[0]) void upload(e.target.files[0]);
         }}
       />
-      <div className="receipt-grid">
+      <div className="receipt-grid" style={receiptMode === 'packet' ? { display: 'none' } : undefined}>
         <section className="receipt-source" aria-label="ใบเสร็จต้นฉบับ">
           <header>
             <ScanText size={16} />
@@ -521,7 +604,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           </section>
         </div>
       </div>
-      {history.length > 0 && (
+      {history.length > 0 && receiptMode !== 'packet' && (
         <section className="receipt-history">
           <h2>ผลตรวจล่าสุด</h2>
           {history.map((r) => (
@@ -568,6 +651,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           </footer>
         </Modal>
       )}
-    </>
+    </div>
   );
 }

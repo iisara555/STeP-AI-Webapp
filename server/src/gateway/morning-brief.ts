@@ -70,7 +70,9 @@ export class MorningBriefService {
       this.file.read(userId),
       this.options.google.connection(userId),
     ]);
-    const available = Boolean(connection?.services.includes('calendar-read'));
+    const available = Boolean(
+      connection?.services.includes('calendar-read') || connection?.services.includes('calendar'),
+    );
     const { date } = briefDay(this.now);
     const time = settings.time || DEFAULT_TIME;
     const enabled = settings.enabled !== false;
@@ -84,7 +86,7 @@ export class MorningBriefService {
       enabled,
       time,
       ...(connection ? { account: connection.email } : {}),
-      tasks: Boolean(connection?.services.includes('tasks-read')),
+      tasks: Boolean(connection?.services.includes('tasks-read') || connection?.services.includes('tasks')),
       rememberAllowed: true,
       remembered: Boolean(connection && settings.remembered === connection.connectedAt),
       due: available && enabled && thaiClock(this.now) >= time && settings.dismissed !== date,
@@ -95,8 +97,9 @@ export class MorningBriefService {
   /** Reads today's Calendar and Tasks; pressing the button is the OK, ticking "every day" keeps it for this connection. */
   async run(userId: string, remember: boolean): Promise<BriefState> {
     const connection = await this.options.google.connection(userId);
-    if (!connection?.services.includes('calendar-read')) throw new GatewayError('GOOGLE_NOT_CONNECTED');
-    const tasks = connection.services.includes('tasks-read');
+    if (!connection?.services.includes('calendar-read') && !connection?.services.includes('calendar'))
+      throw new GatewayError('GOOGLE_NOT_CONNECTED');
+    const tasks = connection.services.includes('tasks-read') || connection.services.includes('tasks');
     try {
       const brief = await readMorningBrief(async (request) => {
         // Without Tasks granted the reader still counts Calendar and says Tasks was not read.

@@ -180,6 +180,10 @@ export function Sidebar({
   onUpdate: () => void;
 }) {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const [actionRow, setActionRow] = useState('');
+  useEffect(() => {
+    if (!mobileOpen) setActionRow('');
+  }, [mobileOpen]);
   const renameCancelled = useRef(false);
   const [filter, setFilter] = useState<'all' | 'artifacts'>('all');
   const panel = useRef<HTMLElement>(null);
@@ -313,7 +317,12 @@ export function Sidebar({
                   />
                 );
               return (
-                <div key={s.id} className={'session' + (current ? ' selected' : '')}>
+                <div
+                  key={s.id}
+                  className={
+                    'session' + (current ? ' selected' : '') + (s.id === actionRow ? ' actions-open' : '')
+                  }
+                >
                   <button
                     className="session-open"
                     aria-current={current ? 'true' : undefined}
@@ -332,33 +341,50 @@ export function Sidebar({
                     />
                   )}
                   {onTask && (
-                    <span className="session-actions">
+                    <>
                       <button
-                        className="icon-button"
-                        aria-label={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
-                        title={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
-                        onClick={() => onTask.pin(s)}
+                        type="button"
+                        className="task-touch-options"
+                        aria-label={'จัดการงาน ' + s.title}
+                        aria-expanded={actionRow === s.id}
+                        aria-controls={'actions-' + s.id}
+                        onClick={() => setActionRow(actionRow === s.id ? '' : s.id)}
                       >
-                        {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                        <span aria-hidden="true">•••</span>
                       </button>
-                      <button
-                        className="icon-button"
-                        aria-label="เปลี่ยนชื่อ"
-                        title="เปลี่ยนชื่อ"
-                        onClick={() => setRenaming({ id: s.id, title: s.title })}
+                      <span
+                        id={'actions-' + s.id}
+                        role="group"
+                        aria-label={'คำสั่งสำหรับ ' + s.title}
+                        className="session-actions"
                       >
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        className="icon-button"
-                        aria-label="ลบงาน"
-                        title="ลบงาน"
-                        disabled={s.status === 'running'}
-                        onClick={() => onTask.remove(s)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </span>
+                        <button
+                          className="icon-button"
+                          aria-label={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                          title={s.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'}
+                          onClick={() => onTask.pin(s)}
+                        >
+                          {s.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                        </button>
+                        <button
+                          className="icon-button"
+                          aria-label="เปลี่ยนชื่อ"
+                          title="เปลี่ยนชื่อ"
+                          onClick={() => setRenaming({ id: s.id, title: s.title })}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          className="icon-button"
+                          aria-label="ลบงาน"
+                          title="ลบงาน"
+                          disabled={s.status === 'running'}
+                          onClick={() => onTask.remove(s)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </span>
+                    </>
                   )}
                 </div>
               );

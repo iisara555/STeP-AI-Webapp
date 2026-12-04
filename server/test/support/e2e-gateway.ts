@@ -1,22 +1,33 @@
 // A Gateway for the browser checks of Cloud Workspace mode (test/e2e/cloud-workspace.spec.ts). Real HTTP routes,
 // runs and event stream; the runtime streams a scripted answer over a few seconds and no AI provider is called.
 // It accepts one synthetic credential, never a Google account.
+import type { AddressInfo } from 'node:net';
+import { createAiProxy } from '../../src/ai-proxy/proxy.ts';
+import { configFile } from '../../src/ai-proxy/config.ts';
+import { internalTokens } from '../../src/ai-proxy/internal-token.ts';
+import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
+import { SessionStore } from '../../src/gateway/sessions.ts';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
-import { RunService } from '../../src/gateway/runs.ts';
+import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
+import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
+import { KnowledgeService } from '../../src/gateway/knowledge.ts';
+import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
+import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import type {
   AskResult,
   ConversationMessage,
+  DraftState,
   RuntimeDriver,
   RuntimeEvent,
 } from '../../src/workspace/contract.ts';
@@ -34,8 +45,10 @@ function scriptedDriver(): RuntimeDriver {
       title: string;
       messages: ConversationMessage[];
       draft: string;
+      document?: DraftState['document'];
       revision: number;
       pinned?: boolean;
+      claimPacketId?: string;
       updatedAt: string;
     }
   >();
@@ -46,6 +59,7 @@ function scriptedDriver(): RuntimeDriver {
       const listeners = new Set<(event: RuntimeEvent) => void>();
       let exit: (code: number | null) => void = () => {};
       const emit = (event: RuntimeEvent) => listeners.forEach((listener) => listener(event));
+      const questions = new Questions((event) => emit(event as unknown as RuntimeEvent));
       return {
         health: async () => ({ ok: true, workspaceId: '' }),
         onExit: (listener) => void (exit = listener),
@@ -56,12 +70,21 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'newConversation') {
             const sessionId = `e2e${++next}`;
             conversations.set(sessionId, {
-              title: '',
+              title: params?.title || '',
               messages: [],
               draft: '',
               revision: 0,
+              ...(params?.claimPacketId ? { claimPacketId: params.claimPacketId } : {}),
               updatedAt: new Date().toISOString(),
             });
+            return { sessionId };
+          }
+          if (method === 'forkConversation') {
+            const source = conversations.get(params.sessionId);
+            if (!source) throw new Error('CONVERSATION_NOT_FOUND');
+            if (running.has(params.sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+            const sessionId = `e2e${++next}`;
+            conversations.set(sessionId, { ...structuredClone(source), title: source.title + ' (fork)' });
             return { sessionId };
           }
           if (method === 'conversations')
@@ -71,6 +94,7 @@ function scriptedDriver(): RuntimeDriver {
               status: running.has(id) ? 'running' : c.messages.length ? 'review' : 'idle',
               updatedAt: c.updatedAt,
               ...(c.pinned ? { pinned: true } : {}),
+              ...(c.claimPacketId ? { claimPacketId: c.claimPacketId } : {}),
             }));
           if (method === 'messages')
             return (conversations.get(params.sessionId)?.messages ?? []).map((m, index) => ({ ...m, index }));
@@ -104,9 +128,18 @@ function scriptedDriver(): RuntimeDriver {
             if (method === 'saveDraft') {
               if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
               conversation.draft = params.text;
+              conversation.document = params.document;
               conversation.revision++;
             }
-            return { text: conversation.draft, revision: conversation.revision };
+            return {
+              text: conversation.draft,
+              revision: conversation.revision,
+              document: conversation.document,
+            };
+          }
+          if (method === 'answerQuestion') {
+            questions.respond(params.questionId, params.answer);
+            return { ok: true };
           }
           if (method === 'cancel') {
             running.get(params.sessionId)?.();
@@ -118,6 +151,53 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
+              const abort = new AbortController();
+              running.set(params.sessionId, () => abort.abort());
+              return (async (): Promise<AskResult> => {
+                try {
+                  const picked = await questions.ask(
+                    params.sessionId,
+                    'ต้องการสรุปข้อมูลในรูปแบบไหน',
+                    ['แบบตารางสรุป', 'แบบรายการสั้น'],
+                    abort.signal,
+                  );
+                  if (abort.signal.aborted) {
+                    return {
+                      sessionId: params.sessionId,
+                      status: 'cancelled',
+                      code: 'CANCELLED',
+                      sources: [],
+                    };
+                  }
+                  const rich = [
+                    '> [!NOTE]',
+                    '> เลือกรูปแบบ: ' + (picked || 'ไม่ได้เลือก'),
+                    '',
+                    'ค่าใช้จ่ายรวม $100 + 25 = 125$ บาท',
+                    '',
+                    '```mermaid',
+                    'flowchart TD',
+                    '  A[เริ่มต้น] --> B[ตรวจเอกสาร]',
+                    '```',
+                  ].join('\n');
+                  emit({ sessionId: params.sessionId, type: 'delta', text: rich });
+                  const ms = Date.now() - started;
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: rich,
+                    at: new Date().toISOString(),
+                    ms,
+                  });
+                  conversation.updatedAt = new Date().toISOString();
+                  return { sessionId: params.sessionId, status: 'review', answer: rich, sources: [] };
+                } catch {
+                  return { sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] };
+                } finally {
+                  running.delete(params.sessionId);
+                }
+              })();
+            }
             return new Promise<AskResult>((done) => {
               let index = 0;
               const timer = setInterval(() => {
@@ -164,16 +244,54 @@ function scriptedDriver(): RuntimeDriver {
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
+const invited = new Set(['e2e@step.example', 'admin@step.example']);
+const admins = new Set(['admin@step.example']);
+const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
+const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const authenticate: Authenticator = async (header) => {
-  const payload = /^Bearer [^.]+\.([^.]+)\.[^.]+$/.exec(header ?? '')?.[1];
+  const payload = /^Bearer [^.]+.([^.]+).[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  if (claims.sub === 'e2e-admin')
+    return { userId: 'g90000000000000000001', email: 'admin@step.example', admin: true };
   return claims.sub === E2E_TOKEN_SUB
-    ? { userId: E2E_TOKEN_SUB, email: 'e2e@step.example', admin: false }
+    ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
 };
+// Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
+const ai = createAiProxy({
+  authenticate,
+  invited: () => invited,
+  admins,
+  internal: tokens,
+  key: 'synthetic',
+  managementKey: async () => 'synthetic-management',
+  cloudModelFile: join(dataRoot, 'cloud-model'),
+  ledger: new UsageLedger(dataRoot),
+  config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
+  fetch: async (url) => {
+    if (String(url).endsWith('/key'))
+      return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14 } });
+    if (String(url).endsWith('/credits'))
+      return Response.json({ data: { total_credits: 100, total_usage: 25.25 } });
+    if (String(url).endsWith('/models'))
+      return Response.json({
+        data: [
+          {
+            id: 'synthetic/synthetic-catalog-model-with-a-long-identifier-for-openrouter-chat',
+            name: 'Synthetic Catalog Chat',
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0.0000001', completion: '0.0000005' },
+          },
+        ],
+      });
+    throw new Error('unexpected test provider request');
+  },
+});
+await new Promise<void>((done) => ai.listen(0, '127.0.0.1', done));
 const audit = () => {};
-const runs = new RunService(manager, audit);
+const runs = new RunService(manager, audit, { ...DEFAULT_QUOTAS, activeRunsPerUser: 10 });
 // Desktop's own privacy gate from the pinned harness, as main.ts loads it.
 const privacy = await import('../../../harness/src/modules/privacy/index.js');
 const schedules = new ScheduleService({
@@ -190,6 +308,13 @@ await schedules.start();
 const profiles = new ProfileStore(dataRoot);
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
+  sessions: { store: sessionStore, invited: () => invited, admins },
+  localAi: { model: 'synthetic-local' },
+  organizationAi: {
+    baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
+    model: 'step-chat',
+    adminToken: (who) => tokens.signAdmin(who),
+  },
   manager,
   runs,
   schedules,
@@ -205,12 +330,16 @@ createGateway({
   feedback: new FeedbackService({
     manager,
     profiles,
+    store: feedbackStore,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
     fetcher: async (_url, init) => {
       const sent = JSON.parse(String(init.body));
       return Response.json({ ok: true, id: sent.answer ? 'FB-E2E-ANSWER' : 'FB-E2E-0001' });
     },
   }),
+  feedbackStore,
+  knowledge: new KnowledgeService({ dataRoot }),
+  receiptPackets: new ReceiptPacketService({ dataRoot }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,

@@ -61,22 +61,32 @@ export function MediaStudio({
             </label>
             <label className="full-width">
               หัวข้อ
-              <input value={state.topic} maxLength={200} onChange={(e) => update('topic', e.target.value)} />
+              <input
+                value={state.topic}
+                maxLength={200}
+                placeholder="เช่น วิธีใช้ตู้ประชุม หรือประกาศเปลี่ยนพื้นที่ทำงาน"
+                onChange={(e) => update('topic', e.target.value)}
+              />
             </label>
             {(
               [
-                ['brief', 'ข้อมูลต้นเรื่อง'],
-                ['content', 'ข้อความบนสื่อ / ขั้นตอนที่ยืนยันแล้ว'],
-                ['visual', 'แนวคิดภาพ'],
-                ['source', 'แหล่งข้อมูล'],
+                ['brief', 'ข้อมูลต้นเรื่อง', 'บอกสารสำคัญ ขั้นตอน หรือรายละเอียดที่ต้องมี'],
+                [
+                  'content',
+                  'ข้อความบนสื่อ / ขั้นตอนที่ยืนยันแล้ว',
+                  'แก้ร่างที่นี่ หรือวางเนื้อหาที่ AI ช่วยร่างมา',
+                ],
+                ['visual', 'แนวคิดภาพ', 'ระบุสิ่งที่อยากให้เห็นในภาพ (ไม่บังคับ)'],
+                ['source', 'แหล่งข้อมูล', 'คู่มือ ผู้รับผิดชอบ หรือข้อมูลอ้างอิง'],
               ] as const
-            ).map(([key, label]) => (
+            ).map(([key, label, placeholder]) => (
               <label key={key} className="full-width">
                 {label}
                 <textarea
                   rows={key === 'content' ? 5 : 2}
                   value={state[key]}
                   maxLength={3000}
+                  placeholder={placeholder}
                   onChange={(e) => update(key, e.target.value)}
                 />
               </label>

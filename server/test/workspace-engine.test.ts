@@ -71,6 +71,7 @@ async function withWorkspaces(
     dataRoot: string,
     clock: { now: number },
   ) => Promise<void>,
+  local?: Awaited<ReturnType<typeof syntheticProvider>>,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -79,7 +80,14 @@ async function withWorkspaces(
     dataRoot,
     driver: processDriver(),
     now: () => clock.now,
-    grant: () => ({ baseUrl: provider.baseUrl, model: 'synthetic', token: TOKEN }),
+    grant: () => ({
+      baseUrl: provider.baseUrl,
+      model: 'synthetic',
+      token: TOKEN,
+      ...(local
+        ? { local: { baseUrl: local.baseUrl, model: 'synthetic-local', token: 'synthetic-local-secret' } }
+        : {}),
+    }),
   });
   try {
     await fn(manager, provider, dataRoot, clock);
@@ -161,6 +169,44 @@ test('a conversation survives a stop and continues after resume; the token never
   });
 });
 
+test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {
+  const local = await syntheticProvider();
+  local.script(() => 'คำตอบจาก Local LLM');
+  try {
+    await withWorkspaces(async (manager, organization, dataRoot) => {
+      const w = await manager.create('alice', { name: 'สองแหล่ง AI' });
+      const [localTurn, organizationTurn] = await Promise.all([
+        manager.ask('alice', w.id, { text: 'สวัสดี', aiSource: 'local' }),
+        manager.ask('alice', w.id, { text: 'สวัสดี', aiSource: 'organization' }),
+      ]);
+      assert.equal(localTurn.answer, 'คำตอบจาก Local LLM', localTurn.code ?? '');
+      assert.equal(organizationTurn.answer, 'คำตอบทดสอบ', organizationTurn.code ?? '');
+      assert.ok(
+        local.requests.length &&
+          local.requests.every((r) => r.authorization === 'Bearer synthetic-local-secret'),
+      );
+      assert.ok(
+        organization.requests.length &&
+          organization.requests.every((r) => r.authorization === 'Bearer ' + TOKEN),
+      );
+      const count = local.requests.length;
+      const result = await manager.ask('alice', w.id, {
+        text: 'ช่วยอธิบายเพิ่ม',
+        sessionId: localTurn.sessionId,
+      });
+      assert.equal(result.answer, 'คำตอบทดสอบ', result.code ?? '');
+      assert.equal(local.requests.length, count);
+      assert.ok(
+        (await manager.messages('alice', w.id, localTurn.sessionId)).some((m) => m.text === localTurn.answer),
+      );
+      const database = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
+      assert.equal(database.includes('synthetic-local-secret'), false);
+    }, local);
+  } finally {
+    await local.close();
+  }
+});
+
 test('Desktop’s row actions and answer ratings: rename, pin, rate, delete; they survive a stop', async () => {
   await withWorkspaces(async (manager) => {
     const w = await manager.create('alice', { name: 'A' });
@@ -207,6 +253,36 @@ test('Desktop’s row actions and answer ratings: rename, pin, rate, delete; the
   });
 });
 
+test('fork keeps the transcript and current draft in the owner’s workspace, and edits the copy independently', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'ต้นฉบับ' });
+    const other = await manager.create('alice', { name: 'อีกพื้นที่' });
+    const { sessionId } = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนา' });
+    await manager.saveDraft('alice', w.id, { sessionId, text: 'ร่างแรก', revision: 0 });
+    const count = provider.requests.length;
+    const copy = await manager.forkConversation('alice', w.id, sessionId);
+    assert.notEqual(copy.sessionId, sessionId);
+    assert.deepEqual(
+      await manager.messages('alice', w.id, copy.sessionId),
+      await manager.messages('alice', w.id, sessionId),
+    );
+    assert.deepEqual(
+      await manager.draft('alice', w.id, copy.sessionId),
+      await manager.draft('alice', w.id, sessionId),
+    );
+    await manager.saveDraft('alice', w.id, { ...copy, text: 'ฉบับแก้ไข', revision: 1 });
+    assert.equal((await manager.draft('alice', w.id, sessionId)).text, 'ร่างแรก');
+    await manager.stop('alice', w.id);
+    assert.equal(
+      (await manager.conversations('alice', w.id)).find((s) => s.id === copy.sessionId)?.status,
+      'idle',
+    );
+    await assert.rejects(manager.forkConversation('bob', w.id, sessionId), /WORKSPACE_NOT_FOUND/);
+    await assert.rejects(manager.forkConversation('alice', other.id, sessionId), /CONVERSATION_NOT_FOUND/);
+    assert.equal(provider.requests.length, count);
+  });
+});
+
 test('a scheduled task drafts in a fresh conversation named after it, filed under งานตั้งเวลา', async () => {
   await withWorkspaces(async (manager) => {
     const w = await manager.create('alice', { name: 'A' });
@@ -231,7 +307,9 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
   await withWorkspaces(async (manager, _provider) => {
     const w = await manager.create('alice', { name: 'A' });
     const { sessionId } = await manager.newConversation('alice', w.id);
-    assert.deepEqual(await manager.draft('alice', w.id, sessionId), { text: '', revision: 0 });
+    const initial = await manager.draft('alice', w.id, sessionId);
+    assert.equal(initial.text, '');
+    assert.equal(initial.revision, 0);
 
     // The drafting page hands over its form as the first draft, then asks for the document.
     const start = await manager.saveDraft('alice', w.id, {
@@ -256,7 +334,13 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
 
     // Saving on the revision it was read at works; an edit made on an older one is refused, not merged.
     const saved = await manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับแก้ไข', revision: 1 });
-    assert.deepEqual(saved, { text: 'ฉบับแก้ไข', revision: 2, documentTool: 'memo' });
+    assert.equal(saved.text, 'ฉบับแก้ไข');
+    assert.equal(saved.revision, 2);
+    assert.equal(saved.documentTool, 'memo');
+    assert.deepEqual(
+      saved.versions?.map(({ revision }) => revision),
+      [1, 0],
+    );
     await assert.rejects(
       manager.saveDraft('alice', w.id, { sessionId, text: 'ฉบับเก่า', revision: 1 }),
       /DRAFT_CONFLICT/,
@@ -268,6 +352,57 @@ test('a drafting page’s document is drafted, kept with its conversation and sa
       'the draft survives a stop',
     );
     await assert.rejects(manager.draft('alice', w.id, 'no-such-conversation'), /CONVERSATION_NOT_FOUND/);
+  });
+});
+
+test('rich drafts, images and versions are persisted and scoped to the owning task', async () => {
+  await withWorkspaces(async (manager) => {
+    const w = await manager.create('alice', { name: 'Drafts' });
+    const { sessionId } = await manager.newConversation('alice', w.id);
+    const other = await manager.newConversation('alice', w.id);
+    const data =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4f5wTAASYAdCX+d6sAAAAAElFTkSuQmCC';
+    const image = await manager.addDraftImage('alice', w.id, { sessionId, data });
+    const document = {
+      type: 'doc',
+      content: [
+        { type: 'title', content: [{ type: 'text', text: 'ร่างตัวอย่าง', marks: [{ type: 'bold' }] }] },
+        { type: 'image', attrs: { ...image, widthCm: 8, alt: 'รูปตัวอย่าง' } },
+        { type: 'caption', content: [{ type: 'text', text: 'คำบรรยาย' }] },
+        { type: 'pageBreak' },
+      ],
+    };
+    const rich = await manager.saveDraft('alice', w.id, { sessionId, revision: 0, text: '', document });
+    assert.deepEqual(rich.document, document);
+    assert.match(rich.text, /\*\*ร่างตัวอย่าง\*\*/);
+    await assert.rejects(
+      manager.draftImage('alice', w.id, { ...other, assetId: image.assetId }),
+      /DOCUMENT_IMAGE_NOT_FOUND/,
+    );
+    await assert.rejects(
+      manager.draftImage('bob', w.id, { sessionId, assetId: image.assetId }),
+      /WORKSPACE_NOT_FOUND/,
+    );
+    await assert.rejects(
+      manager.saveDraft('alice', w.id, { ...other, revision: 0, text: '', document }),
+      /DOCUMENT_IMAGE_NOT_FOUND/,
+    );
+    await manager.saveDraft('alice', w.id, { sessionId, revision: 1, text: 'ฉบับถัดไป' });
+    await manager.stop('alice', w.id);
+    assert.deepEqual(
+      (await manager.draftVersion('alice', w.id, { sessionId, revision: 1 })).document,
+      document,
+    );
+    assert.deepEqual(await manager.draftImage('alice', w.id, { sessionId, assetId: image.assetId }), {
+      data,
+      width: 1,
+      height: 1,
+    });
+    const copy = await manager.forkConversation('alice', w.id, sessionId);
+    const forked = await manager.draftVersion('alice', w.id, { ...copy, revision: 1 });
+    const copyAssetId = forked.document?.content?.[1].attrs?.assetId;
+    assert.ok(copyAssetId && copyAssetId !== image.assetId);
+    assert.equal((await manager.draftImage('alice', w.id, { ...copy, assetId: copyAssetId })).data, data);
   });
 });
 
@@ -341,8 +476,13 @@ test('a runtime with work in flight is not stopped as idle', async () => {
     while (!provider.requests.length) await new Promise((done) => setTimeout(done, 20));
 
     clock.now += 2 * 60 * 60_000;
-    assert.deepEqual(await manager.sweepIdle(), []);
-    release();
+    try {
+      assert.deepEqual(await manager.sweepIdle(), []);
+      const [source] = await manager.conversations('alice', w.id);
+      await assert.rejects(manager.forkConversation('alice', w.id, source.id), /RUN_ALREADY_ACTIVE/);
+    } finally {
+      release();
+    }
     assert.equal((await job).status, 'review');
 
     clock.now += 2 * 60 * 60_000;
@@ -350,7 +490,7 @@ test('a runtime with work in flight is not stopped as idle', async () => {
   });
 });
 
-test('a run the person allowed Google asks the Manager for each read over the private channel; the runtime holds no token', async () => {
+test('a natural-language meeting question reads the connected calendar through the Manager', async () => {
   await withWorkspaces(async (manager, provider) => {
     const w = await manager.create('alice', { name: 'Google' });
     const calls: { ownerId: string; workspaceId: string; method: string; params: any }[] = [];
@@ -378,7 +518,7 @@ test('a run the person allowed Google asks the Manager for each read over the pr
             '\n```',
     );
     const result = await manager.ask('alice', w.id, {
-      text: 'วันนี้ฉันมีนัดอะไรบ้าง',
+      text: 'วันนี้มีประชุมไหม',
       google: { account: 'alice@step.example', services: ['calendar-read'] },
     });
     assert.equal(result.status, 'review', String(result.code));
@@ -390,7 +530,18 @@ test('a run the person allowed Google asks the Manager for each read over the pr
     assert.equal(calls[0].params.sessionId, result.sessionId);
     assert.equal(calls[0].params.operation, 'calendar.events');
 
-    // The next request of the same conversation, without the OK, has no Google tool and reads nothing.
+    // A connected conversation can answer unrelated requests without reading Google.
+    provider.script(() => 'สี่');
+    const general = await manager.ask('alice', w.id, {
+      text: 'สองบวกสองได้เท่าไร',
+      sessionId: result.sessionId,
+      google: { account: 'alice@step.example', services: ['calendar-read'] },
+    });
+    assert.equal(general.answer, 'สี่');
+    assert.equal(calls.length, 1);
+    provider.script(undefined);
+
+    // A subsequent run without an active connection has no Google tool.
     const next = await manager.ask('alice', w.id, { text: 'ขอบคุณ', sessionId: result.sessionId });
     assert.equal(next.answer, 'คำตอบทดสอบ');
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));

@@ -389,7 +389,7 @@ function ScheduleEditor({
           rows={4}
           maxLength={4000}
           value={job.query}
-          placeholder="พิมพ์เหมือนสั่งงานในแชต ห้ามใส่ข้อมูลส่วนบุคคล"
+          placeholder="เช่น สรุปงานค้างและเตรียมหัวข้อประชุมประจำสัปดาห์ (พิมพ์เหมือนสั่งงานในแชต ห้ามใส่ข้อมูลส่วนบุคคล)"
           onChange={(e) => setJob({ ...job, query: e.target.value })}
         />
       </label>

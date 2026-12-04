@@ -1,12 +1,19 @@
 // Entry of one Workspace runtime process (process driver). It opens the pinned Desktop engine headless on this
 // Workspace's own <dir>/workspace.sqlite (ADR 0001 phase 2) and answers the Manager over its private channel.
 // The provider token arrives by `connect` and stays in this process's memory only.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { access, constants, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
+import {
+  DocumentAssets,
+  documentImageDimensions,
+} from '../../../harness/desktop/electron/document-assets.ts';
+import { documentMarkdown } from '../../../harness/desktop/src/draft.ts';
 import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.ts';
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
+import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
 import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evidence.ts';
 import { section } from '../../../harness/desktop/electron/prompt.ts';
@@ -14,7 +21,11 @@ import { createEngine, serverPolicy } from '../engine.ts';
 import {
   AskInput,
   ConversationEdit,
+  DOC_IMAGE_MAX,
   DraftEdit,
+  DraftImageAdd,
+  DraftImageRef,
+  DraftVersionRef,
   MessageFeedback,
   ProviderGrant,
   SessionRef,
@@ -28,6 +39,7 @@ import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
+import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
@@ -67,8 +79,14 @@ const hostCall = (method: string, params: unknown) =>
     hostPending.set(nonce, { done, fail });
     reply({ type: 'host', nonce, method, params });
   });
-const FORWARDED = new Set(['delta', 'discard', 'activity', 'status']);
+const FORWARDED = new Set(['delta', 'discard', 'activity', 'status', 'question', 'question-close']);
+const questions = new Questions((event) => {
+  if (!FORWARDED.has(event.type)) return;
+  reply({ type: 'event', event: event as RuntimeEvent });
+});
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
+const runSource = new AsyncLocalStorage<'organization' | 'local'>();
+const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
 // Web stays a client. STEP_WORKSPACE_TOOLS=0 turns it off without a deploy of new code.
 const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
@@ -78,17 +96,26 @@ const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
   ...(tools ? { workspaceTools: { filesDir: join(dir, 'files') } } : {}),
-  runtime: async () => ({
-    adapter: webSearchUrl
-      ? searchingAdapter(new CompatibleAdapter(), {
-          url: webSearchUrl,
-          proxyUrl: engine.policy.network?.proxyUrl,
-        })
-      : new CompatibleAdapter(),
-    context: { cwd: join(dir, 'files'), env: {}, key: grant?.token },
-  }),
+  ...(process.env.STEP_KNOWLEDGE_DIR ? { knowledgePackDir: process.env.STEP_KNOWLEDGE_DIR } : {}),
+  ask: (sid, question, options, signal) => questions.ask(sid, question, options, signal),
+  runtime: async (connection) => {
+    const local = connection.id === 'local';
+    return {
+      adapter: local
+        ? localAdapter
+        : webSearchUrl
+          ? searchingAdapter(new CompatibleAdapter(), {
+              url: webSearchUrl,
+              proxyUrl: engine.policy.network?.proxyUrl,
+            })
+          : new CompatibleAdapter(),
+      context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
+    };
+  },
   publicSearch: async (query, signal) =>
-    grant?.publicSearch ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl) : '',
+    runSource.getStore() !== 'local' && grant?.publicSearch
+      ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl)
+      : '',
   // Only the answer as it streams and short progress lines go to the Manager, for the Workspace's owner.
   emit: (event) => {
     if (!FORWARDED.has(event.type) || !event.sessionId) return;
@@ -135,6 +162,7 @@ const listConversations = (): ConversationSummary[] =>
     status: s.status,
     ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
     ...(s.pinned ? { pinned: true } : {}),
+    ...(s.claimPacketId ? { claimPacketId: s.claimPacketId } : {}),
   }));
 /** Keeps <dir>/conversations.json current, so the Manager can list this Workspace after it stops. */
 let indexing: Promise<void> = Promise.resolve();
@@ -156,10 +184,14 @@ const proposalReply = (proposal?: { text?: string; review?: string }) =>
       (proposal.review ? `\n<document_review>\n${proposal.review}\n</document_review>` : '')
     : undefined;
 
+const draftAssets = new DocumentAssets(engine.store);
+
 const draftState = (sessionId: string): DraftState => {
   const session = engine.store.session(sessionId);
   return {
-    text: session.draft || '',
+    text: session.document ? documentMarkdown(session.document) : session.draft || '',
+    document: session.document,
+    versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
     revision: Number(session.revision) || 0,
     ...(session.documentTool ? { documentTool: session.documentTool } : {}),
   };
@@ -175,31 +207,68 @@ const methods: Record<string, (params: unknown) => unknown> = {
   }),
   connect(params) {
     grant = ProviderGrant.parse(params);
-    if (syntheticBaseUrl)
-      grant = { ...grant, baseUrl: syntheticBaseUrl, token: 'synthetic', publicSearch: false };
-    // The connection row carries no secret: the key is handed to the adapter per run from memory.
-    engine.store.put('connection', 'central', {
-      id: 'central',
-      provider: 'compatible',
-      mode: 'api',
-      protocol: 'openai',
-      baseUrl: grant.baseUrl,
-      model: grant.model,
-      ready: true,
-    });
+    if (syntheticBaseUrl) {
+      const synthetic = { baseUrl: syntheticBaseUrl, token: 'synthetic' };
+      grant = {
+        ...grant,
+        ...synthetic,
+        publicSearch: false,
+        local: grant.local && { ...grant.local, ...synthetic },
+      };
+    }
+    // Keep each endpoint in its own connection row so parallel runs can use different sources.
+    for (const [id, endpoint] of [
+      ['central', grant],
+      ['local', grant.local],
+    ] as const) {
+      if (!endpoint) continue;
+      engine.store.put('connection', id, {
+        id,
+        provider: 'compatible',
+        mode: 'api',
+        protocol: 'openai',
+        baseUrl: endpoint.baseUrl,
+        model: endpoint.model,
+        ready: true,
+      });
+    }
     return { ok: true };
   },
   async ask(params): Promise<AskResult> {
     if (!grant) throw new Error('PROVIDER_NOT_CONNECTED');
-    const { text, sessionId, skill, documentTool, memories, preferences, scheduled, google } =
-      AskInput.parse(params);
+    const {
+      text,
+      sessionId,
+      skill,
+      documentTool,
+      claimPacketId,
+      sourceText = '',
+      memories,
+      preferences,
+      scheduled,
+      google,
+      aiSource = 'organization',
+    } = AskInput.parse(params);
+    if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
+    const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
     const settings: Record<string, unknown> = { ...engine.store.settings() };
     for (const key of PREFERENCE_KEYS) delete settings[key];
     engine.store.put('settings', 'main', { ...settings, ...(preferences ?? {}) });
-    const id = sessionId ?? engine.store.create('central', 'cc').id;
+    const id = sessionId ?? engine.store.create(connectionId, 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
+    const current = engine.store.session(id);
+    if (claimPacketId && !current.claimPacketId) {
+      current.claimPacketId = claimPacketId;
+      engine.store.put('session', id, current);
+    }
+    if (current.connectionId !== connectionId) {
+      current.connectionId = connectionId;
+      delete current.model;
+      engine.store.put('session', id, current);
+    }
     if (scheduled) {
       // A scheduled task always gets a conversation of its own (the Gateway opens it), named as Desktop names it.
       const session = engine.store.session(id);
@@ -234,18 +303,31 @@ const methods: Record<string, (params: unknown) => unknown> = {
                 [],
                 documentTool ? { documentTool } : {},
               )
-            : engine.work.run(id, text, '', true, skill, 'chat');
+            : engine.work.run(id, text, sourceText, true, skill, 'chat');
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
-      // With the person's OK for this request, the run may read their Google through the Gateway (google-tool.ts);
-      // such a question is about their own data, so it does not go web-first.
-      if (google)
+      const publicQuestion =
+        aiSource === 'organization' &&
+        webSearchUrl &&
+        !syntheticBaseUrl &&
+        needsPublicWebSearch(text) &&
+        (!google || inferIntentFromText(text) !== 'google-workspace');
+      if (publicQuestion) await runWebFirst(run);
+      else if (google)
         await withGoogle(
           google,
-          (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-          run,
+          {
+            read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+            ...(scheduled
+              ? {}
+              : {
+                  write: (operation, params, body) =>
+                    hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                }),
+          },
+          () => runSource.run(aiSource, run),
         );
-      else await (webSearchUrl && !syntheticBaseUrl && needsPublicWebSearch(text) ? runWebFirst(run) : run());
+      else await runSource.run(aiSource, run);
     } finally {
       runMemories.delete(id);
       await writeIndex();
@@ -265,10 +347,47 @@ const methods: Record<string, (params: unknown) => unknown> = {
       sources: done.loadedContext ?? [],
     };
   },
-  async newConversation() {
+  async newConversation(params: unknown) {
+    const { claimPacketId, title } = z
+      .object({
+        claimPacketId: z.uuid().optional(),
+        title: z.string().trim().max(120).optional(),
+      })
+      .parse(params || {});
+    if (claimPacketId) {
+      const existing = engine.store
+        .list('session')
+        .find((s: any) => s.claimPacketId === claimPacketId) as any;
+      if (existing) return { sessionId: existing.id };
+    }
     const sessionId = engine.store.create('central', 'cc').id;
+    if (claimPacketId || title) {
+      const session = engine.store.session(sessionId) as any;
+      if (claimPacketId) session.claimPacketId = claimPacketId;
+      if (title) session.title = title;
+      engine.store.put('session', sessionId, session);
+    }
     await writeIndex();
     return { sessionId };
+  },
+  answerQuestion(params: unknown) {
+    const { questionId, answer } = z
+      .object({
+        sessionId: z.string().min(1).max(200),
+        questionId: z.uuid(),
+        answer: z.string().max(2000).nullable(),
+      })
+      .parse(params);
+    questions.respond(questionId, answer);
+    return { ok: true as const };
+  },
+  async forkConversation(params) {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const forked = engine.store.fork(sessionId);
+    await writeIndex();
+    return { sessionId: forked.id };
   },
   cancel(params) {
     const { sessionId } = SessionRef.parse(params);
@@ -311,11 +430,34 @@ const methods: Record<string, (params: unknown) => unknown> = {
     return draftState(sessionId);
   },
   saveDraft(params): DraftState {
-    const { sessionId, text, revision } = DraftEdit.parse(params);
+    const { sessionId, text, revision, document } = DraftEdit.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
     // The engine refuses an edit made on an older revision (DRAFT_CONFLICT) and keeps the replaced text as a version.
-    engine.store.edit(sessionId, text, revision);
+    engine.store.edit(sessionId, text, revision, document);
     return draftState(sessionId);
+  },
+  draftVersion(params) {
+    const { sessionId, revision } = DraftVersionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const version = engine.store.session(sessionId).versions.find((item) => item.revision === revision);
+    if (!version) throw new Error('VERSION_NOT_FOUND');
+    return {
+      text: version.document ? documentMarkdown(version.document) : version.text,
+      document: version.document,
+    };
+  },
+  addDraftImage(params) {
+    const { sessionId, data } = DraftImageAdd.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.length > DOC_IMAGE_MAX) throw new Error('DOCUMENT_IMAGE_LIMIT');
+    return draftAssets.save(sessionId, { bytes, mime: 'image/png', ...documentImageDimensions(bytes) });
+  },
+  draftImage(params) {
+    const { sessionId, assetId } = DraftImageRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    const { bytes, width, height } = draftAssets.load(sessionId, assetId);
+    return { data: bytes.toString('base64'), width, height };
   },
   conversations: listConversations,
   // Desktop's row actions (electron/main.ts pin, rename, remove). Pin and rename keep updatedAt, so the list order
@@ -339,6 +481,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     )
       throw new Error('RUN_ALREADY_ACTIVE');
     engine.store.remove('session', sessionId);
+    draftAssets.remove(sessionId);
     await writeIndex();
     return { ok: true as const };
   },
@@ -382,6 +525,7 @@ process.on('message', async (message: RuntimeRequest) => {
 });
 // The Manager going away is the same as a stop: no runtime outlives its supervisor.
 process.on('disconnect', () => {
+  questions.close();
   engine.close();
   process.exit(0);
 });
