@@ -1,5 +1,5 @@
 // A person's own documents in Cloud Workspace: files kept in their Workspace's files folder, which the runtime's
-// read-only tools already read (server/src/workspace-tools.ts). The Gateway is the only writer. Names are made safe
+// tools read (server/src/workspace-tools.ts). The Gateway writes uploads; the runtime's artifact_save adds new files only. Names are made safe
 // on upload, never trusted on read; links, folders and hidden files are never served; sizes are capped per file and
 // per person across all of their Workspaces.
 import { randomUUID } from 'node:crypto';
@@ -12,6 +12,9 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import { GatewayError } from './runs.ts';
+import { safeFileName } from '../file-names.ts';
+
+export { safeFileName };
 
 export type StoredFile = { name: string; bytes: number; modifiedAt: string; mime: string };
 
@@ -43,27 +46,7 @@ export const MIME_TYPES: Record<string, string> = {
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
-const MAX_NAME = 120;
 const UPLOAD_PREFIX = '.upload-';
-
-/**
- * A name that is one plain file in one folder: no separators, `..`, control or invisible characters, no leading dot.
- * Unsafe characters become `_`, as the owner chose for imports; an empty result becomes `file`.
- */
-export function safeFileName(raw: string): string {
-  let name = raw
-    .normalize('NFC')
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '')
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^[.\s]+/, '')
-    .replace(/[.\s]+$/, '');
-  if (name.includes('..')) name = name.replace(/\.{2,}/g, '.');
-  const ext = extname(name);
-  if (name.length > MAX_NAME) name = name.slice(0, MAX_NAME - ext.length).trimEnd() + ext;
-  return name || 'file';
-}
 
 export function mimeOf(name: string) {
   return MIME_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';

@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-04 · แก้จุดที่พบจากการตรวจ #124/#125
+
+- เปิดเว็บ: เจ้าของเลือก (2026-12-04) ให้บล็อกเว็บภายใน มช. `server/src/web-scope.ts` บล็อกโดเมน `cmu.ac.th` และช่วง IP ของ AS17479 ยกเว้น `www.step.cmu.ac.th` ทั้งเครื่องมือ `web_fetch`/`browser`/`web_extract` (ตรวจชื่อ, redirect และที่อยู่ที่ต่อจริงผ่าน resolver ของ `fetchPublic`) และการอ่านหน้าผลค้นแบบ web-first ปรับได้ด้วย `STEP_WEB_BLOCK_DOMAINS`, `STEP_WEB_BLOCK_RANGES`, `STEP_WEB_ALLOW_HOSTS` (ค่าว่าง = ปิดรายการนั้น)
+- browser sidecar: Chromium ต่อออกผ่าน `server/src/browser/egress-proxy.ts` เท่านั้น (loopback ไม่ข้าม proxy, WebRTC ห้าม UDP นอก proxy) proxy resolve ชื่อครั้งเดียวแล้วต่อที่อยู่นั้น จึงกัน WebSocket, worker และ DNS rebinding ไปหา host/Docker/intranet ได้ ทดสอบกับ Chromium จริงแล้ว: เปิดหน้า, fetch และ WebSocket ไป 127.0.0.1 ถูกปฏิเสธทั้งหมด คลิกได้เฉพาะลิงก์และปุ่มที่ไม่อยู่ในฟอร์ม และนับคำขอพร้อมกันก่อน await
+- `artifact_save`: บันทึกเป็นไฟล์ชั้นบนสุดชื่อปลอดภัยแบบเดียวกับอัปโหลด (`server/src/file-names.ts`) จึงขึ้นในรายการไฟล์บนเว็บ ไม่เขียนทับไฟล์เดิม (ชื่อซ้ำได้ " (2)" ผ่าน hard link) และจำกัด 10 ไฟล์ต่อรอบ
+- แท็กเครื่องมือ: รับ `{"name","arguments"}` (Qwen/OpenAI) และ `{"name","input"}` ด้วย แท็กที่อ่านไม่ได้กลายเป็น step-tool ที่ ToolLoop ขอให้ส่งใหม่ แท็กดิบจึงไม่ค้างในคำตอบ
+- ข้อความสถานะสั้นลง: "กำลังอ่านเว็บ", "กำลังค้นไฟล์", "กำลังอ่านตาราง", "กำลังค้นงานเก่า", "กำลังวางแผน", "กำลังบันทึกไฟล์"
+- ยังไม่ได้ deploy และยังไม่ได้ลองเปิดเว็บจริงผ่าน sidecar (container ทดสอบไม่มี DNS ภายนอก)
+
 ## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop
 
 - เพิ่ม `server/src/tool-format.ts` (`normalizingToolAdapter`, `normalizeToolTagReply`, `stripStreamingToolTags`) และต่อเข้า `server/src/workspace/runtime-main.ts` เพื่อแปลงแท็ก `<tool_use>` / `<tool_call>` ที่โมเดลบางรุ่นส่งออกมา (เช่นระหว่างเปิด `reference` หรือ `browser`) ให้เป็น `step-tool` JSON ให้ ToolLoop ทำงานจริงและไม่หลุดแท็กดิบออกแชท

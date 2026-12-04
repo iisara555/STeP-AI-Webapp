@@ -12,6 +12,18 @@ runtime ของ Workspace ──► ตัวกลาง 127.0.0.1:8890 ─�
 - ค้นเฉพาะคำถามปัจจุบันของพนักงานที่ผ่าน privacy check ไม่ส่งไฟล์ ประวัติแชต หรือเอกสาร STeP ไปค้น
 - ตัวกลางเว้นช่วงและ cache ไว้กันเว็บค้นหาบล็อกเครื่อง (DuckDuckGo ขึ้น CAPTCHA เมื่อค้นถี่ ส่วน SearXNG พักเครื่องมือที่ถูกบล็อกเอง)
 
+## ขอบเขตเว็บที่ AI เปิดได้
+
+server อยู่ในเครือข่าย มช. ระบบภายในหลายระบบใช้ IP สาธารณะ จึงบล็อกเพิ่มจาก IP ภายใน (`server/src/web-scope.ts`):
+
+| env                      | ค่าเริ่มต้น                          |
+| ------------------------ | ------------------------------------ |
+| `STEP_WEB_BLOCK_DOMAINS` | `cmu.ac.th` (รวมโดเมนย่อย)           |
+| `STEP_WEB_BLOCK_RANGES`  | prefix ของ AS17479 (ตรวจ 2026-12-04) |
+| `STEP_WEB_ALLOW_HOSTS`   | `www.step.cmu.ac.th,step.cmu.ac.th`  |
+
+คั่นด้วยจุลภาค ใส่ค่าว่างเพื่อปิดรายการนั้น ตั้งใน `gateway.env` (runtime) และ environment ของ `deploy/browser/compose.yml` (sidecar)
+
 ## ติดตั้ง
 
 1. คัดลอก `deploy/web-search/` ไปที่ server (เช่น `~/step-web-search`)
