@@ -84,6 +84,8 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 
 **ให้ Cloud Workspace ใช้ด้วย**: ใน environment ของ `npm run gateway` ตั้ง `STEP_AI_BASE_URL=http://127.0.0.1:8788/v1`,
 `STEP_AI_MODEL=step-chat`, `STEP_AI_INTERNAL_SECRET=<ค่าเดียวกัน>` และเอา `STEP_AI_KEY` ออก
+ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้เท่ากับ `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` (เช่น `32000`)
+ถ้าไม่ตั้ง engine จะขอคำตอบได้ไม่เกิน 8,192 token และร่างยาวเช่น TOR จะถูกตัด Desktop อ่านค่านี้จาก `/v1/models` เอง
 
 งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
 เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`

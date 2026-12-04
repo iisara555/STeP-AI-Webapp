@@ -81,7 +81,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
-  extraGrant: { documentModel?: string } = {},
+  extraGrant: { documentModel?: string; maxOutputTokens?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -178,6 +178,19 @@ test('a conversation survives a stop and continues after resume; the token never
     const db = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
     assert.equal(db.includes(TOKEN), false, 'token written to workspace.sqlite');
   });
+});
+
+test('the answer length the Gateway grants reaches the AI request instead of the 8,192 default', async () => {
+  await withWorkspaces(
+    async (manager, provider) => {
+      const w = await manager.create('alice', { name: 'A' });
+      const answer = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย' });
+      assert.equal(answer.status, 'review', String(answer.code));
+      assert.equal(provider.requests.at(-1)!.maxTokens, 32000);
+    },
+    undefined,
+    { maxOutputTokens: 32000 },
+  );
 });
 
 test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {

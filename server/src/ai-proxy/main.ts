@@ -88,7 +88,7 @@ const server = createAiProxy({
 });
 const host = process.env.STEP_AI_GATEWAY_HOST ?? '127.0.0.1';
 const port = Number(process.env.STEP_AI_GATEWAY_PORT ?? 8788);
-server.requestTimeout = 0; // long answers stream for minutes; each upstream call has its own 15-minute limit
+server.requestTimeout = 0; // long answers stream for minutes; each upstream call has its own 30-minute limit
 server.listen(port, host, async () =>
   console.log(
     `STeP AI gateway: http://${host}:${port}/v1${(await openRouterKey()) ? '' : ' (ยังไม่มี OpenRouter key: รอไฟล์ key)'}`,

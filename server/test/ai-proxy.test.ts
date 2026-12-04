@@ -175,6 +175,14 @@ test('staff see the organization models by their STeP names, default first, neve
         ['step-long', 'งานยาว'],
       ],
     );
+    // Each model's answer limit, so Desktop does not cut long drafts at its 8,192-token default.
+    assert.deepEqual(
+      body.data.map((m: any) => [m.max_completion_tokens, m.top_provider.max_completion_tokens]),
+      [
+        [8192, 8192],
+        [32000, 32000],
+      ],
+    );
     assert.doesNotMatch(JSON.stringify(body), /anthropic|sonnet|haiku/);
     // Also served under /ai for a shared host name.
     assert.equal((await t.call('/ai/v1/models', 'staff')).status, 200);

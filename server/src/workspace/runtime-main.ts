@@ -230,6 +230,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
         protocol: 'openai',
         baseUrl: endpoint.baseUrl,
         model: endpoint.model,
+        ...(endpoint.maxOutputTokens ? { maxOutputTokens: endpoint.maxOutputTokens } : {}),
         ready: true,
       });
     }
