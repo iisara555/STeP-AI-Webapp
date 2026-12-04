@@ -113,6 +113,15 @@ Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 t
 เลือก “ตามการตั้งค่าเซิร์ฟเวอร์” เพื่อกลับไปใช้ `STEP_AI_MODEL` เส้นทางอ่านรูปและ PDF ที่ตั้งไว้มีลำดับก่อนตัวเลือกแชต
 การเรียก AI ขององค์กรจาก Desktop ยังคงใช้รายการโมเดลตามไฟล์ตั้งค่าของ AI Gateway
 
+## คลังความรู้ที่แก้จากเว็บ ให้ Desktop ดึง
+
+เมื่อผู้ดูแลแก้คลังความรู้จากหน้าเว็บ (การตั้งค่า → คลังความรู้ STeP) แต่ละรุ่นจะเก็บไว้ใน `<data ของ Cloud Workspace>/knowledge-org/versions/` ถ้าตั้ง `STEP_KNOWLEDGE_DATA_ROOT` ให้ชี้ไปที่ data ของ Cloud Workspace แล้ว gateway นี้จะส่งรุ่นที่ใช้อยู่ให้ STeP Desktop ได้ทาง
+
+- `GET /v1/knowledge/manifest.json`: manifest SHA-256 รูปแบบเดียวกับ Knowledge Pack ของ Desktop
+- `GET /v1/knowledge/manifest/documents.yaml` และ `GET /v1/knowledge/docs/knowledge/*.md`: เฉพาะไฟล์ที่ manifest ของรุ่นนั้นระบุไว้
+
+ต้องล็อกอิน Google ขององค์กรและอยู่ในรายชื่อที่เชิญเหมือนคำขอ AI ถ้ายังไม่มีคลังที่แก้จากเว็บจะตอบ 404 `knowledge_not_managed` และ Desktop จะใช้แหล่งเดิมต่อไป บริการนี้ต้องอ่านไฟล์ 0600 ของ Cloud Workspace ได้ จึงต้องรันด้วย uid เดียวกัน (บน ik-node-01 คือ 1000)
+
 ## ใช้ Local LLM ใน Cloud Workspace
 
 เปิดเซิร์ฟเวอร์โมเดล OpenAI-compatible เช่น Ollama หรือ llama.cpp ให้ฟังบน loopback ของเครื่องเดียวกับ Workspace Gateway
