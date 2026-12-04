@@ -54,7 +54,10 @@ const AMOUNT = /(\d{1,3}(?:,\d{3})+|\d{3,})(?:\.\d+)?\s*บาท/g;
 function grade(draft: string, review: string, item: any) {
   return item.checks.map((check: Check) => {
     // Bold markers are rendered by the exporter, not printed, so match the visible text.
-    const text = (check.scope === 'all' ? draft + '\n' + review : draft).replace(/\*\*|__/g, '');
+    // Saraban documents may use Thai digits (๓๕๐,๐๐๐), so compare them as Arabic digits.
+    const text = (check.scope === 'all' ? draft + '\n' + review : draft)
+      .replace(/\*\*|__/g, '')
+      .replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50));
     if (check.type === 'onlyAmounts') {
       const extra = [
         ...new Set(
