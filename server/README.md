@@ -68,14 +68,15 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   ไม่ตั้ง = ไม่ค้นเว็บเหมือนเดิม ทดลองแบบไม่ต้อง login ได้ด้วย
   `npm run engine:ask -- --workspace-tools --web-search http://127.0.0.1:8890 "คำถาม"`
 
-## ตรวจใบเสร็จด้วย Typhoon OCR (2026-11-29)
+## ตรวจใบเสร็จ (2026-11-29, อ่านจากภาพ 2026-12-04)
 
-`src/gateway/receipts.ts` ให้หน้า "ตรวจใบเสร็จ AFP" ใช้ได้ใน Cloud Workspace: Typhoon OCR บนเครื่องนี้อ่านข้อความไทย แล้ว AI
-ขององค์กรจัดกลุ่มเป็นผลตรวจ (ไม่ส่งภาพให้ AI) วิธีติดตั้ง ข้อจำกัด และการปิดอยู่ใน [`docs/receipts.md`](../docs/receipts.md)
+`src/gateway/receipts.ts` ให้หน้า "ตรวจใบเสร็จ AFP" ใช้ได้ใน Cloud Workspace: AI ขององค์กรอ่านภาพใบเสร็จเองเมื่อโมเดลรับภาพ
+ไม่อย่างนั้นหรือเมื่อ AI ล้ม Typhoon OCR บนเครื่องนี้อ่านข้อความไทยแล้ว AI จัดกลุ่มเป็นผลตรวจ วิธีติดตั้ง ข้อจำกัด และการปิดอยู่ใน
+[`docs/receipts.md`](../docs/receipts.md)
 
 - route: `GET /api/receipts/status`, `POST /api/workspaces/:ws/receipts?file=` (body = สำเนาที่เว็บปรับภาพแล้ว หรือว่างเพื่ออ่านไฟล์เดิม),
   `GET /api/receipts`, `GET /api/receipts/:id`, `PUT /api/receipts/:id/review`
-- เปิดด้วย `STEP_OCR_URL=http://127.0.0.1:8766` ใน environment ของ Gateway (รับเฉพาะ loopback) ไม่ตั้ง = หน้าตรวจใบเสร็จบอกว่ายังไม่เปิด
+- AI ขององค์กรอ่านภาพใบเสร็จเองเมื่อโมเดลรับภาพ (`STEP_RECEIPT_VISION=off` ปิด) และใช้ OCR สำรองเมื่อตั้ง `STEP_OCR_URL=http://127.0.0.1:8766` (รับเฉพาะ loopback) รายละเอียดใน `docs/receipts.md`
 
 ## งานตั้งเวลา (2026-11-29)
 
