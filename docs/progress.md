@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-05 · AI gateway ถามซ้ำแบบปิด reasoning เมื่อคำตอบว่าง แล้วส่งต่อโมเดลสำรอง
+
+- หลัง deploy #127 แชตเดิมยังพัง: log ใหม่แสดง `ai stream empty answer step-chat stop reasoning=3863` และรอบถามซ้ำของเว็บก็ว่างเหมือนกัน (คำขอเดิมเป๊ะจึงได้ผลเดิม) 4 ครั้งติดใน 2 run
+- `server/src/ai-proxy/proxy.ts`: stream ส่งต่อทีละ event เมื่อเห็นว่าจบปกติแต่ไม่มีคำตอบและไม่มี tool call จะเก็บท้าย (finish + `[DONE]`) ไว้ แล้วถามโมเดลเดิมซ้ำแบบ `reasoning: { enabled: false }` ถ้ายังว่างส่งให้ `emptyAnswerFallback` (ค่าใหม่ใน `config.ts` ต่อโมเดล) ช่วยทั้งเว็บและ Desktop ที่ใช้ "AI ขององค์กร"
+- ทดสอบ: 5 เคสใหม่ใน `server/test/ai-proxy.test.ts` รวมเคสที่ engine (`compatibleRun`) อ่าน stream ที่กู้แล้วได้คำตอบเดียว
+- deploy: ต้องตั้ง `"emptyAnswerFallback": "step-read"` ที่ step-chat และ step-long ใน `~/step-ai-gateway/ai-gateway.json` (ต้องให้เจ้าของอนุมัติ) ไม่ตั้งก็ยังได้รอบปิด reasoning
+
 ## 2026-12-05 · AI ตอบกลับมาว่าง ถามซ้ำ 1 ครั้งก่อนขึ้น PROVIDER_STREAM_INCOMPLETE
 
 - อาการ (2026-12-04 17:26 UTC, :10000): แชตเบิกค่าเดินทางถามต่อ "จาก step ไปหอประชุม มช" แล้วขึ้น "ทำรายการไม่สำเร็จ" `PROVIDER_STREAM_INCOMPLETE` หลังเครื่องมือ 4 ครั้ง ledger ของ AI gateway บันทึกรอบสุดท้ายว่า `ok` (out 422 token) แต่ไม่มีข้อความคำตอบเลย คือ DeepSeek (step-chat) ส่งความคิด (reasoning) อย่างเดียวแล้วปิด stream ปกติ engine (`compatible.js`) จึงโยน error ทันที แชตเดียวกันเคยเป็นแบบเดียวกันตอน 16:06 UTC และกดลองใหม่แล้วผ่าน
