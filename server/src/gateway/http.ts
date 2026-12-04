@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { z } from 'zod';
 import {
   AskInput,
+  VISION_BYTES_MAX,
   DOC_IMAGE_MAX,
   DraftEdit,
   DraftImageAdd,
@@ -117,6 +118,8 @@ const SaveProfile = z.object({
   interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
   language_style: z.enum(['standard', 'northern-thai']).default('standard'),
 });
+/** A run may carry the pictures of one turn (VISION_BYTES_MAX decoded, as base64 in JSON). */
+const RUN_BODY_LIMIT = Math.ceil(VISION_BYTES_MAX / 3) * 4 + 200_000;
 const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
   useMemory: z.boolean().default(false),
   /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
@@ -178,6 +181,7 @@ const STATUS: Record<string, number> = {
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
   RECEIPT_OCR_UNAVAILABLE: 503,
+  VISION_LOCAL_UNSUPPORTED: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_LIMIT: 409,
   CRON_INVALID: 400,
@@ -833,9 +837,11 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
-        const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
+        const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req, RUN_BODY_LIMIT));
         if (input.claimPacketId) await packetService().get(who.userId, input.claimPacketId);
         if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
+        // The organization's local model reads text only; pictures go to the cloud reader.
+        if (input.images && input.aiSource === 'local') throw new GatewayError('VISION_LOCAL_UNSUPPORTED');
         if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);

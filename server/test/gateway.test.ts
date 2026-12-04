@@ -165,6 +165,31 @@ test('a local run is rejected before dispatch when the server has no local provi
   });
 });
 
+test('a turn’s pictures go with the run to the organization AI, never to the local model', async () => {
+  await withGateway(async ({ call, runtime }) => {
+    const workspace = await (await call('alice', '/api/workspaces', post({ name: 'ทดสอบ' }))).json();
+    const path = `/api/workspaces/${workspace.id}/runs`;
+    // A scanned page is a few hundred kilobytes, more than any text-only request body.
+    const page = { mime: 'image/jpeg', data: Buffer.alloc(400_000, 7).toString('base64') };
+    const started = await call(
+      'alice',
+      path,
+      post({ text: 'อ่านหน้านี้ (ข้อมูลสังเคราะห์)', images: [page] }),
+    );
+    assert.equal(started.status, 202);
+    const asked = await until(async () => runtime.asks.at(-1));
+    assert.deepEqual(asked.images, [page]);
+    const local = await call('alice', path, post({ text: 'อ่านภาพ', images: [page], aiSource: 'local' }));
+    assert.equal(local.status, 503, 'no local model here; with one it is VISION_LOCAL_UNSUPPORTED');
+    const gif = await call(
+      'alice',
+      path,
+      post({ text: 'อ่านภาพ', images: [{ ...page, mime: 'image/gif' }] }),
+    );
+    assert.equal(gif.status, 400);
+  });
+});
+
 test('a run keeps going after the browser closes; a returning client catches up, then reads the answer', async () => {
   await withGateway(async ({ call, runtime }) => {
     const workspace = await (await call('alice', '/api/workspaces', post({ name: 'งานสัมมนา' }))).json();
@@ -941,7 +966,8 @@ test('requests are validated before they reach a runtime', async () => {
         'INVALID_JSON',
       ],
       [post({ text: '   ' }), 400, 'INVALID_INPUT'],
-      [post({ text: 'x'.repeat(70_000) }), 413, 'BODY_TOO_LARGE'],
+      // A run body may carry a turn's pictures (up to 15 MB decoded), so a long text is refused by its own limit.
+      [post({ text: 'x'.repeat(70_000) }), 400, 'INVALID_INPUT'],
     ];
     for (const [init, status, code] of cases) {
       const response = await call('alice', runs, init);
@@ -950,6 +976,8 @@ test('requests are validated before they reach a runtime', async () => {
     assert.equal((await call('alice', '/api/workspaces/../../etc/passwd')).status, 404);
     assert.equal((await call('alice', '/api/workspaces/ws_123')).status, 404);
     assert.equal((await call('alice', '/api/workspaces', post({ name: '' }))).status, 400);
+    const huge = await call('alice', '/api/workspaces', post({ name: 'x'.repeat(70_000) }));
+    assert.deepEqual([huge.status, await huge.json()], [413, { code: 'BODY_TOO_LARGE' }]);
     const badCursor = await call('alice', `/api/workspaces/${workspace.id}/events`, {
       headers: { 'last-event-id': '-1' },
     });

@@ -117,6 +117,7 @@ export class RunService {
       | 'scheduled'
       | 'google'
       | 'aiSource'
+      | 'images'
     >,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
@@ -176,6 +177,7 @@ export class RunService {
           scheduled: input.scheduled,
           google: input.google,
           aiSource: input.aiSource,
+          ...(input.images ? { images: input.images } : {}),
         },
         dispatched,
       )
