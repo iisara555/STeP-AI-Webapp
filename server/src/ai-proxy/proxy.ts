@@ -354,7 +354,10 @@ export function createAiProxy(options: AiProxyOptions) {
     // Task-based routing: a picture or PDF sent to the default model uses the configured reader first.
     const imageModel = config.models.find((m) => m.id === config.routes.images);
     const attachmentRoute = imageModel && carriesAttachment(input.messages) && asked === defaultModel(config);
-    const selected = who.cloud && !attachmentRoute ? await selectedCloudModelId() : null;
+    // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
+    // model for official documents) is kept.
+    const selected =
+      who.cloud && !attachmentRoute && asked === defaultModel(config) ? await selectedCloudModelId() : null;
     const modelForChat = selected ? await cloudModel(config, selected, key) : undefined;
     if (selected?.includes('/') && !modelForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');

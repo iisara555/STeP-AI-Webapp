@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-04 · งานเอกสารทางการบนเว็บใช้ step-long เหมือน Desktop
+
+- ทดสอบร่างเอกสาร 12 โจทย์ด้วย AI เดียวกับ :10000 (`step-chat`) เว็บได้ร่าง 4 งาน Desktop 8 งาน เว็บไม่ได้ร่าง 7 งานเพราะชนเพดานคำตอบ 8,192 token ของ `step-chat`
+- Desktop ส่งงานเอกสารทางการไป `step-long` อยู่แล้ว (`organizationDocumentModel`) เว็บใช้กฎเดียวกันแล้ว: Gateway ส่ง `documentModel: step-long` ให้ Workspace เมื่อใช้ AI Gateway ขององค์กร และ runtime ใช้โมเดลนี้เฉพาะรอบที่เป็นงานร่างเอกสารหรือ Skill เอกสารทางการ แชตปกติยังใช้ `STEP_AI_MODEL`
+- AI Gateway คงโมเดลที่ขอมาโดยตรง (ไม่ใช่โมเดลหลัก) ไว้ แม้ผู้ดูแลเลือกโมเดล Cloud Workspace ไว้ ปิดได้ด้วย `STEP_AI_DOCUMENT_MODEL=none`
+- เพิ่ม `server/test/document-model.test.ts` และกรณีทดสอบใน `workspace-engine.test.ts` กับ `ai-proxy.test.ts`
+- ยังไม่ได้ deploy บน ik-node-01 และต้องรันทดสอบ 12 โจทย์ซ้ำหลัง deploy ค่าใช้จ่ายต่องานขึ้นกับโมเดลจริงของ `step-long`
+
 ## 2026-12-04 · เปิดอีเมลองค์กร (@step.cmu.ac.th) และเพิ่มสิทธิ์เขียน/แก้ไข Google Workspace (ADR 0002)
 
 - เพิ่ม `org-email-privacy.ts` (`STEP_ORG_EMAIL_DOMAINS` ค่าเริ่มต้น `step.cmu.ac.th`) ครอบ `scanText` ใน Workspace runtime เพื่อไม่ให้ปิดบังอีเมลทางการของบุคลากรองค์กร ขณะที่ยังปิดบังอีเมลส่วนตัว เบอร์โทรไทย เลขบัตรประชาชน และคีย์/โทเคนตามเดิม

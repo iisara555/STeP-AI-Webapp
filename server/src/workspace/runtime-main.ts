@@ -38,6 +38,7 @@ import {
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
+import { documentModelForRun } from './document-model.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
@@ -278,6 +279,19 @@ const methods: Record<string, (params: unknown) => unknown> = {
       engine.store.save(session);
     }
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
+    // Official-document work runs on the organization's document model for this run only, as on Desktop.
+    const runModel = documentModelForRun(grant, {
+      central: connectionId === 'central',
+      drafting: Boolean(documentTool || engine.store.session(id).documentTool),
+      skill,
+      chosenModel: engine.store.session(id).model,
+      scheduled: Boolean(scheduled),
+    });
+    if (runModel) {
+      const session = engine.store.session(id);
+      session.model = runModel;
+      engine.store.put('session', id, session);
+    }
     if (memories?.length) runMemories.set(id, memories);
     try {
       // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
@@ -330,6 +344,13 @@ const methods: Record<string, (params: unknown) => unknown> = {
       else await runSource.run(aiSource, run);
     } finally {
       runMemories.delete(id);
+      if (runModel) {
+        const session = engine.store.session(id);
+        if (session.model === runModel) {
+          delete session.model;
+          engine.store.put('session', id, session);
+        }
+      }
       await writeIndex();
     }
     const done = engine.store.session(id);

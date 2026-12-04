@@ -85,6 +85,11 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 **ให้ Cloud Workspace ใช้ด้วย**: ใน environment ของ `npm run gateway` ตั้ง `STEP_AI_BASE_URL=http://127.0.0.1:8788/v1`,
 `STEP_AI_MODEL=step-chat`, `STEP_AI_INTERNAL_SECRET=<ค่าเดียวกัน>` และเอา `STEP_AI_KEY` ออก
 
+งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
+เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`
+โมเดล Cloud Workspace ที่ผู้ดูแลเลือกในหน้าตั้งค่าใช้แทนเฉพาะโมเดลแชตหลัก ไม่แทน `step-long`
+ตั้ง `STEP_AI_DOCUMENT_MODEL=none` ใน environment ของ Gateway เพื่อให้ทุกงานใช้ `STEP_AI_MODEL` เหมือนเดิม
+
 ## ดูยอดและเปลี่ยนโมเดลจากเว็บ
 
 บน Cloud Workspace ที่เชื่อมกับ AI gateway ตามค่าด้านบน เปิด **การตั้งค่า → ผู้ดูแลระบบ → OpenRouter**

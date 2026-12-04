@@ -892,6 +892,9 @@ test('the admin catalog exposes live text models and sets one for Workspace only
       data_collection: 'deny',
       only: SETTINGS.providers,
     });
+    // A model asked for on purpose (the document model for official documents) is kept over the Workspace model.
+    assert.equal((await t.call(askPath, runtime, ask('step-long', { stream: false }))).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, SETTINGS.models[0].upstream);
     assert.equal((await t.call(askPath, 'staff', message)).status, 200);
     assert.equal(t.upstream.seen.at(-1)?.body.model, SETTINGS.models[1].upstream);
     assert.equal((await t.call(askPath, 'staff', ask(id))).status, 400);

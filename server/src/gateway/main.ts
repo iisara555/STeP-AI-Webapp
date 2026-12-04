@@ -81,9 +81,14 @@ const runtimeToken = (ownerId: string) => {
   return { token: tokens.sign({ userId: ownerId, email }) };
 };
 
+// Official-document work uses the organization's document model (step-long), as Desktop does on "AI ขององค์กร". On with
+// the organization's AI gateway; STEP_AI_DOCUMENT_MODEL=none keeps every run on STEP_AI_MODEL.
+const documentModel =
+  tokens && process.env.STEP_AI_DOCUMENT_MODEL?.trim() !== 'none' ? 'step-long' : undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
+  ...(documentModel ? { documentModel } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
