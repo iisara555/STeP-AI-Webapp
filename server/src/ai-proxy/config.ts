@@ -41,6 +41,12 @@ const Model = z
       .optional(),
     /** Another model id tried once when this one's providers are down or overloaded (never for quota errors). */
     fallback: z.string().optional(),
+    /**
+     * Whether the upstream model reads pictures (and scanned PDF pages sent as pictures) itself. false sends a request
+     * carrying one to routes.images even when this model was picked on purpose; unset keeps the older rule (only the
+     * default model is routed). Desktop sees it as the model's input_modalities.
+     */
+    vision: z.boolean().optional(),
   })
   .strict();
 
@@ -83,8 +89,9 @@ export const AiGatewayConfig = z
     /** OpenRouter provider slugs allowed to serve requests (e.g. google-vertex, amazon-bedrock); empty = any ZDR one. */
     providers: ProviderSlugs.optional(),
     /**
-     * Picks the model by what the request holds, only when the client asked for the default model (a model chosen on
-     * purpose is kept): `images` serves requests carrying a picture or a PDF, e.g. receipts.
+     * Picks the model by what the request holds, when the client asked for the default model or for a model marked
+     * `vision: false` (another model chosen on purpose is kept): `images` serves requests carrying a picture or a PDF,
+     * e.g. receipts and scanned documents. The image model itself should be marked `vision: true`.
      */
     routes: z.object({ images: z.string().optional() }).strict().default({}),
     budget: z
@@ -119,6 +126,8 @@ export const AiGatewayConfig = z
     if (config.imageModels.filter((m) => m.default).length > 1) issue('at most one default image model');
     if (config.routes.images !== undefined && !ids.has(config.routes.images))
       issue('routes.images must be a model id');
+    if (config.models.find((m) => m.id === config.routes.images)?.vision === false)
+      issue('routes.images must be a model that reads pictures');
     if (new Set(config.departments.map((d) => d.id)).size !== config.departments.length)
       issue('department ids must be unique');
     const members = config.departments.flatMap((d) => d.members);
@@ -141,6 +150,19 @@ export function userCapUsd(config: AiGatewayConfig, email: string) {
 
 export function defaultModel(config: AiGatewayConfig) {
   return config.models.find((m) => m.default) ?? config.models[0];
+}
+
+/** The model that reads a picture or PDF sent to `model`: itself, or the configured reader when it cannot. */
+export function readerFor(config: AiGatewayConfig, model: AiModel): AiModel | undefined {
+  const reader = config.models.find((m) => m.id === config.routes.images);
+  if (!reader || model === reader) return undefined;
+  return model === defaultModel(config) || model.vision === false ? reader : undefined;
+}
+
+/** What /v1/models tells Desktop a model takes; undefined when not configured (Desktop then asks the person). */
+export function inputModalities(config: AiGatewayConfig, model: AiModel): string[] | undefined {
+  if (model.vision === true || readerFor(config, model)) return ['text', 'image', 'file'];
+  return model.vision === false ? ['text'] : undefined;
 }
 
 export function defaultImageModel(config: AiGatewayConfig) {

@@ -585,6 +585,48 @@ test('task routing: text goes to the default model on its own FP8 providers, a p
   }
 });
 
+test('a picture sent to a model marked vision: false goes to the reader; Desktop sees which models take pictures', async () => {
+  const settings = JSON.parse(JSON.stringify(ROUTED));
+  settings.models.find((m: any) => m.id === 'step-vision').vision = true;
+  settings.models.find((m: any) => m.id === 'step-long').vision = false;
+  const t = await setup(streamReply(), { settings });
+  try {
+    for (const body of [picture('step-long'), ask('step-long'), picture('step-vision')])
+      assert.equal(
+        (await (await t.call('/v1/chat/completions', 'staff', body)).text()).includes('[DONE]'),
+        true,
+      );
+    assert.deepEqual(
+      t.upstream.seen.map((s) => s.body.model),
+      ['google/gemini-3.8-flash', 'anthropic/claude-sonnet-5.5', 'google/gemini-3.8-flash'],
+    );
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    const inputs = Object.fromEntries(listed.map((m: any) => [m.id, m.architecture?.input_modalities]));
+    assert.deepEqual(inputs, {
+      'step-chat': ['text', 'image', 'file'],
+      'step-vision': ['text', 'image', 'file'],
+      'step-backup': undefined,
+      'step-long': ['text', 'image', 'file'],
+    });
+  } finally {
+    await t.close();
+  }
+});
+
+test('without a reader, a model marked vision: false is listed as text only', async () => {
+  const settings = JSON.parse(JSON.stringify(ROUTED));
+  delete settings.routes;
+  settings.models.find((m: any) => m.id === 'step-long').vision = false;
+  const t = await setup(streamReply(), { settings });
+  try {
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    assert.deepEqual(listed.find((m: any) => m.id === 'step-long').architecture.input_modalities, ['text']);
+    assert.equal(listed.find((m: any) => m.id === 'step-chat').architecture, undefined);
+  } finally {
+    await t.close();
+  }
+});
+
 test('when the default model has no provider up, the stand-in answers once; a credit error is never retried', async () => {
   let credit = false;
   const t = await setup(
@@ -624,6 +666,9 @@ test('when the default model has no provider up, the stand-in answers once; a cr
 test('settings reject a route or fallback that names no model', () => {
   const base = JSON.parse(JSON.stringify(ROUTED));
   assert.throws(() => AiGatewayConfig.parse({ ...base, routes: { images: 'step-missing' } }));
+  const blind = JSON.parse(JSON.stringify(ROUTED));
+  blind.models.find((m: any) => m.id === 'step-vision').vision = false;
+  assert.throws(() => AiGatewayConfig.parse(blind), /reads pictures/);
   base.models[0].fallback = 'step-chat';
   assert.throws(() => AiGatewayConfig.parse(base));
 });

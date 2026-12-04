@@ -14,6 +14,8 @@ import {
   userCapUsd,
   defaultModel,
   defaultImageModel,
+  inputModalities,
+  readerFor,
   OpenRouterModelId,
   type AiGatewayConfig,
   type AiImageModel,
@@ -353,9 +355,10 @@ export function createAiProxy(options: AiProxyOptions) {
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
     const key = await openRouterKey();
-    // Task-based routing: a picture or PDF sent to the default model uses the configured reader first.
-    const imageModel = config.models.find((m) => m.id === config.routes.images);
-    const attachmentRoute = imageModel && carriesAttachment(input.messages) && asked === defaultModel(config);
+    // Task-based routing: a picture or PDF sent to the default model, or to a model that cannot read pictures, uses
+    // the configured reader first.
+    const imageModel = carriesAttachment(input.messages) ? readerFor(config, asked) : undefined;
+    const attachmentRoute = Boolean(imageModel);
     // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
     // model for official documents) is kept.
     const selected =
@@ -363,7 +366,7 @@ export function createAiProxy(options: AiProxyOptions) {
     const modelForChat = selected ? await cloudModel(config, selected, key) : undefined;
     if (selected?.includes('/') && !modelForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
-    const first = attachmentRoute ? imageModel : (modelForChat ?? asked);
+    const first = imageModel ?? modelForChat ?? asked;
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
@@ -642,14 +645,19 @@ export function createAiProxy(options: AiProxyOptions) {
         return send(res, 200, {
           object: 'list',
           // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
-          data: models.map((m) => ({
-            id: m.id,
-            name: m.label,
-            object: 'model',
-            owned_by: 'step',
-            max_completion_tokens: m.maxOutputTokens,
-            top_provider: { max_completion_tokens: m.maxOutputTokens },
-          })),
+          data: models.map((m) => {
+            const inputs = inputModalities(config, m);
+            return {
+              id: m.id,
+              name: m.label,
+              object: 'model',
+              owned_by: 'step',
+              max_completion_tokens: m.maxOutputTokens,
+              top_provider: { max_completion_tokens: m.maxOutputTokens },
+              // Desktop offers reading a picture or a scanned PDF only on a model listed with "image".
+              ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
+            };
+          }),
         });
       }
       if (req.method === 'POST' && path === '/v1/chat/completions') return await chat(req, res, who);
