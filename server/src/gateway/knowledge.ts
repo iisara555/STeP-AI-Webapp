@@ -15,11 +15,12 @@ import {
 import { defaultPolicy, type Policy } from '../../../harness/desktop/electron/policy.ts';
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');
 import { GatewayError } from './runs.ts';
+import { KnowledgeEditor } from './knowledge-editor.ts';
 
 export type KnowledgeDocumentDetail = RegistryEntry & { content: string };
 
 export type KnowledgeOverview = {
-  status: KnowledgePackStatus & { documentCount: number };
+  status: KnowledgePackStatus & { documentCount: number; managedHere?: boolean };
   documents: RegistryEntry[];
 };
 
@@ -27,10 +28,13 @@ const SAFE_ID = /^[a-z0-9_-]{1,80}$/i;
 
 export class KnowledgeService {
   readonly pack: KnowledgePackManager;
+  /** Administrators' web edits, kept as versions on this server (see knowledge-editor.ts). */
+  readonly editor: KnowledgeEditor;
   private readonly bundledRoot: string;
   private readonly org: OrganizationKnowledge;
   private bundledCatalog?: () => Promise<CatalogEntry[]>;
   private inFlight?: Promise<KnowledgeOverview>;
+  private privacy?: Promise<(text: string) => unknown>;
 
   constructor(options: {
     dataRoot: string;
@@ -38,6 +42,7 @@ export class KnowledgeService {
     policy?: () => Policy;
     allowLocalHttp?: boolean;
     fetcher?: typeof fetch;
+    now?: () => number;
   }) {
     this.bundledRoot = resolve(options.bundledRoot ?? HARNESS_ROOT);
     const getPolicy = options.policy ?? (() => defaultPolicy());
@@ -50,6 +55,11 @@ export class KnowledgeService {
         ...(options.fetcher ? { fetcher: options.fetcher } : {}),
       },
     );
+    this.editor = new KnowledgeEditor({
+      dataRoot: options.dataRoot,
+      activeRoot: () => this.pack.activeRoot(),
+      ...(options.now ? { now: options.now } : {}),
+    });
     this.org = new OrganizationKnowledge(
       () => this.pack.activeRoot(),
       () => this.catalog(),
@@ -80,8 +90,12 @@ export class KnowledgeService {
   }
 
   async list(): Promise<KnowledgeOverview> {
-    const [documents, status] = await Promise.all([this.org.registry(), this.status()]);
-    return { status, documents };
+    const [documents, status, managed] = await Promise.all([
+      this.org.registry(),
+      this.status(),
+      this.editor.managed(),
+    ]);
+    return { status: { ...status, ...(managed ? { managedHere: true } : {}) }, documents };
   }
 
   async read(rawId: string): Promise<KnowledgeDocumentDetail> {
@@ -118,6 +132,8 @@ export class KnowledgeService {
   }
 
   async refresh(options?: { manifestUrl?: string; fetcher?: typeof fetch }): Promise<KnowledgeOverview> {
+    // Once administrators edit knowledge here, the GitHub pack would replace their versions: history restores instead.
+    if (await this.editor.managed()) throw new GatewayError('KNOWLEDGE_MANAGED_HERE');
     if (this.inFlight) return this.inFlight;
     const job = (async () => {
       const nextStatus = await this.pack.refresh(options);
@@ -138,7 +154,22 @@ export class KnowledgeService {
     }
   }
 
+  /**
+   * Desktop's privacy gate over a document an administrator is about to publish. Knowledge goes to the AI with every
+   * question that matches it, so anything the gate flags is shown to the administrator, who must confirm it is fine.
+   */
+  async privacyFindings(text: string): Promise<string[]> {
+    this.privacy ??= import(pathToFileURL(join(this.bundledRoot, 'src/modules/privacy/index.js')).href).then(
+      (mod) => mod.evaluatePrivacyGate,
+    );
+    const review = (await this.privacy)(text) as { action: string; findings?: { type: string }[] };
+    if (review.action === 'pass') return [];
+    const types = [...new Set((review.findings ?? []).map((f) => f.type))];
+    return types.length ? types : ['unknown'];
+  }
+
   async reset(): Promise<KnowledgeOverview> {
+    if (await this.editor.managed()) throw new GatewayError('KNOWLEDGE_MANAGED_HERE');
     if (this.inFlight) throw new GatewayError('COMPONENT_BUSY');
     const nextStatus = await this.pack.reset();
     const documents = await this.org.registry();

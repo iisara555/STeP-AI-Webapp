@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, RefreshCw, RotateCcw, Search } from './icons.tsx';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal } from './components.tsx';
+import { Busy, Modal, Segmented } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { extractText } from './extract.ts';
 
 type KnowledgeStatus = {
   enabled: boolean;
@@ -12,7 +13,37 @@ type KnowledgeStatus = {
   lastCheckedAt?: string;
   documentCount: number;
   updated?: boolean;
+  /** Knowledge is edited from this page and kept as versions on the server. */
+  managedHere?: boolean;
 };
+
+type KnowledgeVersion = {
+  version: number;
+  publishedAt: string;
+  by: string;
+  note: string;
+  documentCount: number;
+};
+type KnowledgeSource = { id: string; title: string; keywords: string[]; owner: string; content: string };
+type SaveResult = { saved: true; version: number } | { saved: false; privacy: string[] };
+
+const PRIVACY_LABEL: Record<string, string> = {
+  'thai-phone': 'เบอร์โทร',
+  email: 'อีเมล',
+  'thai-titled-name': 'ชื่อบุคคล',
+  'person-name': 'ชื่อบุคคล',
+  'id-13-digit': 'เลข 13 หลัก',
+  'bank-account': 'เลขบัญชี',
+  'address-line': 'ที่อยู่',
+  'date-of-birth': 'วันเกิด',
+  'line-id': 'LINE ID',
+  passport: 'เลขหนังสือเดินทาง',
+  'driving-license': 'เลขใบขับขี่',
+  'credit-card': 'เลขบัตร',
+  credential: 'รหัสผ่านหรือคีย์',
+};
+const thaiDate = (iso: string) =>
+  new Date(iso).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 
 type KnowledgeDocSummary = {
   id: string;
@@ -40,6 +71,9 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
   const [query, setQuery] = useState('');
   const [opening, setOpening] = useState(false);
   const [selected, setSelected] = useState<KnowledgeDocDetail | null>(null);
+  const [editing, setEditing] = useState<KnowledgeSource | 'new' | null>(null);
+  const [history, setHistory] = useState<{ current?: number; versions: KnowledgeVersion[] } | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +92,33 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
     return () => {
       active = false;
     };
-  }, [host, fail]);
+  }, [host, fail, reload]);
+
+  const openEditor = async (id: string) => {
+    setOpening(true);
+    try {
+      setEditing(await host.call<KnowledgeSource>('knowledge.source', { id }));
+    } catch (err) {
+      fail(err);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const openHistory = async () => {
+    try {
+      setHistory(await host.call('knowledge.history'));
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  const published = (text: string) => {
+    setEditing(null);
+    setHistory(null);
+    setNote(text);
+    setReload((n) => n + 1);
+  };
 
   const refreshPack = async () => {
     setBusy('refresh');
@@ -130,33 +190,50 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
       <h2 className="sr-only">คลังความรู้องค์กร STeP</h2>
       <div className="settings-card">
         <h3>คลังความรู้องค์กร STeP</h3>
-        <p className="muted">
-          อัปเดตเอกสารระเบียบและคู่มือ STeP ล่าสุดได้ทันทีโดยไม่ต้องรออัปเดตแอปทั้งชุด ทุกไฟล์ตรวจรหัส SHA-256
-          ก่อนใช้งาน
-        </p>
+        {!status?.managedHere && (
+          <p className="muted">
+            อัปเดตเอกสารระเบียบและคู่มือ STeP ล่าสุดได้ทันทีโดยไม่ต้องรออัปเดตแอปทั้งชุด ทุกไฟล์ตรวจรหัส
+            SHA-256 ก่อนใช้งาน
+          </p>
+        )}
         {loading ? (
           <Busy label="กำลังโหลดคลังความรู้องค์กร" />
         ) : status ? (
           <>
             <p className="small muted">
-              {status.source === 'pack'
-                ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
-                : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
-              {status.lastCheckedAt
+              {status.managedHere
+                ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} · ${status.documentCount} ฉบับ · ${status.publishedAt ? thaiDate(status.publishedAt) : ''}`
+                : status.source === 'pack'
+                  ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
+                  : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
+              {!status.managedHere && status.lastCheckedAt
                 ? ` · ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
                 : ''}
             </p>
             {overview?.canManage && (
               <div className="inline-actions">
-                <button disabled={Boolean(busy)} onClick={() => void refreshPack()}>
-                  <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
-                  {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
+                <button disabled={Boolean(busy)} onClick={() => setEditing('new')}>
+                  <Plus size={15} />
+                  เพิ่มเอกสาร
                 </button>
-                {status.source === 'pack' && (
-                  <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
-                    <RotateCcw size={15} />
-                    {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
+                {status.managedHere ? (
+                  <button className="quiet" disabled={Boolean(busy)} onClick={() => void openHistory()}>
+                    <History size={15} />
+                    ประวัติรุ่น
                   </button>
+                ) : (
+                  <>
+                    <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
+                      <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
+                      {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
+                    </button>
+                    {status.source === 'pack' && (
+                      <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
+                        <RotateCcw size={15} />
+                        {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -197,6 +274,17 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                   </p>
                 </div>
                 <div className="inline-actions">
+                  {overview.canManage && doc.path.startsWith('docs/knowledge/') && (
+                    <button
+                      className="quiet"
+                      disabled={opening}
+                      aria-label={`แก้ไข ${doc.title}`}
+                      onClick={() => void openEditor(doc.id)}
+                    >
+                      <Pencil size={15} />
+                      แก้ไข
+                    </button>
+                  )}
                   <button disabled={opening} onClick={() => void openDocument(doc.id)}>
                     เปิดอ่าน
                   </button>
@@ -223,6 +311,268 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
           </footer>
         </Modal>
       )}
+
+      {editing && (
+        <KnowledgeEditor
+          host={host}
+          fail={fail}
+          source={editing === 'new' ? null : editing}
+          owners={[
+            ...new Set((overview?.documents ?? []).map((d) => d.owner).filter((o): o is string => !!o)),
+          ].sort()}
+          onClose={() => setEditing(null)}
+          onPublished={published}
+        />
+      )}
+
+      {history && (
+        <KnowledgeHistory
+          host={host}
+          fail={fail}
+          history={history}
+          onClose={() => setHistory(null)}
+          onRestored={published}
+        />
+      )}
     </>
+  );
+}
+
+function KnowledgeEditor({
+  host,
+  fail,
+  source,
+  owners,
+  onClose,
+  onPublished,
+}: {
+  host: ViewProps['host'];
+  fail: ViewProps['fail'];
+  source: KnowledgeSource | null;
+  owners: string[];
+  onClose: () => void;
+  onPublished: (note: string) => void;
+}) {
+  const [title, setTitle] = useState(source?.title ?? '');
+  const [keywords, setKeywords] = useState((source?.keywords ?? []).join(', '));
+  const [owner, setOwner] = useState(source?.owner ?? '');
+  const [content, setContent] = useState(source?.content ?? '');
+  const [view, setView] = useState<'write' | 'preview'>('write');
+  const [privacy, setPrivacy] = useState<string[]>([]);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState<'' | 'save' | 'withdraw' | 'import'>('');
+  const [withdrawing, setWithdrawing] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const ready = title.trim() && content.trim() && (!privacy.length || confirmed);
+
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy('import');
+    try {
+      const text = await extractText(file);
+      if (!text.trim()) throw new Error('DOCUMENT_EMPTY');
+      setContent(text.trim());
+      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ''));
+      setPrivacy([]);
+      setConfirmed(false);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const save = async () => {
+    setBusy('save');
+    try {
+      const result = await host.call<SaveResult>('knowledge.save', {
+        id: source?.id,
+        title,
+        keywords: keywords
+          .split(/[,\n]/)
+          .map((k) => k.trim())
+          .filter(Boolean),
+        owner,
+        content,
+        privacyConfirmed: confirmed,
+      });
+      if (!result.saved) {
+        setPrivacy(result.privacy);
+        setConfirmed(false);
+        return;
+      }
+      onPublished(`เผยแพร่รุ่น ${result.version} แล้ว ใช้ได้ทันที`);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const withdraw = async () => {
+    if (!source) return;
+    setBusy('withdraw');
+    try {
+      const result = await host.call<{ version: number }>('knowledge.withdraw', { id: source.id });
+      onPublished(`เลิกใช้เอกสารแล้ว (รุ่น ${result.version})`);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <Modal title={source ? 'แก้ไขเอกสาร' : 'เพิ่มเอกสาร'} onClose={onClose} className="wide knowledge-editor">
+      <label>
+        ชื่อเอกสาร
+        <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+      </label>
+      <div className="knowledge-editor-row">
+        <label>
+          คำค้น
+          <input
+            value={keywords}
+            placeholder="คั่นด้วย , เช่น วันลา, ลาป่วย"
+            onChange={(e) => setKeywords(e.target.value)}
+          />
+        </label>
+        <label>
+          ทีม
+          <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+            <option value="">ไม่ระบุ</option>
+            {[...new Set([...owners, ...(owner ? [owner] : [])])].map((o) => (
+              <option key={o} value={o}>
+                {o.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="knowledge-editor-head">
+        <Segmented
+          label="มุมมองเนื้อหา"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'write', label: 'เขียน' },
+            { value: 'preview', label: 'ตัวอย่าง', disabled: !content.trim() },
+          ]}
+        />
+        <button className="quiet" disabled={Boolean(busy)} onClick={() => picker.current?.click()}>
+          {busy === 'import' ? 'กำลังอ่านไฟล์…' : 'นำเข้าจากไฟล์'}
+        </button>
+        <input
+          ref={picker}
+          className="visually-hidden"
+          type="file"
+          accept=".md,.txt,.pdf,.docx,text/markdown,text/plain,application/pdf"
+          aria-label="นำเข้าเนื้อหาจากไฟล์"
+          onChange={(e) => {
+            void importFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+      {view === 'write' ? (
+        <textarea
+          className="knowledge-editor-text"
+          aria-label="เนื้อหาเอกสาร (Markdown)"
+          value={content}
+          onChange={(e) => {
+            setContent(e.target.value);
+            if (privacy.length) {
+              setPrivacy([]);
+              setConfirmed(false);
+            }
+          }}
+        />
+      ) : (
+        <div className="knowledge-editor-preview">
+          <ChatAnswer text={content} />
+        </div>
+      )}
+      {privacy.length > 0 && (
+        <div className="knowledge-privacy" role="alert">
+          <p>
+            พบข้อมูลที่อาจระบุตัวบุคคล: {[...new Set(privacy.map((t) => PRIVACY_LABEL[t] ?? t))].join(', ')}
+          </p>
+          <label className="checkbox-row">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            ตรวจแล้ว เผยแพร่ได้
+          </label>
+        </div>
+      )}
+      <footer>
+        {source &&
+          (withdrawing ? (
+            <button className="danger" disabled={Boolean(busy)} onClick={() => void withdraw()}>
+              {busy === 'withdraw' ? 'กำลังเลิกใช้…' : 'ยืนยันเลิกใช้'}
+            </button>
+          ) : (
+            <button className="quiet" disabled={Boolean(busy)} onClick={() => setWithdrawing(true)}>
+              เลิกใช้เอกสารนี้
+            </button>
+          ))}
+        <span className="spacer" />
+        <button className="quiet" onClick={onClose}>
+          ยกเลิก
+        </button>
+        <button disabled={!ready || Boolean(busy)} onClick={() => void save()}>
+          {busy === 'save' ? 'กำลังเผยแพร่…' : 'เผยแพร่'}
+        </button>
+      </footer>
+    </Modal>
+  );
+}
+
+function KnowledgeHistory({
+  host,
+  fail,
+  history,
+  onClose,
+  onRestored,
+}: {
+  host: ViewProps['host'];
+  fail: ViewProps['fail'];
+  history: { current?: number; versions: KnowledgeVersion[] };
+  onClose: () => void;
+  onRestored: (note: string) => void;
+}) {
+  const [busy, setBusy] = useState(0);
+  const restore = async (version: number) => {
+    setBusy(version);
+    try {
+      const result = await host.call<{ version: number }>('knowledge.restore', { version });
+      onRestored(`ใช้เนื้อหารุ่น ${version} แล้ว (บันทึกเป็นรุ่น ${result.version})`);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(0);
+    }
+  };
+  return (
+    <Modal title="ประวัติรุ่น" onClose={onClose}>
+      <div className="knowledge-history">
+        {history.versions.map((v) => (
+          <div key={v.version} className="knowledge-history-row">
+            <div>
+              <strong>
+                รุ่น {v.version}
+                {v.version === history.current && <span className="badge ready">ใช้อยู่</span>}
+              </strong>
+              <p className="small muted">
+                {v.note} · {thaiDate(v.publishedAt)} · {v.by === 'system' ? 'ระบบ' : v.by}
+              </p>
+            </div>
+            {v.version !== history.current && (
+              <button className="quiet" disabled={Boolean(busy)} onClick={() => void restore(v.version)}>
+                {busy === v.version ? 'กำลังย้อน…' : 'ใช้รุ่นนี้'}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Modal>
   );
 }
