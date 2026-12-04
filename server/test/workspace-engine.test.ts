@@ -18,16 +18,18 @@ const TOKEN = 'synthetic-token-for-tests';
  * Nothing leaves the machine. `hold` keeps a request open until released, to stand for a long job.
  */
 async function syntheticProvider() {
-  const requests: { authorization?: string; prompt: string; system: string }[] = [];
+  const requests: { authorization?: string; prompt: string; system: string; maxTokens?: number }[] = [];
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
   let script: ((system: string, prompt: string) => string | undefined) | undefined;
   const server = createServer(async (req: IncomingMessage, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const messages = JSON.parse(body).messages as { role: string; content: string }[];
+    const parsed = JSON.parse(body);
+    const messages = parsed.messages as { role: string; content: string }[];
     requests.push({
       authorization: req.headers.authorization,
+      maxTokens: parsed.max_tokens,
       prompt: messages.find((m) => m.role === 'user')?.content ?? '',
       system: messages.find((m) => m.role === 'system')?.content ?? '',
     });
@@ -72,6 +74,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
+  grantExtra: { maxOutputTokens?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -84,6 +87,7 @@ async function withWorkspaces(
       baseUrl: provider.baseUrl,
       model: 'synthetic',
       token: TOKEN,
+      ...grantExtra,
       ...(local
         ? { local: { baseUrl: local.baseUrl, model: 'synthetic-local', token: 'synthetic-local-secret' } }
         : {}),
@@ -167,6 +171,19 @@ test('a conversation survives a stop and continues after resume; the token never
     const db = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
     assert.equal(db.includes(TOKEN), false, 'token written to workspace.sqlite');
   });
+});
+
+test('the answer length the Gateway grants reaches the AI request instead of the 8,192 default', async () => {
+  await withWorkspaces(
+    async (manager, provider) => {
+      const w = await manager.create('alice', { name: 'A' });
+      const answer = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย' });
+      assert.equal(answer.status, 'review', String(answer.code));
+      assert.equal(provider.requests.at(-1)!.maxTokens, 32000);
+    },
+    undefined,
+    { maxOutputTokens: 32000 },
+  );
 });
 
 test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {

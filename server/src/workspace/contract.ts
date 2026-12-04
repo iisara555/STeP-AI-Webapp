@@ -53,6 +53,8 @@ const EndpointGrant = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }),
   model: z.string().trim().min(1).max(160),
   token: z.string().max(4096).optional(),
+  /** The answer length to ask for; without it the engine asks for 8,192 tokens, which cuts long drafts. */
+  maxOutputTokens: z.number().int().min(256).max(65_536).optional(),
 });
 
 /** Same host as the Gateway. Inference must not follow redirects away from this address. */

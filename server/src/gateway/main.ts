@@ -81,9 +81,14 @@ const runtimeToken = (ownerId: string) => {
   return { token: tokens.sign({ userId: ownerId, email }) };
 };
 
+// The answer length the AI gateway allows for STEP_AI_MODEL (its maxOutputTokens); unset keeps the engine's 8,192.
+const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
+  ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
+  : undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
+  ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;

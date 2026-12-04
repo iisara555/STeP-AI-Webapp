@@ -27,6 +27,8 @@ export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 const BODY_LIMIT = 24 * 1024 * 1024;
 const RESPONSE_LIMIT = 8 * 1024 * 1024;
 const CATALOG_TTL_MS = 5 * 60_000;
+/** One upstream chat call; longer than Desktop's 20-minute model step so the step decides when to stop. */
+export const UPSTREAM_TIMEOUT_MS = 30 * 60_000;
 const pricePerMillion = z
   .string()
   .trim()
@@ -550,7 +552,8 @@ export function createAiProxy(options: AiProxyOptions) {
         },
         body: JSON.stringify(upstreamBody(input, model, config, who)),
         redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]),
+        // A long draft (a TOR past 30,000 tokens) can stream for many minutes on a slow provider.
+        signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
       });
     } catch {
       if (signal.aborted) return undefined;
@@ -635,7 +638,15 @@ export function createAiProxy(options: AiProxyOptions) {
         const models = [first, ...config.models.filter((m) => m !== first)];
         return send(res, 200, {
           object: 'list',
-          data: models.map((m) => ({ id: m.id, name: m.label, object: 'model', owned_by: 'step' })),
+          // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
+          data: models.map((m) => ({
+            id: m.id,
+            name: m.label,
+            object: 'model',
+            owned_by: 'step',
+            max_completion_tokens: m.maxOutputTokens,
+            top_provider: { max_completion_tokens: m.maxOutputTokens },
+          })),
         });
       }
       if (req.method === 'POST' && path === '/v1/chat/completions') return await chat(req, res, who);
