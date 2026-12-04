@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-04 · ร่างยาว (TOR) ไม่ถูกตัดที่ 8,192 token และรอได้นานขึ้น
+
+- ทดสอบร่างเอกสาร 12 เคสผ่าน AI gateway จริง (step-chat และ step-long) คำตอบ 12 ครั้งถูกตัดที่ 8,192 token พอดี เพราะ engine ขอแค่นั้นเมื่อไม่รู้ความยาวที่โมเดลรับได้
+- AI gateway: `/v1/models` บอก `max_completion_tokens` ของแต่ละโมเดล (Desktop ใช้ค่านี้ผ่าน Harness PR คู่กัน) และหนึ่งคำขอไปยังผู้ให้บริการรอได้ 30 นาที (เดิม 15 นาที)
+- Cloud Workspace: ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้ gateway ส่งความยาวคำตอบนี้ไปกับสิทธิ์ใช้ AI ของ runtime (ไม่ตั้งก็ยังเป็น 8,192 เหมือนเดิม)
+- เพิ่มการทดสอบใน `server/test/ai-proxy.test.ts` และ `server/test/workspace-engine.test.ts`
+- เวลา 20 นาทีต่อขั้นของ AI มาจาก Harness: ต้องเลื่อน submodule `harness/` ไปที่ release ถัดไปหลังรวม PR ของ Harness
+
 ## 2026-12-04 · เปิดอีเมลองค์กร (@step.cmu.ac.th) และเพิ่มสิทธิ์เขียน/แก้ไข Google Workspace (ADR 0002)
 
 - เพิ่ม `org-email-privacy.ts` (`STEP_ORG_EMAIL_DOMAINS` ค่าเริ่มต้น `step.cmu.ac.th`) ครอบ `scanText` ใน Workspace runtime เพื่อไม่ให้ปิดบังอีเมลทางการของบุคลากรองค์กร ขณะที่ยังปิดบังอีเมลส่วนตัว เบอร์โทรไทย เลขบัตรประชาชน และคีย์/โทเคนตามเดิม
