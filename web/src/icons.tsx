@@ -12,6 +12,7 @@ import {
   ThumbsUp as StillThumbsUp,
   Timer as StillTimer,
   CalendarClock as StillCalendarClock,
+  Camera as StillCamera,
   CalendarDays as StillCalendarDays,
   Brain as StillBrain,
   Check as StillCheck,
@@ -168,6 +169,7 @@ export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse'
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
 export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
+export const Camera = /* @__PURE__ */ animated(StillCamera, 'Camera', 'pulse');
 export const CalendarDays = /* @__PURE__ */ animated(StillCalendarDays, 'CalendarDays', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
 export const Eye = /* @__PURE__ */ animated(StillEye, 'Eye', 'pulse');

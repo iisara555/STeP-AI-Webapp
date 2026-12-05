@@ -115,9 +115,58 @@ test('receipt flow keeps the original, asks before OCR and saves an edited revie
   await expect(page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true })).toBeDisabled();
   await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
   await page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'บันทึกผลตรวจแล้ว' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'บันทึกผลตรวจแล้ว' })).toBeVisible();
   await page.locator('.receipt-history button').first().click();
   await expect(page.getByLabel('แก้ไข วันที่', { exact: true })).toHaveValue('21/10/2026');
+});
+test('on a phone, receipts are photographed one after another and checked in one go', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'phone layout');
+  await page.goto('/?demo=1');
+  await menu(page, 'ผู้ช่วยเบิกจ่าย');
+  // The camera comes first on a touch screen, opening the back camera directly.
+  await expect(page.getByRole('button', { name: 'ถ่ายรูปใบเสร็จ', exact: true })).toHaveClass(/primary/);
+  const camera = page.getByLabel('ภาพจากกล้อง', { exact: true });
+  await expect(camera).toHaveAttribute('capture', 'environment');
+  const photo = async (text: string) =>
+    Buffer.from(
+      await page.evaluate((text) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1200;
+        canvas.height = 1600;
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, 1200, 1600);
+        ctx.fillStyle = 'black';
+        ctx.font = '48px sans-serif';
+        ctx.fillText(text, 60, 200);
+        return canvas.toDataURL('image/jpeg').split(',')[1];
+      }, text),
+      'base64',
+    );
+  // Phone cameras call every photo "image.jpg"; each one gets its own name.
+  for (const text of ['SYNTHETIC RECEIPT A', 'SYNTHETIC RECEIPT B'])
+    await camera.setInputFiles({ name: 'image.jpg', mimeType: 'image/jpeg', buffer: await photo(text) });
+  const thumbs = page.getByRole('list', { name: 'ใบเสร็จที่เพิ่มไว้' }).locator('.receipt-thumb');
+  await expect(thumbs).toHaveCount(2);
+  await expect(thumbs.first()).toHaveAttribute('aria-label', /ใบเสร็จ-\d{8}-\d{6}\.jpg/);
+  const start = page.getByRole('button', { name: 'ตรวจใบเสร็จ 2 ใบ', exact: true });
+  await expect(start).toBeEnabled({ timeout: 20000 });
+  // The one main action stays on screen above the fold.
+  const box = (await start.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await start.click();
+  await expect(page.getByRole('dialog')).toContainText('ใบเสร็จ 2 ใบ');
+  await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
+  await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
+  await page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true }).click();
+  await expect(thumbs.first()).toHaveClass(/saved/);
+  await page.getByRole('button', { name: 'ใบถัดไป' }).click({ timeout: 15000 });
+  await expect(thumbs.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ })).not.toBeChecked();
 });
 test('private memory can be edited and deleted without exposing JSON', async ({ page }) => {
   await page.goto('/?demo=1');

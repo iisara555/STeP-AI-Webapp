@@ -1094,7 +1094,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               : request('POST', `/api/meeting-audio/${id}/cancel`);
           }
           case 'receipt.status':
-            return request<{ available: boolean }>('GET', '/api/receipts/status');
+            return request<{ available: boolean; pictures?: boolean }>('GET', '/api/receipts/status');
           case 'receipt.history':
             return Promise.all((await request<GatewayReceipt[]>('GET', '/api/receipts')).map(toReceiptRun));
           case 'receipt.review': {

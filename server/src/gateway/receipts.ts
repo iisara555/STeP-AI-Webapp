@@ -182,6 +182,19 @@ export class ReceiptService {
     return Boolean(this.options.ocrUrl || this.options.vision);
   }
 
+  /**
+   * Whether this person's checks send the receipt picture to the organization's AI (its model reads pictures), so the
+   * web can say so before asking; otherwise only the OCR's text reaches the AI.
+   */
+  async readsPicturesFor(userId: string): Promise<boolean> {
+    if (!this.options.vision) return false;
+    try {
+      return await this.readsPictures(await this.options.ai(userId));
+    } catch {
+      return false;
+    }
+  }
+
   /** Starts a check of `bytes`, the receipt itself or the web's prepared copy of it; the reading goes on alone. */
   async start(userId: string, workspaceId: string, file: string, bytes: Uint8Array): Promise<ReceiptCheck> {
     if (!this.available) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
