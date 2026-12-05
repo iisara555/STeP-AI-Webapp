@@ -311,6 +311,15 @@ export const MessageFeedback = z.object({
 });
 export type MessageFeedback = z.infer<typeof MessageFeedback>;
 
+/** The chat's notebook (สมุดงาน, Desktop src/chat-notes.tsx): at most 20 notes of up to 500 characters. */
+export const ChatNotesSave = z.object({
+  sessionId: z.string().min(1).max(200),
+  notes: z.array(z.string().max(2000)).max(20),
+});
+export type ChatNotesSave = z.infer<typeof ChatNotesSave>;
+/** The employee's notes for one chat and the STeP documents its answers drew on, oldest first. */
+export type ChatNotebook = { notes: { text: string; at: string }[]; documents: string[] };
+
 /**
  * Progress of a run, pushed by the runtime while it works. `text` is the answer as it streams (delta) or a short
  * progress line (activity); it goes only to the Workspace's owner, never to logs or the audit trail.
@@ -362,6 +371,8 @@ export type RuntimeCalls = {
   /** Removes a conversation that is not running, with its draft. */
   deleteConversation: { params: SessionRef; result: { ok: true } };
   feedback: { params: MessageFeedback; result: { rating: 'good' | 'fix' | null } };
+  chatNotes: { params: SessionRef; result: ChatNotebook };
+  chatNotesSave: { params: ChatNotesSave; result: ChatNotebook };
 };
 
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */
