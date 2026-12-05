@@ -64,6 +64,22 @@ export type WorkspaceToolsOptions = {
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
 export const PLAN_APPROVE = 'อนุมัติแผน ทำต่อได้เลย';
 export const PLAN_REVISE = 'ขอแก้แผนก่อน';
+/**
+ * Models often name the event details as Google's own `description`; the tool's field is `text`. Rename it for
+ * calendar create/update instead of failing the write with INVALID_GOOGLE_INPUT (seen on the web 2026-12-05).
+ */
+export function calendarBodyAlias(operation: string, body: Record<string, unknown> | undefined) {
+  if (
+    !body ||
+    !['calendar.createEvent', 'calendar.updateEvent'].includes(operation) ||
+    !('description' in body) ||
+    'text' in body
+  )
+    return body;
+  const { description, ...rest } = body;
+  return { ...rest, text: description };
+}
+
 /** The approval question: goal and numbered tasks, within ask_user's 1,000 characters. */
 export function planQuestion(plan: { goal: string; tasks: { title: string }[] }) {
   const head = 'อนุมัติแผนงานนี้ไหม' + (plan.goal ? `\nเป้าหมาย: ${plan.goal.slice(0, 200)}` : '');
@@ -643,7 +659,7 @@ export function workspaceToolsHost(
               /^[a-z]+\./.test(target) ? 'GOOGLE_SCOPE_MISSING' : 'GOOGLE_OPERATION_UNSUPPORTED',
             );
           const params = a.params as Record<string, unknown> | undefined;
-          const body = a.body as Record<string, unknown> | undefined;
+          const body = calendarBodyAlias(target, a.body as Record<string, unknown> | undefined);
           if (!op.write) {
             if (body !== undefined) throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
             return { operation: target, data: await google.read(target, params) };

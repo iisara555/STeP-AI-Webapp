@@ -9,6 +9,7 @@ import { GoogleService } from '../src/gateway/google.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
 import { withGoogle } from '../src/google-tool.ts';
 import { parseOrgEmailDomains, wrapOrgEmailPrivacy } from '../src/org-email-privacy.ts';
+import { calendarBodyAlias } from '../src/workspace-tools.ts';
 
 const CLIENT = 'synthetic-client.apps.googleusercontent.com';
 const KEY = Buffer.alloc(32, 9);
@@ -47,7 +48,7 @@ test('createEngine tool loop keeps @step.cmu.ac.th work emails and prompts per w
           return '```step-tool\n{"tool":"reference","input":"step-teams-directory"}\n```';
         }
         if (resultsCount === 1) {
-          return '```step-tool\n{"tool":"google_workspace","input":"calendar.createEvent","args":{"params":{"calendarId":"primary"},"body":{"summary":"ประชุมทีม CC","start":"2026-12-05T10:00:00+07:00","end":"2026-12-05T11:00:00+07:00","attendees":["adchanapong@step.cmu.ac.th"]}}}\n```';
+          return '```step-tool\n{"tool":"google_workspace","input":"calendar.createEvent","args":{"params":{"calendarId":"primary"},"body":{"summary":"ประชุมทีม CC","start":"2026-12-05T10:00:00+07:00","end":"2026-12-05T11:00:00+07:00","attendees":["adchanapong@step.cmu.ac.th"],"description":"วาระ: ทบทวนแผน"}}}\n```';
         }
         if (resultsCount === 2) {
           return '```step-tool\n{"tool":"google_workspace","input":"calendar.updateEvent","args":{"params":{"calendarId":"primary","eventId":"evt1"},"body":{"summary":"ประชุมเลื่อนเวลา"}}}\n```';
@@ -111,6 +112,9 @@ test('createEngine tool loop keeps @step.cmu.ac.th work emails and prompts per w
     assert.match(asks[0].question, /adchanapong@step\.cmu\.ac\.th/);
     assert.equal(writes.length, 2, 'Cancelled second write must not execute');
     assert.equal(writes[0].operation, 'calendar.createEvent');
+    // Google's own field name `description` reaches the tool as its `text` (web 2026-12-05).
+    assert.equal(writes[0].body?.text, 'วาระ: ทบทวนแผน');
+    assert.ok(!('description' in (writes[0].body ?? {})));
     assert.equal(writes[1].operation, 'tasks.create');
 
     // Scheduled / read-only Google IO (without write callback) must refuse external writes.
@@ -263,4 +267,19 @@ test('GoogleService.write executes calendar/tasks/gmail/docs writes, validates s
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('calendarBodyAlias renames description to text for calendar create/update only', () => {
+  assert.deepEqual(calendarBodyAlias('calendar.createEvent', { summary: 'ก', description: 'ข' }), {
+    summary: 'ก',
+    text: 'ข',
+  });
+  assert.deepEqual(calendarBodyAlias('calendar.updateEvent', { description: 'ข' }), { text: 'ข' });
+  // An explicit text wins; other operations are untouched and still fail their own validation.
+  assert.deepEqual(calendarBodyAlias('calendar.createEvent', { text: 'ก', description: 'ข' }), {
+    text: 'ก',
+    description: 'ข',
+  });
+  assert.deepEqual(calendarBodyAlias('tasks.create', { description: 'ข' }), { description: 'ข' });
+  assert.equal(calendarBodyAlias('calendar.createEvent', undefined), undefined);
 });

@@ -298,9 +298,10 @@ export function createGateway(options: GatewayOptions) {
     receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
-  // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
-  // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
+  // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
+  // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
+    if (method === 'googleWrite') return googleWrite(ownerId, workspaceId, params);
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
     if (!read.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -317,6 +318,33 @@ export function createGateway(options: GatewayOptions) {
       audit({
         actor: ownerId,
         action: 'google.read',
+        workspaceId,
+        runId,
+        outcome: 'failed',
+        code: codeOf(error),
+      });
+      throw error;
+    }
+  };
+  // The runtime asked the employee in chat to confirm this exact write (ADR 0002) before sending it here;
+  // scheduled runs have nobody to confirm, so they never write.
+  const googleWrite = async (ownerId: string, workspaceId: string, params: unknown) => {
+    const write = HostCalls.googleWrite.safeParse(params);
+    if (!write.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    const runId = runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId);
+    if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    try {
+      const data = await googleService().write(ownerId, {
+        operation: write.data.operation,
+        ...(write.data.params ? { params: write.data.params } : {}),
+        ...(write.data.body ? { body: write.data.body } : {}),
+      });
+      audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
+      return data;
+    } catch (error) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
         workspaceId,
         runId,
         outcome: 'failed',
