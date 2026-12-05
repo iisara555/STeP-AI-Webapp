@@ -398,9 +398,48 @@ export function createAiProxy(options: AiProxyOptions) {
         const body = upstreamBody(input, model, config, who);
         // Rough size of the prompt in tokens, only for estimating a request OpenRouter never reported on.
         const estimateTokens = Math.ceil(JSON.stringify(body).length / 3);
-        if (input.stream === true)
-          await stream(response, res, abort.signal, model, record, estimateTokens, settle);
-        else {
+        if (input.stream === true) {
+          let result = await stream(
+            response,
+            res,
+            abort.signal,
+            model,
+            record,
+            estimateTokens,
+            settle,
+            false,
+          );
+          // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
+          // reasoning off, then on the model's emptyAnswerFallback. The client sees one stream that ends in an answer.
+          for (const next of emptyAnswerPlan(input, model, config)) {
+            if (!result.empty || abort.signal.aborted) break;
+            const again = await callUpstream(next.input, next.model, config, who, abort.signal);
+            if (!again) break;
+            const recordAgain = recorder(who, department, next.model);
+            if (!again.ok) {
+              const reason = await upstreamError(again);
+              console.error('ai upstream', again.status, reason.code, next.model.id, 'empty-answer retry');
+              await recordAgain('error', costOf(next.model, {}));
+              continue;
+            }
+            const estimateAgain = Math.ceil(
+              JSON.stringify(upstreamBody(next.input, next.model, config, who)).length / 3,
+            );
+            result = await stream(
+              again,
+              res,
+              abort.signal,
+              next.model,
+              recordAgain,
+              estimateAgain,
+              settle,
+              true,
+            );
+          }
+          // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
+          if (result.empty) for (const event of result.tail) res.write(event);
+          res.end();
+        } else {
           const text = await readLimited(response, RESPONSE_LIMIT);
           let data: any;
           try {
@@ -737,6 +776,11 @@ export function createAiProxy(options: AiProxyOptions) {
   });
 }
 
+/**
+ * Pass one upstream stream to the client, event by event, watching for the final usage figure and for an empty answer.
+ * When the stream ends normally with no answer text and no tool call, its end (the finish event and [DONE]) is held
+ * back and returned, so the caller can ask again behind the same response. The caller ends the response.
+ */
 async function stream(
   response: Response,
   res: ServerResponse,
@@ -745,57 +789,116 @@ async function stream(
   record: (outcome: UsageEntry['outcome'], cost: Cost) => Promise<void>,
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
-) {
-  res.writeHead(200, {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-accel-buffering': 'no',
-  });
+  started: boolean,
+): Promise<{ empty: boolean; tail: string[] }> {
+  if (!started)
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    });
   let usage: unknown;
   let generationId: string | undefined;
+  // Sizes only, never the text: enough to tell an empty answer (reasoning and no reply) from a cut stream in the log.
+  let answerChars = 0;
+  let reasoningChars = 0;
+  let toolCalls = false;
+  let finishReason = '';
+  let ended = false;
+  let holding = false;
+  const tail: string[] = [];
   let pending = '';
   const decoder = new TextDecoder();
   const reader = response.body!.getReader();
-  // Watch the events go by for the final usage figure; the bytes reach the client unchanged.
-  const watch = (text: string) => {
-    pending += text;
-    let end: number;
-    while ((end = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, end).trim();
-      pending = pending.slice(end + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]' || !data.startsWith('{')) continue;
+  const write = async (event: string) => {
+    if (holding) {
+      tail.push(event);
+      return;
+    }
+    if (!res.write(event)) await new Promise((resolve) => res.once('drain', resolve));
+  };
+  // Events reach the client unchanged; only an empty answer's end is held back.
+  const take = async (event: string) => {
+    for (const line of event.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const data = trimmed.slice(5).trim();
+      if (data === '[DONE]') {
+        ended = true;
+        continue;
+      }
+      if (!data.startsWith('{')) continue;
       try {
-        const event = JSON.parse(data);
-        if (typeof event.id === 'string') generationId ??= event.id;
-        if (event.usage) usage = event.usage;
+        const parsed = JSON.parse(data);
+        if (typeof parsed.id === 'string') generationId ??= parsed.id;
+        if (parsed.usage) usage = parsed.usage;
+        for (const choice of Array.isArray(parsed.choices) ? parsed.choices : []) {
+          const delta = choice?.delta;
+          if (typeof delta?.content === 'string') answerChars += delta.content.length;
+          if (typeof delta?.reasoning === 'string') reasoningChars += delta.reasoning.length;
+          else if (typeof delta?.reasoning_content === 'string')
+            reasoningChars += delta.reasoning_content.length;
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) toolCalls = true;
+          if (delta?.function_call) toolCalls = true;
+          if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+        }
       } catch {
         // not ours to judge; the client parses the stream
       }
     }
-    if (pending.length > 1_000_000) pending = '';
+    if (!holding && (finishReason === 'stop' || ended) && !answerChars && !toolCalls) holding = true;
+    await write(event);
   };
   let finished = false;
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      watch(decoder.decode(chunk.value, { stream: true }));
-      if (!res.write(chunk.value)) await new Promise((resolve) => res.once('drain', resolve));
+      pending += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary: number;
+      while ((boundary = pending.indexOf('\n\n')) >= 0) {
+        await take(pending.slice(0, boundary + 2));
+        pending = pending.slice(boundary + 2);
+      }
+      // A single event this large is not a chat delta; pass it on rather than hold it in memory.
+      if (pending.length > 1_000_000) {
+        await write(pending);
+        pending = '';
+      }
     }
+    pending += decoder.decode();
+    if (pending) await take(pending);
     finished = true;
   } catch {
     // the client went away or the upstream stream broke
   } finally {
     await reader.cancel().catch(() => {});
-    res.end();
   }
-  // Recording happens after the response has ended so a slow cost lookup never holds the client.
+  // Recording happens after the stream has ended so a slow cost lookup never holds the client.
   const outcome = signal.aborted ? 'cancelled' : finished ? 'ok' : 'error';
+  const empty = outcome === 'ok' && holding;
+  if (empty)
+    console.error(
+      'ai stream empty answer',
+      model.id,
+      finishReason || 'no-finish',
+      `reasoning=${reasoningChars}`,
+    );
+  else if (holding) for (const event of tail.splice(0)) if (!res.writableEnded) res.write(event);
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
     (cost) => record(outcome, cost),
   );
+  return { empty, tail };
+}
+
+/** The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. */
+function emptyAnswerPlan(input: Record<string, unknown>, model: AiModel, config: AiGatewayConfig) {
+  const plan: { input: Record<string, unknown>; model: AiModel }[] = [
+    { input: { ...input, reasoning: { enabled: false } }, model },
+  ];
+  const fallback = config.models.find((m) => m.id === model.emptyAnswerFallback);
+  if (fallback) plan.push({ input, model: fallback });
+  return plan;
 }
 
 type Cost = Pick<

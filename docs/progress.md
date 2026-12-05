@@ -1,9 +1,24 @@
 # Progress
 
+## 2026-12-05 · AI gateway ถามซ้ำแบบปิด reasoning เมื่อคำตอบว่าง แล้วส่งต่อโมเดลสำรอง
+
+- หลัง deploy #127 แชตเดิมยังพัง: log ใหม่แสดง `ai stream empty answer step-chat stop reasoning=3863` และรอบถามซ้ำของเว็บก็ว่างเหมือนกัน (คำขอเดิมเป๊ะจึงได้ผลเดิม) 4 ครั้งติดใน 2 run
+- `server/src/ai-proxy/proxy.ts`: stream ส่งต่อทีละ event เมื่อเห็นว่าจบปกติแต่ไม่มีคำตอบและไม่มี tool call จะเก็บท้าย (finish + `[DONE]`) ไว้ แล้วถามโมเดลเดิมซ้ำแบบ `reasoning: { enabled: false }` ถ้ายังว่างส่งให้ `emptyAnswerFallback` (ค่าใหม่ใน `config.ts` ต่อโมเดล) ช่วยทั้งเว็บและ Desktop ที่ใช้ "AI ขององค์กร"
+- ทดสอบ: 5 เคสใหม่ใน `server/test/ai-proxy.test.ts` รวมเคสที่ engine (`compatibleRun`) อ่าน stream ที่กู้แล้วได้คำตอบเดียว
+- deploy: ต้องตั้ง `"emptyAnswerFallback": "step-read"` ที่ step-chat และ step-long ใน `~/step-ai-gateway/ai-gateway.json` (ต้องให้เจ้าของอนุมัติ) ไม่ตั้งก็ยังได้รอบปิด reasoning
+
+## 2026-12-05 · AI ตอบกลับมาว่าง ถามซ้ำ 1 ครั้งก่อนขึ้น PROVIDER_STREAM_INCOMPLETE
+
+- อาการ (2026-12-04 17:26 UTC, :10000): แชตเบิกค่าเดินทางถามต่อ "จาก step ไปหอประชุม มช" แล้วขึ้น "ทำรายการไม่สำเร็จ" `PROVIDER_STREAM_INCOMPLETE` หลังเครื่องมือ 4 ครั้ง ledger ของ AI gateway บันทึกรอบสุดท้ายว่า `ok` (out 422 token) แต่ไม่มีข้อความคำตอบเลย คือ DeepSeek (step-chat) ส่งความคิด (reasoning) อย่างเดียวแล้วปิด stream ปกติ engine (`compatible.js`) จึงโยน error ทันที แชตเดียวกันเคยเป็นแบบเดียวกันตอน 16:06 UTC และกดลองใหม่แล้วผ่าน
+- `server/src/empty-answer-retry.ts` (`emptyAnswerRetryAdapter`) ครอบ adapter ใน `server/src/workspace/runtime-main.ts`: ถ้าได้ `PROVIDER_STREAM_INCOMPLETE` ถามคำขอเดิมซ้ำ 1 ครั้ง ข้อความที่แสดงไปแล้ว (stream ขาดกลางทาง) ถูกถอนก่อน ถ้าถอนไม่ได้จะไม่ถามซ้ำ token ของรอบที่ล้มยังนับรวม ยกเลิกแล้วไม่ถามซ้ำ ล้มซ้ำ 2 ครั้งยังขึ้น error เดิม
+- AI gateway (`server/src/ai-proxy/proxy.ts`) log บรรทัด `ai stream empty answer <model> <finish_reason> reasoning=<chars>` เมื่อ stream จบปกติแต่ไม่มีคำตอบและไม่มี tool call (นับขนาดอย่างเดียว ไม่เก็บข้อความ)
+- ทดสอบ: `server/test/empty-answer-retry.test.ts`
+- ยังไม่ทำ: Desktop ใช้ engine เดียวกันและอาจเจอแบบเดียวกันบน "AI ขององค์กร" ถ้าจะแก้ต้องเป็น Harness PR
+
 ## 2026-12-04 · เปิด Skill ฉบับร่าง "นัดประชุมลงปฏิทินองค์กร" บนเว็บ
 
 - เพิ่ม `step-calendar-scheduler` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และชื่อไทยใน `packages/harness-core/src/skill-labels.ts` ตามที่เจ้าของขอเพิ่ม Skill นัดหมายลง Google Calendar ยังคงสถานะ draft ไม่ได้อนุมัติแทนผู้มีอำนาจ
-- Skill อยู่ใน Harness PR "Add step-calendar-scheduler draft Skill" จะขึ้นบนหน้า Skills ของเว็บเมื่อเลื่อน harness pin ไป Desktop release ที่มี Skill นี้ ก่อนหน้านั้นรายการนี้ไม่มีผล
+- Skill อยู่ใน Harness PR #478 (merge แล้ว 2026-12-05) จะขึ้นบนหน้า Skills ของเว็บเมื่อเลื่อน harness pin ไป Desktop release ที่มี Skill นี้ ก่อนหน้านั้นรายการนี้ไม่มีผล
 - ทดสอบ: `server/test/gateway.test.ts`
 
 ## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop

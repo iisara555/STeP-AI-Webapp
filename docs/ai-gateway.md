@@ -24,6 +24,11 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ว่าโมเดลไหนรับภาพได้ Desktop จึงขึ้นว่า "ให้ AI อ่านภาพ" ใช้ได้ แทน "ยังไม่ยืนยัน"
   `fallback` ส่งต่อให้โมเดลสำรอง 1 ครั้งเมื่อผู้ให้บริการของตัวหลักล่ม หนาแน่น หรือไม่มีเจ้าที่ผ่านเงื่อนไข ZDR
   (ไม่ส่งต่อเมื่อเครดิตหรือโควตาหมด) ตัวอย่างใน `deploy/ai-gateway/ai-gateway.trial-routing.example.json`
+- **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
+  เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
+  reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
+  stream เดียวที่จบด้วยคำตอบ ทุกรอบบันทึกค่าใช้จ่ายแยกกัน หมดทางแล้วส่งท้ายเดิมออกไป (client ขึ้น `PROVIDER_STREAM_INCOMPLETE`
+  เหมือนเดิม) log `ai stream empty answer <model> <finish_reason> reasoning=<chars>` ทุกครั้ง
 - **ข้อมูล**: ทุกคำขอส่ง `provider: { zdr: true, data_collection: "deny" }` และรายชื่อผู้ให้บริการที่อนุญาต (`providers`)
   ส่งชื่อผู้ใช้ไป OpenRouter เป็นรหัสแฮชเท่านั้น ไม่มีอีเมล ไม่มีการเก็บหรือ log ข้อความคำถาม/คำตอบที่ไหนเลย
 - **เงิน**: เพดานรายเดือน (ตามเวลาไทย) ต่อคน ต่อหน่วยงาน และทั้งองค์กร ถึงเพดานแล้วได้ 429 `quota_exceeded`
