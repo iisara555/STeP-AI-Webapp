@@ -1527,6 +1527,17 @@ summary {
   font-size: var(--text-xs);
   color: var(--muted);
 }
+/* Desktop's recorder bar (desktop-ui.css) uses Desktop's base .icon button; the web keeps it see-through too. */
+.meeting-recorder-bar button.icon {
+  border-color: transparent;
+  color: var(--muted);
+  padding: var(--space-1-5);
+}
+/* Recording: the mic button turns red, as on Desktop (.icon.active). */
+.composer-add.active {
+  color: var(--danger);
+  background: var(--hover);
+}
 .pill {
   flex-direction: row;
   align-items: center;

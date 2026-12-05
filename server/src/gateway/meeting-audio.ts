@@ -1,0 +1,398 @@
+// Meeting transcription in Cloud Workspace, as STeP Desktop's "อัดเสียงประชุม" does (docs/meeting-audio.md). The
+// web sends the recording (or an audio file) once; it waits here, readable by the service user only, until the
+// organization's transcriber on this machine (server/src/meeting-asr, Typhoon ASR) reads it, one recording at a
+// time. The transcript is saved as a file in the person's Workspace, in Desktop's transcript layout, and the
+// recording is deleted as soon as it has been read, cancelled or has failed. Nothing about the audio or the words
+// goes to the audit or the log.
+import { randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { request, type IncomingMessage } from 'node:http';
+import { extname, join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { Audit } from './audit.ts';
+import type { FileStore, StoredFile } from './files.ts';
+import { GatewayError } from './runs.ts';
+
+export type MeetingAudioStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+export type MeetingAudioJob = {
+  id: string;
+  workspaceId: string;
+  status: MeetingAudioStatus;
+  /** Recordings waiting before this one; only while queued. */
+  ahead?: number;
+  progress?: { chunk: number; totalChunks: number; percent: number };
+  /** The transcript as saved in the Workspace. */
+  file?: StoredFile;
+  durationSec?: number;
+  /** The recording ran past an hour; only the first hour was read. */
+  truncated?: boolean;
+  code?: string;
+  createdAt: string;
+  finishedAt?: string;
+};
+
+type Job = MeetingAudioJob & {
+  ownerId: string;
+  path: string;
+  bytes: number;
+  /** The person's own file name, for a picked file; a recording has none. */
+  source?: string;
+  controller: AbortController;
+};
+
+/** Answers the transcriber gives, one JSON line each. */
+type Line =
+  | { type: 'progress'; chunk: number; totalChunks: number; percent: number }
+  | { type: 'done'; transcript: string; durationSec: number; truncated: boolean }
+  | { type: 'error'; code: string };
+
+/** Sends the recording to the transcriber; yields its answers. Tests replace it. */
+export type Transcribe = (audio: Readable, bytes: number, signal: AbortSignal) => AsyncIterable<Line>;
+
+export type MeetingAudioOptions = {
+  dataRoot: string;
+  files: FileStore;
+  /** The transcriber's Unix socket (STEP_ASR_SOCKET); without it nothing can be transcribed here. */
+  socket?: string;
+  transcribe?: Transcribe;
+  audit?: Audit;
+  /** Largest recording accepted: an hour from a phone at a high bitrate. */
+  maxBytes?: number;
+  /** Minutes of audio one person may have read a day (STEP_ASR_MINUTES_PER_DAY). */
+  minutesPerDay?: number;
+  /** Recordings waiting at once across everyone. */
+  queueLimit?: number;
+  now?: () => number;
+};
+
+export const MEETING_AUDIO_MAX_BYTES = 200 * 1024 * 1024;
+export const DEFAULT_MINUTES_PER_DAY = 240;
+const QUEUE_LIMIT = 10;
+/** Finished jobs answer status reads this long, so a tab that was asleep still finds its transcript. */
+const KEEP_FINISHED_MS = 6 * 60 * 60_000;
+const ID = /^aud_[0-9a-f]{32}$/;
+/** Recording types the web and phones make; ffmpeg in the transcriber reads them all. */
+const AUDIO_TYPES: Record<string, string> = {
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/flac': 'flac',
+  'video/webm': 'webm',
+  'video/mp4': 'm4a',
+};
+export const AUDIO_EXTENSIONS = new Set(['webm', 'ogg', 'm4a', 'aac', 'mp3', 'wav', 'flac', 'mp4']);
+
+/** The extension a recording of this type or name is saved under, or AUDIO_UNSUPPORTED. */
+export function audioExtension(type: string, name = ''): string {
+  const base = type.split(';')[0].trim().toLowerCase();
+  if (AUDIO_TYPES[base]) return AUDIO_TYPES[base];
+  const ext = extname(name).slice(1).toLowerCase();
+  if (AUDIO_EXTENSIONS.has(ext)) return ext === 'mp4' ? 'm4a' : ext;
+  throw new GatewayError('AUDIO_UNSUPPORTED');
+}
+
+/** The transcriber over its Unix socket: POST /transcribe, one JSON line per answer. */
+export function socketTranscribe(socketPath: string): Transcribe {
+  return async function* (audio, bytes, signal) {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request(
+        {
+          socketPath,
+          path: '/transcribe',
+          method: 'POST',
+          // One request per recording; nothing to keep open between them.
+          agent: false,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes) },
+          signal,
+        },
+        resolve,
+      );
+      req.on('error', () => reject(new GatewayError(signal.aborted ? 'CANCELLED' : 'ASR_UNAVAILABLE')));
+      audio.on('error', () => req.destroy());
+      audio.pipe(req);
+    });
+    response.on('error', () => {});
+    if (response.statusCode !== 200) {
+      let body = '';
+      for await (const chunk of response) if (body.length < 4096) body += chunk;
+      let code = 'ASR_UNAVAILABLE';
+      try {
+        const parsed = JSON.parse(body);
+        if (typeof parsed?.code === 'string') code = parsed.code;
+      } catch {
+        // Keep ASR_UNAVAILABLE.
+      }
+      throw new GatewayError(code);
+    }
+    let buffer = '';
+    for await (const chunk of response) {
+      buffer += chunk;
+      if (buffer.length > 4 * 1024 * 1024) throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
+      let newline: number;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const raw = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (raw) yield JSON.parse(raw) as Line;
+      }
+    }
+  };
+}
+
+/** Desktop's transcript layout (harness/desktop/electron/meeting-audio.ts formatMeetingTranscript). */
+export function transcriptDocument(input: {
+  title: string;
+  bytes: number;
+  durationSec: number;
+  truncated: boolean;
+  transcript: string;
+}) {
+  const size =
+    input.bytes >= 1024 * 1024
+      ? `${(input.bytes / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(input.bytes / 1024))} KB`;
+  const minutes = `${Math.floor(input.durationSec / 60)}:${String(Math.floor(input.durationSec % 60)).padStart(2, '0')}`;
+  return [
+    `[บทถอดความจากไฟล์เสียงประชุม: ${input.title}]`,
+    `- ขนาดไฟล์เสียง: ${size}`,
+    `- ระยะเวลาเสียง: ${minutes} นาที${input.truncated ? ' (ถอดเฉพาะชั่วโมงแรก)' : ''}`,
+    '- ช่องทางถอดเสียง: Typhoon ASR บนเครื่องขององค์กร',
+    '- หมายเหตุ: ถอดข้อความอัตโนมัติจากไฟล์เสียง โปรดตรวจทานชื่อบุคคล ตัวเลข และมติให้ตรงกับข้อเท็จจริงก่อนนำไปเผยแพร่หรืออ้างอิง',
+    '',
+    '### เนื้อหาที่ถอดจากบันทึกเสียง',
+    input.transcript.trim(),
+    '',
+  ].join('\n');
+}
+
+/** Bangkok time for file names, as staff read the clock. */
+function stamp(at: number) {
+  const d = new Date(at + 7 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;
+}
+
+export class MeetingAudioService {
+  private readonly jobs = new Map<string, Job>();
+  private readonly queue: Job[] = [];
+  private running?: Job;
+  /** Minutes read per person per Bangkok day: `<owner>:<day>` → minutes. */
+  private readonly minutes = new Map<string, number>();
+  private readonly dir: string;
+  private readonly transcribe?: Transcribe;
+  private readonly maxBytes: number;
+  private readonly minutesPerDay: number;
+  private readonly queueLimit: number;
+  private readonly now: () => number;
+  private ready: Promise<void>;
+
+  constructor(private readonly options: MeetingAudioOptions) {
+    this.dir = join(options.dataRoot, 'meeting-audio');
+    this.transcribe = options.transcribe ?? (options.socket ? socketTranscribe(options.socket) : undefined);
+    this.maxBytes = options.maxBytes ?? MEETING_AUDIO_MAX_BYTES;
+    this.minutesPerDay = options.minutesPerDay ?? DEFAULT_MINUTES_PER_DAY;
+    this.queueLimit = options.queueLimit ?? QUEUE_LIMIT;
+    this.now = options.now ?? Date.now;
+    // Recordings left by a restart are never read: nobody is waiting for them any more.
+    this.ready = mkdir(this.dir, { recursive: true, mode: 0o700 })
+      .then(() => readdir(this.dir))
+      .then((names) => Promise.all(names.map((n) => rm(join(this.dir, n), { force: true }))))
+      .then(() => {});
+  }
+
+  get available() {
+    return Boolean(this.transcribe);
+  }
+
+  private day() {
+    return new Date(this.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  }
+
+  /** Whether transcription is offered here, and the minutes this person has left today. */
+  status(actor: string) {
+    const used = this.minutes.get(`${actor}:${this.day()}`) ?? 0;
+    return { available: this.available, minutesLeft: Math.max(0, this.minutesPerDay - used) };
+  }
+
+  async start(
+    actor: string,
+    workspaceId: string,
+    body: Readable & { headers?: IncomingMessage['headers'] },
+    input: { type: string; name?: string },
+  ): Promise<MeetingAudioJob> {
+    if (!this.transcribe) throw new GatewayError('ASR_NOT_CONFIGURED');
+    const ext = audioExtension(input.type, input.name);
+    if (this.status(actor).minutesLeft <= 0) throw new GatewayError('QUOTA_DAILY_AUDIO');
+    if (
+      [...this.jobs.values()].some(
+        (j) => j.ownerId === actor && (j.status === 'queued' || j.status === 'running'),
+      )
+    )
+      throw new GatewayError('AUDIO_BUSY');
+    if (this.queue.length >= this.queueLimit) throw new GatewayError('ASR_QUEUE_FULL');
+    const declared = Number(body.headers?.['content-length'] ?? NaN);
+    if (Number.isFinite(declared) && declared > this.maxBytes) throw new GatewayError('AUDIO_TOO_LARGE');
+    await this.ready;
+    const id = 'aud_' + randomBytes(16).toString('hex');
+    const path = join(this.dir, `${id}.${ext}`);
+    const max = this.maxBytes;
+    let size = 0;
+    const cap = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        size += chunk.length;
+        done(size > max ? new GatewayError('AUDIO_TOO_LARGE') : null, chunk);
+      },
+    });
+    try {
+      await pipeline(body, cap, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
+      if (size < 12) throw new GatewayError('AUDIO_EMPTY');
+    } catch (error) {
+      await rm(path, { force: true });
+      throw error instanceof GatewayError ? error : new GatewayError('UPLOAD_FAILED');
+    }
+    const job: Job = {
+      id,
+      ownerId: actor,
+      workspaceId,
+      status: 'queued',
+      createdAt: new Date(this.now()).toISOString(),
+      path,
+      bytes: size,
+      source: input.name ? input.name.slice(0, 120) : undefined,
+      controller: new AbortController(),
+    };
+    this.prune();
+    this.jobs.set(id, job);
+    this.queue.push(job);
+    this.options.audit?.({ actor, action: 'meeting.transcribe', workspaceId, outcome: 'queued' });
+    void this.pump();
+    return this.view(job);
+  }
+
+  get(actor: string, id: string): MeetingAudioJob {
+    return this.view(this.own(actor, id));
+  }
+
+  async cancel(actor: string, id: string): Promise<MeetingAudioJob> {
+    const job = this.own(actor, id);
+    if (job.status === 'queued') {
+      this.queue.splice(this.queue.indexOf(job), 1);
+      await this.finish(job, { status: 'cancelled', code: 'CANCELLED' });
+    } else if (job.status === 'running') {
+      job.controller.abort();
+    }
+    return this.view(job);
+  }
+
+  private own(actor: string, id: string) {
+    const job = ID.test(id) ? this.jobs.get(id) : undefined;
+    // Someone else's recording reads as missing, never as forbidden.
+    if (!job || job.ownerId !== actor) throw new GatewayError('NOT_FOUND');
+    return job;
+  }
+
+  private view(job: Job): MeetingAudioJob {
+    const { ownerId: _o, path: _p, bytes: _b, source: _s, controller: _c, ...shown } = job;
+    return job.status === 'queued'
+      ? { ...shown, ahead: this.queue.indexOf(job) + (this.running ? 1 : 0) }
+      : shown;
+  }
+
+  private prune() {
+    const cutoff = this.now() - KEEP_FINISHED_MS;
+    for (const [id, job] of this.jobs)
+      if (job.finishedAt && Date.parse(job.finishedAt) < cutoff) this.jobs.delete(id);
+    const today = this.day();
+    for (const key of this.minutes.keys()) if (!key.endsWith(today)) this.minutes.delete(key);
+  }
+
+  private async finish(job: Job, patch: Partial<MeetingAudioJob>) {
+    // The audio goes first, so a job never reads as finished while its recording is still on disk.
+    await rm(job.path, { force: true }).catch(() => {});
+    Object.assign(job, patch, { finishedAt: new Date(this.now()).toISOString() });
+    delete job.progress;
+    this.options.audit?.({
+      actor: job.ownerId,
+      action: 'meeting.transcribe',
+      workspaceId: job.workspaceId,
+      outcome: job.status,
+      ...(job.code ? { code: job.code } : {}),
+    });
+  }
+
+  private async pump() {
+    if (this.running) return;
+    const job = this.queue.shift();
+    if (!job) return;
+    this.running = job;
+    job.status = 'running';
+    try {
+      await this.read(job);
+    } finally {
+      this.running = undefined;
+      void this.pump();
+    }
+  }
+
+  private async read(job: Job) {
+    const transcribe = this.transcribe!;
+    try {
+      const size = (await lstat(job.path)).size;
+      let done: Extract<Line, { type: 'done' }> | undefined;
+      for await (const line of transcribe(createReadStream(job.path), size, job.controller.signal)) {
+        if (line.type === 'progress')
+          job.progress = { chunk: line.chunk, totalChunks: line.totalChunks, percent: line.percent };
+        else if (line.type === 'error') throw new GatewayError(line.code);
+        else done = line;
+      }
+      if (job.controller.signal.aborted) throw new GatewayError('CANCELLED');
+      if (!done?.transcript?.trim()) throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
+      const at = this.now();
+      const title = job.source ?? `บันทึกเสียงประชุม-${stamp(Date.parse(job.createdAt))}`;
+      const stem = job.source ? job.source.replace(/\.[^.]+$/, '') : `ถอดเสียงประชุม-${stamp(at)}`;
+      const document = transcriptDocument({
+        title,
+        bytes: job.bytes,
+        durationSec: done.durationSec,
+        truncated: done.truncated,
+        transcript: done.transcript,
+      });
+      const bytes = Buffer.from(document, 'utf8');
+      const stream = Object.assign(Readable.from([bytes]), {
+        headers: { 'content-length': String(bytes.length) },
+      }) as unknown as IncomingMessage;
+      const file = await this.options.files.save(
+        job.ownerId,
+        job.workspaceId,
+        job.source ? `${stem} (ถอดเสียง).md` : `${stem}.md`,
+        stream,
+      );
+      const key = `${job.ownerId}:${this.day()}`;
+      this.minutes.set(key, (this.minutes.get(key) ?? 0) + Math.ceil(done.durationSec / 60));
+      await this.finish(job, {
+        status: 'done',
+        file,
+        durationSec: done.durationSec,
+        truncated: done.truncated,
+      });
+    } catch (error) {
+      const cancelled = job.controller.signal.aborted;
+      const code = cancelled
+        ? 'CANCELLED'
+        : error instanceof GatewayError
+          ? error.code
+          : 'AUDIO_TRANSCRIPTION_FAILED';
+      await this.finish(job, { status: cancelled ? 'cancelled' : 'failed', code });
+    }
+  }
+}

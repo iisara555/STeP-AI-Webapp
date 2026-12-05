@@ -20,6 +20,7 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
+import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
@@ -172,6 +173,14 @@ if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
   console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
   process.exit(2);
 }
+// The organization's meeting transcriber on this machine (deploy/thai-asr); unset means recording is not offered.
+const asrSocket = process.env.STEP_ASR_SOCKET || undefined;
+if (asrSocket && !asrSocket.startsWith('/')) {
+  console.error(
+    'STEP_ASR_SOCKET ต้องเป็นที่อยู่เต็มของ socket บนเครื่องนี้ เช่น /home/<user>/step-thai-asr/run/asr.sock',
+  );
+  process.exit(2);
+}
 const domains = list(env('STEP_ALLOWED_DOMAINS'));
 const invites = fileInvites(invitesFile, domains);
 const invited = () => invites.list();
@@ -212,6 +221,11 @@ const google = googleClientId
       audit,
     })
   : undefined;
+// Per-file and per-person limits in MB; documents live in each Workspace's files folder.
+const files = new FileStore(manager, {
+  fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
+  userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
+});
 const server = createGateway({
   manager,
   runs,
@@ -233,7 +247,6 @@ const server = createGateway({
   quotas,
   origin: env('STEP_APP_ORIGIN'),
   skills: skillLibrary(),
-  // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
   memories: new MemoryStore(dataRoot),
   profiles,
   schedules,
@@ -251,10 +264,18 @@ const server = createGateway({
       }),
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
-  files: new FileStore(manager, {
-    fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
-    userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
-  }),
+  files,
+  ...(asrSocket
+    ? {
+        meetingAudio: new MeetingAudioService({
+          dataRoot,
+          files,
+          socket: asrSocket,
+          audit,
+          minutesPerDay: number('STEP_ASR_MINUTES_PER_DAY', DEFAULT_MINUTES_PER_DAY),
+        }),
+      }
+    : {}),
   authenticate: remember(
     googleIdTokenAuth({
       clientId: env('STEP_GOOGLE_CLIENT_ID'),

@@ -41,6 +41,7 @@ import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type Sessio
 import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
+import type { MeetingAudioService } from './meeting-audio.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
@@ -63,6 +64,8 @@ export type GatewayOptions = {
   profiles?: ProfileStore;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
+  /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
+  meetingAudio?: MeetingAudioService;
   /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
@@ -203,6 +206,15 @@ const STATUS: Record<string, number> = {
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
   RECEIPT_OCR_UNAVAILABLE: 503,
+  ASR_NOT_CONFIGURED: 503,
+  ASR_UNAVAILABLE: 503,
+  ASR_BUSY: 503,
+  ASR_QUEUE_FULL: 503,
+  AUDIO_BUSY: 409,
+  AUDIO_EMPTY: 400,
+  AUDIO_TOO_LARGE: 413,
+  AUDIO_UNSUPPORTED: 415,
+  QUOTA_DAILY_AUDIO: 429,
   VISION_LOCAL_UNSUPPORTED: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_LIMIT: 409,
@@ -293,6 +305,7 @@ export function createGateway(options: GatewayOptions) {
     memories,
     profiles,
     receipts,
+    meetingAudio,
     schedules,
     google,
     morningBrief,
@@ -1010,6 +1023,44 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
+    ],
+    // Meeting transcription (docs/meeting-audio.md): whether it is offered here and the minutes left today.
+    [
+      'GET',
+      /^\/api\/meeting-audio\/status$/,
+      async ({ who }) => meetingAudio?.status(who.userId) ?? { available: false, minutesLeft: 0 },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/meeting-audio$`),
+      // The body is the recording; ?type= its MIME type, ?name= a picked file's own name (none for a recording).
+      async ({ req, res, who, params }) => {
+        if (!meetingAudio) throw new GatewayError('ASR_NOT_CONFIGURED');
+        await manager.get(who.userId, params[0]);
+        const query = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const type = query.get('type') ?? '';
+        const name = query.get('name') ?? undefined;
+        if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
+        const job = await meetingAudio.start(who.userId, params[0], req, { type, name });
+        res.statusCode = 202;
+        return job;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.get(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})\/cancel$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.cancel(who.userId, params[0]);
+      },
     ],
     // Whether receipts can be checked here, so the web can say so before anyone uploads one.
     // `pictures`: the picture itself goes to the organization's AI, which the web's consent must say.

@@ -1066,6 +1066,33 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
             );
           }
+          case 'meeting.status':
+            return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
+          case 'meeting.start': {
+            // The recording goes once to the task's Workspace (the transcript is saved there), else the home one.
+            const workspaceId =
+              typeof input.workspace === 'string' && /^ws_[0-9a-f]{32}$/.test(input.workspace)
+                ? input.workspace
+                : await homeWorkspace();
+            if (!(input.file instanceof Blob)) throw new ApiError('AUDIO_FORMAT_INVALID');
+            const query = new URLSearchParams({ type: String(input.type ?? '').slice(0, 100) });
+            if (input.name) query.set('name', String(input.name).slice(0, 400));
+            const response = await gatewayFetch(
+              'POST',
+              `/api/workspaces/${workspaceId}/meeting-audio?${query}`,
+              { file: input.file },
+              10 * 60_000,
+            );
+            return response.json();
+          }
+          case 'meeting.read':
+          case 'meeting.cancel': {
+            const id = String(input.id ?? '');
+            if (!/^aud_[0-9a-f]{32}$/.test(id)) throw new ApiError('ACCESS_DENIED');
+            return action === 'meeting.read'
+              ? request('GET', `/api/meeting-audio/${id}`)
+              : request('POST', `/api/meeting-audio/${id}/cancel`);
+          }
           case 'receipt.status':
             return request<{ available: boolean; pictures?: boolean }>('GET', '/api/receipts/status');
           case 'receipt.history':
