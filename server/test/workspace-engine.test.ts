@@ -746,3 +746,29 @@ test('an approved plan is carried out by itself and its checklist follows along'
     provider.script(undefined);
   });
 });
+
+test('the chat notebook reaches the AI with every turn of that chat', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Notebook' });
+    let seen = '';
+    provider.script((_system, prompt) => {
+      seen = prompt;
+      return 'รับทราบ';
+    });
+    const first = await manager.ask('alice', w.id, { text: 'เริ่มร่างกำหนดการอบรม' });
+    assert.equal(first.status, 'review', String(first.code));
+    const saved = await manager.chatNotesSave('alice', w.id, {
+      sessionId: first.sessionId,
+      notes: ['  งบไม่เกิน 18,450 บาท ', 'งบไม่เกิน 18,450 บาท'],
+    });
+    assert.deepEqual(
+      saved.notes.map((n) => n.text),
+      ['งบไม่เกิน 18,450 บาท'],
+    );
+    assert.deepEqual((await manager.chatNotes('alice', w.id, first.sessionId)).notes, saved.notes);
+    const second = await manager.ask('alice', w.id, { sessionId: first.sessionId, text: 'ต่อเลย' });
+    assert.equal(second.status, 'review', String(second.code));
+    assert.match(seen, /<chat_notes>[\s\S]*งบไม่เกิน 18,450 บาท[\s\S]*<\/chat_notes>/);
+    await assert.rejects(manager.chatNotes('alice', w.id, 'missing'), /CONVERSATION_NOT_FOUND/);
+  });
+});

@@ -14,6 +14,14 @@
 - ข้อจำกัด: ยังไม่ได้ลองบน iPhone/Android จริงและในเบราว์เซอร์ของ LINE (ลองใน Chromium จำลอง iPhone 13 เท่านั้น); LINE ในแอปล็อกอิน Google ไม่ได้ (Google บล็อก webview) ต้องเปิดใน Safari/Chrome
 - ยังไม่ deploy
 
+## 2026-12-05 · แชตยาวบนเว็บ: สมุดงานของแชต + อ่านข้อความเก่าตรงตัว (เฟส 3 ของแผนแชตยาว)
+
+- `harness` → `desktop-v0.6.55`: engine ส่ง `<chat_notes>` ทุกรอบของแชต (ไม่ถูกย่อ) และเมื่อแชตถูกย่อจะบอก AI ว่ารอบ 1–N ถูกสรุปไว้ ให้เปิดอ่านตรงตัวด้วย `session_search` `chat_read` แทนการเดา
+- `server/src/workspace-tools.ts`: `session_search` รับ `args.action=chat` (ค้นรอบของแชตนี้) และ `chat_read` (อ่านรอบเดียวตรงตัว, `args.offset`) จาก `session-history.ts` ของ Desktop
+- สมุดงาน: `server/src/workspace/chat-notebook.ts` (สูงสุด 20 บันทึก × 500 ตัวอักษร ไม่ซ้ำ บันทึกเดิมคงเวลาเดิม, รายการเอกสาร STeP ที่คำตอบใช้), runtime `chatNotes` / `chatNotesSave` (ปฏิเสธระหว่างงานกำลังรัน), Gateway `GET`/`PUT .../conversations/:id/notes`
+- เว็บ: ปุ่ม "สมุดงาน" ข้างตัวเลือก AI ใต้ช่องพิมพ์ (`web/src/ChatNotes.tsx`) สไตล์คัดจาก Desktop `chat.css` (`.chat-notes`)
+- ทดสอบ: `server/test/web-chat-notebook.test.ts`, `server/test/workspace-engine.test.ts` (บันทึกถึง AI ในรอบถัดไป), e2e "the chat notebook keeps notes…"
+
 ## 2026-12-05 · หน้าผู้ดูแลเห็นว่าใครออนไลน์อยู่ พร้อมรูปโปรไฟล์ Google
 
 - เจ้าของขอ "ทำให้เห็นสถานะว่าใครออนไลน์อยู่พร้อมรูปโปรไฟล์ของเขา" รอบนี้ทำในแท็บผู้ดูแลระบบก่อน (พนักงานทั่วไปยังไม่เห็น)

@@ -27,6 +27,7 @@ import {
   DraftImageRef,
   DraftVersionRef,
   MessageFeedback,
+  ChatNotesSave,
   ProviderGrant,
   SessionRef,
   type AskResult,
@@ -40,6 +41,7 @@ import { openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
+import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
@@ -585,6 +587,22 @@ const methods: Record<string, (params: unknown) => unknown> = {
     else delete message.feedback;
     engine.store.save(session);
     return { rating };
+  },
+  // Desktop's notebook (electron/main.ts chatNotesSave, src/chat-notes.tsx): the engine sends the notes with every
+  // turn of this chat as <chat_notes>, never summarized; the documents are those its answers drew on.
+  chatNotes(params) {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    return chatNotebook(engine.store.session(sessionId));
+  },
+  chatNotesSave(params) {
+    const { sessionId, notes } = ChatNotesSave.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    // A running answer saves the conversation as it goes; a note saved meanwhile would be written over.
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const session = keepChatNotes(engine.store.session(sessionId), notes);
+    engine.store.save(session);
+    return chatNotebook(session);
   },
 };
 
