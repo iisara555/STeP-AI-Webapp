@@ -53,6 +53,7 @@
 - ข้อจำกัด: คนที่ล็อกอินค้างไว้ก่อน deploy (cookie 15 วัน) จะยังไม่มีรูป Google จนกว่าจะล็อกอินใหม่ ระหว่างนั้นแสดงรูปวาดในโปรไฟล์หรืออักษรแรกของชื่อ
 - ทดสอบ: `server/test/gateway-members.test.ts` (ออนไลน์/หมดเวลา 3 นาที, เฉพาะผู้ดูแล, URL รูปไม่หลุดถึงหน้าเว็บ, cache รูป, ปฏิเสธ host อื่น), `server/test/gateway-auth.test.ts` (ชื่อ/รูปจาก token), e2e `test/e2e/cloud-workspace.spec.ts` "the administrator sees who is online now"
 - ยังไม่ deploy
+
 ## 2026-12-05 · Sandbox แยก runtime ของแต่ละ Workspace (systemd scope + Bubblewrap)
 
 - ก่อนหน้า: Gateway บน ik-node-01 เปิด runtime เป็น process ลูกธรรมดา (uid เดียวกัน) runtime เห็นข้อมูลทุกคนใน `/data` และ `/proc/<gateway>/environ` ที่มี secret ส่วน `isolated` เดิมใช้ได้เฉพาะ provider จำลอง
