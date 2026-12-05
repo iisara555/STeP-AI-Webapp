@@ -89,11 +89,17 @@ const documentModel =
 const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
   ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
   : undefined;
+// The context window of the organization's models (their contextWindow in ai-gateway.json; with two models, the smaller).
+// Unset keeps the engine's 48,000-token budget for a model it does not know, which shortens long chats early.
+const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
+  ? Math.min(Math.max(number('STEP_AI_CONTEXT_WINDOW', 128_000), 16_384), 2_000_000)
+  : undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
   ...(documentModel ? { documentModel } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
+  ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;

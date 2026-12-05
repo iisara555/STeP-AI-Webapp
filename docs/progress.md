@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-05 · แชตยาวบนเว็บ: บอกขนาดหน้าต่าง context ของโมเดลองค์กร (เฟส 1 ของแผนแชตยาว)
+
+- ปัญหา: engine ไม่รู้ขนาดหน้าต่างของ `step-chat` (AI gateway ไม่ส่ง `context_length`, runtime ไม่มี `contextWindow`) จึงย่อแชตตั้งแต่ 48,000 token ทั้งที่ DeepSeek V4.1 Flash รับได้ 1M ย่อแล้วเหลือสรุปสั้นและข้อความล่าสุดไม่กี่รอบ
+- `server/src/ai-proxy/config.ts` + `proxy.ts`: โมเดลมี `contextWindow` (ไม่บังคับ) และ `/v1/models` ส่งเป็น `context_length` / `top_provider.context_length` ให้ Desktop
+- `server/src/gateway/main.ts` + `workspace/contract.ts` + `runtime-main.ts`: `STEP_AI_CONTEXT_WINDOW` ส่งไปกับสิทธิ์ใช้ AI ของ runtime เป็น `contextWindow` ของ connection (engine ใช้ 60% ของหน้าต่าง, 128k → ราว 76,800 token)
+- ทดสอบ: `server/test/ai-proxy.test.ts` (context_length), `server/test/workspace-engine.test.ts` (ไฟล์แนบสองฉบับรวม ~54k ตัวอักษรไทยถึง AI ครบเมื่อมีหน้าต่าง 128k และถูกย่อเมื่อไม่มี)
+- deploy (รอเจ้าของอนุมัติ): ใส่ `"contextWindow": 128000` ที่ step-chat และ step-long ใน `~/step-ai-gateway/ai-gateway.json` และ `STEP_AI_CONTEXT_WINDOW=128000` ใน gateway.env แล้ว restart ทั้งสอง ไม่ตั้ง = พฤติกรรมเดิม
+- เฟส 2 (Harness): ย่อแชตไม่ทุกรอบ, สรุปยาวขึ้น, เก็บข้อความผู้ใช้ตรงตัว, เรียง prompt ให้ cache ได้ — เว็บได้ผลเมื่อเลื่อน pin ไป Desktop release ถัดไป
+
 ## 2026-12-05 · AI gateway ถามซ้ำแบบปิด reasoning เมื่อคำตอบว่าง แล้วส่งต่อโมเดลสำรอง
 
 - หลัง deploy #127 แชตเดิมยังพัง: log ใหม่แสดง `ai stream empty answer step-chat stop reasoning=3863` และรอบถามซ้ำของเว็บก็ว่างเหมือนกัน (คำขอเดิมเป๊ะจึงได้ผลเดิม) 4 ครั้งติดใน 2 run

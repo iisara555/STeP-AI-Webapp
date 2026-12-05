@@ -99,7 +99,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
-  extraGrant: { documentModel?: string; maxOutputTokens?: number } = {},
+  extraGrant: { documentModel?: string; maxOutputTokens?: number; contextWindow?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -209,6 +209,45 @@ test('the answer length the Gateway grants reaches the AI request instead of the
     undefined,
     { maxOutputTokens: 32000 },
   );
+});
+
+test('the context window the Gateway grants keeps a long chat whole instead of shortening it at 48,000 tokens', async () => {
+  // Two synthetic attachments of about 27,000 Thai characters each: more than the 48,000-token default budget, well
+  // within a 128,000-token window. The end of the first one reaches the AI only when the conversation is not shortened.
+  const file = (marker: string) => 'ข้อมูลสังเคราะห์สำหรับทดสอบการเก็บบทสนทนายาว '.repeat(600) + marker;
+  const turns = async (contextWindow?: number) => {
+    let sent = '';
+    await withWorkspaces(
+      async (manager, provider) => {
+        const w = await manager.create('alice', { name: 'แชตยาว' });
+        const first = await manager.ask('alice', w.id, {
+          text: 'เก็บเอกสารนี้ไว้ก่อน',
+          sourceText: file('ท้ายเอกสารแรก-ก๑'),
+        });
+        assert.equal(first.status, 'review', String(first.code));
+        const second = await manager.ask('alice', w.id, {
+          text: 'นี่เอกสารที่สอง',
+          sessionId: first.sessionId,
+          sourceText: file('ท้ายเอกสารที่สอง-ข๒'),
+        });
+        assert.equal(second.status, 'review', String(second.code));
+        const third = await manager.ask('alice', w.id, {
+          text: 'สรุปทั้งสองฉบับ',
+          sessionId: first.sessionId,
+        });
+        assert.equal(third.status, 'review', String(third.code));
+        const last = provider.requests.at(-1)!;
+        sent = last.system + last.prompt;
+      },
+      undefined,
+      contextWindow ? { contextWindow, maxOutputTokens: 32000 } : { maxOutputTokens: 32000 },
+    );
+    return sent;
+  };
+  const whole = await turns(128_000);
+  assert.ok(whole.includes('ท้ายเอกสารแรก-ก๑') && whole.includes('ท้ายเอกสารที่สอง-ข๒'));
+  const shortened = await turns();
+  assert.ok(!shortened.includes('ท้ายเอกสารแรก-ก๑'), 'without a window the first attachment is shortened');
 });
 
 test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {

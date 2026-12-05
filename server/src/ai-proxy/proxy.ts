@@ -695,7 +695,12 @@ export function createAiProxy(options: AiProxyOptions) {
               object: 'model',
               owned_by: 'step',
               max_completion_tokens: m.maxOutputTokens,
-              top_provider: { max_completion_tokens: m.maxOutputTokens },
+              // The window staff apps may fill, so Desktop keeps long chats within it instead of its 48,000 default.
+              ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              top_provider: {
+                max_completion_tokens: m.maxOutputTokens,
+                ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              },
               // Desktop offers reading a picture or a scanned PDF only on a model listed with "image".
               ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
             };

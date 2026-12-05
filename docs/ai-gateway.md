@@ -95,6 +95,12 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้เท่ากับ `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` (เช่น `32000`)
 ถ้าไม่ตั้ง engine จะขอคำตอบได้ไม่เกิน 8,192 token และร่างยาวเช่น TOR จะถูกตัด Desktop อ่านค่านี้จาก `/v1/models` เอง
 
+**แชตยาว (หน้าต่าง context)**: ใส่ `contextWindow` ให้แต่ละโมเดลใน `ai-gateway.json` (เช่น `128000`, ไม่เกินหน้าต่างจริงของ
+upstream) `/v1/models` จะส่งเป็น `context_length` ให้ Desktop และตั้ง `STEP_AI_CONTEXT_WINDOW` ใน environment ของ
+`npm run gateway` เป็นค่าเดียวกัน (มีสองโมเดลให้ใช้ค่าที่น้อยกว่า) ถ้าไม่ตั้ง engine ไม่รู้ขนาดของ `step-chat` จึงย่อแชตตั้งแต่
+48,000 token ตั้งแล้ว engine ใช้ 60% ของหน้าต่าง (128k → ราว 76,800 token, เพดาน 160,000) ค่าใช้จ่ายต่อรอบของแชตยาวจะสูงขึ้น
+ตามจำนวน token ที่ส่ง ดูใน ledger ก่อนเพิ่มเกิน 128k
+
 งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
 เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`
 Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 token (ค่าเริ่มต้นของ engine คือ 8,192) โดย AI Gateway ยังตัดตามเพดานในไฟล์ตั้งค่าของตัวเอง
