@@ -490,7 +490,7 @@ test('the receipt page checks a receipt through the Gateway: prepared copy, read
     await withGateway(
       async ({ host: make }) => {
         const host = make();
-        assert.deepEqual(await host.call('receipt.status'), { available: true });
+        assert.deepEqual(await host.call('receipt.status'), { available: true, pictures: false });
         const original = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'บิล.jpg', {
           type: 'image/jpeg',
         });

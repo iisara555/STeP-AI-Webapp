@@ -270,7 +270,10 @@ test('a receipt check reads with the OCR, then the AI, and stays its owner’s o
   try {
     await withGateway(
       async ({ call, audit, dataRoot, upload, workspace }) => {
-        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), { available: true });
+        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: false,
+        });
         const ws = await workspace('alice');
         assert.equal((await upload('alice', ws, 'ใบเสร็จร้านทดสอบ.jpg', JPEG)).status, 201);
         const start = await call(
@@ -415,7 +418,10 @@ test('without the OCR service no check starts, and a restart leaves no check run
     );
     await withGateway(
       async ({ call, upload, workspace }) => {
-        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), { available: false });
+        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), {
+          available: false,
+          pictures: false,
+        });
         const old = await (await call('alice', `/api/receipts/${id}`)).json();
         assert.deepEqual([old.status, old.code], ['failed', 'RUN_INTERRUPTED']);
         const ws = await workspace('alice');
@@ -458,6 +464,11 @@ test('when the AI takes pictures it reads the receipt itself, without the OCR', 
   try {
     await withGateway(
       async (g) => {
+        // The web is told before it asks that the picture itself will go to the AI.
+        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: true,
+        });
         const done = await checkReceipt(g, 'ใบเสร็จร้านทดสอบ.jpg', JPEG);
         assert.equal(done.status, 'done', done.code);
         assert.equal(done.ocr, undefined);
@@ -523,7 +534,10 @@ test('a text-only AI without the OCR cannot check a receipt, and is never sent t
   try {
     await withGateway(
       async (g) => {
-        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), { available: true });
+        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: false,
+        });
         const done = await checkReceipt(g, 'a.jpg', JPEG);
         assert.deepEqual([done.status, done.code], ['failed', 'RECEIPT_OCR_UNAVAILABLE']);
         assert.equal(fake.seen.ai.length, 0);

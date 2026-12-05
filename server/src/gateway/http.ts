@@ -996,7 +996,15 @@ export function createGateway(options: GatewayOptions) {
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
     ],
     // Whether receipts can be checked here, so the web can say so before anyone uploads one.
-    ['GET', /^\/api\/receipts\/status$/, async () => ({ available: Boolean(receipts?.available) })],
+    // `pictures`: the picture itself goes to the organization's AI, which the web's consent must say.
+    [
+      'GET',
+      /^\/api\/receipts\/status$/,
+      async ({ who }) => ({
+        available: Boolean(receipts?.available),
+        pictures: receipts?.available ? await receipts.readsPicturesFor(who.userId) : false,
+      }),
+    ],
     ['GET', /^\/api\/receipts$/, async ({ who }) => (receipts ? receipts.list(who.userId) : [])],
     [
       'POST',
