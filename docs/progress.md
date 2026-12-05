@@ -7,6 +7,9 @@
 - สมุดงาน: `server/src/workspace/chat-notebook.ts` (สูงสุด 20 บันทึก × 500 ตัวอักษร ไม่ซ้ำ บันทึกเดิมคงเวลาเดิม, รายการเอกสาร STeP ที่คำตอบใช้), runtime `chatNotes` / `chatNotesSave` (ปฏิเสธระหว่างงานกำลังรัน), Gateway `GET`/`PUT .../conversations/:id/notes`
 - เว็บ: ปุ่ม "สมุดงาน" ข้างตัวเลือก AI ใต้ช่องพิมพ์ (`web/src/ChatNotes.tsx`) สไตล์คัดจาก Desktop `chat.css` (`.chat-notes`)
 - ทดสอบ: `server/test/web-chat-notebook.test.ts`, `server/test/workspace-engine.test.ts` (บันทึกถึง AI ในรอบถัดไป), e2e "the chat notebook keeps notes…"
+## 2026-12-05 · ย้าย engine ไป Desktop 0.6.54
+
+- `harness` → `desktop-v0.6.54` (830abb6): คำขอ "นัดประชุม…" ทั่วไปเลือก Skill `step-calendar-scheduler` (ลงปฏิทินองค์กร calendar@) ให้เอง ยกเว้นบอก "ปฏิทินส่วนตัว" / ดูนัด / สรุปประชุม (Harness #483, เจ้าของเลือก 2026-12-05) ไม่มีไฟล์ web หรือ CSS ต้องซิงก์
 
 ## 2026-12-05 · ย้าย engine ไป Desktop 0.6.53
 
