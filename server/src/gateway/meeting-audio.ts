@@ -317,9 +317,10 @@ export class MeetingAudioService {
   }
 
   private async finish(job: Job, patch: Partial<MeetingAudioJob>) {
+    // The audio goes first, so a job never reads as finished while its recording is still on disk.
+    await rm(job.path, { force: true }).catch(() => {});
     Object.assign(job, patch, { finishedAt: new Date(this.now()).toISOString() });
     delete job.progress;
-    await rm(job.path, { force: true }).catch(() => {});
     this.options.audit?.({
       actor: job.ownerId,
       action: 'meeting.transcribe',
