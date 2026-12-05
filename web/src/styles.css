@@ -3525,8 +3525,15 @@ summary {
 .palette-list button,
 .slash-menu button,
 .feedback-actions button,
-.session-actions button {
+.session-actions button,
+.chat-notes-toggle,
+.chat-notes-list button {
   border-color: transparent;
+}
+/* Desktop's notebook button sits at the right of its composer; the web's is at the left, so its panel opens rightward. */
+.composer-options .chat-notes-panel {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
 }
 .palette-search,
 .feedback-scope label,

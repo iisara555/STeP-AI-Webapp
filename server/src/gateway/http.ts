@@ -807,6 +807,22 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ who, params }) => manager.chatNotes(who.userId, params[0], params[1]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ req, who, params }) => {
+        const { notes } = parseBody(
+          z.object({ notes: z.array(z.string().max(2000)).max(20) }).strict(),
+          await readJson(req),
+        );
+        return manager.chatNotesSave(who.userId, params[0], { sessionId: params[1], notes });
+      },
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ who, params }) => manager.draft(who.userId, params[0], params[1]),
     ],

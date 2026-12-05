@@ -6,9 +6,18 @@
 - ตัวถอดเสียง `server/src/meeting-asr` + `deploy/thai-asr`: container ไม่มีเครือข่าย รับงานผ่าน unix socket, ffmpeg → 16 kHz, ตัดตามช่วงเงียบ ≤ 25 วิ, Typhoon ASR ผ่าน sherpa-onnx ด้วยไฟล์/pin/ตัวติดตั้งของ Desktop รายละเอียดใน `docs/meeting-audio.md`
 - Gateway `server/src/gateway/meeting-audio.ts`: รับเสียง คิวทีละไฟล์ บันทึกบทถอดความเป็น `.md` ใน Workspace ลบเสียงทันที โควตา 240 นาที/คน/วัน
 - เว็บใช้ตัวอัดเสียงและแถบอัดเสียงของ Desktop (`harness/desktop/src/meeting-recorder.tsx`) ผ่าน `web/src/meeting-audio.ts`; สไตล์แถบซิงก์จาก Desktop (`scripts/sync-chat-styles.mjs`); ปุ่มไมค์ขึ้นเมื่อเลือก Skill สรุปประชุม/รายงานการประชุม และแนบไฟล์เสียงได้; มีปุ่มด่วน "สรุปมติและ Action Items" / "ร่างรายงานการประชุม" แบบ Desktop
-- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): 17 เท่าของเวลาจริงที่ 4 thread, CER 8.3% เมื่อป้อนเป็นประโยค vs 13.6% เมื่อป้อนรวด 230 วิ
+- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): ป้อนรวด 230 วิ CER 13.6% จึงตัดตามช่วงเงียบ; ผ่าน container จริงของ PR นี้ CER 8.04% (WAV) / 8.28% (WebM) เร็วราว 26 เท่าของเวลาจริง RAM 1.64 GiB
+- sherpa-onnx-offline พิมพ์ path ไฟล์ทาง stderr และผล JSON ทาง stdout: อ่านผลจาก stdout ตามลำดับไฟล์เท่านั้น
 - ทดสอบ: `server/test/meeting-audio.test.ts` (ตัดท่อน, WAV, รูปแบบบทถอดความ, เจ้าของเท่านั้น, คิว, ยกเลิก, โควตา, ไฟล์ไม่ใช่เสียง/เงียบ, ไม่ทิ้งไฟล์เสียง), `test/meeting-audio-web.test.ts`
-- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET` และขนาด body ของ nginx (เจ้าของต้องพิมพ์อนุมัติ)
+- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET`, nginx `client_max_body_size` (ตอนนี้ 30m) และ `Permissions-Policy` ต้องเป็น `microphone=(self)` (เจ้าของต้องพิมพ์อนุมัติ)
+
+## 2026-12-05 · แชตยาวบนเว็บ: สมุดงานของแชต + อ่านข้อความเก่าตรงตัว (เฟส 3 ของแผนแชตยาว)
+
+- `harness` → `desktop-v0.6.55`: engine ส่ง `<chat_notes>` ทุกรอบของแชต (ไม่ถูกย่อ) และเมื่อแชตถูกย่อจะบอก AI ว่ารอบ 1–N ถูกสรุปไว้ ให้เปิดอ่านตรงตัวด้วย `session_search` `chat_read` แทนการเดา
+- `server/src/workspace-tools.ts`: `session_search` รับ `args.action=chat` (ค้นรอบของแชตนี้) และ `chat_read` (อ่านรอบเดียวตรงตัว, `args.offset`) จาก `session-history.ts` ของ Desktop
+- สมุดงาน: `server/src/workspace/chat-notebook.ts` (สูงสุด 20 บันทึก × 500 ตัวอักษร ไม่ซ้ำ บันทึกเดิมคงเวลาเดิม, รายการเอกสาร STeP ที่คำตอบใช้), runtime `chatNotes` / `chatNotesSave` (ปฏิเสธระหว่างงานกำลังรัน), Gateway `GET`/`PUT .../conversations/:id/notes`
+- เว็บ: ปุ่ม "สมุดงาน" ข้างตัวเลือก AI ใต้ช่องพิมพ์ (`web/src/ChatNotes.tsx`) สไตล์คัดจาก Desktop `chat.css` (`.chat-notes`)
+- ทดสอบ: `server/test/web-chat-notebook.test.ts`, `server/test/workspace-engine.test.ts` (บันทึกถึง AI ในรอบถัดไป), e2e "the chat notebook keeps notes…"
 
 ## 2026-12-05 · หน้าผู้ดูแลเห็นว่าใครออนไลน์อยู่ พร้อมรูปโปรไฟล์ Google
 

@@ -45,9 +45,17 @@ import type {
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
-import { ApiError, saveBlob, type Host, type HostQuestion, type WorkPlanView } from './host.ts';
+import {
+  ApiError,
+  saveBlob,
+  type ChatNotebook,
+  type Host,
+  type HostQuestion,
+  type WorkPlanView,
+} from './host.ts';
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
@@ -241,6 +249,8 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
+  // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
+  const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
@@ -507,6 +517,18 @@ export function Chat({
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
+  useEffect(() => setNotebook(null), [session?.id]);
+  useEffect(() => {
+    if (!cloud || !session?.id || active) return;
+    let current = true;
+    void host.call<ChatNotebook>('session.notes', { tenant, id: session.id }).then(
+      (next) => current && setNotebook(next),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [active, cloud, host, session?.id, tenant]);
   // The status bar shows how long the open task's run has taken, as on Desktop.
   const startedAt = active && run ? Date.parse(run.created_at) || 0 : 0;
   useEffect(() => {
@@ -1387,6 +1409,21 @@ export function Chat({
                           {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
                         </option>
                       </select>
+                      {session?.id && notebook && (
+                        <ChatNotes
+                          notebook={notebook}
+                          disabled={busy || active}
+                          save={async (notes) =>
+                            setNotebook(
+                              await host.call<ChatNotebook>('session.notesSave', {
+                                tenant,
+                                id: session.id,
+                                notes,
+                              }),
+                            )
+                          }
+                        />
+                      )}
                     </>
                   )}
                   {!cloud && (

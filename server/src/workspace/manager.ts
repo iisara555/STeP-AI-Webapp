@@ -11,6 +11,7 @@ import {
   DraftImageRef,
   DraftVersionRef,
   MessageFeedback,
+  ChatNotesSave,
   newWorkspaceId,
   ProviderGrant,
   parse,
@@ -298,6 +299,17 @@ export class RuntimeManager {
   async feedback(actor: string, workspaceId: string, rating: MessageFeedback) {
     const checked = parse(MessageFeedback, rating, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('feedback', checked));
+  }
+
+  /** The conversation's notebook (สมุดงาน) and the STeP documents its answers used. */
+  async chatNotes(actor: string, workspaceId: string, sessionId: string) {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('chatNotes', ref));
+  }
+
+  async chatNotesSave(actor: string, workspaceId: string, save: ChatNotesSave) {
+    const checked = parse(ChatNotesSave, save, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('chatNotesSave', checked));
   }
 
   /** Cancels a running answer. A stopped runtime has nothing running, so there is nothing to cancel. */
