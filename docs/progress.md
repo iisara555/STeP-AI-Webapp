@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-05 · เว็บลง Google Calendar ไม่ได้: Gateway ไม่รับคำขอเขียน Google จาก runtime
+
+- อาการ (เจ้าของ, :10000, 2026-12-05): สร้างนัดได้ `INVALID_GOOGLE_INPUT` ครั้งแรก แล้ว `TOOL_UNAVAILABLE` ทุกครั้งต่อมา
+- สาเหตุหลัก: runtime ส่ง `googleWrite` หลังพนักงานกดยืนยันในแชต แต่ `manager.host` ใน `server/src/gateway/http.ts` รับแค่ `googleRead` จึงตอบ `TOOL_UNAVAILABLE` การเขียน Google จากแชตบนเว็บ (นัด งาน Gmail Docs/Sheets) ใช้ไม่ได้เลยตั้งแต่เพิ่มการเขียนใน ADR 0002
+- แก้: Gateway รับ `googleWrite` เฉพาะ run ที่กำลังทำงานของเจ้าของที่อนุญาต Google และไม่ใช่งานตั้งเวลา (`RunService.googleWriteRun`) เขียนด้วย token ของเจ้าของผ่าน `GoogleService.write` และบันทึก audit `google.write` โดยไม่เก็บรายละเอียดนัด
+- ครั้งแรกล้มเพราะโมเดลส่ง `description` แต่เครื่องมือรับ `text`: `calendarBodyAlias` ใน `server/src/workspace-tools.ts` เปลี่ยนชื่อให้สำหรับ `calendar.createEvent` / `calendar.updateEvent`
+- ทดสอบ: `server/test/gateway-google.test.ts` (เขียนสำเร็จ, operation อ่านถูกปฏิเสธ, run จบแล้ว/งานตั้งเวลาเขียนไม่ได้), `server/test/org-email-and-google-writes.test.ts`
+- บัญชีต้องเชื่อมบริการ Calendar แบบเขียน (`calendar`) ไม่ใช่แค่ `calendar-read` ไม่อย่างนั้นจะได้ `GOOGLE_SCOPE_MISSING`
+
 ## 2026-12-05 · งานยาวบนเว็บ: อนุมัติแผนแล้ว AI ทำต่อเอง พร้อม checklist (เฟส 4 ของแผนแชตยาว)
 
 - ก่อนหน้า: เครื่องมือ `plan` บนเว็บไม่ถามพนักงานก่อน และไม่มีอะไรทำต่อหลังคำตอบจบ งานหลายขั้นจึงค้างครึ่งทางจนพนักงานพิมพ์สั่งต่อเอง
