@@ -43,8 +43,9 @@ import type {
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
-import { ApiError, saveBlob, type Host, type HostQuestion } from './host.ts';
+import { ApiError, saveBlob, type Host, type HostQuestion, type WorkPlanView } from './host.ts';
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
@@ -234,6 +235,8 @@ export function Chat({
     [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
+  // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
+  const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
@@ -251,6 +254,23 @@ export function Chat({
     if (!cloud || !session?.id) return;
     void host.call('question.list', { sessionId: session.id }).catch(() => {});
   }, [cloud, host, session?.id]);
+  useEffect(() => {
+    setWorkPlan(null);
+    if (!cloud || !session?.id) return;
+    const id = session.id;
+    let current = true;
+    void host.call<WorkPlanView | null>('session.plan', { tenant, id }).then(
+      (plan) => current && setWorkPlan(plan),
+      () => {},
+    );
+    const off = host.watchEvents?.((event) => {
+      if (event.type === 'plan' && event.sessionId === id && event.plan) setWorkPlan(event.plan);
+    });
+    return () => {
+      current = false;
+      off?.();
+    };
+  }, [cloud, host, session?.id, tenant]);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -619,6 +639,7 @@ export function Chat({
       tool = documentTool,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
       images,
+      continuePlan,
     }: {
       id?: string;
       documentIds?: string[];
@@ -627,6 +648,8 @@ export function Chat({
       tool?: DocumentToolId;
       hasAnswer?: boolean;
       images?: VisionImage[];
+      /** Carry on with the approved plan's open tasks instead of a new request. */
+      continuePlan?: boolean;
     } = {},
   ) => {
     if (!id) return;
@@ -647,12 +670,15 @@ export function Chat({
         providerConsent,
         ...(cloud ? { aiSource: source } : { googleConsent }),
         ...(cloud && images?.length ? { images } : {}),
+        ...(cloud && continuePlan ? { continuePlan: true } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setPlan(null);
       setGoogleConsent(false);
-      setText('');
-      setAttached([]);
+      if (!continuePlan) {
+        setText('');
+        setAttached([]);
+      }
       setRun(result);
       const state = await host
         .call<{ session: Conversation; messages: ChatMessage[] }>('session.read', {
@@ -1057,6 +1083,13 @@ export function Chat({
                     }}
                   />
                 ))}
+            {session?.id && workPlan && (
+              <WorkPlanChecklist
+                plan={workPlan}
+                running={active || busy}
+                onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
+              />
+            )}
             <form
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {

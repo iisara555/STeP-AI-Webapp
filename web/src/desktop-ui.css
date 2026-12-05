@@ -172,6 +172,13 @@
   font-size: var(--text-xs);
   color: var(--muted);
 }
+.composer-dock .work-plan {
+  margin: 0;
+}
+.composer-dock .work-plan ol {
+  max-height: 24vh;
+  overflow: auto;
+}
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -555,6 +562,154 @@ body:has(.dialog-backdrop) .toasts {
 }
 .sessions .session.selected .session-actions {
   background: linear-gradient(90deg, transparent, var(--selected) 14px);
+}.work-plan-hint {
+  margin: var(--space-2) 0 0;
+}
+.work-plan-actions .work-plan-run {
+  margin: 0;
+}
+.work-plan {
+  margin: var(--space-3-5) 0;
+  padding: var(--pad-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.work-plan summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.work-plan summary > svg {
+  color: var(--accent-ink);
+}
+.work-plan summary .muted {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}
+.work-plan-dismiss {
+  flex-shrink: 0;
+  padding: var(--space-0-5);
+  color: var(--muted);
+}
+.work-plan-dismiss:hover {
+  color: var(--text);
+}
+.work-plan-goal {
+  margin: var(--space-2) 0 var(--space-1);
+  color: var(--muted);
+}
+.work-plan ol {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.work-plan li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.work-plan li > svg {
+  flex-shrink: 0;
+  margin-top: var(--space-0-5);
+  color: var(--muted);
+}
+.work-plan li.done > svg,
+.work-plan li.doing > svg {
+  color: var(--accent-ink);
+}
+.work-plan li.done span {
+  color: var(--muted);
+}
+.work-plan li.blocked > svg {
+  color: var(--danger);
+}
+.work-plan li small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-top: var(--space-0-5);
+}
+.work-plan li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-plan .work-plan-comment-button {
+  flex-shrink: 0;
+  padding: var(--space-0-5);
+  margin-top: -1px;
+}
+.work-plan li.done .work-plan-comment,
+.work-plan .work-plan-comment {
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-start;
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+}
+.work-plan-comment svg {
+  flex-shrink: 0;
+  margin-top: var(--space-0-5);
+}
+.work-plan-comment-box {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
+}
+.work-plan-comment-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.work-plan-comment-box div {
+  display: flex;
+  gap: var(--space-1-5);
+}
+.work-plan-comment-box button {
+  font-size: var(--text-xs);
+  padding: var(--pad-control-sm);
+}
+.work-plan-revise {
+  margin-bottom: var(--space-2);
+}
+.work-plan-revise p {
+  margin: var(--space-1-5) 0 0;
+}
+.work-plan-run {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-3);
+  font-size: var(--text-xs);
+}
+.work-plan-proceed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.work-plan-proceed .work-plan-run {
+  margin-top: 0;
+}
+.work-plan li.done > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-plan li.done small:not(.work-plan-comment) {
+  display: inline;
+}
+.work-plan li.done small:not(.work-plan-comment)::before {
+  content: ' · ';
 }
 .tool-question {
   border: 1px solid var(--accent);
@@ -636,6 +791,13 @@ body:has(.dialog-backdrop) .toasts {
   font-size: var(--text-xs);
   min-height: 28px;
   padding: var(--pad-control-sm);
+}
+.side-question-progress,
+.work-plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 @keyframes scribble-link {
   0%,

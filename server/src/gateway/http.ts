@@ -704,6 +704,11 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan$`),
+      async ({ who, params }) => ({ plan: await manager.plan(who.userId, params[0], params[1]) }),
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ who, params }) => manager.draft(who.userId, params[0], params[1]),
     ],

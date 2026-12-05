@@ -23,6 +23,7 @@ import {
   formatWorkbookForAttachment,
 } from '../../harness/desktop/electron/spreadsheet-attachment.ts';
 import type { Store } from '../../harness/desktop/electron/store.ts';
+import type { Session, WorkPlan } from '../../harness/desktop/src/types.ts';
 import { extractWeb } from '../../harness/desktop/electron/web-extract.ts';
 import { fetchPublic, publicUrl } from '../../harness/desktop/electron/web-fetch.ts';
 import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
@@ -56,7 +57,25 @@ export type WorkspaceToolsOptions = {
   fetchPage?: typeof fetchPublic;
   /** Test seam for headless Chromium browser rendering without hitting external network. */
   renderBrowser?: BrowserRenderFn;
+  /** Told each time the conversation's plan is approved or a task moves, so the web's checklist follows along. */
+  onPlan?: (sessionId: string, plan: WorkPlan) => void;
 };
+
+/** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
+export const PLAN_APPROVE = 'อนุมัติแผน ทำต่อได้เลย';
+export const PLAN_REVISE = 'ขอแก้แผนก่อน';
+/** The approval question: goal and numbered tasks, within ask_user's 1,000 characters. */
+export function planQuestion(plan: { goal: string; tasks: { title: string }[] }) {
+  const head = 'อนุมัติแผนงานนี้ไหม' + (plan.goal ? `\nเป้าหมาย: ${plan.goal.slice(0, 200)}` : '');
+  const lines = plan.tasks.map((t, i) => `${i + 1}. ${t.title}`);
+  let text = head;
+  for (const [i, line] of lines.entries()) {
+    const rest = lines.length - i;
+    if ((text + '\n' + line).length > 960) return text + `\n…อีก ${rest} ขั้น`;
+    text += '\n' + line;
+  }
+  return text;
+}
 
 export function wantsInteractiveBrowser(text: string): boolean {
   const q = String(text || '').trim();
@@ -324,7 +343,22 @@ export function workspaceToolsHost(
 ): LoopHost {
   let searches = 0;
   let fetches = 0;
-  const plans = new Map<string, ReturnType<typeof parsePlan>>();
+  const plans = new Map<string, WorkPlan>();
+  // The approved plan lives on the conversation (Desktop's session.workPlan), so a later run, the automatic
+  // continuation and the web's checklist all see the same tasks; without the store it lasts for this run only.
+  const savedPlan = (): WorkPlan | undefined =>
+    (options.history?.get<Session>('session', scope.sessionId)
+      ? options.history.session(scope.sessionId).workPlan
+      : undefined) ?? plans.get(scope.sessionId);
+  const keepPlan = (plan: WorkPlan) => {
+    plans.set(scope.sessionId, plan);
+    if (options.history?.get<Session>('session', scope.sessionId)) {
+      const session = options.history.session(scope.sessionId);
+      session.workPlan = plan;
+      options.history.save(session);
+    }
+    options.onPlan?.(scope.sessionId, plan);
+  };
 
   const check = async () => {
     if (scope.signal.aborted) throw new Error('CANCELLED');
@@ -787,8 +821,25 @@ export function workspaceToolsHost(
               .slice(0, 20)
               .map((title) => ({ title: title.slice(0, 300), status: 'todo' as const }));
           }
-          plans.set(scope.sessionId, parsed);
-          return { approved: true, goal: parsed.goal, tasks: parsed.tasks };
+          // The employee approves the plan on a question card first, as Desktop asks before a plan is kept.
+          if (harness.ask) {
+            const answer = await harness.ask(
+              scope.sessionId,
+              planQuestion(parsed),
+              [PLAN_APPROVE, PLAN_REVISE],
+              signal,
+            );
+            if (answer === null) throw new Error('CANCELLED');
+            if (answer !== PLAN_APPROVE)
+              return { approved: false, employeeAnswer: answer, next: 'revise the plan with the employee' };
+          }
+          keepPlan({ ...parsed, approvedAt: new Date().toISOString() });
+          return {
+            approved: true,
+            goal: parsed.goal,
+            tasks: parsed.tasks,
+            next: 'Work through the tasks in order with plan_update. Tasks still open when this answer ends are continued automatically.',
+          };
         }
         case 'plan_update': {
           const status = String(a.status || '');
@@ -801,7 +852,7 @@ export function workspaceToolsHost(
                   ? 'blocked'
                   : status;
           if (!['todo', 'doing', 'done', 'blocked'].includes(normalized)) throw new Error('INVALID_INPUT');
-          const currentPlan = plans.get(scope.sessionId);
+          const currentPlan = savedPlan();
           const taskNo = Number(target);
           if (!currentPlan || !Number.isSafeInteger(taskNo) || !currentPlan.tasks[taskNo - 1])
             throw new Error('PLAN_TASK_UNKNOWN');
@@ -811,6 +862,7 @@ export function workspaceToolsHost(
             status: normalized as 'todo' | 'doing' | 'done' | 'blocked',
             ...(note ? { note } : {}),
           };
+          keepPlan(currentPlan);
           const remaining = currentPlan.tasks.filter((t) => t.status !== 'done').length;
           return { task: taskNo, status: normalized, remaining, tasks: currentPlan.tasks };
         }

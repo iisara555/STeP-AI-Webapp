@@ -24,7 +24,7 @@ type OwnedRun = Run & { ownerId: string; dispatched: Promise<void>; google?: boo
 
 export type FeedEvent = {
   id: number;
-  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close';
+  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close' | 'plan';
   data: unknown;
 };
 
@@ -118,6 +118,7 @@ export class RunService {
       | 'google'
       | 'aiSource'
       | 'images'
+      | 'continuePlan'
     >,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
@@ -178,6 +179,7 @@ export class RunService {
           google: input.google,
           aiSource: input.aiSource,
           ...(input.images ? { images: input.images } : {}),
+          ...(input.continuePlan ? { continuePlan: true } : {}),
         },
         dispatched,
       )
@@ -356,6 +358,7 @@ export class RunService {
       ...(event.count !== undefined ? { count: event.count } : {}),
       ...(event.question ? { question: event.question } : {}),
       ...(event.questionId ? { questionId: event.questionId } : {}),
+      ...(event.plan ? { plan: event.plan } : {}),
     });
   }
 

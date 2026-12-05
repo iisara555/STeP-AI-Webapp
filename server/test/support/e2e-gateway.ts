@@ -39,6 +39,7 @@ const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
 
 function scriptedDriver(): RuntimeDriver {
+  const plans = new Map<string, unknown>();
   const conversations = new Map<
     string,
     {
@@ -137,6 +138,7 @@ function scriptedDriver(): RuntimeDriver {
               document: conversation.document,
             };
           }
+          if (method === 'plan') return plans.get(params.sessionId) ?? null;
           if (method === 'answerQuestion') {
             questions.respond(params.questionId, params.answer);
             return { ok: true };
@@ -151,6 +153,29 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            // An approved plan the AI could not finish in one request (phase 4 of the long-chat plan), then carried on
+            // with "ทำต่อตามแผน" (continuePlan): no new message, the checklist follows the plan events.
+            if (params.continuePlan || String(params.text || '').includes('__E2E_PLAN__')) {
+              if (params.continuePlan) conversation.messages.pop();
+              const finished = Boolean(params.continuePlan);
+              const plan = {
+                goal: 'รายงานสรุปการอบรม',
+                tasks: [
+                  { title: 'อ่านเอกสารการอบรม', status: 'done', note: 'อ่านครบ 3 ไฟล์' },
+                  { title: 'ร่างรายงานสรุป', status: finished ? 'done' : 'todo' },
+                ],
+                approvedAt: '2026-12-05T03:00:00.000Z',
+                run: finished
+                  ? { status: 'completed', rounds: 1, maxRounds: 3, reason: 'completed' }
+                  : { status: 'budget', rounds: 3, maxRounds: 3, reason: 'budget' },
+              };
+              plans.set(params.sessionId, plan);
+              emit({ sessionId: params.sessionId, type: 'plan', plan } as any);
+              const answer = finished ? 'ร่างรายงานสรุปเสร็จแล้ว' : 'อ่านเอกสารครบแล้ว ยังเหลือร่างรายงาน';
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
               const abort = new AbortController();
               running.set(params.sessionId, () => abort.abort());

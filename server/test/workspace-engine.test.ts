@@ -688,3 +688,61 @@ test('official-document work runs on the organization document model for that ru
     { documentModel: 'step-long' },
   );
 });
+
+// Phase 4 of the long-chat plan: a plan the AI proposes is approved on the question card, kept on the conversation,
+// and carried out at once in the same request (Desktop's execute workflow with auto-continue), with the checklist's
+// progress pushed as `plan` events; "ทำต่อตามแผน" (continuePlan) picks up tasks still open later.
+test('an approved plan is carried out by itself and its checklist follows along', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Plan' });
+    const plans: any[] = [];
+    const stop = await manager.subscribe('alice', w.id, (event) => {
+      if (event.type === 'plan') plans.push(event.plan);
+      if (event.type === 'question' && event.question)
+        void manager.answerQuestion('alice', w.id, {
+          sessionId: event.sessionId,
+          questionId: event.question.id,
+          answer: 'อนุมัติแผน ทำต่อได้เลย',
+        });
+    });
+    const tool = (value: object) => '```step-tool\n' + JSON.stringify(value) + '\n```';
+    let ticked = 0;
+    provider.script((system, prompt) => {
+      if (!system.includes('plan_update')) return undefined;
+      const at = prompt.lastIndexOf('<tool_results>');
+      const last = at < 0 ? '' : prompt.slice(at);
+      // Execute rounds: each round ticks the next open task, then ends its answer.
+      if (prompt.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')) {
+        if (/remaining\\?":/.test(last)) return 'ทำขั้นนี้เสร็จแล้ว';
+        ticked = Math.min(ticked + 1, 2);
+        return tool({ tool: 'plan_update', input: String(ticked), args: { status: 'done' } });
+      }
+      if (/approved\\?":true/.test(last)) return 'อนุมัติแผนแล้ว เริ่มทำต่อ';
+      return tool({ tool: 'plan', input: '# รายงานอบรม\n1. อ่านเอกสาร\n2. ร่างรายงาน' });
+    });
+    const result = await manager.ask('alice', w.id, { text: 'ช่วยวางแผนทำรายงานอบรมแล้วลงมือเลย' });
+    stop();
+    assert.equal(result.status, 'review', String(result.code));
+    const plan = await manager.plan('alice', w.id, result.sessionId);
+    assert.ok(plan?.approvedAt, 'the approved plan is kept on the conversation');
+    assert.equal(plan!.tasks.length, 2);
+    assert.deepEqual(
+      plan!.tasks.map((t) => t.status),
+      ['done', 'done'],
+      'both tasks were carried out in the same request',
+    );
+    assert.equal(plan!.run?.status, 'completed');
+    assert.ok(plans.length >= 2, `${plans.length} plan events`);
+    assert.ok(plans.some((p) => p.tasks.some((t: any) => t.status === 'done')));
+    // The continuation adds no message of its own to the conversation.
+    const messages = await manager.messages('alice', w.id, result.sessionId);
+    assert.equal(messages.filter((m) => m.role === 'user').length, 1);
+    assert.ok(!messages.some((m) => m.text.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')));
+    // Nothing left to carry on: "ทำต่อตามแผน" is refused once every task is done.
+    await assert.rejects(
+      manager.ask('alice', w.id, { text: 'ทำต่อตามแผน', sessionId: result.sessionId, continuePlan: true }),
+      /PLAN_REQUIRED/,
+    );
+    provider.script(undefined);
+  });
+});

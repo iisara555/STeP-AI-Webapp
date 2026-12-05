@@ -17,6 +17,20 @@ export type HostWorkspaceEvent = {
   count?: number;
   status?: string;
   code?: string;
+  /** With `plan`: the conversation's approved plan and its progress (Gateway PlanView). */
+  plan?: WorkPlanView;
+};
+/** A conversation's approved plan and its progress, as the Gateway's PlanView. */
+export type WorkPlanView = {
+  goal: string;
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  approvedAt?: string;
+  run?: {
+    status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
+    rounds: number;
+    maxRounds: number;
+    reason?: string;
+  };
 };
 export interface Host {
   demo: boolean;
