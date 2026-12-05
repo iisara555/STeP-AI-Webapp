@@ -195,8 +195,30 @@ export const AskInput = z.object({
         .max(9),
     })
     .optional(),
+  /**
+   * Carry on with this conversation's approved plan (the "ทำต่อตามแผน" button) instead of a new message: the engine
+   * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
+   */
+  continuePlan: z.boolean().optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
+
+/**
+ * A conversation's approved plan and its progress (Desktop's session.workPlan and longTask), shown as a checklist.
+ * `run` is the last automatic run through it: running, completed, blocked (a task waits on a person), budget (rounds,
+ * tokens or time ran out) or paused (stopped, failed or no progress).
+ */
+export type PlanView = {
+  goal: string;
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  approvedAt?: string;
+  run?: {
+    status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
+    rounds: number;
+    maxRounds: number;
+    reason?: string;
+  };
+};
 
 /** Longest draft kept, as in the Supabase web. */
 export const DRAFT_MAX = 200_000;
@@ -302,8 +324,10 @@ export type QuestionPrompt = {
 
 export type RuntimeEvent = {
   sessionId: string;
-  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close';
+  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close' | 'plan';
   text?: string;
+  /** With `plan`: the conversation's plan as it now stands. */
+  plan?: PlanView;
   count?: number;
   question?: QuestionPrompt;
   questionId?: string;
@@ -324,6 +348,8 @@ export type RuntimeCalls = {
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };
   messages: { params: SessionRef; result: ConversationMessage[] };
+  /** The conversation's approved plan and its progress, or null when it has none. */
+  plan: { params: SessionRef; result: PlanView | null };
   draft: { params: SessionRef; result: DraftState };
   saveDraft: { params: DraftEdit; result: DraftState };
   draftVersion: { params: z.infer<typeof DraftVersionRef>; result: DraftSnapshot };

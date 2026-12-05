@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-05 · งานยาวบนเว็บ: อนุมัติแผนแล้ว AI ทำต่อเอง พร้อม checklist (เฟส 4 ของแผนแชตยาว)
+
+- ก่อนหน้า: เครื่องมือ `plan` บนเว็บไม่ถามพนักงานก่อน และไม่มีอะไรทำต่อหลังคำตอบจบ งานหลายขั้นจึงค้างครึ่งทางจนพนักงานพิมพ์สั่งต่อเอง
+- `server/src/workspace-tools.ts`: `plan` ถามอนุมัติผ่านการ์ดคำถาม (`อนุมัติแผน ทำต่อได้เลย` / `ขอแก้แผนก่อน`) แผนที่อนุมัติเก็บใน `session.workPlan` เหมือน Desktop และ `plan_update` ติ๊กขั้นในแผนเดียวกัน
+- `server/src/workspace/runtime-main.ts`: เมื่อแผนเพิ่งได้รับอนุมัติใน run นี้และยังมีขั้นค้าง runtime ทำต่อเองด้วย workflow `execute` ของ engine (ไม่เกิน 3 รอบ / 50k token / 10 นาที, ไม่เพิ่มข้อความผู้ใช้) งานเดินต่อบน server แม้ปิดเบราว์เซอร์ ส่ง event `plan` ทุกครั้งที่แผนเปลี่ยน
+- Gateway: `GET .../conversations/:id/plan` และ `continuePlan` ใน `POST .../runs` (ปฏิเสธ `PLAN_REQUIRED` ถ้าไม่มีแผนที่อนุมัติหรือไม่มีขั้นค้าง)
+- เว็บ: `web/src/WorkPlanChecklist.tsx` แสดง "แผนงาน เสร็จ x/y" เหนือช่องพิมพ์ อัปเดตสด พับเมื่อเสร็จครบ ปุ่ม "ทำต่อตามแผน" เมื่อหยุดเพราะครบรอบ สไตล์คัดจาก Desktop `draft.css` (`.work-plan`) ผ่าน `scripts/sync-chat-styles.mjs`
+- ทดสอบ: `server/test/web-plan.test.ts`, `server/test/workspace-engine.test.ts` (AI จำลองวางแผน → อนุมัติ → ทำ 2 รอบเอง → completed, ข้อความผู้ใช้ 1 ข้อความ), e2e `test/e2e/cloud-workspace.spec.ts` "an approved plan shows as a checklist…"
+- ความจำข้ามแชต: เว็บมีความจำของ Gateway + `session_search` อยู่แล้ว ยังไม่เพิ่มในรอบนี้
+- ยังไม่ deploy
+
 ## 2026-12-05 · แชตยาวบนเว็บ: บอกขนาดหน้าต่าง context ของโมเดลองค์กร (เฟส 1 ของแผนแชตยาว)
 
 - ปัญหา: engine ไม่รู้ขนาดหน้าต่างของ `step-chat` (AI gateway ไม่ส่ง `context_length`, runtime ไม่มี `contextWindow`) จึงย่อแชตตั้งแต่ 48,000 token ทั้งที่ DeepSeek V4.1 Flash รับได้ 1M ย่อแล้วเหลือสรุปสั้นและข้อความล่าสุดไม่กี่รอบ

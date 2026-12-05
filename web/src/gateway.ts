@@ -12,7 +12,14 @@ import type {
   SourceRef,
   Workspace,
 } from '../../packages/harness-core/src/contracts.ts';
-import { ApiError, saveBlob, type Host, type HostQuestion, type HostWorkspaceEvent } from './host.ts';
+import {
+  ApiError,
+  saveBlob,
+  type Host,
+  type HostQuestion,
+  type HostWorkspaceEvent,
+  type WorkPlanView,
+} from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
 
@@ -534,6 +541,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         ...(typeof data.count === 'number' ? { count: data.count } : {}),
         ...(typeof data.status === 'string' ? { status: data.status } : {}),
         ...(typeof data.code === 'string' ? { code: data.code } : {}),
+        ...(type === 'plan' && data.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
       }),
     );
   }
@@ -827,6 +835,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const { workspaceId, sessionId } = splitConversation(input.id);
             await request('DELETE', `/api/workspaces/${workspaceId}/conversations/${sessionId}`);
             return { ok: true };
+          }
+          case 'session.plan': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return (
+              await request<{ plan: WorkPlanView | null }>(
+                'GET',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan`,
+              )
+            ).plan;
           }
           case 'message.feedback': {
             const { workspaceId, sessionId } = splitConversation(input.id);
@@ -1296,6 +1313,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
+                ...(input.continuePlan === true ? { continuePlan: true } : {}),
               },
               // Pictures of a scanned PDF can be several megabytes on a slow connection.
               pictures ? 120_000 : undefined,

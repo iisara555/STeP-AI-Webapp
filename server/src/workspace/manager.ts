@@ -21,6 +21,7 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type DraftState,
+  type PlanView,
   SessionRef,
   type RuntimeDriver,
   type RuntimeEvent,
@@ -251,6 +252,12 @@ export class RuntimeManager {
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+  }
+
+  /** The conversation's approved plan and its progress, for the web's checklist; null when it has none. */
+  async plan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView | null> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
   }
 
   async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {

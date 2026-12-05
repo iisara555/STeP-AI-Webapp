@@ -33,8 +33,10 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type DraftState,
+  type PlanView,
   type RuntimeEvent,
 } from './contract.ts';
+import { openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
@@ -89,6 +91,10 @@ const questions = new Questions((event) => {
   reply({ type: 'event', event: event as RuntimeEvent });
 });
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
+
+const sendPlan = (sessionId: string, plan: PlanView | null) => {
+  if (plan) reply({ type: 'event', event: { sessionId, type: 'plan', plan } });
+};
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
@@ -105,6 +111,7 @@ const engine = await createEngine({
         workspaceTools: {
           filesDir: join(dir, 'files'),
           ...(browserUrl ? { browserUrl } : {}),
+          onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           allowWeb: () =>
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl &&
@@ -275,6 +282,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       google,
       aiSource = 'organization',
       images,
+      continuePlan,
     } = AskInput.parse(params);
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
@@ -289,6 +297,9 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
     const current = engine.store.session(id);
+    if (continuePlan && (!current.workPlan?.approvedAt || !openTasks(current) || scheduled || images))
+      throw new Error('PLAN_REQUIRED');
+    const planApprovedBefore = current.workPlan?.approvedAt;
     if (claimPacketId && !current.claimPacketId) {
       current.claimPacketId = claimPacketId;
       engine.store.put('session', id, current);
@@ -326,22 +337,48 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
       // anything else as an edit, as on Desktop. Every other conversation is chat.
       const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
-      const run = () =>
-        scheduled
-          ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
-            engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
-              draftOnly: true,
-              allowKnowledge: true,
-            })
-          : drafting
-            ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
-                ...(documentTool ? { documentTool } : {}),
-                ...(images ? { images } : {}),
+      // An approved plan is carried out as Desktop's "ลงมือทำตามแผน" with auto-continue: up to 3 rounds, 50,000
+      // tokens and 10 minutes, each round picking up the open tasks, without a new message in the conversation.
+      const carryOutPlan = () =>
+        engine.work.run(id, 'ต่อจากแผนเดิมที่ยังไม่เสร็จ', '', true, undefined, 'chat', undefined, [], {
+          workflow: 'execute',
+          autoContinue: true,
+          internalContinuation: true,
+        });
+      const afterAnswer = async () => {
+        const now = engine.store.session(id);
+        // A plan approved in this answer goes on by itself; an older plan waits for the employee's "ทำต่อ".
+        if (
+          !scheduled &&
+          now.status === 'review' &&
+          now.workPlan?.approvedAt &&
+          now.workPlan.approvedAt !== planApprovedBefore &&
+          openTasks(now)
+        )
+          await carryOutPlan();
+      };
+      const run = async () =>
+        continuePlan
+          ? carryOutPlan()
+          : scheduled
+            ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
+              engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
+                draftOnly: true,
+                allowKnowledge: true,
               })
-            : images
-              ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
-                engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
-              : engine.work.run(id, text, sourceText, true, skill, 'chat');
+            : drafting
+              ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
+                  ...(documentTool ? { documentTool } : {}),
+                  ...(images ? { images } : {}),
+                })
+              : images
+                ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
+                  engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
+                : engine.work.run(id, text, sourceText, true, skill, 'chat');
+      const answerThenPlan = async () => {
+        await run();
+        if (!continuePlan) await afterAnswer();
+      };
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
@@ -364,11 +401,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
                     hostCall('googleWrite', { sessionId: id, operation, params, body }),
                 }),
           },
-          () => runSource.run(aiSource, run),
+          () => runSource.run(aiSource, answerThenPlan),
         );
-      else await runSource.run(aiSource, run);
+      else await runSource.run(aiSource, answerThenPlan);
     } finally {
       runMemories.delete(id);
+      sendPlan(id, planView(engine.store.session(id)));
       if (runModel) {
         const session = engine.store.session(id);
         if (session.model === runModel) {
@@ -469,6 +507,11 @@ const methods: Record<string, (params: unknown) => unknown> = {
           ]
         : [],
     );
+  },
+  plan(params): PlanView | null {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    return planView(engine.store.session(sessionId));
   },
   draft(params): DraftState {
     const { sessionId } = SessionRef.parse(params);

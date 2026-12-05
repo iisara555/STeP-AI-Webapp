@@ -936,3 +936,39 @@ test('an administrator adds, edits and restores organization knowledge from the 
   await page.getByRole('button', { name: 'เปิดอ่าน' }).first().click();
   await expect(page.getByRole('dialog')).toContainText('2 วันทำการ');
 });
+
+test('an approved plan shows as a checklist and its open tasks go on with ทำต่อตามแผน', async ({ page }) => {
+  const shots = process.env.PLAN_SHOTS;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('__E2E_PLAN__ ทำรายงานสรุปการอบรม');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  const checklist = page.locator('details.work-plan');
+  await expect(checklist).toContainText('เสร็จ 1/2', { timeout: 15000 });
+  await expect(checklist).toContainText('รายงานสรุปการอบรม');
+  await expect(checklist).toContainText('อ่านครบ 3 ไฟล์');
+  await expect(checklist.getByRole('status')).toContainText('หยุดเมื่อครบรอบหรือเวลาที่กำหนด · รอบ 3/3');
+  const carryOn = checklist.getByRole('button', { name: 'ทำต่อตามแผน' });
+  await expect(carryOn).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/plan-open.png` });
+  await carryOn.click();
+  await expect(checklist).toContainText('เสร็จ 2/2', { timeout: 15000 });
+  // A finished plan folds away; opening it shows how the run ended.
+  await expect(checklist).not.toHaveAttribute('open', '');
+  await checklist.locator('summary').click();
+  await expect(checklist.getByRole('status')).toContainText('ทำครบตามแผนแล้ว');
+  await expect(carryOn).toHaveCount(0);
+  await expect(page.locator('.message.assistant').last()).toContainText('ร่างรายงานสรุปเสร็จแล้ว', {
+    timeout: 15000,
+  });
+  // Carrying on adds no request of the employee's own.
+  await expect(page.locator('.message.user')).toHaveCount(1);
+  if (shots) await page.screenshot({ path: `${shots}/plan-done.png` });
+  // Reopening the conversation reads the plan back from the Gateway.
+  await page.reload();
+  await page.getByText('__E2E_PLAN__', { exact: false }).first().click();
+  await expect(page.locator('details.work-plan')).toContainText('เสร็จ 2/2', { timeout: 15000 });
+  expect(pageErrors).toEqual([]);
+});
