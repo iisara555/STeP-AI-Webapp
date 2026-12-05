@@ -54,6 +54,15 @@
 - ทดสอบ: `server/test/gateway-members.test.ts` (ออนไลน์/หมดเวลา 3 นาที, เฉพาะผู้ดูแล, URL รูปไม่หลุดถึงหน้าเว็บ, cache รูป, ปฏิเสธ host อื่น), `server/test/gateway-auth.test.ts` (ชื่อ/รูปจาก token), e2e `test/e2e/cloud-workspace.spec.ts` "the administrator sees who is online now"
 - ยังไม่ deploy
 
+## 2026-12-05 · Sandbox แยก runtime ของแต่ละ Workspace (systemd scope + Bubblewrap)
+
+- ก่อนหน้า: Gateway บน ik-node-01 เปิด runtime เป็น process ลูกธรรมดา (uid เดียวกัน) runtime เห็นข้อมูลทุกคนใน `/data` และ `/proc/<gateway>/environ` ที่มี secret ส่วน `isolated` เดิมใช้ได้เฉพาะ provider จำลอง
+- `STEP_RUNTIME_SANDBOX=bwrap|systemd` (`process-driver.ts`): runtime จริงรันใน Bubblewrap ที่ใช้ network ของ host, เห็นเฉพาะโฟลเดอร์ Workspace ของตัวเอง, PID namespace ของตัวเอง; `systemd` ครอบด้วย `systemd-run --user --scope` จำกัด RAM (`1G`, ปิด swap), CPU (`200%`), task (`256`) ต่อ runtime
+- Gateway probe sandbox ตอนเริ่ม ถ้าเปิดไม่ได้หรือยังเห็นไฟล์นอก Workspace/process ของ host จะไม่เริ่ม ไม่มี fallback
+- Docker บล็อก user namespace จึงต้องรัน Gateway เป็น `systemd --user` บน host: `deploy/gateway-host/step-gateway.service` และขั้นตอนย้าย/ย้อนกลับใน [runtime-sandbox.md](runtime-sandbox.md)
+- ทดสอบ: `server/test/workspace-runtime.test.ts` (ค่าตั้งผิดถูกปฏิเสธ, argument ของ scope, sandbox ต่อ loopback ได้แต่อ่าน Workspace อื่น/symlink/environ ของ Gateway ไม่ได้, runtime จริงตอบผ่าน AI จำลองบน loopback ใน sandbox) โหมด systemd ข้ามบนเครื่องที่ไม่มี systemd --user
+- ยังไม่ได้ deploy: ต้องย้าย Gateway ของ ik-node-01 ออกจาก Docker ตาม runtime-sandbox.md หลังเจ้าของอนุมัติ network ของ runtime ยังเป็นของ host (ขั้นต่อไป)
+
 ## 2026-12-05 · ย้าย engine ไป Desktop 0.6.54
 
 - `harness` → `desktop-v0.6.54` (830abb6): คำขอ "นัดประชุม…" ทั่วไปเลือก Skill `step-calendar-scheduler` (ลงปฏิทินองค์กร calendar@) ให้เอง ยกเว้นบอก "ปฏิทินส่วนตัว" / ดูนัด / สรุปประชุม (Harness #483, เจ้าของเลือก 2026-12-05) ไม่มีไฟล์ web หรือ CSS ต้องซิงก์
