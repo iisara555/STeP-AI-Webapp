@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
-import { processDriver } from '../workspace/process-driver.ts';
+import { probeRuntimeSandbox, processDriver, runtimeSandboxConfig } from '../workspace/process-driver.ts';
 import { LocalProviderGrant } from '../workspace/contract.ts';
 import { fileAudit } from './audit.ts';
 import { internalTokens } from '../ai-proxy/internal-token.ts';
@@ -116,9 +116,28 @@ const localAi = (() => {
   }
   return parsed.data;
 })();
+// Each Workspace runtime in its own sandbox (docs/runtime-sandbox.md). Asked for and not working = refuse to start.
+const runtimeSandbox = (() => {
+  try {
+    return runtimeSandboxConfig(process.env);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+if (runtimeSandbox.sandbox === 'none') {
+  console.warn('STEP_RUNTIME_SANDBOX=none: runtime ของแต่ละ Workspace ไม่ได้แยกระดับ OS (ใช้ได้เฉพาะทดลอง)');
+} else {
+  const probe = probeRuntimeSandbox(runtimeSandbox.sandbox, runtimeSandbox.limits);
+  if (!probe.ok) {
+    console.error(`STEP_RUNTIME_SANDBOX=${runtimeSandbox.sandbox} เปิดไม่ได้: ${probe.detail}`);
+    process.exit(2);
+  }
+  console.log(`Runtime sandbox: ${runtimeSandbox.sandbox} (${JSON.stringify(runtimeSandbox.limits)})`);
+}
 const manager = new RuntimeManager({
   dataRoot,
-  driver: processDriver(),
+  driver: processDriver(runtimeSandbox),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
   grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
