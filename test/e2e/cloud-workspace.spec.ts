@@ -159,7 +159,8 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
   await tools.getByRole('button', { name: /^ผู้ช่วยเบิกจ่าย/ }).click();
   await expect(page.getByText('ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'เลือกใบเสร็จ', exact: true })).toBeVisible();
+  await expect(page.locator('.receipt-actionbar')).toHaveCount(0);
 
   // The organization's Skills come from the Gateway, with their details.
   await tools.getByRole('button', { name: /^ศูนย์รวม Skill/ }).click();
@@ -971,4 +972,63 @@ test('an approved plan shows as a checklist and its open tasks go on with ทำ
   await page.getByText('__E2E_PLAN__', { exact: false }).first().click();
   await expect(page.locator('details.work-plan')).toContainText('เสร็จ 2/2', { timeout: 15000 });
   expect(pageErrors).toEqual([]);
+});
+
+test('the chat notebook keeps notes for the whole chat and lists the STeP documents used', async ({
+  page,
+}) => {
+  const shots = process.env.PLAN_SHOTS;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('__E2E_PLAN__ ทำรายงานสรุปการอบรม');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await expect(page.locator('details.work-plan')).toContainText('เสร็จ 1/2', { timeout: 15000 });
+  const toggle = page.getByRole('button', { name: 'สมุดงาน' });
+  await toggle.click();
+  const panel = page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' });
+  await expect(panel).toContainText('คู่มือการจัดอบรม (สังเคราะห์)');
+  await panel.getByRole('textbox', { name: 'บันทึกใหม่' }).fill('งบไม่เกิน 18,450 บาท');
+  await panel.getByRole('textbox', { name: 'บันทึกใหม่' }).press('Enter');
+  await expect(panel.getByRole('listitem').filter({ hasText: 'งบไม่เกิน 18,450 บาท' })).toBeVisible();
+  await expect(toggle).toContainText('1');
+  if (shots) await page.screenshot({ path: `${shots}/notebook.png` });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  // Reopening the conversation reads the notes back from the Gateway.
+  await page.reload();
+  await page.getByText('__E2E_PLAN__', { exact: false }).first().click();
+  await page.getByRole('button', { name: 'สมุดงาน' }).click();
+  await expect(page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' })).toContainText('งบไม่เกิน 18,450 บาท');
+  await page.getByRole('button', { name: 'ลบบันทึก' }).click();
+  await expect(page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' }).getByRole('listitem')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the administrator sees who is online now, with their photo', async ({ page }, info) => {
+  // The employee has the app open; signing in is enough to count.
+  await signInCloud(page);
+  await page.goto(APP);
+  await signInCloud(page, 'e2e-admin');
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+  const tile = page.locator('.online-now');
+  await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
+  const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
+  await expect(faces.getByRole('listitem')).toHaveCount(2);
+  await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(tile.locator('img')).toHaveCount(2);
+  // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
+  const members = page.locator('.cloud-members');
+  await expect(members.getByText('สมใจ ทดสอบ')).toBeVisible();
+  await expect(members.locator('.presence-dot')).toHaveCount(2);
+  await expect(members.getByText('new@step.example')).toBeVisible();
+  if (process.env.STEP_SCREENSHOTS) {
+    await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
+    await members.scrollIntoViewIfNeeded();
+    await members.screenshot({
+      path: `${process.env.STEP_SCREENSHOTS}/online-members-${info.project.name}.png`,
+    });
+  }
 });

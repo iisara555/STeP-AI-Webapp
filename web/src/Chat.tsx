@@ -22,8 +22,10 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileAudio,
   FileText,
   LoaderCircle,
+  Mic,
   Paperclip,
   Plus,
   Save,
@@ -43,10 +45,20 @@ import type {
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
-import { ApiError, saveBlob, type Host, type HostQuestion, type WorkPlanView } from './host.ts';
+import {
+  ApiError,
+  saveBlob,
+  type ChatNotebook,
+  type Host,
+  type HostQuestion,
+  type WorkPlanView,
+} from './host.ts';
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
+import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
+import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
@@ -237,15 +249,43 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
+  // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
+  const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
-    [attached, setAttached] = useState<{ id: string; name: string; file?: File }[]>([]),
+    [attached, setAttached] = useState<{ id: string; name: string; file?: File; audio?: boolean }[]>([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const uploadGeneration = useRef<number | null>(null);
+  // Meeting transcription with the organization's Typhoon ASR (docs/meeting-audio.md), Desktop's recorder and bar.
+  const [meeting, setMeeting] = useState<{ available: boolean; minutesLeft: number } | null>(null);
+  const [transcribing, setTranscribing] = useState<{ name: string; percent?: number; ahead?: number } | null>(
+    null,
+  );
+  const transcribeStop = useRef<AbortController | null>(null);
+  const meetingWorkspace = useRef<string | null>(null);
+  meetingWorkspace.current = (session ? session.workspace_id : workspace?.id) ?? null;
+  const refreshMeeting = useCallback(() => {
+    if (!cloud) return;
+    void host
+      .call<{ available: boolean; minutesLeft: number }>('meeting.status')
+      .then(setMeeting, () => setMeeting(null));
+  }, [host]);
+  useEffect(refreshMeeting, [refreshMeeting]);
+  const meetingApi = useMemo(() => meetingRecorderApi(host, () => meetingWorkspace.current), [host]);
+  const recorder = useMeetingRecorder({
+    api: cloud && meeting?.available ? meetingApi : undefined,
+    audioEngine: 'ai',
+    ensureSession: async () => 'web',
+    onAttached: (_id, attachment) => {
+      setAttached((list) => [...list, { id: attachment.id, name: attachment.name, audio: true }]);
+      refreshMeeting();
+    },
+  });
+  const recordingBusy = recorder.state !== 'idle' || Boolean(transcribing);
   useEffect(() => {
     const off = host.watchQuestions?.(setQuestions);
     return () => off?.();
@@ -477,6 +517,18 @@ export function Chat({
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
+  useEffect(() => setNotebook(null), [session?.id]);
+  useEffect(() => {
+    if (!cloud || !session?.id || active) return;
+    let current = true;
+    void host.call<ChatNotebook>('session.notes', { tenant, id: session.id }).then(
+      (next) => current && setNotebook(next),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [active, cloud, host, session?.id, tenant]);
   // The status bar shows how long the open task's run has taken, as on Desktop.
   const startedAt = active && run ? Date.parse(run.created_at) || 0 : 0;
   useEffect(() => {
@@ -533,7 +585,7 @@ export function Chat({
     setSlashIndex(0);
     setTimeout(() => composer.current?.focus(), 0);
   };
-  const canAttach = cloud && !active && !attaching && !busy;
+  const canAttach = cloud && !active && !attaching && !busy && !recordingBusy;
   // The picker, drop and paste all attach to the same private Workspace and never start a run.
   const attach = async (files: File[]) => {
     const generation = navigation.current;
@@ -548,6 +600,29 @@ export function Chat({
       for (const file of files) {
         if (!current()) break;
         try {
+          if (meeting?.available && isAudioFile(file)) {
+            // A meeting recording becomes its transcript; the audio itself is not kept (docs/meeting-audio.md).
+            const stop = new AbortController();
+            transcribeStop.current = stop;
+            setTranscribing({ name: file.name });
+            try {
+              const saved = await transcribeAudio(host, {
+                workspace: workspaceId,
+                file,
+                type: file.type,
+                name: file.name,
+                signal: stop.signal,
+                onUpdate: (job) =>
+                  setTranscribing({ name: file.name, percent: job.progress?.percent, ahead: job.ahead }),
+              });
+              if (current()) setAttached((list) => [...list, { ...saved, audio: true }]);
+            } finally {
+              transcribeStop.current = null;
+              setTranscribing(null);
+              refreshMeeting();
+            }
+            continue;
+          }
           const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
           if (current())
             setAttached((list) => [
@@ -555,7 +630,7 @@ export function Chat({
               { id: doc.id, name: doc.name || file.name, ...(mayCarryPictures(file.name) ? { file } : {}) },
             ]);
         } catch (e) {
-          error ??= e;
+          if (!(e instanceof ApiError && e.code === 'CANCELLED')) error ??= e;
         }
       }
       if (error && current()) fail(error);
@@ -1165,6 +1240,51 @@ export function Chat({
                   ))}
                 </div>
               )}
+              {transcribing && (
+                <div className="meeting-recorder-bar transcribing" role="status">
+                  <LoaderCircle size={15} className="spin" />
+                  <span className="recorder-status-text">
+                    {transcribing.ahead
+                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) · ${transcribing.name}`
+                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} · ${transcribing.name}`}
+                  </span>
+                  <div className="recorder-actions">
+                    <button type="button" className="quiet" onClick={() => transcribeStop.current?.abort()}>
+                      ยกเลิก
+                    </button>
+                  </div>
+                </div>
+              )}
+              <MeetingRecorderBar recorder={recorder} />
+              {attached.some((f) => f.audio) && !text.trim() && !active && (
+                // As on Desktop: two ready requests for a meeting transcript.
+                <div className="composer-chips" role="group" aria-label="คำสั่งด่วนสำหรับไฟล์เสียงประชุม">
+                  <button
+                    type="button"
+                    className="source-chip quiet"
+                    onClick={() => {
+                      setText(
+                        'ช่วยสรุปมติที่ประชุม ประเด็นสำคัญ และรายการงาน (Action Items พร้อมผู้รับผิดชอบและกำหนดส่ง) จากบันทึกเสียงที่ถอดข้อความไว้',
+                      );
+                      composer.current?.focus();
+                    }}
+                  >
+                    <FileAudio size={13} /> สรุปมติและ Action Items
+                  </button>
+                  <button
+                    type="button"
+                    className="source-chip quiet"
+                    onClick={() => {
+                      setText(
+                        'ช่วยร่างรายงานการประชุมฉบับทางการจากบันทึกเสียงที่ถอดข้อความไว้ แยกระเบียบวาระ มติ และสิ่งที่ต้องติดตาม',
+                      );
+                      composer.current?.focus();
+                    }}
+                  >
+                    <FileText size={13} /> ร่างรายงานการประชุม
+                  </button>
+                </div>
+              )}
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
@@ -1245,7 +1365,7 @@ export function Chat({
                         type="file"
                         hidden
                         multiple
-                        accept={uploadAccept}
+                        accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
                         aria-label="เลือกไฟล์แนบ"
                         onChange={(event) => {
                           const files = Array.from(event.currentTarget.files ?? []);
@@ -1253,6 +1373,27 @@ export function Chat({
                           void attach(files);
                         }}
                       />
+                      {meeting?.available &&
+                        (skill?.skill_key === 'meeting-summary' ||
+                          documentTool === 'minutes' ||
+                          recorder.state !== 'idle' ||
+                          Boolean(recorder.error)) && (
+                          // As on Desktop: shown for meeting work only, so everyday chat stays uncluttered.
+                          <button
+                            type="button"
+                            className={`icon-button composer-add${recorder.state === 'recording' || recorder.state === 'paused' ? ' active' : ''}`}
+                            aria-label="อัดเสียงประชุมสด"
+                            title={
+                              meeting.minutesLeft > 0
+                                ? 'อัดเสียงประชุมจากไมโครโฟน แล้วถอดเป็นข้อความ (สูงสุด 60 นาที)'
+                                : 'วันนี้ถอดเสียงครบโควตาแล้ว'
+                            }
+                            disabled={!canAttach || meeting.minutesLeft <= 0}
+                            onClick={() => void recorder.start()}
+                          >
+                            <Mic size={18} />
+                          </button>
+                        )}
                       <select
                         className="composer-ai-source"
                         aria-label="แหล่ง AI สำหรับแชต"
@@ -1268,6 +1409,21 @@ export function Chat({
                           {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
                         </option>
                       </select>
+                      {session?.id && notebook && (
+                        <ChatNotes
+                          notebook={notebook}
+                          disabled={busy || active}
+                          save={async (notes) =>
+                            setNotebook(
+                              await host.call<ChatNotebook>('session.notesSave', {
+                                tenant,
+                                id: session.id,
+                                notes,
+                              }),
+                            )
+                          }
+                        />
+                      )}
                     </>
                   )}
                   {!cloud && (
@@ -1306,7 +1462,7 @@ export function Chat({
                     <button
                       className="send"
                       title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
-                      disabled={!text.trim() || busy || attaching}
+                      disabled={!text.trim() || busy || attaching || recordingBusy}
                     >
                       {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
                       ส่งคำขอ

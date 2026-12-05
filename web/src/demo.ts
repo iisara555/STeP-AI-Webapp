@@ -471,12 +471,34 @@ export function demoHost(): Host {
               runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
               workspaces: { count: 2, limit: 10 },
             };
+          case 'cloud.presence':
+            return { ok: true };
+          // Made-up people with the app open; their faces are the bundled drawings, never a real photo.
+          case 'cloud.online':
+            return {
+              people: [
+                { id: 'g1', email: 'demo@step.example', you: true, name: 'ผู้ทดลอง', avatar: 'avatar-03' },
+                {
+                  id: 'g2',
+                  email: 'staff@step.example',
+                  you: false,
+                  name: 'สมใจ ตัวอย่าง',
+                  avatar: 'avatar-07',
+                },
+                { id: 'g3', email: 'finance@step.example', you: false, name: 'เอกชัย ตัวอย่าง' },
+              ],
+            };
+          case 'cloud.photo':
+            throw new ApiError('NOT_FOUND');
           case 'cloud.members':
             return {
               recentDays: 30,
               editable: true,
               members: [
                 {
+                  id: 'g1',
+                  name: 'ผู้ทดลอง',
+                  avatar: 'avatar-03',
                   email: 'demo@step.example',
                   admin: true,
                   you: true,
@@ -486,7 +508,18 @@ export function demoHost(): Host {
                   runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
                   workspaces: { count: 2, limit: 10 },
                 },
-                { email: 'staff@step.example', admin: false, you: false },
+                {
+                  id: 'g2',
+                  name: 'สมใจ ตัวอย่าง',
+                  avatar: 'avatar-07',
+                  email: 'staff@step.example',
+                  admin: false,
+                  you: false,
+                  lastSeen: new Date().toISOString(),
+                  runsRecent: 9,
+                  runs: { today: 3, perDay: 300, active: 0, activeLimit: 2 },
+                },
+                { email: 'new@step.example', admin: false, you: false },
               ],
             };
           case 'cloud.health':

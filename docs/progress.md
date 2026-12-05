@@ -1,5 +1,58 @@
 # Progress
 
+## 2026-12-05 · หน้าตรวจใบเสร็จใช้บนมือถือได้ง่าย: ปุ่มถ่ายรูป ถ่ายต่อกันหลายใบ ปุ่มหลักติดล่างจอ
+
+- เจ้าของขอ: หน้าตรวจใบเสร็จใช้ผ่านมือถือแล้ว ออกแบบ UI/UX ให้ใช้ง่าย มีปุ่มถ่ายรูป และ layout สำหรับมือถือ
+- `web/src/ReceiptView.tsx` เปลี่ยนจากใบเดียวต่อครั้งเป็นรายการใบเสร็จของหน้า: จอสัมผัสมีปุ่มหลัก "ถ่ายรูปใบเสร็จ" (`capture="environment"` เปิดกล้องหลังตรง) และ "เลือกรูปหรือ PDF" (เลือกได้หลายไฟล์) จอเมาส์ยังเป็น "เลือกใบเสร็จ"
+- แถบรูปย่อแสดงใบที่เพิ่มไว้ สถานะเป็นจุดที่มุม (กำลังอ่าน/รอตรวจผล/บันทึกแล้ว/อ่านไม่สำเร็จ) ไม่มีข้อความ ปุ่มกล้องและคลังรูปอยู่ท้ายแถบเพื่อถ่ายใบถัดไป
+- กด "ตรวจใบเสร็จ N ใบ" ขออนุญาตครั้งเดียว (บอกจำนวนงานที่นับ) แล้วอ่านทีละใบตามคิว เพราะ Gateway อ่านได้ทีละใบต่อคน; ผลใบแรกเปิดให้ตรวจทันทีขณะใบอื่นยังอ่าน; หยุดทั้งชุดเมื่อเริ่มงานไม่ได้หรือถูกปฏิเสธสิทธิ์ ใบที่เหลือรอให้กดใหม่ ไม่ส่งซ้ำเอง
+- ปุ่มหลักหนึ่งปุ่มติดล่างจอ (`.receipt-actionbar`, sticky): ตรวจ N ใบ → กำลังอ่านใบที่ x จาก y → ช่องยืนยัน + บันทึกผลตรวจ → ใบถัดไป; ซ่อนเมื่อแป้นพิมพ์เปิด; ดาวน์โหลด หมุน เอาออก เป็นไอคอนบนภาพ
+- มือถือ (≤720px): ซ่อนคำอธิบายใต้หัวหน้า รายการ 3 ข้อ และชื่อไฟล์; ช่องกรอก 16px (iOS ไม่ซูม) ปุ่มสูง 44–48px; ประวัติแสดง 8 รายการแรก
+- iOS: `accept` ระบุ jpeg/png/webp (ไม่ใช้ image/*) ให้ Safari แปลง HEIC เป็น JPEG; กล้อง iPhone ตั้งชื่อทุกรูป `image.jpg` จึงตั้งชื่อใหม่ `ใบเสร็จ-YYYYMMDD-HHMMSS.jpg`; ภาพตัวอย่างและลายนิ้วมือ (sha256) อ่านจากไฟล์ในเครื่อง ไม่ดาวน์โหลดซ้ำผ่านเน็ตมือถือ
+- ข้อความขออนุญาตเดิมบอกว่า "ภาพไม่ถูกส่งให้ AI" แต่ Gateway ส่งภาพให้ AI อ่านเมื่อโมเดลรับภาพ (`STEP_RECEIPT_VISION`): `GET /api/receipts/status` เพิ่ม `pictures` (`ReceiptService.readsPicturesFor`) และหน้าเว็บบอกตามจริง ("ส่งภาพ … ให้ AI ขององค์กรอ่าน")
+- ทดสอบ: `server/test/gateway-receipts.test.ts` (status บอก pictures), e2e `test/e2e/employee.spec.ts` "on a phone, receipts are photographed one after another…" (mobile), ปรับ e2e เดิมให้ตรงปุ่มใหม่
+- ข้อจำกัด: ยังไม่ได้ลองบน iPhone/Android จริงและในเบราว์เซอร์ของ LINE (ลองใน Chromium จำลอง iPhone 13 เท่านั้น); LINE ในแอปล็อกอิน Google ไม่ได้ (Google บล็อก webview) ต้องเปิดใน Safari/Chrome
+- ยังไม่ deploy
+
+## 2026-12-05 · ถอดเสียงประชุมบนเว็บแบบ Desktop (Typhoon ASR บน ik-node-01)
+
+- เจ้าของถาม "Typhoon ASR Real time ใน Desktop นำมาใช้ถอดประชุมได้ไหม แบบ Desktop" แล้วเลือก "แบบ Desktop" (อัดแล้วถอดหลังจบ ไม่ใช่ข้อความสด)
+- ตัวถอดเสียง `server/src/meeting-asr` + `deploy/thai-asr`: container ไม่มีเครือข่าย รับงานผ่าน unix socket, ffmpeg → 16 kHz, ตัดตามช่วงเงียบ ≤ 25 วิ, Typhoon ASR ผ่าน sherpa-onnx ด้วยไฟล์/pin/ตัวติดตั้งของ Desktop รายละเอียดใน `docs/meeting-audio.md`
+- Gateway `server/src/gateway/meeting-audio.ts`: รับเสียง คิวทีละไฟล์ บันทึกบทถอดความเป็น `.md` ใน Workspace ลบเสียงทันที โควตา 240 นาที/คน/วัน
+- เว็บใช้ตัวอัดเสียงและแถบอัดเสียงของ Desktop (`harness/desktop/src/meeting-recorder.tsx`) ผ่าน `web/src/meeting-audio.ts`; สไตล์แถบซิงก์จาก Desktop (`scripts/sync-chat-styles.mjs`); ปุ่มไมค์ขึ้นเมื่อเลือก Skill สรุปประชุม/รายงานการประชุม และแนบไฟล์เสียงได้; มีปุ่มด่วน "สรุปมติและ Action Items" / "ร่างรายงานการประชุม" แบบ Desktop
+- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): ป้อนรวด 230 วิ CER 13.6% จึงตัดตามช่วงเงียบ; ผ่าน container จริงของ PR นี้ CER 8.04% (WAV) / 8.28% (WebM) เร็วราว 26 เท่าของเวลาจริง RAM 1.64 GiB
+- sherpa-onnx-offline พิมพ์ path ไฟล์ทาง stderr และผล JSON ทาง stdout: อ่านผลจาก stdout ตามลำดับไฟล์เท่านั้น
+- ทดสอบ: `server/test/meeting-audio.test.ts` (ตัดท่อน, WAV, รูปแบบบทถอดความ, เจ้าของเท่านั้น, คิว, ยกเลิก, โควตา, ไฟล์ไม่ใช่เสียง/เงียบ, ไม่ทิ้งไฟล์เสียง), `test/meeting-audio-web.test.ts`
+- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET`, nginx `client_max_body_size` (ตอนนี้ 30m) และ `Permissions-Policy` ต้องเป็น `microphone=(self)` (เจ้าของต้องพิมพ์อนุมัติ)
+
+## 2026-12-05 · AI gateway: โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (Qwen 3.5 9B บน Colab) เฉพาะบางคน
+
+- เจ้าของรัน Qwen 3.5 9B ด้วย Ollama บน Colab ผ่าน Cloudflare Tunnel + API key ทดสอบผ่านแล้ว อยากลองใช้ผ่าน "AI ขององค์กร" โดยไม่ใส่ key ลง Desktop หรือเว็บ
+- `server/src/ai-proxy/config.ts`: โมเดลมี `endpoint` (`baseUrlFile`, `keyFile`, `connectTimeoutSeconds`, `reasoningEffort`) และ `allowUsers`; โมเดลที่จำกัดคนเป็น default หรือ `routes.images` ไม่ได้
+- `server/src/ai-proxy/proxy.ts`: อ่านที่อยู่และ key จากไฟล์ทุกคำขอ (https เท่านั้น ยกเว้น loopback, key ต้อง chmod 600) ส่งเฉพาะฟิลด์ OpenAI ไม่ถาม OpenRouter เรื่องค่าใช้จ่าย เซิร์ฟเวอร์ไม่พร้อม/ไม่ตอบ/ไม่มีที่อยู่ → `fallback` 1 ครั้ง; `/v1/models` และ chat ซ่อนโมเดลจากคนที่ไม่อยู่ใน `allowUsers` (รวมโมเดล Workspace ที่ผู้ดูแลเลือก)
+- `deploy/ai-gateway/set-own-server.sh`: เจ้าของวาง BASE_URL / พิมพ์ key บน server เอง แล้วตรวจ `/models` ให้
+- ทดสอบ: `server/test/ai-proxy-own-server.test.ts` (8 เคส)
+- ยังไม่ deploy: ต้อง checkout ใน `~/step-ai-gateway/app` + restart `step-ai-gateway` และเพิ่ม `step-colab` ใน `ai-gateway.json` (เจ้าของอนุมัติ)
+
+## 2026-12-05 · แชตยาวบนเว็บ: สมุดงานของแชต + อ่านข้อความเก่าตรงตัว (เฟส 3 ของแผนแชตยาว)
+
+- `harness` → `desktop-v0.6.55`: engine ส่ง `<chat_notes>` ทุกรอบของแชต (ไม่ถูกย่อ) และเมื่อแชตถูกย่อจะบอก AI ว่ารอบ 1–N ถูกสรุปไว้ ให้เปิดอ่านตรงตัวด้วย `session_search` `chat_read` แทนการเดา
+- `server/src/workspace-tools.ts`: `session_search` รับ `args.action=chat` (ค้นรอบของแชตนี้) และ `chat_read` (อ่านรอบเดียวตรงตัว, `args.offset`) จาก `session-history.ts` ของ Desktop
+- สมุดงาน: `server/src/workspace/chat-notebook.ts` (สูงสุด 20 บันทึก × 500 ตัวอักษร ไม่ซ้ำ บันทึกเดิมคงเวลาเดิม, รายการเอกสาร STeP ที่คำตอบใช้), runtime `chatNotes` / `chatNotesSave` (ปฏิเสธระหว่างงานกำลังรัน), Gateway `GET`/`PUT .../conversations/:id/notes`
+- เว็บ: ปุ่ม "สมุดงาน" ข้างตัวเลือก AI ใต้ช่องพิมพ์ (`web/src/ChatNotes.tsx`) สไตล์คัดจาก Desktop `chat.css` (`.chat-notes`)
+- ทดสอบ: `server/test/web-chat-notebook.test.ts`, `server/test/workspace-engine.test.ts` (บันทึกถึง AI ในรอบถัดไป), e2e "the chat notebook keeps notes…"
+
+## 2026-12-05 · หน้าผู้ดูแลเห็นว่าใครออนไลน์อยู่ พร้อมรูปโปรไฟล์ Google
+
+- เจ้าของขอ "ทำให้เห็นสถานะว่าใครออนไลน์อยู่พร้อมรูปโปรไฟล์ของเขา" รอบนี้ทำในแท็บผู้ดูแลระบบก่อน (พนักงานทั่วไปยังไม่เห็น)
+- ออนไลน์ = มีคำขอที่ลงชื่อแล้วภายใน 3 นาที (`server/src/gateway/presence.ts` เก็บในหน่วยความจำเท่านั้น รีสตาร์ตแล้วเริ่มว่าง) เว็บเรียก `GET /api/presence` ทุก 1 นาทีขณะเปิดแอป และทันทีเมื่อกลับมาที่แท็บ ไม่ส่งว่ากำลังทำอะไร
+- ชื่อและรูป: ID token ของ Google มี `name` / `picture` ตอนล็อกอิน Gateway เก็บลง `accounts` ใน `gateway-quotas.sqlite` (เพิ่มคอลัมน์ `name`, `picture` ให้ไฟล์เดิมเอง) รับเฉพาะ URL `https://lh3-6.googleusercontent.com/...`
+- รูปส่งให้หน้าเว็บผ่าน `GET /api/admin/photos/:id` เป็น data: URL ขนาด 96px (`server/src/gateway/photos.ts`, cache 6 ชม., ไม่เกิน 256 KB, เฉพาะ jpeg/png/webp/gif) จึงไม่ต้องแก้ CSP ของ nginx และ browser ของพนักงานไม่ติดต่อ Google เอง
+- `GET /api/admin/online` (ผู้ดูแลเท่านั้น) ตอบ id, อีเมล, ชื่อ, มีรูปไหม หรือรูปวาดที่พนักงานเลือกในโปรไฟล์ ไม่มีชื่องาน/แชต; `GET /api/admin/members` เพิ่มฟิลด์เดียวกัน
+- เว็บ (`web/src/CloudUsage.tsx`): ช่องแรกของ "วันนี้" เป็น "ออนไลน์ตอนนี้" รูปซ้อนกัน (เกิน 6 คนเป็น +N) + จำนวน และ "เข้าใช้วันนี้ x / y คน" อัปเดตทุก 30 วินาที; รายชื่อสมาชิกมีรูปและจุดเขียวสำหรับคนที่ออนไลน์ แสดงชื่อ Google แทนอีเมลเมื่อมี
+- ข้อจำกัด: คนที่ล็อกอินค้างไว้ก่อน deploy (cookie 15 วัน) จะยังไม่มีรูป Google จนกว่าจะล็อกอินใหม่ ระหว่างนั้นแสดงรูปวาดในโปรไฟล์หรืออักษรแรกของชื่อ
+- ทดสอบ: `server/test/gateway-members.test.ts` (ออนไลน์/หมดเวลา 3 นาที, เฉพาะผู้ดูแล, URL รูปไม่หลุดถึงหน้าเว็บ, cache รูป, ปฏิเสธ host อื่น), `server/test/gateway-auth.test.ts` (ชื่อ/รูปจาก token), e2e `test/e2e/cloud-workspace.spec.ts` "the administrator sees who is online now"
+- ยังไม่ deploy
 ## 2026-12-05 · Sandbox แยก runtime ของแต่ละ Workspace (systemd scope + Bubblewrap)
 
 - ก่อนหน้า: Gateway บน ik-node-01 เปิด runtime เป็น process ลูกธรรมดา (uid เดียวกัน) runtime เห็นข้อมูลทุกคนใน `/data` และ `/proc/<gateway>/environ` ที่มี secret ส่วน `isolated` เดิมใช้ได้เฉพาะ provider จำลอง

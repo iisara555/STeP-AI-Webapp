@@ -20,6 +20,7 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { ReceiptService } from './receipts.ts';
+import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
@@ -28,6 +29,8 @@ import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
 import { fileInvites } from './invites.ts';
 import { systemStatus } from './system-status.ts';
+import { Presence } from './presence.ts';
+import { PhotoCache } from './photos.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -151,10 +154,21 @@ const quotas = {
 /** When each person was last written down as seen; at most once every few minutes, not on every request. */
 const lastSeen = new Map<string, number>();
 const SEEN_EVERY_MS = 5 * 60_000;
-function recordIdentity(who: { userId: string; email: string }) {
+/** The Google name and photo last written per person, so a sign-in rewrites them only when they changed. */
+const googleProfiles = new Map<string, string>();
+function recordIdentity(who: { userId: string; email: string; name?: string; picture?: string }) {
   emails.set(who.userId, who.email);
   const at = Date.now();
-  if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+  const google = who.name || who.picture ? JSON.stringify([who.name ?? '', who.picture ?? '']) : '';
+  if (google && googleProfiles.get(who.userId) !== google) {
+    googleProfiles.set(who.userId, google);
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.profile(who.userId, who.email, new Date(at).toISOString(), who);
+    } catch {
+      // The page shows the person's initial instead; signing in never fails because of it.
+    }
+  } else if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
     lastSeen.set(who.userId, at);
     try {
       quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
@@ -176,6 +190,14 @@ const runs = new RunService(manager, audit, quotas, Date.now, quotaStore);
 const ocrUrl = process.env.STEP_OCR_URL || undefined;
 if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
   console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
+  process.exit(2);
+}
+// The organization's meeting transcriber on this machine (deploy/thai-asr); unset means recording is not offered.
+const asrSocket = process.env.STEP_ASR_SOCKET || undefined;
+if (asrSocket && !asrSocket.startsWith('/')) {
+  console.error(
+    'STEP_ASR_SOCKET ต้องเป็นที่อยู่เต็มของ socket บนเครื่องนี้ เช่น /home/<user>/step-thai-asr/run/asr.sock',
+  );
   process.exit(2);
 }
 const domains = list(env('STEP_ALLOWED_DOMAINS'));
@@ -218,6 +240,11 @@ const google = googleClientId
       audit,
     })
   : undefined;
+// Per-file and per-person limits in MB; documents live in each Workspace's files folder.
+const files = new FileStore(manager, {
+  fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
+  userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
+});
 const server = createGateway({
   manager,
   runs,
@@ -239,7 +266,6 @@ const server = createGateway({
   quotas,
   origin: env('STEP_APP_ORIGIN'),
   skills: skillLibrary(),
-  // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
   memories: new MemoryStore(dataRoot),
   profiles,
   schedules,
@@ -257,10 +283,18 @@ const server = createGateway({
       }),
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
-  files: new FileStore(manager, {
-    fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
-    userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
-  }),
+  files,
+  ...(asrSocket
+    ? {
+        meetingAudio: new MeetingAudioService({
+          dataRoot,
+          files,
+          socket: asrSocket,
+          audit,
+          minutesPerDay: number('STEP_ASR_MINUTES_PER_DAY', DEFAULT_MINUTES_PER_DAY),
+        }),
+      }
+    : {}),
   authenticate: remember(
     googleIdTokenAuth({
       clientId: env('STEP_GOOGLE_CLIENT_ID'),
@@ -272,6 +306,8 @@ const server = createGateway({
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
   accounts: quotaStore,
+  presence: new Presence(),
+  photos: new PhotoCache(),
   localAi: localAi && { model: localAi.model },
   organizationAi: tokens
     ? {

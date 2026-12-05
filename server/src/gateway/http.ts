@@ -41,6 +41,7 @@ import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type Sessio
 import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
+import type { MeetingAudioService } from './meeting-audio.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
@@ -63,6 +64,8 @@ export type GatewayOptions = {
   profiles?: ProfileStore;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
+  /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
+  meetingAudio?: MeetingAudioService;
   /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
@@ -70,6 +73,13 @@ export type GatewayOptions = {
   morningBrief?: MorningBriefService;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  /** Who has the app open now (any signed-in request marks them); without it nobody shows as online. */
+  presence?: {
+    touch(who: { userId: string; email: string }): void;
+    online(): { userId: string; email: string }[];
+  };
+  /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
+  photos?: { get(url: string): Promise<string | null> };
   /** The invite list the administrator manages; without it invites can only be changed on the server. */
   invites?: InviteList;
   /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
@@ -196,6 +206,15 @@ const STATUS: Record<string, number> = {
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
   RECEIPT_OCR_UNAVAILABLE: 503,
+  ASR_NOT_CONFIGURED: 503,
+  ASR_UNAVAILABLE: 503,
+  ASR_BUSY: 503,
+  ASR_QUEUE_FULL: 503,
+  AUDIO_BUSY: 409,
+  AUDIO_EMPTY: 400,
+  AUDIO_TOO_LARGE: 413,
+  AUDIO_UNSUPPORTED: 415,
+  QUOTA_DAILY_AUDIO: 429,
   VISION_LOCAL_UNSUPPORTED: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_LIMIT: 409,
@@ -286,10 +305,13 @@ export function createGateway(options: GatewayOptions) {
     memories,
     profiles,
     receipts,
+    meetingAudio,
     schedules,
     google,
     morningBrief,
     accounts,
+    presence,
+    photos,
     invites,
     system,
     feedback,
@@ -490,12 +512,59 @@ export function createGateway(options: GatewayOptions) {
     return { saved: true, ...result };
   };
 
+  /**
+   * How a person appears on the administrator's page: the Google name and whether a photo exists (fetched separately
+   * by id), else the name and drawing they chose in their own profile.
+   */
+  const face = async (account: { userId: string; name?: string; picture?: string }) => {
+    const own = profiles ? await profiles.get(account.userId).catch(() => null) : null;
+    const name = account.name || own?.display_name || undefined;
+    return {
+      id: account.userId,
+      ...(name ? { name } : {}),
+      ...(account.picture && photos ? { photo: true } : own?.avatar ? { avatar: own.avatar } : {}),
+    };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    // The web app asks this every minute while it is open; being signed in is what marks the person online.
+    ['GET', /^\/api\/presence$/, async () => ({ ok: true })],
+    [
+      'GET',
+      /^\/api\/admin\/online$/,
+      // Who has the app open now, with the face the member page shows; nothing about what they are doing.
+      async ({ who }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const known = new Map((accounts?.accounts(today, 1) ?? []).map((a) => [a.userId, a]));
+        const online = presence?.online() ?? [];
+        const people = await Promise.all(
+          online.map(async (person) => ({
+            email: person.email,
+            you: person.userId === who.userId,
+            ...(await face(known.get(person.userId) ?? { userId: person.userId })),
+          })),
+        );
+        return { people: people.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email, 'th')) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/photos\/(g[0-9]{1,40})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const account = accounts?.accounts(today, 1).find((a) => a.userId === params[0]);
+        const src = account?.picture && photos ? await photos.get(account.picture) : null;
+        if (!src) throw new GatewayError('NOT_FOUND');
+        return { src };
+      },
+    ],
     [
       'GET',
       /^\/api\/admin\/members$/,
@@ -517,6 +586,7 @@ export function createGateway(options: GatewayOptions) {
                 you: email === who.email,
                 ...(account
                   ? {
+                      ...(await face(account)),
                       lastSeen: account.lastSeen,
                       runsRecent: account.runsRecent,
                       ...(await usageOf(account.userId)),
@@ -737,6 +807,22 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ who, params }) => manager.chatNotes(who.userId, params[0], params[1]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ req, who, params }) => {
+        const { notes } = parseBody(
+          z.object({ notes: z.array(z.string().max(2000)).max(20) }).strict(),
+          await readJson(req),
+        );
+        return manager.chatNotesSave(who.userId, params[0], { sessionId: params[1], notes });
+      },
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ who, params }) => manager.draft(who.userId, params[0], params[1]),
     ],
@@ -938,8 +1024,54 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
     ],
+    // Meeting transcription (docs/meeting-audio.md): whether it is offered here and the minutes left today.
+    [
+      'GET',
+      /^\/api\/meeting-audio\/status$/,
+      async ({ who }) => meetingAudio?.status(who.userId) ?? { available: false, minutesLeft: 0 },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/meeting-audio$`),
+      // The body is the recording; ?type= its MIME type, ?name= a picked file's own name (none for a recording).
+      async ({ req, res, who, params }) => {
+        if (!meetingAudio) throw new GatewayError('ASR_NOT_CONFIGURED');
+        await manager.get(who.userId, params[0]);
+        const query = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const type = query.get('type') ?? '';
+        const name = query.get('name') ?? undefined;
+        if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
+        const job = await meetingAudio.start(who.userId, params[0], req, { type, name });
+        res.statusCode = 202;
+        return job;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.get(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})\/cancel$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.cancel(who.userId, params[0]);
+      },
+    ],
     // Whether receipts can be checked here, so the web can say so before anyone uploads one.
-    ['GET', /^\/api\/receipts\/status$/, async () => ({ available: Boolean(receipts?.available) })],
+    // `pictures`: the picture itself goes to the organization's AI, which the web's consent must say.
+    [
+      'GET',
+      /^\/api\/receipts\/status$/,
+      async ({ who }) => ({
+        available: Boolean(receipts?.available),
+        pictures: receipts?.available ? await receipts.readsPicturesFor(who.userId) : false,
+      }),
+    ],
     ['GET', /^\/api\/receipts$/, async ({ who }) => (receipts ? receipts.list(who.userId) : [])],
     [
       'POST',
@@ -1429,6 +1561,7 @@ export function createGateway(options: GatewayOptions) {
           if (!who) throw new GatewayError('UNAUTHENTICATED');
           const created = sessions.store.create({ userId: who.userId, email: who.email });
           sessions.onAuthenticated?.(who);
+          presence?.touch(who);
           res.setHeader(
             'Set-Cookie',
             sessionCookieHeader(created.token, {
@@ -1485,6 +1618,7 @@ export function createGateway(options: GatewayOptions) {
       }
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
+      presence?.touch(who);
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);
       if (req.method === 'GET' && events) return await stream(req, res, who, events[1], url);

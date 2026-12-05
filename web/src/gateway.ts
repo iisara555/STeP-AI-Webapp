@@ -19,6 +19,7 @@ import {
   type HostQuestion,
   type HostWorkspaceEvent,
   type WorkPlanView,
+  type ChatNotebook,
 } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
@@ -845,6 +846,23 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               )
             ).plan;
           }
+          case 'session.notes': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'GET',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+            );
+          }
+          case 'session.notesSave': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+              {
+                notes: input.notes,
+              },
+            );
+          }
           case 'message.feedback': {
             const { workspaceId, sessionId } = splitConversation(input.id);
             return request<{ rating: 'good' | 'fix' | null }>(
@@ -956,6 +974,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/usage');
           case 'cloud.members':
             return request('GET', '/api/admin/members');
+          case 'cloud.presence':
+            return request('GET', '/api/presence');
+          case 'cloud.online':
+            return request('GET', '/api/admin/online');
+          case 'cloud.photo':
+            return request('GET', `/api/admin/photos/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'cloud.openrouter':
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
@@ -1042,8 +1066,35 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
             );
           }
+          case 'meeting.status':
+            return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
+          case 'meeting.start': {
+            // The recording goes once to the task's Workspace (the transcript is saved there), else the home one.
+            const workspaceId =
+              typeof input.workspace === 'string' && /^ws_[0-9a-f]{32}$/.test(input.workspace)
+                ? input.workspace
+                : await homeWorkspace();
+            if (!(input.file instanceof Blob)) throw new ApiError('AUDIO_FORMAT_INVALID');
+            const query = new URLSearchParams({ type: String(input.type ?? '').slice(0, 100) });
+            if (input.name) query.set('name', String(input.name).slice(0, 400));
+            const response = await gatewayFetch(
+              'POST',
+              `/api/workspaces/${workspaceId}/meeting-audio?${query}`,
+              { file: input.file },
+              10 * 60_000,
+            );
+            return response.json();
+          }
+          case 'meeting.read':
+          case 'meeting.cancel': {
+            const id = String(input.id ?? '');
+            if (!/^aud_[0-9a-f]{32}$/.test(id)) throw new ApiError('ACCESS_DENIED');
+            return action === 'meeting.read'
+              ? request('GET', `/api/meeting-audio/${id}`)
+              : request('POST', `/api/meeting-audio/${id}/cancel`);
+          }
           case 'receipt.status':
-            return request<{ available: boolean }>('GET', '/api/receipts/status');
+            return request<{ available: boolean; pictures?: boolean }>('GET', '/api/receipts/status');
           case 'receipt.history':
             return Promise.all((await request<GatewayReceipt[]>('GET', '/api/receipts')).map(toReceiptRun));
           case 'receipt.review': {

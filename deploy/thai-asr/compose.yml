@@ -1,0 +1,54 @@
+# The organization's Thai meeting transcription (docs/meeting-audio.md). No network: the Gateway is the one caller,
+# through the socket in ./run, and checks who is signed in. Copy this folder to the server (for example
+# ~/step-thai-asr), set STEP_REPO in .env, `mkdir -p engine run`, then:
+#   docker compose build
+#   docker compose run --rm install        (once; downloads ~190 MB, every file checked by SHA-256)
+#   docker compose up -d asr
+name: step-thai-asr
+x-common: &common
+  build: .
+  image: step-thai-asr:1
+  # The host owner's uid and group, so the Gateway (same user) can use the socket and the files stay theirs.
+  user: '${STEP_ASR_UID:-1000}:${STEP_ASR_GID:-1000}'
+  working_dir: /app
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options: { max-size: '1m', max-file: '3' }
+
+services:
+  asr:
+    <<: *common
+    restart: unless-stopped
+    network_mode: none
+    command: ['node', '--import', 'tsx', 'server/src/meeting-asr/main.ts']
+    environment:
+      STEP_ASR_ENGINE: /opt/asr
+      STEP_ASR_SOCKET: /run/asr/asr.sock
+      STEP_ASR_THREADS: ${STEP_ASR_THREADS:-4}
+    volumes:
+      - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
+      - ./engine:/opt/asr:ro
+      - ./run:/run/asr
+    read_only: true
+    # The recording and its 16 kHz copy live here only while being read: an hour is about 60 + 115 MB.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=768m,uid=${STEP_ASR_UID:-1000},gid=${STEP_ASR_GID:-1000}
+    pids_limit: 64
+    mem_limit: 4g
+    cpus: ${STEP_ASR_THREADS:-4}
+
+  # Once, and again only to change the model: Desktop's installer with Desktop's pins, the only time it goes online.
+  install:
+    <<: *common
+    profiles: [install]
+    command: ['node', '--import', 'tsx', 'server/src/meeting-asr/main.ts', '--install']
+    environment:
+      STEP_ASR_ENGINE: /opt/asr
+      HOME: /tmp
+    volumes:
+      - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
+      - ./engine:/opt/asr
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m

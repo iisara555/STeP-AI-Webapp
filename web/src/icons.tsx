@@ -12,6 +12,7 @@ import {
   ThumbsUp as StillThumbsUp,
   Timer as StillTimer,
   CalendarClock as StillCalendarClock,
+  Camera as StillCamera,
   CalendarDays as StillCalendarDays,
   Brain as StillBrain,
   Check as StillCheck,
@@ -27,6 +28,7 @@ import {
   Eye as StillEye,
   ExternalLink as StillExternalLink,
   FileImage as StillFileImage,
+  FileAudio as StillFileAudio,
   FileText as StillFileText,
   FolderOpen as StillFolderOpen,
   Heading2 as StillHeading2,
@@ -41,6 +43,7 @@ import {
   Megaphone as StillMegaphone,
   Menu as StillMenu,
   MessageSquare as StillMessageSquare,
+  Mic as StillMic,
   MessageSquareWarning as StillMessageSquareWarning,
   PanelLeft as StillPanelLeft,
   Pause as StillPause,
@@ -166,11 +169,13 @@ export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse'
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
 export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
+export const Camera = /* @__PURE__ */ animated(StillCamera, 'Camera', 'pulse');
 export const CalendarDays = /* @__PURE__ */ animated(StillCalendarDays, 'CalendarDays', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
 export const Eye = /* @__PURE__ */ animated(StillEye, 'Eye', 'pulse');
 export const ExternalLink = /* @__PURE__ */ animated(StillExternalLink, 'ExternalLink', 'right');
 export const FileImage = /* @__PURE__ */ animated(StillFileImage, 'FileImage', 'document');
+export const FileAudio = /* @__PURE__ */ animated(StillFileAudio, 'FileAudio', 'document');
 export const FileText = /* @__PURE__ */ animated(StillFileText, 'FileText', 'document');
 export const FolderOpen = /* @__PURE__ */ animated(StillFolderOpen, 'FolderOpen', 'document');
 export const Heading2 = /* @__PURE__ */ animated(StillHeading2, 'Heading2', 'pulse');
@@ -190,6 +195,7 @@ export const MessageSquareWarning = /* @__PURE__ */ animated(
   'MessageSquareWarning',
   'pulse',
 );
+export const Mic = /* @__PURE__ */ animated(StillMic, 'Mic', 'turn');
 export const PanelLeft = /* @__PURE__ */ animated(StillPanelLeft, 'PanelLeft', 'pulse');
 export const Pause = /* @__PURE__ */ animated(StillPause, 'Pause', 'pulse');
 export const Play = /* @__PURE__ */ animated(StillPlay, 'Play', 'pulse');

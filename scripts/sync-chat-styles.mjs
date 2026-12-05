@@ -2,7 +2,7 @@
 // checkout: node scripts/sync-chat-styles.mjs <harness path>. The web renders answers with Desktop's own
 // chat-markdown.tsx (web/src/ChatAnswer.tsx), so it takes the matching rules unchanged, in Desktop's order.
 // The same run copies the rules of the chat controls the web shares with Desktop (command palette, / Skill menu,
-// feedback, answer time, working line and its waiting marks, task list dots and row buttons, the plan checklist) into web/src/desktop-ui.css, loaded with the app.
+// feedback, answer time, working line and its waiting marks, task list dots and row buttons, the plan checklist, the meeting recorder bar) into web/src/desktop-ui.css, loaded with the app.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,7 @@ const SELECTOR =
   /\.(rich-text|chat-(table|code|alert|chart|diagram|preview|html-frame|svg-frame)|chart-|hljs|dialog-backdrop)/;
 export const TARGET = 'web/src/chat-rich.css';
 const UI_SELECTOR =
-  /\.(dialog-backdrop|palette|slash-menu|feedback-actions|feedback-scope|feedback-check|feedback-field|feedback-report|answer-time|activity|thinking-|scribble-|retry-row|task-alert|session-actions|session-rename|tool-question|file-preview|work-plan)/;
+  /\.(dialog-backdrop|meeting-recorder-bar|recorder-|composer-chips|source-chip|palette|slash-menu|feedback-actions|feedback-scope|feedback-check|feedback-field|feedback-report|answer-time|activity|thinking-|scribble-|retry-row|task-alert|session-actions|session-rename|tool-question|file-preview|work-plan|chat-notes)/;
 export const UI_TARGET = 'web/src/desktop-ui.css';
 export const HEADER =
   '/* Copied from STeP Desktop by scripts/sync-chat-styles.mjs; edit Desktop, not this file. */\n';

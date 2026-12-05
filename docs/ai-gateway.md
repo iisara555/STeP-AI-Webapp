@@ -143,6 +143,40 @@ Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 t
 คำขอต่อเนื่องใช้บริบทของบทสนทนาเดิมตามการทำงานของแชต การเลือก Local LLM ใช้ปลายทางบนเครื่องนั้น
 หากปลายทางขัดข้อง ระบบแสดงข้อผิดพลาดและให้ผู้ใช้เลือกแหล่ง AI ใหม่เอง งานตั้งเวลาและตรวจใบเสร็จใช้ค่าขององค์กร
 
+## โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (เช่น Ollama บน Colab)
+
+โมเดลใน `ai-gateway.json` ที่มี `endpoint` จะไม่ไป OpenRouter แต่ไปที่เซิร์ฟเวอร์ OpenAI-compatible ของเราเอง
+ที่อยู่และ key อยู่ในไฟล์บน server (อ่านใหม่ทุกคำขอ ไม่ต้อง restart) ไม่อยู่ในไฟล์ตั้งค่า แชต หรือ repo
+`allowUsers` ให้เฉพาะคนในรายการเห็นและใช้โมเดลนี้ (Desktop และเว็บ) เซิร์ฟเวอร์ของเราไม่มี ZDR แบบ OpenRouter จึงควรใช้คู่กันเสมอ
+
+```json
+{
+  "id": "step-colab",
+  "label": "Qwen 3.5 9B (ทดลอง)",
+  "upstream": "qwen3.5:9b",
+  "price": { "input": 0, "output": 0 },
+  "maxOutputTokens": 4096,
+  "endpoint": {
+    "baseUrlFile": "/home/itsara/step-ai-gateway/colab/base-url",
+    "keyFile": "/home/itsara/step-ai-gateway/colab/api-key",
+    "connectTimeoutSeconds": 90,
+    "reasoningEffort": "none"
+  },
+  "allowUsers": ["itsara@step.cmu.ac.th"],
+  "fallback": "step-chat",
+  "vision": false
+}
+```
+
+- ใส่/เปลี่ยนที่อยู่: `bash deploy/ai-gateway/set-own-server.sh` (ถาม BASE_URL ทุกครั้ง ถาม key ครั้งแรก หรือเมื่อใส่ `--key`, key พิมพ์แล้วไม่แสดง)
+  สคริปต์ตรวจ `/models` ให้ทันทีและบอกว่า 401 = key ไม่ตรง, 502/530 = Tunnel หรือ Ollama ไม่ทำงาน
+- ไม่มีไฟล์ที่อยู่, ที่อยู่ไม่ใช่ https, key ไฟล์ไม่ใช่ chmod 600, เซิร์ฟเวอร์ตอบ 5xx/404/429 หรือไม่เริ่มตอบใน `connectTimeoutSeconds`
+  คำขอไปที่ `fallback` 1 ครั้ง (เช่น `step-chat`) ผู้ใช้ไม่เห็น error
+- คำขอที่ส่งไปมีเฉพาะฟิลด์ OpenAI ปกติ ไม่มี `provider` / `user` / `usage` ของ OpenRouter บันทึกในยอดใช้เป็น $0 (ตาม `price`)
+- โมเดลที่มี `allowUsers` ตั้งเป็น `default` หรือ `routes.images` ไม่ได้ `vision: false` ส่งรูปไปโมเดลอ่านรูปขององค์กรแทน
+- Quick tunnel (`trycloudflare.com`) เปลี่ยนที่อยู่ทุกครั้งที่ Colab เริ่มใหม่ ถ้าใช้นานควรทำ named tunnel กับโดเมนขององค์กรให้ที่อยู่คงที่
+- Colab ฟรีไม่อนุญาตให้รันเป็น server ให้ผู้อื่นใช้ และเอกสารที่ส่งไปประมวลผลบนเครื่องของ Google จึงเหมาะกับการทดลองของผู้ดูแลเท่านั้น
+
 ## ประมาณค่าใช้จ่าย (ราคาจาก OpenRouter `/api/v1/models` วันที่ 18 พ.ย. 2026)
 
 งบ 4,000 บาท ที่ราว 33 บาท/ดอลลาร์ หักค่าธรรมเนียมซื้อเครดิตด้วยบัตร 5.5% ได้เครดิตราว **$115**
