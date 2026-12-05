@@ -43,6 +43,7 @@ export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได�
 
 function scriptedDriver(): RuntimeDriver {
   const plans = new Map<string, unknown>();
+  const notebooks = new Map<string, { text: string; at: string }[]>();
   const conversations = new Map<
     string,
     {
@@ -142,6 +143,20 @@ function scriptedDriver(): RuntimeDriver {
             };
           }
           if (method === 'plan') return plans.get(params.sessionId) ?? null;
+          if (method === 'chatNotes' || method === 'chatNotesSave') {
+            if (method === 'chatNotesSave')
+              notebooks.set(
+                params.sessionId,
+                [...new Set((params.notes as string[]).map((n) => n.trim()).filter(Boolean))].map((text) => ({
+                  text,
+                  at: new Date().toISOString(),
+                })),
+              );
+            return {
+              notes: notebooks.get(params.sessionId) ?? [],
+              documents: plans.has(params.sessionId) ? ['คู่มือการจัดอบรม (สังเคราะห์)'] : [],
+            };
+          }
           if (method === 'answerQuestion') {
             questions.respond(params.questionId, params.answer);
             return { ok: true };

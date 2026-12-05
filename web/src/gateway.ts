@@ -19,6 +19,7 @@ import {
   type HostQuestion,
   type HostWorkspaceEvent,
   type WorkPlanView,
+  type ChatNotebook,
 } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
@@ -844,6 +845,23 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan`,
               )
             ).plan;
+          }
+          case 'session.notes': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'GET',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+            );
+          }
+          case 'session.notesSave': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+              {
+                notes: input.notes,
+              },
+            );
           }
           case 'message.feedback': {
             const { workspaceId, sessionId } = splitConversation(input.id);

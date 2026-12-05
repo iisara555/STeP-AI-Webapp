@@ -32,6 +32,8 @@ export type WorkPlanView = {
     reason?: string;
   };
 };
+/** A conversation's notebook (สมุดงาน): the employee's notes and the STeP documents its answers used. */
+export type ChatNotebook = { notes: { text: string; at: string }[]; documents: string[] };
 export interface Host {
   demo: boolean;
   call<T = unknown>(action: string, input?: Record<string, unknown>): Promise<T>;
