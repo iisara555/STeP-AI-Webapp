@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-05 · AI gateway: โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (Qwen 3.5 9B บน Colab) เฉพาะบางคน
+
+- เจ้าของรัน Qwen 3.5 9B ด้วย Ollama บน Colab ผ่าน Cloudflare Tunnel + API key ทดสอบผ่านแล้ว อยากลองใช้ผ่าน "AI ขององค์กร" โดยไม่ใส่ key ลง Desktop หรือเว็บ
+- `server/src/ai-proxy/config.ts`: โมเดลมี `endpoint` (`baseUrlFile`, `keyFile`, `connectTimeoutSeconds`, `reasoningEffort`) และ `allowUsers`; โมเดลที่จำกัดคนเป็น default หรือ `routes.images` ไม่ได้
+- `server/src/ai-proxy/proxy.ts`: อ่านที่อยู่และ key จากไฟล์ทุกคำขอ (https เท่านั้น ยกเว้น loopback, key ต้อง chmod 600) ส่งเฉพาะฟิลด์ OpenAI ไม่ถาม OpenRouter เรื่องค่าใช้จ่าย เซิร์ฟเวอร์ไม่พร้อม/ไม่ตอบ/ไม่มีที่อยู่ → `fallback` 1 ครั้ง; `/v1/models` และ chat ซ่อนโมเดลจากคนที่ไม่อยู่ใน `allowUsers` (รวมโมเดล Workspace ที่ผู้ดูแลเลือก)
+- `deploy/ai-gateway/set-own-server.sh`: เจ้าของวาง BASE_URL / พิมพ์ key บน server เอง แล้วตรวจ `/models` ให้
+- ทดสอบ: `server/test/ai-proxy-own-server.test.ts` (8 เคส)
+- ยังไม่ deploy: ต้อง checkout ใน `~/step-ai-gateway/app` + restart `step-ai-gateway` และเพิ่ม `step-colab` ใน `ai-gateway.json` (เจ้าของอนุมัติ)
+
 ## 2026-12-05 · แชตยาวบนเว็บ: สมุดงานของแชต + อ่านข้อความเก่าตรงตัว (เฟส 3 ของแผนแชตยาว)
 
 - `harness` → `desktop-v0.6.55`: engine ส่ง `<chat_notes>` ทุกรอบของแชต (ไม่ถูกย่อ) และเมื่อแชตถูกย่อจะบอก AI ว่ารอบ 1–N ถูกสรุปไว้ ให้เปิดอ่านตรงตัวด้วย `session_search` `chat_read` แทนการเดา
