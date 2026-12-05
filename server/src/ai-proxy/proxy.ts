@@ -4,7 +4,7 @@
 // Zero Data Retention, and stops a person, department or the whole organization at its monthly cap.
 // Prompts and answers pass through in memory only: nothing here logs or stores their text.
 import { randomUUID, createHash } from 'node:crypto';
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import type { KnowledgeFeedFile } from './knowledge-feed.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -17,6 +17,7 @@ import {
   defaultImageModel,
   inputModalities,
   readerFor,
+  openTo,
   OpenRouterModelId,
   type AiGatewayConfig,
   type AiImageModel,
@@ -301,6 +302,12 @@ export function createAiProxy(options: AiProxyOptions) {
     body.model = model.upstream;
     body.max_tokens = Math.max(1, Math.min(asked ?? model.maxOutputTokens, model.maxOutputTokens));
     if (body.stream === true) body.stream_options = { include_usage: true };
+    if (model.endpoint) {
+      // The organization's own server: plain OpenAI fields only, nothing OpenRouter-specific and no pseudonym.
+      delete body.reasoning;
+      if (model.endpoint.reasoningEffort) body.reasoning_effort = model.endpoint.reasoningEffort;
+      return body;
+    }
     body.usage = { include: true };
     // Zero Data Retention and no training on our prompts, on every request, whatever the account settings are.
     const providers = model.providers ?? config.providers;
@@ -321,7 +328,7 @@ export function createAiProxy(options: AiProxyOptions) {
     model: AiModel,
     estimateTokens: number,
   ): Promise<Cost> {
-    if (generationId && /^[\w-]{1,120}$/.test(generationId)) {
+    if (!model.endpoint && generationId && /^[\w-]{1,120}$/.test(generationId)) {
       for (const delay of settleDelays) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
@@ -353,7 +360,7 @@ export function createAiProxy(options: AiProxyOptions) {
   async function chat(req: IncomingMessage, res: ServerResponse, who: Who) {
     const config = await settings();
     const input = await readJson(req);
-    const asked = config.models.find((m) => m.id === input.model);
+    const asked = config.models.find((m) => m.id === input.model && openTo(m, who.email));
     if (!asked) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
@@ -366,8 +373,10 @@ export function createAiProxy(options: AiProxyOptions) {
     // model for official documents) is kept.
     const selected =
       who.cloud && !attachmentRoute && asked === defaultModel(config) ? await selectedCloudModelId() : null;
-    const modelForChat = selected ? await cloudModel(config, selected, key) : undefined;
-    if (selected?.includes('/') && !modelForChat)
+    const pickedForChat = selected ? await cloudModel(config, selected, key) : undefined;
+    // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
+    const modelForChat = pickedForChat && openTo(pickedForChat, who.email) ? pickedForChat : undefined;
+    if (selected?.includes('/') && !pickedForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
     const first = imageModel ?? modelForChat ?? asked;
     const department = await admit(config, who);
@@ -387,7 +396,7 @@ export function createAiProxy(options: AiProxyOptions) {
           const reason = await upstreamError(response);
           console.error('ai upstream', response.status, reason.code, model.id);
           await record('error', costOf(model, {}));
-          const fallback = config.models.find((m) => m.id === model.fallback);
+          const fallback = config.models.find((m) => m.id === model.fallback && openTo(m, who.email));
           // Providers down, overloaded or none left under our data rules: try the stand-in once.
           if (fallback && attempt === 0 && retryable(response.status) && !abort.signal.aborted) {
             model = fallback;
@@ -589,6 +598,7 @@ export function createAiProxy(options: AiProxyOptions) {
     who: Who,
     signal: AbortSignal,
   ): Promise<Response | undefined> {
+    if (model.endpoint) return ownServer(input, model, config, who, signal);
     const key = await openRouterKey();
     try {
       return await request(`${upstream}/chat/completions`, {
@@ -606,6 +616,50 @@ export function createAiProxy(options: AiProxyOptions) {
     } catch {
       if (signal.aborted) return undefined;
       throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+    }
+  }
+
+  /**
+   * One call to the organization's own server. A missing address, a server that does not start answering in time or
+   * cannot be reached comes back as a 503 response, so the model's fallback answers instead of the person seeing an
+   * error. Undefined when the employee went away.
+   */
+  async function ownServer(
+    input: Record<string, unknown>,
+    model: AiModel,
+    config: AiGatewayConfig,
+    who: Who,
+    signal: AbortSignal,
+  ): Promise<Response | undefined> {
+    const endpoint = model.endpoint!;
+    const down = (code: string) =>
+      new Response(JSON.stringify({ error: { code, message: code } }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      });
+    const base = await ownServerUrl(endpoint.baseUrlFile);
+    if (!base) return down('endpoint_not_set');
+    const key = endpoint.keyFile ? await ownServerKey(endpoint.keyFile) : undefined;
+    if (endpoint.keyFile && !key) return down('endpoint_key_missing');
+    const connect = new AbortController();
+    const timer = setTimeout(() => connect.abort(), endpoint.connectTimeoutSeconds * 1000);
+    try {
+      return await request(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(upstreamBody(input, model, config, who)),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, connect.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      });
+    } catch {
+      if (signal.aborted) return undefined;
+      return down(connect.signal.aborted ? 'endpoint_timeout' : 'endpoint_unreachable');
+    } finally {
+      // Only the wait for the first answer is limited; a long answer may stream on.
+      clearTimeout(timer);
     }
   }
 
@@ -683,7 +737,7 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'GET' && path === '/v1/models') {
         const config = await settings();
         const first = defaultModel(config);
-        const models = [first, ...config.models.filter((m) => m !== first)];
+        const models = [first, ...config.models.filter((m) => m !== first && openTo(m, who.email))];
         return send(res, 200, {
           object: 'list',
           // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
@@ -894,6 +948,35 @@ async function stream(
     (cost) => record(outcome, cost),
   );
   return { empty, tail };
+}
+
+/**
+ * The base URL of the organization's own server, from a file an administrator updates when the tunnel address changes.
+ * Only https, or http to this machine, so a typo cannot send prompts in the clear across the network.
+ */
+async function ownServerUrl(path: string) {
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim().replace(/\/+$/, '');
+  if (!text || text.length > 400) return undefined;
+  try {
+    const url = new URL(text);
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash) return undefined;
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && local)) return text;
+  } catch {
+    // not a URL
+  }
+  return undefined;
+}
+
+/** The own server's key: one line, from a file only its owner can read (like the OpenRouter key file). */
+async function ownServerKey(path: string) {
+  const info = await stat(path).catch(() => null);
+  if (!info || info.mode & 0o077) {
+    if (info) console.error('ไฟล์ key ของเซิร์ฟเวอร์ AI ต้อง chmod 600 จึงยังไม่ใช้');
+    return undefined;
+  }
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim();
+  return /^[\x21-\x7e]{8,500}$/.test(text) ? text : undefined;
 }
 
 /** The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. */
