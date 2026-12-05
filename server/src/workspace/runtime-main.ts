@@ -254,6 +254,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
         baseUrl: endpoint.baseUrl,
         model: endpoint.model,
         ...(endpoint.maxOutputTokens ? { maxOutputTokens: endpoint.maxOutputTokens } : {}),
+        ...(endpoint.contextWindow ? { contextWindow: endpoint.contextWindow } : {}),
         ready: true,
       });
     }

@@ -35,6 +35,7 @@ const SETTINGS = AiGatewayConfig.parse({
       upstream: 'anthropic/claude-haiku-5.5',
       price: { input: 0.1, output: 0.5 },
       maxOutputTokens: 8192,
+      contextWindow: 128_000,
       default: true,
     },
   ],
@@ -182,6 +183,14 @@ test('staff see the organization models by their STeP names, default first, neve
       [
         [8192, 8192],
         [32000, 32000],
+      ],
+    );
+    // The context window an administrator set, so Desktop keeps long chats within it; none = the app's own default.
+    assert.deepEqual(
+      body.data.map((m: any) => [m.context_length, m.top_provider.context_length]),
+      [
+        [128_000, 128_000],
+        [undefined, undefined],
       ],
     );
     assert.doesNotMatch(JSON.stringify(body), /anthropic|sonnet|haiku/);

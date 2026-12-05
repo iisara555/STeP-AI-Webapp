@@ -30,6 +30,11 @@ const Model = z
     /** USD per million tokens; used only when OpenRouter reports no cost for a request. */
     price: z.object({ input: Usd, output: Usd }).strict(),
     maxOutputTokens: z.number().int().min(256).max(128_000).default(8192),
+    /**
+     * The context window staff apps may fill, in tokens (at most the upstream model's own). Listed to Desktop as
+     * context_length, so a long chat keeps more of its history before it is shortened; unset = the app's 48,000 default.
+     */
+    contextWindow: z.number().int().min(16_384).max(2_000_000).optional(),
     default: z.boolean().optional(),
     /** Providers allowed for this model only (replaces the top-level list), e.g. FP8 hosts for an open model. */
     providers: ProviderSlugs.optional(),

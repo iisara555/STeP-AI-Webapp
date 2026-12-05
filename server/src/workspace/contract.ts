@@ -55,6 +55,11 @@ const EndpointGrant = z.object({
   token: z.string().max(4096).optional(),
   /** The answer length to ask for; without it the engine asks for 8,192 tokens, which cuts long drafts. */
   maxOutputTokens: z.number().int().min(256).max(65_536).optional(),
+  /**
+   * The model's context window in tokens. Without it the engine knows nothing about an organization model such as
+   * step-chat and keeps a long chat within 48,000 tokens; with it the engine uses 60% of the window (at most 160,000).
+   */
+  contextWindow: z.number().int().min(16_384).max(2_000_000).optional(),
 });
 
 /** Same host as the Gateway. Inference must not follow redirects away from this address. */
