@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-05 · ถอดเสียงประชุมบนเว็บแบบ Desktop (Typhoon ASR บน ik-node-01)
+
+- เจ้าของถาม "Typhoon ASR Real time ใน Desktop นำมาใช้ถอดประชุมได้ไหม แบบ Desktop" แล้วเลือก "แบบ Desktop" (อัดแล้วถอดหลังจบ ไม่ใช่ข้อความสด)
+- ตัวถอดเสียง `server/src/meeting-asr` + `deploy/thai-asr`: container ไม่มีเครือข่าย รับงานผ่าน unix socket, ffmpeg → 16 kHz, ตัดตามช่วงเงียบ ≤ 25 วิ, Typhoon ASR ผ่าน sherpa-onnx ด้วยไฟล์/pin/ตัวติดตั้งของ Desktop รายละเอียดใน `docs/meeting-audio.md`
+- Gateway `server/src/gateway/meeting-audio.ts`: รับเสียง คิวทีละไฟล์ บันทึกบทถอดความเป็น `.md` ใน Workspace ลบเสียงทันที โควตา 240 นาที/คน/วัน
+- เว็บใช้ตัวอัดเสียงและแถบอัดเสียงของ Desktop (`harness/desktop/src/meeting-recorder.tsx`) ผ่าน `web/src/meeting-audio.ts`; สไตล์แถบซิงก์จาก Desktop (`scripts/sync-chat-styles.mjs`); ปุ่มไมค์ขึ้นเมื่อเลือก Skill สรุปประชุม/รายงานการประชุม และแนบไฟล์เสียงได้; มีปุ่มด่วน "สรุปมติและ Action Items" / "ร่างรายงานการประชุม" แบบ Desktop
+- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): ป้อนรวด 230 วิ CER 13.6% จึงตัดตามช่วงเงียบ; ผ่าน container จริงของ PR นี้ CER 8.04% (WAV) / 8.28% (WebM) เร็วราว 26 เท่าของเวลาจริง RAM 1.64 GiB
+- sherpa-onnx-offline พิมพ์ path ไฟล์ทาง stderr และผล JSON ทาง stdout: อ่านผลจาก stdout ตามลำดับไฟล์เท่านั้น
+- ทดสอบ: `server/test/meeting-audio.test.ts` (ตัดท่อน, WAV, รูปแบบบทถอดความ, เจ้าของเท่านั้น, คิว, ยกเลิก, โควตา, ไฟล์ไม่ใช่เสียง/เงียบ, ไม่ทิ้งไฟล์เสียง), `test/meeting-audio-web.test.ts`
+- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET`, nginx `client_max_body_size` (ตอนนี้ 30m) และ `Permissions-Policy` ต้องเป็น `microphone=(self)` (เจ้าของต้องพิมพ์อนุมัติ)
+
 ## 2026-12-05 · AI gateway: โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (Qwen 3.5 9B บน Colab) เฉพาะบางคน
 
 - เจ้าของรัน Qwen 3.5 9B ด้วย Ollama บน Colab ผ่าน Cloudflare Tunnel + API key ทดสอบผ่านแล้ว อยากลองใช้ผ่าน "AI ขององค์กร" โดยไม่ใส่ key ลง Desktop หรือเว็บ

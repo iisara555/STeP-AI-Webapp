@@ -23,3 +23,5 @@ web/.impeccable/review/
 web/.impeccable/questions/
 .data/
 deploy/web-search/searxng/settings.yml
+deploy/thai-asr/engine/
+deploy/thai-asr/run/
