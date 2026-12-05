@@ -3827,3 +3827,59 @@ summary {
     grid-template-columns: 1fr;
   }
 }
+
+/* Who is online: Google photo (or drawing, or initial) with a small green mark; stacked in the admin tile. */
+.face {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.face .avatar-badge {
+  width: 32px;
+  height: 32px;
+}
+.presence-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.online-faces {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+.online-faces ul {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.online-faces li + li {
+  margin-left: -8px;
+}
+.online-faces .avatar-badge,
+.face-more {
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.online-faces .avatar-badge.has-picture {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    inset 0 0 0 1px var(--line);
+}
+.face-more {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--selected);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}

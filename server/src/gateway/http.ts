@@ -70,6 +70,13 @@ export type GatewayOptions = {
   morningBrief?: MorningBriefService;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  /** Who has the app open now (any signed-in request marks them); without it nobody shows as online. */
+  presence?: {
+    touch(who: { userId: string; email: string }): void;
+    online(): { userId: string; email: string }[];
+  };
+  /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
+  photos?: { get(url: string): Promise<string | null> };
   /** The invite list the administrator manages; without it invites can only be changed on the server. */
   invites?: InviteList;
   /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
@@ -290,6 +297,8 @@ export function createGateway(options: GatewayOptions) {
     google,
     morningBrief,
     accounts,
+    presence,
+    photos,
     invites,
     system,
     feedback,
@@ -490,12 +499,59 @@ export function createGateway(options: GatewayOptions) {
     return { saved: true, ...result };
   };
 
+  /**
+   * How a person appears on the administrator's page: the Google name and whether a photo exists (fetched separately
+   * by id), else the name and drawing they chose in their own profile.
+   */
+  const face = async (account: { userId: string; name?: string; picture?: string }) => {
+    const own = profiles ? await profiles.get(account.userId).catch(() => null) : null;
+    const name = account.name || own?.display_name || undefined;
+    return {
+      id: account.userId,
+      ...(name ? { name } : {}),
+      ...(account.picture && photos ? { photo: true } : own?.avatar ? { avatar: own.avatar } : {}),
+    };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    // The web app asks this every minute while it is open; being signed in is what marks the person online.
+    ['GET', /^\/api\/presence$/, async () => ({ ok: true })],
+    [
+      'GET',
+      /^\/api\/admin\/online$/,
+      // Who has the app open now, with the face the member page shows; nothing about what they are doing.
+      async ({ who }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const known = new Map((accounts?.accounts(today, 1) ?? []).map((a) => [a.userId, a]));
+        const online = presence?.online() ?? [];
+        const people = await Promise.all(
+          online.map(async (person) => ({
+            email: person.email,
+            you: person.userId === who.userId,
+            ...(await face(known.get(person.userId) ?? { userId: person.userId })),
+          })),
+        );
+        return { people: people.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email, 'th')) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/photos\/(g[0-9]{1,40})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const account = accounts?.accounts(today, 1).find((a) => a.userId === params[0]);
+        const src = account?.picture && photos ? await photos.get(account.picture) : null;
+        if (!src) throw new GatewayError('NOT_FOUND');
+        return { src };
+      },
+    ],
     [
       'GET',
       /^\/api\/admin\/members$/,
@@ -517,6 +573,7 @@ export function createGateway(options: GatewayOptions) {
                 you: email === who.email,
                 ...(account
                   ? {
+                      ...(await face(account)),
                       lastSeen: account.lastSeen,
                       runsRecent: account.runsRecent,
                       ...(await usageOf(account.userId)),
@@ -1445,6 +1502,7 @@ export function createGateway(options: GatewayOptions) {
           if (!who) throw new GatewayError('UNAUTHENTICATED');
           const created = sessions.store.create({ userId: who.userId, email: who.email });
           sessions.onAuthenticated?.(who);
+          presence?.touch(who);
           res.setHeader(
             'Set-Cookie',
             sessionCookieHeader(created.token, {
@@ -1501,6 +1559,7 @@ export function createGateway(options: GatewayOptions) {
       }
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
+      presence?.touch(who);
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);
       if (req.method === 'GET' && events) return await stream(req, res, who, events[1], url);

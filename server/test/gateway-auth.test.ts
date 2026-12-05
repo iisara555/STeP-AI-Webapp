@@ -52,6 +52,19 @@ test('an invited, verified Google account of the organization signs in with a st
   });
 });
 
+test('the Google name and photo come along at sign-in; a photo from anywhere else is dropped', async () => {
+  const picture = 'https://lh3.googleusercontent.com/a/ACg8ocSynthetic=s96-c';
+  assert.deepEqual(await auth()(token({ ...valid, name: ' สมชาย ทดสอบ ', picture })), {
+    userId: 'g110169484474386276334',
+    email: 'staff@step.example',
+    admin: true,
+    name: 'สมชาย ทดสอบ',
+    picture,
+  });
+  const other = await auth()(token({ ...valid, picture: 'https://evil.example/me.jpg' }));
+  assert.equal(other?.picture, undefined);
+});
+
 test('every other token is refused', async () => {
   const check = auth();
   const cases: [string, string | undefined][] = [
