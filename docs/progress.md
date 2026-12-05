@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-05 · ถอดเสียงประชุมบนเว็บแบบ Desktop (Typhoon ASR บน ik-node-01)
+
+- เจ้าของถาม "Typhoon ASR Real time ใน Desktop นำมาใช้ถอดประชุมได้ไหม แบบ Desktop" แล้วเลือก "แบบ Desktop" (อัดแล้วถอดหลังจบ ไม่ใช่ข้อความสด)
+- ตัวถอดเสียง `server/src/meeting-asr` + `deploy/thai-asr`: container ไม่มีเครือข่าย รับงานผ่าน unix socket, ffmpeg → 16 kHz, ตัดตามช่วงเงียบ ≤ 25 วิ, Typhoon ASR ผ่าน sherpa-onnx ด้วยไฟล์/pin/ตัวติดตั้งของ Desktop รายละเอียดใน `docs/meeting-audio.md`
+- Gateway `server/src/gateway/meeting-audio.ts`: รับเสียง คิวทีละไฟล์ บันทึกบทถอดความเป็น `.md` ใน Workspace ลบเสียงทันที โควตา 240 นาที/คน/วัน
+- เว็บใช้ตัวอัดเสียงและแถบอัดเสียงของ Desktop (`harness/desktop/src/meeting-recorder.tsx`) ผ่าน `web/src/meeting-audio.ts`; สไตล์แถบซิงก์จาก Desktop (`scripts/sync-chat-styles.mjs`); ปุ่มไมค์ขึ้นเมื่อเลือก Skill สรุปประชุม/รายงานการประชุม และแนบไฟล์เสียงได้; มีปุ่มด่วน "สรุปมติและ Action Items" / "ร่างรายงานการประชุม" แบบ Desktop
+- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): 17 เท่าของเวลาจริงที่ 4 thread, CER 8.3% เมื่อป้อนเป็นประโยค vs 13.6% เมื่อป้อนรวด 230 วิ
+- ทดสอบ: `server/test/meeting-audio.test.ts` (ตัดท่อน, WAV, รูปแบบบทถอดความ, เจ้าของเท่านั้น, คิว, ยกเลิก, โควตา, ไฟล์ไม่ใช่เสียง/เงียบ, ไม่ทิ้งไฟล์เสียง), `test/meeting-audio-web.test.ts`
+- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET` และขนาด body ของ nginx (เจ้าของต้องพิมพ์อนุมัติ)
+
 ## 2026-12-05 · หน้าผู้ดูแลเห็นว่าใครออนไลน์อยู่ พร้อมรูปโปรไฟล์ Google
 
 - เจ้าของขอ "ทำให้เห็นสถานะว่าใครออนไลน์อยู่พร้อมรูปโปรไฟล์ของเขา" รอบนี้ทำในแท็บผู้ดูแลระบบก่อน (พนักงานทั่วไปยังไม่เห็น)

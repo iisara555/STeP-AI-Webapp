@@ -76,6 +76,7 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
 
 - route: `GET /api/receipts/status`, `POST /api/workspaces/:ws/receipts?file=` (body = สำเนาที่เว็บปรับภาพแล้ว หรือว่างเพื่ออ่านไฟล์เดิม),
   `GET /api/receipts`, `GET /api/receipts/:id`, `PUT /api/receipts/:id/review`
+- ถอดเสียงประชุม (`docs/meeting-audio.md`): ตั้ง `STEP_ASR_SOCKET=<path ของ socket ของ deploy/thai-asr>`; route `GET /api/meeting-audio/status`, `POST /api/workspaces/:ws/meeting-audio?type=&name=` (body = เสียง), `GET /api/meeting-audio/:id`, `POST /api/meeting-audio/:id/cancel`
 - AI ขององค์กรอ่านภาพใบเสร็จเองเมื่อโมเดลรับภาพ (`STEP_RECEIPT_VISION=off` ปิด) และใช้ OCR สำรองเมื่อตั้ง `STEP_OCR_URL=http://127.0.0.1:8766` (รับเฉพาะ loopback) รายละเอียดใน `docs/receipts.md`
 
 ## งานตั้งเวลา (2026-11-29)
