@@ -208,29 +208,28 @@ export function joinTranscript(pieces: { start: number; text: string }[]): strin
 }
 
 /**
- * sherpa-onnx-offline prints each file's path, then its result as one JSON line, then `----`. One text per path in
- * order, put through Desktop's normalizeThaiAsrText (passed in), or null when any is missing.
+ * sherpa-onnx-offline writes each file's path to stderr and its result, one JSON line per file in the order the files
+ * were given, to stdout (measured on the server 2026-12-05: 8 files, 8 paths on stderr, 8 JSON lines on stdout).
+ * One text per file, put through Desktop's normalizeThaiAsrText (passed in), or null when the count is off.
  */
 export function resultsOf(
-  output: string,
-  paths: string[],
+  stdout: string,
+  count: number,
   normalize: (text: string) => string,
 ): string[] | null {
-  const lines = output.split(/\r?\n/).map((l) => l.trim());
   const texts: string[] = [];
-  for (const path of paths) {
-    const at = lines.indexOf(path);
-    const json = at >= 0 ? lines.slice(at + 1).find((l) => l.startsWith('{')) : undefined;
-    if (!json) return null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
     try {
-      const parsed = JSON.parse(json);
-      if (typeof parsed?.text !== 'string') return null;
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed?.text !== 'string') continue;
       texts.push(normalize(parsed.text));
     } catch {
       return null;
     }
   }
-  return texts;
+  return texts.length === count ? texts : null;
 }
 
 const KNOWN = new Set([

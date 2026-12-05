@@ -39,7 +39,12 @@
 3. `docker compose up -d asr` แล้วตรวจ `curl -s --unix-socket run/asr.sock http://asr/health` ได้ `{"ok":true,...}`
 4. Gateway ต้องเห็น socket: mount `~/step-thai-asr/run` เข้า container ของ Gateway (path เดียวกัน) แล้วใส่
    `STEP_ASR_SOCKET=/home/<user>/step-thai-asr/run/asr.sock` ใน `gateway.env` แล้ว recreate Gateway
-5. nginx หน้าเว็บ: `client_max_body_size` ของ `/gateway/` ต้องรับไฟล์เสียงได้ (อย่างน้อย 200m) หรือเท่าที่ตกลง
+5. nginx หน้าเว็บ (สองจุด):
+   - `client_max_body_size` ของ `/gateway/` ตอนนี้ 30m: อัดในเว็บใช้ราว 14 MB/ชม. แต่ไฟล์ m4a จากมือถือราว 60 MB/ชม.
+     จึงควรเป็น 200m (เท่าเพดานของ Gateway) หรือเท่าที่ตกลง
+   - header `Permissions-Policy` ตอนนี้มี `microphone=()` ซึ่งปิดไมค์ทั้งหน้า ต้องเปลี่ยนเป็น `microphone=(self)` ไม่งั้นกดอัดแล้วเบราว์เซอร์ปฏิเสธทันที
+     (การเลือกไฟล์เสียงยังใช้ได้)
+   - Gateway รันเป็น uid 1000 ตรงกับตัวถอดเสียง socket (0660) จึงเชื่อมกันได้โดยไม่ต้องเปิดสิทธิ์เพิ่ม
 
 ## ปิด
 

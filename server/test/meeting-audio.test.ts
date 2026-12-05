@@ -111,21 +111,17 @@ test('the transcript reads like Desktop: a time, then the words, a new paragraph
   assert.equal(text, '[00:00]\nเปิดประชุม วาระที่หนึ่ง\n\n[02:10]\nวาระที่สอง\n\n[1:02:05]\nปิดประชุม');
 });
 
-test('sherpa-onnx results are matched to their files and spelled as Desktop spells them', () => {
-  const output = [
-    '/tmp/read-x/0.wav',
+test('sherpa-onnx results are read from stdout in file order and spelled as Desktop spells them', () => {
+  // The paths go to stderr; only the JSON results are on stdout, one per file.
+  const stdout = [
     '{"lang": "", "text": "ประชุมสํานักงาน", "timestamps": []}',
-    '----',
-    '/tmp/read-x/1.wav',
     '{"lang": "", "text": "  วาระ   ที่สอง ", "timestamps": []}',
-    '----',
-    'num threads: 4',
+    '',
   ].join('\n');
-  assert.deepEqual(resultsOf(output, ['/tmp/read-x/0.wav', '/tmp/read-x/1.wav'], normalizeThaiAsrText), [
-    'ประชุมสำนักงาน',
-    'วาระ ที่สอง',
-  ]);
-  assert.equal(resultsOf(output, ['/tmp/read-x/2.wav'], normalizeThaiAsrText), null);
+  assert.deepEqual(resultsOf(stdout, 2, normalizeThaiAsrText), ['ประชุมสำนักงาน', 'วาระ ที่สอง']);
+  // A missing result or a cut line never shifts texts onto the wrong piece.
+  assert.equal(resultsOf(stdout, 3, normalizeThaiAsrText), null);
+  assert.equal(resultsOf('{"text": "ตัดกลาง', 1, normalizeThaiAsrText), null);
 });
 
 test('audio types and names map to what the transcriber is told', () => {

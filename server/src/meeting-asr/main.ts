@@ -82,12 +82,12 @@ const read: Reader = async (pieces, signal) => {
           timeout: 10 * 60_000,
         },
       );
+      // Only stdout holds the results; stderr (paths and progress) is drained and dropped.
       let text = '';
-      const take = (chunk: Buffer) => {
+      child.stdout.on('data', (chunk: Buffer) => {
         if (text.length < 2_000_000) text += chunk.toString('utf8');
-      };
-      child.stdout.on('data', take);
-      child.stderr.on('data', take);
+      });
+      child.stderr.resume();
       child.on('error', () => reject(new Error(signal.aborted ? 'CANCELLED' : 'AUDIO_TRANSCRIPTION_FAILED')));
       child.on('close', (code) =>
         code === 0
@@ -95,7 +95,7 @@ const read: Reader = async (pieces, signal) => {
           : reject(new Error(signal.aborted ? 'CANCELLED' : 'AUDIO_TRANSCRIPTION_FAILED')),
       );
     });
-    const texts = resultsOf(output, paths, normalizeThaiAsrText);
+    const texts = resultsOf(output, paths.length, normalizeThaiAsrText);
     if (!texts) throw new Error('AUDIO_TRANSCRIPTION_FAILED');
     return texts;
   } finally {
