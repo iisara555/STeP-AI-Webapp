@@ -28,6 +28,8 @@ import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
 import { fileInvites } from './invites.ts';
 import { systemStatus } from './system-status.ts';
+import { Presence } from './presence.ts';
+import { PhotoCache } from './photos.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -132,10 +134,21 @@ const quotas = {
 /** When each person was last written down as seen; at most once every few minutes, not on every request. */
 const lastSeen = new Map<string, number>();
 const SEEN_EVERY_MS = 5 * 60_000;
-function recordIdentity(who: { userId: string; email: string }) {
+/** The Google name and photo last written per person, so a sign-in rewrites them only when they changed. */
+const googleProfiles = new Map<string, string>();
+function recordIdentity(who: { userId: string; email: string; name?: string; picture?: string }) {
   emails.set(who.userId, who.email);
   const at = Date.now();
-  if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+  const google = who.name || who.picture ? JSON.stringify([who.name ?? '', who.picture ?? '']) : '';
+  if (google && googleProfiles.get(who.userId) !== google) {
+    googleProfiles.set(who.userId, google);
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.profile(who.userId, who.email, new Date(at).toISOString(), who);
+    } catch {
+      // The page shows the person's initial instead; signing in never fails because of it.
+    }
+  } else if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
     lastSeen.set(who.userId, at);
     try {
       quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
@@ -253,6 +266,8 @@ const server = createGateway({
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
   accounts: quotaStore,
+  presence: new Presence(),
+  photos: new PhotoCache(),
   localAi: localAi && { model: localAi.model },
   organizationAi: tokens
     ? {

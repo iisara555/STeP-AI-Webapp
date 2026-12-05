@@ -972,3 +972,30 @@ test('an approved plan shows as a checklist and its open tasks go on with ทำ
   await expect(page.locator('details.work-plan')).toContainText('เสร็จ 2/2', { timeout: 15000 });
   expect(pageErrors).toEqual([]);
 });
+
+test('the administrator sees who is online now, with their photo', async ({ page }, info) => {
+  // The employee has the app open; signing in is enough to count.
+  await signInCloud(page);
+  await page.goto(APP);
+  await signInCloud(page, 'e2e-admin');
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+  const tile = page.locator('.online-now');
+  await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
+  const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
+  await expect(faces.getByRole('listitem')).toHaveCount(2);
+  await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(tile.locator('img')).toHaveCount(2);
+  // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
+  const members = page.locator('.cloud-members');
+  await expect(members.getByText('สมใจ ทดสอบ')).toBeVisible();
+  await expect(members.locator('.presence-dot')).toHaveCount(2);
+  await expect(members.getByText('new@step.example')).toBeVisible();
+  if (process.env.STEP_SCREENSHOTS) {
+    await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
+    await members.scrollIntoViewIfNeeded();
+    await members.screenshot({
+      path: `${process.env.STEP_SCREENSHOTS}/online-members-${info.project.name}.png`,
+    });
+  }
+});
