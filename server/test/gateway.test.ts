@@ -442,6 +442,8 @@ test('the Skills page lists the pinned harness Skills staff may use, and a run c
   assert.equal(sustainable?.title, 'จัดงานอีเวนต์ยั่งยืนและคาร์บอนต่ำ');
   assert.match((await library.read('sustainable-event'))?.instructions ?? '', /^---/);
   assert.equal(await library.usable('sustainable-event'), true);
+  // Opened ahead of the harness pin that ships it: listed once the pin has the Skill, still as a draft.
+  assert.ok(WEB_DRAFT_SKILLS.has('step-calendar-scheduler'));
   // Other drafts of this pin stay hidden.
   assert.ok(!keys.includes('event-planner-pro'));
 
