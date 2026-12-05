@@ -1,9 +1,9 @@
-// Cloud Workspace: each person's own usage against their limits, and the administrator's page (today's overview,
-// the machine's checks, the member list with invites). Counts and sizes only; the Gateway never sends file, Workspace
+// Cloud Workspace: each person's own usage against their limits, and the administrator's page (who is online now,
+// today's overview, the machine's checks, the member list with invites). Counts and sizes only; the Gateway never sends file, Workspace
 // or conversation names here.
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Host } from './host.ts';
-import { number } from './components.tsx';
+import { Avatar, number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
@@ -19,14 +19,65 @@ type Usage = {
   runs: { today: number; perDay: number; active: number; activeLimit: number };
   workspaces: { count: number; limit: number };
 };
-type Member = Partial<Usage> & {
-  email: string;
-  admin: boolean;
-  you: boolean;
-  lastSeen?: string;
-  runsRecent?: number;
-};
+/** How a person appears: Google name and photo (fetched by id), else the name and drawing from their profile. */
+type Person = { id?: string; email: string; name?: string; photo?: boolean; avatar?: string };
+type Member = Partial<Usage> &
+  Person & {
+    admin: boolean;
+    you: boolean;
+    lastSeen?: string;
+    runsRecent?: number;
+  };
 type Members = { recentDays: number; editable: boolean; members: Member[] };
+
+type Online = { people: (Person & { you: boolean })[] };
+
+/** Each photo is asked for once per page load; a person without one keeps their drawing or initial. */
+const photos = new Map<string, Promise<string | null>>();
+function usePhoto(host: Host, person: Person) {
+  const [src, setSrc] = useState<string | null>(null);
+  const id = person.photo ? person.id : undefined;
+  useEffect(() => {
+    if (!id) return setSrc(null);
+    let photo = photos.get(id);
+    if (!photo) {
+      photo = host.call<{ src: string }>('cloud.photo', { id }).then(
+        (r) => (typeof r?.src === 'string' && r.src.startsWith('data:image/') ? r.src : null),
+        () => null,
+      );
+      photos.set(id, photo);
+    }
+    let live = true;
+    void photo.then((value) => live && setSrc(value));
+    return () => {
+      live = false;
+    };
+  }, [host, id]);
+  return src;
+}
+
+/** First letter of the name, skipping a leading Thai vowel (เ แ โ ใ ไ) so "เอกชัย" reads อ. */
+const initialOf = (label: string) =>
+  label
+    .replace(/^[เแโใไ]/, '')
+    .slice(0, 1)
+    .toUpperCase() || '?';
+
+function Face({ host, person, online = false }: { host: Host; person: Person; online?: boolean }) {
+  const src = usePhoto(host, person);
+  return (
+    <span className="face" title={person.name ?? person.email} aria-hidden="true">
+      {src ? (
+        <span className="avatar-badge has-picture">
+          <img src={src} alt="" draggable={false} referrerPolicy="no-referrer" />
+        </span>
+      ) : (
+        <Avatar id={person.avatar} fallback={initialOf(person.name ?? person.email)} />
+      )}
+      {online && <span className="presence-dot" />}
+    </span>
+  );
+}
 
 const when = (iso: string) =>
   new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
@@ -78,7 +129,16 @@ export function CloudUsage({ host, onError }: { host: Host; onError: (error: unk
   );
 }
 
-export function CloudMembers({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
+export function CloudMembers({
+  host,
+  onError,
+  online = new Set<string>(),
+}: {
+  host: Host;
+  onError: (error: unknown) => void;
+  /** Ids of the people online now, from the administrator page's own check. */
+  online?: Set<string>;
+}) {
   const [data, setData] = useState<Members | null>(null);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -133,10 +193,13 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
       <div className="settings-card member-list cloud-members">
         {data.members.map((m) => (
           <div key={m.email}>
+            <Face host={host} person={m} online={Boolean(m.id && online.has(m.id))} />
             <div>
-              <strong>{m.email}</strong>
+              <strong>{m.name ?? m.email}</strong>
+              {m.id && online.has(m.id) && <span className="sr-only"> ออนไลน์</span>}
               {m.runs ? (
                 <p>
+                  {m.name && <>{m.email} · </>}
                   {m.files && (
                     <>
                       ไฟล์ {bytes(m.files.usedBytes)} / {bytes(m.files.limitBytes)} ·{' '}
@@ -144,10 +207,10 @@ export function CloudMembers({ host, onError }: { host: Host; onError: (error: u
                   )}
                   วันนี้ {number(m.runs.today)}/{number(m.runs.perDay)} ครั้ง · {data.recentDays} วัน{' '}
                   {number(m.runsRecent ?? 0)} ครั้ง
-                  {m.lastSeen && <> · ล่าสุด {when(m.lastSeen)}</>}
+                  {m.lastSeen && !(m.id && online.has(m.id)) && <> · ล่าสุด {when(m.lastSeen)}</>}
                 </p>
               ) : (
-                <p>ยังไม่เคยเข้าใช้</p>
+                <p>{m.name && <>{m.email} · </>}ยังไม่เคยเข้าใช้</p>
               )}
             </div>
             {m.admin ? (
@@ -714,12 +777,18 @@ function CloudFeedback({ host }: { host: Host }) {
   );
 }
 
+/** Faces shown in the "online now" tile before the rest fold into +N. */
+const ONLINE_FACES = 6;
+
 /** The administrator's page: today at a glance, whether the machine's parts answer, then the members. */
 export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [checking, setChecking] = useState(false);
+  const [online, setOnline] = useState<Online | null>(null);
+  const loadOnline = () => host.call<Online>('cloud.online').then(setOnline, () => undefined);
   const load = () => {
     setChecking(true);
+    void loadOnline();
     return host
       .call<Health>('cloud.health')
       .then(setHealth, onError)
@@ -727,7 +796,13 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
   };
   useEffect(() => {
     void load();
+    // Who is online moves on its own; the machine checks wait for the button.
+    const timer = setInterval(() => document.visibilityState === 'visible' && void loadOnline(), 30_000);
+    return () => clearInterval(timer);
   }, [host]);
+  const people = online?.people ?? [];
+  const onlineIds = new Set(people.flatMap((p) => (p.id ? [p.id] : [])));
+  const shown = people.slice(0, ONLINE_FACES);
   const today = health?.runs.today;
   const failures = Object.entries(health?.runs.failuresByCode ?? {}).sort((a, b) => b[1] - a[1]);
   const disk = health?.system?.disk;
@@ -745,13 +820,28 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
       ) : (
         <>
           <div className="usage-grid">
-            <div className="metric">
-              <span>คนที่เข้าใช้วันนี้</span>
-              <strong>
-                {number(health.people?.activeToday ?? 0)}
-                {health.people?.invited != null && <> / {number(health.people.invited)} คน</>}
-              </strong>
-              <small>เคยเข้าใช้แล้ว {number(health.people?.signedIn ?? 0)} คน</small>
+            <div className="metric online-now">
+              <span>ออนไลน์ตอนนี้</span>
+              <div className="online-faces">
+                {shown.length > 0 && (
+                  <ul aria-label="คนที่ออนไลน์">
+                    {shown.map((p) => (
+                      <li key={p.id ?? p.email}>
+                        <Face host={host} person={p} />
+                        <span className="sr-only">{p.name ?? p.email}</span>
+                      </li>
+                    ))}
+                    {people.length > shown.length && (
+                      <li className="face-more">+{number(people.length - shown.length)}</li>
+                    )}
+                  </ul>
+                )}
+                <strong>{number(people.length)} คน</strong>
+              </div>
+              <small>
+                เข้าใช้วันนี้ {number(health.people?.activeToday ?? 0)}
+                {health.people?.invited != null && <> / {number(health.people.invited)}</>} คน
+              </small>
             </div>
             <div className="metric">
               <span>ใช้ AI วันนี้</span>
@@ -819,7 +909,7 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
       <OpenRouterSettings host={host} />
       <CloudFeedback host={host} />
       <h3>สมาชิก</h3>
-      <CloudMembers host={host} onError={onError} />
+      <CloudMembers host={host} onError={onError} online={onlineIds} />
     </div>
   );
 }

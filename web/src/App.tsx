@@ -356,6 +356,20 @@ export function App() {
       .catch(setError)
       .finally(() => setLoading(false));
   }, [signedIn, authReady, refresh, authGeneration]);
+  // Cloud Workspace: while the app is open, a quiet call each minute keeps the person shown as online to the
+  // administrator. Nothing about what they are doing is sent, and a failed call changes nothing on screen.
+  useEffect(() => {
+    if (!gateway || demo || !signedIn || !authReady) return;
+    const ping = () => void host.call('cloud.presence').catch(() => undefined);
+    const back = () => document.visibilityState === 'visible' && ping();
+    ping();
+    const timer = setInterval(ping, 60_000);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, [host, demo, signedIn, authReady]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),

@@ -7,7 +7,7 @@ import { configFile } from '../../src/ai-proxy/config.ts';
 import { internalTokens } from '../../src/ai-proxy/internal-token.ts';
 import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
 import { SessionStore } from '../../src/gateway/sessions.ts';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
@@ -23,6 +23,9 @@ import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import { KnowledgeService } from '../../src/gateway/knowledge.ts';
 import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
+import { QuotaStore } from '../../src/gateway/quota-store.ts';
+import { Presence } from '../../src/gateway/presence.ts';
+import { fileInvites } from '../../src/gateway/invites.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import type {
   AskResult,
@@ -331,6 +334,24 @@ const schedules = new ScheduleService({
 });
 await schedules.start();
 const profiles = new ProfileStore(dataRoot);
+// The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
+const accounts = new QuotaStore(':memory:');
+const signedInAt = new Date().toISOString();
+accounts.profile('g90000000000000000001', 'admin@step.example', signedInAt, {
+  name: 'ผู้ดูแล ทดสอบ',
+  picture: 'https://lh3.googleusercontent.com/a/synthetic-admin=s96-c',
+});
+accounts.profile('g90000000000000000002', 'e2e@step.example', signedInAt, {
+  name: 'สมใจ ทดสอบ',
+  picture: 'https://lh3.googleusercontent.com/a/synthetic-staff=s96-c',
+});
+const invitesFile = join(dataRoot, 'invites.txt');
+await writeFile(invitesFile, [...invited, 'new@step.example'].join('\n') + '\n', { mode: 0o600 });
+const syntheticPhoto = (hue: number) =>
+  'data:image/svg+xml;base64,' +
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 45% 62%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 88%)"/><path d="M14 96c4-22 18-31 34-31s30 9 34 31z" fill="hsl(${hue} 40% 88%)"/></svg>`,
+  ).toString('base64');
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   sessions: { store: sessionStore, invited: () => invited, admins },
@@ -363,6 +384,11 @@ createGateway({
     },
   }),
   feedbackStore,
+  accounts,
+  invites: fileInvites(invitesFile, new Set(['step.example'])),
+  admins,
+  presence: new Presence(),
+  photos: { get: async (url) => syntheticPhoto(url.includes('admin') ? 28 : 200) },
   knowledge: new KnowledgeService({ dataRoot }),
   receiptPackets: new ReceiptPacketService({ dataRoot }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.

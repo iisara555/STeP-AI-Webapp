@@ -956,6 +956,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/usage');
           case 'cloud.members':
             return request('GET', '/api/admin/members');
+          case 'cloud.presence':
+            return request('GET', '/api/presence');
+          case 'cloud.online':
+            return request('GET', '/api/admin/online');
+          case 'cloud.photo':
+            return request('GET', `/api/admin/photos/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'cloud.openrouter':
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
