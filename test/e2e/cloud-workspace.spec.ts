@@ -1328,8 +1328,8 @@ test('the administrator sees who is online now, with their photo', async ({ page
   const tile = page.locator('.online-now');
   await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
   const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
-  await expect(faces.getByRole('listitem')).toHaveCount(2);
   await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(faces.getByText('ผู้ดูแล ทดสอบ')).toBeAttached();
   await expect(tile.locator('img')).toHaveCount(2);
   if (process.env.STEP_SCREENSHOTS)
     await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
