@@ -309,6 +309,21 @@ const authenticate: Authenticator = async (header) => {
     : null;
 };
 // Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
+const ledger = new UsageLedger(dataRoot);
+await ledger.record({
+  at: new Date().toISOString(),
+  userId: 'g90000000000000000002',
+  email: 'e2e@step.example',
+  department: 'synthetic',
+  model: 'synthetic',
+  upstream: 'synthetic',
+  inputTokens: 321,
+  outputTokens: 123,
+  cachedTokens: 0,
+  costUsd: 0.017,
+  costSource: 'provider',
+  outcome: 'ok',
+});
 const ai = createAiProxy({
   authenticate,
   invited: () => invited,
@@ -317,7 +332,7 @@ const ai = createAiProxy({
   key: 'synthetic',
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
-  ledger: new UsageLedger(dataRoot),
+  ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
   fetch: async (url) => {
     if (String(url).endsWith('/key'))

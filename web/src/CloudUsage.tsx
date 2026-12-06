@@ -3,7 +3,7 @@
 // or conversation names here.
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Host } from './host.ts';
-import { Avatar, number } from './components.tsx';
+import { Avatar, Segmented, number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
@@ -27,8 +27,33 @@ type Member = Partial<Usage> &
     you: boolean;
     lastSeen?: string;
     runsRecent?: number;
+    tokens?: number;
+    spentUsd?: number;
   };
-type Members = { recentDays: number; editable: boolean; members: Member[] };
+type Members = { recentDays: number; editable: boolean; members: Member[]; billingMonth?: string | null };
+const memberSorts = [
+  { value: 'name', label: 'ชื่อ' },
+  { value: 'lastSeen', label: 'ใช้งานล่าสุด' },
+  { value: 'storage', label: 'พื้นที่ที่ใช้' },
+  { value: 'tokens', label: 'Token ที่ใช้' },
+  { value: 'spentUsd', label: 'ค่าใช้จ่าย (USD)' },
+] as const;
+type MemberSort = (typeof memberSorts)[number]['value'];
+const memberName = (member: Member) => member.name ?? member.email;
+const memberMetric = {
+  lastSeen: (member: Member) => (member.lastSeen ? Date.parse(member.lastSeen) : undefined),
+  storage: (member: Member) => member.files?.usedBytes,
+  tokens: (member: Member) => member.tokens,
+  spentUsd: (member: Member) => member.spentUsd,
+};
+const usd = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
+export const adminSections = [
+  { value: 'overview', label: 'ภาพรวม' },
+  { value: 'members', label: 'สมาชิก' },
+  { value: 'ai', label: 'AI และเครดิต' },
+  { value: 'feedback', label: 'ข้อเสนอแนะ' },
+] as const;
+export type AdminSection = (typeof adminSections)[number]['value'];
 
 type Online = { people: (Person & { you: boolean })[] };
 
@@ -143,6 +168,9 @@ export function CloudMembers({
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<MemberSort>('name');
+  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
   const load = () => host.call<Members>('cloud.members').then(setData, onError);
   useEffect(() => {
     void load();
@@ -169,6 +197,19 @@ export function CloudMembers({
     });
   };
   if (!data) return <p className="muted">กำลังโหลด…</p>;
+  const term = query.trim().toLocaleLowerCase('th');
+  const shown = data.members
+    .filter((member) => `${member.name ?? ''} ${member.email}`.toLocaleLowerCase('th').includes(term))
+    .sort((a, b) => {
+      const byName = memberName(a).localeCompare(memberName(b), 'th') || a.email.localeCompare(b.email);
+      const sign = direction === 'asc' ? 1 : -1;
+      if (sort === 'name') return sign * byName;
+      const left = memberMetric[sort](a);
+      const right = memberMetric[sort](b);
+      if (left === undefined || right === undefined)
+        return Number(left === undefined) - Number(right === undefined) || byName;
+      return sign * (left - right) || byName;
+    });
   return (
     <>
       {data.editable && (
@@ -190,8 +231,49 @@ export function CloudMembers({
       <p className="muted">
         เข้าได้ทันทีเมื่อล็อกอินด้วยบัญชีนี้ ไม่ส่งอีเมลอัตโนมัติ เอาออกแล้วเข้าไม่ได้ตั้งแต่คำขอถัดไป
       </p>
+      <div className="member-filters">
+        <label>
+          ค้นหาสมาชิก
+          <input
+            type="search"
+            placeholder="ชื่อหรืออีเมล"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <label>
+          เรียงตาม
+          <select
+            value={sort}
+            onChange={(e) => {
+              const key = e.target.value as MemberSort;
+              setSort(key);
+              setDirection(key === 'name' ? 'asc' : 'desc');
+            }}
+          >
+            {memberSorts.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          ลำดับ
+          <select value={direction} onChange={(e) => setDirection(e.target.value === 'asc' ? 'asc' : 'desc')}>
+            <option value="asc">น้อยไปมาก / ก–ฮ</option>
+            <option value="desc">มากไปน้อย / ฮ–ก</option>
+          </select>
+        </label>
+      </div>
+      <p className="small muted">
+        {data.billingMonth
+          ? `Token และค่าใช้จ่ายของ AI องค์กร เดือน ${data.billingMonth} (USD)`
+          : 'ยังไม่มียอด Token และค่าใช้จ่ายจาก AI องค์กร'}
+      </p>
+      {!shown.length && <p role="status">ไม่พบสมาชิก</p>}
       <div className="settings-card member-list cloud-members">
-        {data.members.map((m) => (
+        {shown.map((m) => (
           <div key={m.email}>
             <Face host={host} person={m} online={Boolean(m.id && online.has(m.id))} />
             <div>
@@ -211,6 +293,11 @@ export function CloudMembers({
                 </p>
               ) : (
                 <p>{m.name && <>{m.email} · </>}ยังไม่เคยเข้าใช้</p>
+              )}
+              {m.tokens !== undefined && m.spentUsd !== undefined && (
+                <p>
+                  Token {number(m.tokens)} · {usd.format(m.spentUsd)}
+                </p>
               )}
             </div>
             {m.admin ? (
@@ -781,7 +868,17 @@ function CloudFeedback({ host }: { host: Host }) {
 const ONLINE_FACES = 6;
 
 /** The administrator's page: today at a glance, whether the machine's parts answer, then the members. */
-export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unknown) => void }) {
+export function CloudAdmin({
+  host,
+  onError,
+  section,
+  onSection,
+}: {
+  host: Host;
+  onError: (error: unknown) => void;
+  section: AdminSection;
+  onSection: (section: AdminSection) => void;
+}) {
   const [health, setHealth] = useState<Health | null>(null);
   const [checking, setChecking] = useState(false);
   const [online, setOnline] = useState<Online | null>(null);
@@ -795,11 +892,13 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
       .finally(() => setChecking(false));
   };
   useEffect(() => {
-    void load();
+    if (section !== 'overview' && section !== 'members') return;
+    if (section === 'overview') void load();
+    else void loadOnline();
     // Who is online moves on its own; the machine checks wait for the button.
     const timer = setInterval(() => document.visibilityState === 'visible' && void loadOnline(), 30_000);
     return () => clearInterval(timer);
-  }, [host]);
+  }, [host, section]);
   const people = online?.people ?? [];
   const onlineIds = new Set(people.flatMap((p) => (p.id ? [p.id] : [])));
   const shown = people.slice(0, ONLINE_FACES);
@@ -809,107 +908,122 @@ export function CloudAdmin({ host, onError }: { host: Host; onError: (error: unk
   const diskShare = disk && disk.totalBytes > 0 ? disk.freeBytes / disk.totalBytes : 1;
   return (
     <div className="cloud-admin">
-      <div className="section-heading">
-        <h3>วันนี้</h3>
-        <button className="quiet" disabled={checking} onClick={() => void load()}>
-          {checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
-        </button>
-      </div>
-      {!health ? (
-        <p className="muted">กำลังโหลด…</p>
-      ) : (
+      <Segmented
+        label="เมนูผู้ดูแลระบบ"
+        className="segmented cloud-admin-tabs"
+        value={section}
+        options={[...adminSections]}
+        onChange={onSection}
+      />
+      {section === 'overview' && (
         <>
-          <div className="usage-grid">
-            <div className="metric online-now">
-              <span>ออนไลน์ตอนนี้</span>
-              <div className="online-faces">
-                {shown.length > 0 && (
-                  <ul aria-label="คนที่ออนไลน์">
-                    {shown.map((p) => (
-                      <li key={p.id ?? p.email}>
-                        <Face host={host} person={p} />
-                        <span className="sr-only">{p.name ?? p.email}</span>
-                      </li>
-                    ))}
-                    {people.length > shown.length && (
-                      <li className="face-more">+{number(people.length - shown.length)}</li>
-                    )}
-                  </ul>
-                )}
-                <strong>{number(people.length)} คน</strong>
-              </div>
-              <small>
-                เข้าใช้วันนี้ {number(health.people?.activeToday ?? 0)}
-                {health.people?.invited != null && <> / {number(health.people.invited)}</>} คน
-              </small>
-            </div>
-            <div className="metric">
-              <span>ใช้ AI วันนี้</span>
-              <strong>{number(today?.started ?? 0)} ครั้ง</strong>
-              <small>
-                สำเร็จ {number(today?.done ?? 0)} · ไม่สำเร็จ {number(today?.failed ?? 0)}
-                {health.runs.active > 0 && <> · กำลังทำ {number(health.runs.active)}</>}
-              </small>
-            </div>
-            <div className="metric">
-              <span>พื้นที่ทำงานที่เปิดอยู่</span>
-              <strong>
-                {number(health.runtimes.running)} / {number(health.runtimes.max)}
-              </strong>
-              <Bar used={health.runtimes.running} limit={health.runtimes.max} />
-              <small>ปิดเองเมื่อไม่มีคนใช้</small>
-            </div>
+          <div className="section-heading">
+            <h3>วันนี้</h3>
+            <button className="quiet" disabled={checking} onClick={() => void load()}>
+              {checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+            </button>
           </div>
-          <h3>สถานะเครื่อง</h3>
-          <div className="settings-card member-list system-status">
-            {health.system && (
-              <>
-                <Status label="AI" check={health.system.ai} detail={health.system.ai.model} />
-                {health.system.ocr && <Status label="อ่านใบเสร็จ (OCR)" check={health.system.ocr} />}
-              </>
-            )}
-            {disk && (
-              <div>
-                <span className={'status-dot ' + (diskShare >= 0.1 ? 'ok' : 'off')} aria-hidden="true" />
-                <div>
-                  <strong>พื้นที่ดิสก์ว่าง</strong>
-                  <p>ที่เก็บไฟล์ของทุกคน</p>
-                </div>
-                <span className="muted">
-                  {bytes(disk.freeBytes)} จาก {bytes(disk.totalBytes)}
-                </span>
-              </div>
-            )}
-            <div>
-              <span className="status-dot ok" aria-hidden="true" />
-              <div>
-                <strong>ระบบทำงานต่อเนื่อง</strong>
-              </div>
-              <span className="muted">{since(health.uptimeSeconds)}</span>
-            </div>
-          </div>
-          {failures.length > 0 && (
+          {!health ? (
+            <p className="muted">กำลังโหลด…</p>
+          ) : (
             <>
-              <h3>ปัญหาวันนี้</h3>
-              <div className="settings-card member-list">
-                {failures.map(([code, count]) => (
-                  <div key={code}>
-                    <div>
-                      <strong>{errorView(code).title}</strong>
-                      <p>{code}</p>
-                    </div>
-                    <span className="muted">{number(count)} ครั้ง</span>
+              <div className="usage-grid">
+                <div className="metric online-now">
+                  <span>ออนไลน์ตอนนี้</span>
+                  <div className="online-faces">
+                    {shown.length > 0 && (
+                      <ul aria-label="คนที่ออนไลน์">
+                        {shown.map((p) => (
+                          <li key={p.id ?? p.email}>
+                            <Face host={host} person={p} />
+                            <span className="sr-only">{p.name ?? p.email}</span>
+                          </li>
+                        ))}
+                        {people.length > shown.length && (
+                          <li className="face-more">+{number(people.length - shown.length)}</li>
+                        )}
+                      </ul>
+                    )}
+                    <strong>{number(people.length)} คน</strong>
                   </div>
-                ))}
+                  <small>
+                    เข้าใช้วันนี้ {number(health.people?.activeToday ?? 0)}
+                    {health.people?.invited != null && <> / {number(health.people.invited)}</>} คน
+                  </small>
+                </div>
+                <div className="metric">
+                  <span>ใช้ AI วันนี้</span>
+                  <strong>{number(today?.started ?? 0)} ครั้ง</strong>
+                  <small>
+                    สำเร็จ {number(today?.done ?? 0)} · ไม่สำเร็จ {number(today?.failed ?? 0)}
+                    {health.runs.active > 0 && <> · กำลังทำ {number(health.runs.active)}</>}
+                  </small>
+                </div>
+                <div className="metric">
+                  <span>พื้นที่ทำงานที่เปิดอยู่</span>
+                  <strong>
+                    {number(health.runtimes.running)} / {number(health.runtimes.max)}
+                  </strong>
+                  <Bar used={health.runtimes.running} limit={health.runtimes.max} />
+                  <small>ปิดเองเมื่อไม่มีคนใช้</small>
+                </div>
               </div>
+              <h3>สถานะเครื่อง</h3>
+              <div className="settings-card member-list system-status">
+                {health.system && (
+                  <>
+                    <Status label="AI" check={health.system.ai} detail={health.system.ai.model} />
+                    {health.system.ocr && <Status label="อ่านใบเสร็จ (OCR)" check={health.system.ocr} />}
+                  </>
+                )}
+                {disk && (
+                  <div>
+                    <span className={'status-dot ' + (diskShare >= 0.1 ? 'ok' : 'off')} aria-hidden="true" />
+                    <div>
+                      <strong>พื้นที่ดิสก์ว่าง</strong>
+                      <p>ที่เก็บไฟล์ของทุกคน</p>
+                    </div>
+                    <span className="muted">
+                      {bytes(disk.freeBytes)} จาก {bytes(disk.totalBytes)}
+                    </span>
+                  </div>
+                )}
+                <div>
+                  <span className="status-dot ok" aria-hidden="true" />
+                  <div>
+                    <strong>ระบบทำงานต่อเนื่อง</strong>
+                  </div>
+                  <span className="muted">{since(health.uptimeSeconds)}</span>
+                </div>
+              </div>
+              {failures.length > 0 && (
+                <>
+                  <h3>ปัญหาวันนี้</h3>
+                  <div className="settings-card member-list">
+                    {failures.map(([code, count]) => (
+                      <div key={code}>
+                        <div>
+                          <strong>{errorView(code).title}</strong>
+                          <p>{code}</p>
+                        </div>
+                        <span className="muted">{number(count)} ครั้ง</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </>
           )}
         </>
       )}
-      <OpenRouterSettings host={host} />
-      <CloudFeedback host={host} />
-      <h3>สมาชิก</h3>
-      <CloudMembers host={host} onError={onError} online={onlineIds} />
+      {section === 'ai' && <OpenRouterSettings host={host} />}
+      {section === 'feedback' && <CloudFeedback host={host} />}
+      {section === 'members' && (
+        <>
+          <h3>สมาชิก</h3>
+          <CloudMembers host={host} onError={onError} online={onlineIds} />
+        </>
+      )}
     </div>
   );
 }

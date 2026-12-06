@@ -25,7 +25,7 @@ import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
-import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
+import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
 import { KnowledgeSection } from './KnowledgeSection.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
@@ -86,6 +86,7 @@ export function SettingsView({
     [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
   const [fontStyle, setFontStyle] = useFontStyle();
+  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
     admin = own?.role === 'owner' || own?.role === 'admin';
@@ -196,7 +197,7 @@ export function SettingsView({
             terms:
               'สมาชิก เชิญ admin ' +
               (cloud
-                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback'
+                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback สมาชิก token ค่าใช้จ่าย'
                 : ''),
           },
         ]
@@ -205,6 +206,11 @@ export function SettingsView({
   const term = query.trim().toLowerCase();
   const matches = tabs.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const selectTab = (key: string) => {
+    if (key === 'team' && term) {
+      if (/feedback|ความเห็น|ข้อเสนอแนะ|แจ้งปัญหา|คะแนน/.test(term)) setAdminSection('feedback');
+      else if (/openrouter|model|โมเดล|เครดิต|credit|วงเงิน|ยอดคงเหลือ/.test(term)) setAdminSection('ai');
+      else if (/สมาชิก|token|ค่าใช้จ่าย/.test(term)) setAdminSection('members');
+    }
     setTab(key);
     setQuery('');
     const button = document.getElementById('settings-tab-' + key);
@@ -600,7 +606,7 @@ export function SettingsView({
           {cloud && tab === 'team' && admin && (
             <>
               <h2 className="sr-only">ผู้ดูแลระบบ</h2>
-              <CloudAdmin host={host} onError={fail} />
+              <CloudAdmin host={host} onError={fail} section={adminSection} onSection={setAdminSection} />
             </>
           )}
           {!cloud && tab === 'usage' && (

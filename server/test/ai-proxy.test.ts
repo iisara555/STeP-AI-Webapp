@@ -429,6 +429,8 @@ test('people see their own month; only administrators see the department and per
       spentThb: 0,
       capUsd: 5,
       requests: 1,
+      inputTokens: 1000,
+      outputTokens: 20,
       images: 0,
     });
   } finally {

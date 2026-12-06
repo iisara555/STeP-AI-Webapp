@@ -717,6 +717,8 @@ export function createAiProxy(options: AiProxyOptions) {
           spentThb: thb(u.usd),
           capUsd: userCapUsd(config, u.email),
           requests: u.requests,
+          inputTokens: u.inputTokens,
+          outputTokens: u.outputTokens,
           images: u.images,
         })),
     };

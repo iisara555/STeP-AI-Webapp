@@ -3836,6 +3836,15 @@ summary {
 .cloud-members p {
   overflow-wrap: anywhere;
 }
+.member-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+.cloud-admin-tabs.segmented {
+  margin-bottom: var(--space-3);
+}
 .member-confirm {
   display: flex;
   gap: var(--space-2);
