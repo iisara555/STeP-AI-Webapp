@@ -30,6 +30,7 @@ const RATE = 16_000;
 const PEOPLE: Record<string, Identity> = {
   alice: { userId: 'alice', email: 'alice@step.example', admin: false },
   bob: { userId: 'bob', email: 'bob@step.example', admin: false },
+  carol: { userId: 'carol', email: 'carol@step.example', admin: false },
 };
 const authenticate: Authenticator = async (header) => PEOPLE[header?.replace(/^Bearer /, '') ?? ''] ?? null;
 
