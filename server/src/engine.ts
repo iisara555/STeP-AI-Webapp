@@ -6,19 +6,23 @@ import { pathToFileURL } from 'node:url';
 import { Store } from '../../harness/desktop/electron/store.ts';
 import { WorkService, type Harness } from '../../harness/desktop/electron/service.ts';
 import { defaultPolicy, type Policy } from '../../harness/desktop/electron/policy.ts';
+import { KnowledgePackManager } from '../../harness/desktop/electron/knowledge-pack.ts';
 import { searchPublicWeb } from '../../harness/desktop/electron/public-search.ts';
 import type { ProviderAdapter, ProviderContext } from '../../harness/desktop/electron/providers.ts';
 import type { Connection, RunEvent } from '../../harness/desktop/src/types.ts';
 import { PUBLIC_WEB_INSTRUCTIONS, publicWebHost, type PublicWebOptions } from './public-web.ts';
+import { workspaceInstructions, workspaceToolsHost } from './workspace-tools.ts';
+import { parseOrgEmailDomains, wrapOrgEmailPrivacy } from './org-email-privacy.ts';
+import { inWebFirstRun } from './web-search/evidence.ts';
 
 export const HARNESS_ROOT = resolve(import.meta.dirname, '../../harness');
 
 /**
  * The server profile of the Desktop policy. The privacy check is on because staff data passes through a shared
- * machine; authority checks keep the Desktop default. The tool loop stays off unless the single-user CLI
- * opts in to the restricted public web host; Cloud Workspace does not enable it.
+ * machine; authority checks keep the Desktop default. The tool loop is on only with a restricted host: the
+ * single-user CLI's public web host, or a Cloud Workspace's read-only host (Skills, STeP documents, own files).
  */
-export function serverPolicy(options: { publicWeb?: boolean } = {}): Policy {
+export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: boolean } = {}): Policy {
   const policy = defaultPolicy();
   policy.source = 'managed';
   policy.checks = { ...policy.checks, privacy: true };
@@ -37,7 +41,10 @@ export function serverPolicy(options: { publicWeb?: boolean } = {}): Policy {
     'vault',
   ] as const)
     policy.features[off] = false;
-  policy.features.toolLoop = options.publicWeb === true;
+  policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
+  // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
+  // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
+  policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
   return policy;
 }
 
@@ -57,6 +64,19 @@ export type EngineOptions = {
   publicSearch?: (query: string, signal: AbortSignal) => Promise<string>;
   /** Explicit per-run consent for the public-only CLI trial; absent for Workspace runtimes. */
   publicWeb?: { fetchPage?: PublicWebOptions['fetchPage'] };
+  /** A Cloud Workspace's read-only tool loop over its own files folder (workspace-tools.ts). */
+  workspaceTools?: {
+    filesDir: string;
+    allowWeb?: () => boolean;
+    browserUrl?: string;
+    fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
+    renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
+    onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+  };
+  /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
+  knowledgePackDir?: string;
+  /** Ask the employee a structured question with options (ask_user card). */
+  ask?: Harness['ask'];
 };
 
 const load = (root: string, path: string) => import(pathToFileURL(join(root, path)).href);
@@ -68,6 +88,9 @@ export async function createEngine({
   policy = serverPolicy(),
   root = HARNESS_ROOT,
   publicWeb,
+  workspaceTools,
+  knowledgePackDir,
+  ask,
   publicSearch = (query, signal) => searchPublicWeb(query, signal, policy.network?.proxyUrl),
 }: EngineOptions) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -80,9 +103,15 @@ export async function createEngine({
     load(root, 'src/modules/skills/catalog.js'),
   ]);
   const store = new Store(join(dataDir, 'workspace.sqlite'));
+  const knowledgePack = knowledgePackDir
+    ? new KnowledgePackManager(knowledgePackDir, root, () => policy)
+    : undefined;
   if (!store.settings().workspace) store.put('settings', 'main', { ...store.settings(), workspace: dataDir });
   // As in electron/main.ts, without the Vault masking (vault is off on the server) and without Electron paths.
-  const scanText = (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options);
+  const scanText = wrapOrgEmailPrivacy(
+    (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options),
+    parseOrgEmailDomains(process.env.STEP_ORG_EMAIL_DOMAINS),
+  );
   const harness: Harness = {
     permissionMode: () => 'ask',
     memoryDir: () => dataDir,
@@ -108,16 +137,42 @@ export async function createEngine({
       return found;
     },
     catalog: skillCatalog.createSkillCatalog(root),
-    documentMetadata: routing.loadDocumentContextMetadata,
-    documentCatalog: routing.loadDocumentCatalog,
-    toolLoop: () => Boolean(publicWeb && policy.features.toolLoop),
+    ...(knowledgePack ? { knowledgeRoot: () => knowledgePack.activeRoot() } : {}),
+    ...(ask ? { ask } : {}),
+    documentMetadata: knowledgePack
+      ? (ids) => knowledgePack.overlayDocumentMetadata(ids, routing.loadDocumentContextMetadata)
+      : routing.loadDocumentContextMetadata,
+    documentCatalog: knowledgePack
+      ? async () => (await knowledgePack.overlayDocumentCatalog()) || routing.loadDocumentCatalog()
+      : routing.loadDocumentCatalog,
+    // A run marked web-first (a current public question with the organization's search) answers without tools.
+    toolLoop: () => Boolean((publicWeb || workspaceTools) && policy.features.toolLoop && !inWebFirstRun()),
     ...(publicWeb && policy.features.toolLoop
       ? {
           toolInstructions: () => PUBLIC_WEB_INSTRUCTIONS,
           tools: async (scope) =>
             publicWebHost(scope, { privacy: scanText, proxyUrl: policy.network?.proxyUrl, ...publicWeb }),
         }
-      : {}),
+      : workspaceTools && policy.features.toolLoop
+        ? {
+            toolInstructions: () =>
+              workspaceInstructions(workspaceTools.filesDir, scanText, {
+                webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
+              }),
+            tools: async (scope) =>
+              workspaceToolsHost(scope, harness, {
+                privacy: (text) => scanText(text),
+                filesDir: workspaceTools.filesDir,
+                history: store,
+                allowWeb: workspaceTools.allowWeb ?? (() => true),
+                proxyUrl: policy.network?.proxyUrl,
+                ...(workspaceTools.browserUrl ? { browserUrl: workspaceTools.browserUrl } : {}),
+                ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
+                ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
+                ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
+              }),
+          }
+        : {}),
     hybridSkillSelection: () => policy.features.hybridSkillSelection,
     visionEnabled: () => policy.features.vision,
     answerCheck: () => policy.features.answerCheck,

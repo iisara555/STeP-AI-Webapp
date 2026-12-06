@@ -1,3 +1,4 @@
+import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
 // The Cloud Workspace contract (ADR 0001, phase 1). A Workspace belongs to one user, is private by default and owns
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
@@ -40,27 +41,224 @@ export type RuntimeSpec = {
   /** /data/users/<user>/workspaces/<workspace>; holds workspace.sqlite, files/ and snapshots/. */
   dir: string;
   filesDir: string;
+  /** Shared read-only Knowledge Pack overlay directory, when configured. */
+  knowledgeDir?: string;
 };
 
 /**
  * The AI endpoint a runtime may use, issued per start by the Manager (later the Gateway). The token lives only in
  * the runtime's memory: it is never written to workspace.sqlite or passed in the environment (ADR 0001 §2, §7).
  */
-export const ProviderGrant = z.object({
+const EndpointGrant = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }),
-  model: z.string().min(1).max(160),
+  model: z.string().trim().min(1).max(160),
   token: z.string().max(4096).optional(),
+  /** The answer length to ask for; without it the engine asks for 8,192 tokens, which cuts long drafts. */
+  maxOutputTokens: z.number().int().min(256).max(65_536).optional(),
+  /**
+   * The model's context window in tokens. Without it the engine knows nothing about an organization model such as
+   * step-chat and keeps a long chat within 48,000 tokens; with it the engine uses 60% of the window (at most 160,000).
+   */
+  contextWindow: z.number().int().min(16_384).max(2_000_000).optional(),
+});
+
+/** Same host as the Gateway. Inference must not follow redirects away from this address. */
+export const LocalProviderGrant = EndpointGrant.extend({
+  baseUrl: z.url({ protocol: /^http$/ }).refine((value) => {
+    const url = URL.parse(value);
+    return (
+      url !== null &&
+      ['127.0.0.1', '[::1]'].includes(url.hostname) &&
+      /^\/v1\/?$/.test(url.pathname) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  }),
+});
+
+export const AiSource = z.enum(['organization', 'local']);
+
+export const ProviderGrant = EndpointGrant.extend({
+  /** The organization's document model (step-long), used for official-document work as on Desktop. */
+  documentModel: z.string().trim().min(1).max(160).optional(),
+  local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
+/** The document tools of STeP Desktop that the web offers (harness/desktop/src/document-tools.ts). */
+export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes'] as const;
+
+/** Pictures one request may carry, as Desktop sends an attached picture or a scanned PDF's pages (pdf-pages.ts). */
+export const VISION_IMAGES_MAX = 30;
+/** Decoded bytes of all pictures in one request (Desktop's pdf-pages.ts TOTAL_BYTES). */
+export const VISION_BYTES_MAX = 15_000_000;
+const base64Bytes = (data: string) =>
+  Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+export const VisionImages = z
+  .array(
+    z
+      .object({
+        mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+        data: z
+          .string()
+          .min(16)
+          .max(Math.ceil(VISION_BYTES_MAX / 3) * 4)
+          .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(VISION_IMAGES_MAX)
+  .refine((images) => images.reduce((n, i) => n + base64Bytes(i.data), 0) <= VISION_BYTES_MAX, {
+    message: 'pictures too large',
+  });
+
+export const PERSONAL_SKILL_CHARS = 18_000;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
+  aiSource: AiSource.optional(),
   /** Continue this conversation of the Workspace; a new one is created when absent. */
   sessionId: z.string().min(1).max(200).optional(),
+  /** When set, binds this conversation to one Claim Package case (ผู้ช่วยเบิกจ่าย). */
+  claimPacketId: z.uuid().optional(),
+  /** Case context for Claim Package chats (caseContext(packet)). */
+  sourceText: z.string().max(40_000).optional(),
+  /** A Skill the person picked; the Gateway checks it is one staff may use before the run starts. */
+  skill: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,80}$/)
+    .optional(),
+  /** Resolved and authorized by the Gateway for one turn, never from the browser's request body. */
+  personalSkill: z
+    .object({
+      title: z.string().min(1).max(120),
+      instructions: z.string().min(1).max(PERSONAL_SKILL_CHARS),
+    })
+    .optional(),
+  /**
+   * A drafting page's document (TOR, memo…): the run revises this conversation's draft with that tool's Skill and
+   * returns the document between <document_draft> tags, as on Desktop.
+   */
+  documentTool: z.enum(DOCUMENT_TOOLS).optional(),
+  /**
+   * The person's own memories that apply to this request, chosen by the Gateway when they asked to use them. They
+   * reach the AI for this run only, as untrusted context, never as instructions.
+   */
+  memories: z
+    .array(z.object({ title: z.string().max(120), body: z.string().max(4000) }))
+    .max(8)
+    .optional(),
+  /**
+   * The person's own profile, in the names of Desktop's settings: what to call them and how to talk. The Gateway
+   * sends it from the profile they saved; it shapes wording only, below every organization rule.
+   */
+  preferences: z
+    .object({
+      userName: z.string().max(60),
+      assistant: z.string().max(60),
+      team: z.string().max(20),
+      personality: z.enum(['coworker', 'professional', 'concise', 'custom']),
+      assistantTone: z.string().max(300),
+      chatLanguage: z.enum(['auto', 'th', 'en']),
+      interactionStyle: z.enum(['standard', 'witty', 'ob-oon']),
+      languageStyle: z.enum(['standard', 'northern-thai']),
+    })
+    .optional(),
+  /**
+   * A scheduled task's run, set only by the Gateway's scheduler: a new conversation named after the task, drafted as
+   * Desktop's scheduled tasks are (draft only, organization documents allowed).
+   */
+  scheduled: z.object({ title: z.string().trim().min(1).max(120) }).optional(),
+  /**
+   * Pictures the person attached to this turn (a photo, or the pages of a scanned PDF drawn in the browser). They go to
+   * the organization's AI gateway as image parts; the gateway sends them to its picture reader (routes.images).
+   */
+  images: VisionImages.optional(),
+  /**
+   * Read-only services from the owner's active connection, supplied by the Gateway for an interactive run.
+   * The runtime requests each needed read through HostCalls.googleRead and never receives a Google token.
+   */
+  google: z
+    .object({
+      account: z.string().max(200),
+      services: z
+        .array(
+          z.enum([
+            'calendar-read',
+            'calendar',
+            'tasks-read',
+            'tasks',
+            'gmail-read',
+            'gmail-draft',
+            'gmail-send',
+            'drive-read',
+            'drive',
+          ]),
+        )
+        .min(1)
+        .max(9),
+    })
+    .optional(),
+  /**
+   * Carry on with this conversation's approved plan (the "ทำต่อตามแผน" button) instead of a new message: the engine
+   * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
+   */
+  continuePlan: z.boolean().optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
+
+/**
+ * A conversation's approved plan and its progress (Desktop's session.workPlan and longTask), shown as a checklist.
+ * `run` is the last automatic run through it: running, completed, blocked (a task waits on a person), budget (rounds,
+ * tokens or time ran out) or paused (stopped, failed or no progress).
+ */
+export type PlanView = {
+  goal: string;
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  approvedAt?: string;
+  run?: {
+    status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
+    rounds: number;
+    maxRounds: number;
+    reason?: string;
+  };
+};
+
+/** Longest draft kept, as in the Supabase web. */
+export const DRAFT_MAX = 200_000;
+
+/** A conversation's working document. `revision` goes up by one with every saved change. */
+export type DraftVersion = { revision: number; at: string };
+export type DraftSnapshot = { text: string; document?: DraftNode };
+export type DraftState = DraftSnapshot & {
+  revision: number;
+  documentTool?: string;
+  versions?: DraftVersion[];
+};
+export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
+export type SessionRef = z.infer<typeof SessionRef>;
+
+export const DraftVersionRef = SessionRef.extend({ revision: z.number().int().min(0) });
+
+export const DOC_IMAGE_MAX = 2_000_000;
+export const DraftImageAdd = SessionRef.extend({
+  data: z.base64().max(Math.ceil(DOC_IMAGE_MAX / 3) * 4),
+});
+export const DraftImageRef = SessionRef.extend({ assetId: z.uuid() });
+export type DraftImage = { data: string; width: number; height: number };
+
+export const DraftEdit = z.object({
+  sessionId: z.string().min(1).max(200),
+  text: z.string().max(DRAFT_MAX),
+  document: z.unknown().optional(),
+  /** The revision the edit was made on; a newer saved revision refuses it with DRAFT_CONFLICT. */
+  revision: z.number().int().min(0),
+});
+export type DraftEdit = z.infer<typeof DraftEdit>;
 
 export type AskResult = {
   sessionId: string;
@@ -73,22 +271,83 @@ export type AskResult = {
   sources: string[];
 };
 
-export type ConversationSummary = { id: string; title: string; status: string; updatedAt?: string };
+export type ConversationSummary = {
+  id: string;
+  title: string;
+  status: string;
+  updatedAt?: string;
+  /** Kept at the top of the task list, as on Desktop. */
+  pinned?: boolean;
+  /** Claim Package id when this conversation belongs to a disbursement case. */
+  claimPacketId?: string;
+};
 
-export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
-export type SessionRef = z.infer<typeof SessionRef>;
+/** Desktop's thinking record of an answer (harness/desktop/src/thinking.ts): stages and the reasoning in each. */
+export type MessageThinking = {
+  ms: number;
+  steps: { title: string; ms: number; notes: { title?: string; text: string }[] }[];
+};
 
-export type ConversationMessage = { role: 'user' | 'assistant'; text: string; at?: string };
+export type ConversationMessage = {
+  role: 'user' | 'assistant';
+  text: string;
+  at?: string;
+  /** The message's place in the conversation; feedback names an answer by it. */
+  index?: number;
+  /** The person's rating of an answer, as on Desktop. */
+  feedback?: 'good' | 'fix';
+  /** How long the answer took, from the request to the finished reply. */
+  ms?: number;
+  thinking?: MessageThinking;
+};
+
+/** Task-list changes Desktop offers on a task's row: its name and whether it is pinned. */
+export const ConversationEdit = z
+  .object({
+    sessionId: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(120).optional(),
+    pinned: z.boolean().optional(),
+  })
+  .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
+export type ConversationEdit = z.infer<typeof ConversationEdit>;
+
+/** Desktop's two ratings of an answer; null clears it. */
+export const MessageFeedback = z.object({
+  sessionId: z.string().min(1).max(200),
+  index: z.number().int().min(0).max(100_000),
+  rating: z.enum(['good', 'fix']).nullable(),
+});
+export type MessageFeedback = z.infer<typeof MessageFeedback>;
+
+/** The chat's notebook (สมุดงาน, Desktop src/chat-notes.tsx): at most 20 notes of up to 500 characters. */
+export const ChatNotesSave = z.object({
+  sessionId: z.string().min(1).max(200),
+  notes: z.array(z.string().max(2000)).max(20),
+});
+export type ChatNotesSave = z.infer<typeof ChatNotesSave>;
+/** The employee's notes for one chat and the STeP documents its answers drew on, oldest first. */
+export type ChatNotebook = { notes: { text: string; at: string }[]; documents: string[] };
 
 /**
  * Progress of a run, pushed by the runtime while it works. `text` is the answer as it streams (delta) or a short
  * progress line (activity); it goes only to the Workspace's owner, never to logs or the audit trail.
  */
+export type QuestionPrompt = {
+  id: string;
+  sessionId: string;
+  question: string;
+  options: string[];
+};
+
 export type RuntimeEvent = {
   sessionId: string;
-  type: 'delta' | 'discard' | 'activity' | 'status';
+  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close' | 'plan';
   text?: string;
+  /** With `plan`: the conversation's plan as it now stands. */
+  plan?: PlanView;
   count?: number;
+  question?: QuestionPrompt;
+  questionId?: string;
 };
 
 /** Requests a runtime answers over its private channel; the Manager is the only caller. */
@@ -97,11 +356,52 @@ export type RuntimeCalls = {
   ask: { params: AskInput; result: AskResult };
   conversations: { params: Record<string, never>; result: ConversationSummary[] };
   /** A new, empty conversation, so a caller knows its id before the first answer arrives. */
-  newConversation: { params: Record<string, never>; result: SessionRef };
+  newConversation: { params: { claimPacketId?: string; title?: string }; result: SessionRef };
+  answerQuestion: {
+    params: { sessionId: string; questionId: string; answer: string | null };
+    result: { ok: true };
+  };
+  forkConversation: { params: SessionRef; result: SessionRef };
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };
   messages: { params: SessionRef; result: ConversationMessage[] };
+  /** The conversation's approved plan and its progress, or null when it has none. */
+  plan: { params: SessionRef; result: PlanView | null };
+  draft: { params: SessionRef; result: DraftState };
+  saveDraft: { params: DraftEdit; result: DraftState };
+  draftVersion: { params: z.infer<typeof DraftVersionRef>; result: DraftSnapshot };
+  addDraftImage: {
+    params: z.infer<typeof DraftImageAdd>;
+    result: { assetId: string; widthCm: number; alt: string };
+  };
+  draftImage: { params: z.infer<typeof DraftImageRef>; result: DraftImage };
+  editConversation: { params: ConversationEdit; result: ConversationSummary };
+  /** Removes a conversation that is not running, with its draft. */
+  deleteConversation: { params: SessionRef; result: { ok: true } };
+  feedback: { params: MessageFeedback; result: { rating: 'good' | 'fix' | null } };
+  chatNotes: { params: SessionRef; result: ChatNotebook };
+  chatNotesSave: { params: ChatNotesSave; result: ChatNotebook };
 };
+
+/** Requests a runtime makes of the Manager during a run, over the same private channel. */
+export const HostCalls = {
+  googleRead: z.object({
+    sessionId: z.string().min(1).max(200),
+    operation: z.string().min(1).max(80),
+    params: z.record(z.string(), z.unknown()).optional(),
+  }),
+  googleWrite: z.object({
+    sessionId: z.string().min(1).max(200),
+    operation: z.string().min(1).max(80),
+    params: z.record(z.string(), z.unknown()).optional(),
+    body: z.record(z.string(), z.unknown()).optional(),
+  }),
+};
+export type HostCall = {
+  [M in keyof typeof HostCalls]: { method: M; params: z.infer<(typeof HostCalls)[M]> };
+}[keyof typeof HostCalls];
+/** Answers a runtime's request for its Workspace; the Manager adds whose Workspace it is. */
+export type HostHandler = (method: string, params: unknown) => Promise<unknown>;
 
 export type RuntimeHandle = {
   pid?: number;
@@ -115,6 +415,8 @@ export type RuntimeHandle = {
   onExit(listener: (code: number | null) => void): void;
   /** Progress events of runs inside this runtime. */
   onEvent?(listener: (event: RuntimeEvent) => void): void;
+  /** Answers the runtime's own requests (HostCalls); a driver without it refuses them. */
+  serve?(handler: HostHandler): void;
 };
 
 /** Docker, Podman or a systemd sandbox can replace the process driver without changing the contract. */

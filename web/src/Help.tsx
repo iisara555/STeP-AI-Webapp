@@ -7,6 +7,7 @@ import {
   desktopSourceUrl,
   type FeatureStatus,
 } from '../../packages/harness-core/src/desktop-reference.ts';
+import { cloudMode } from './gateway.ts';
 import { saveBlob } from './host.ts';
 export function Help({ onOpen }: { onOpen: (page: string) => void }) {
   const [query, setQuery] = useState(''),
@@ -29,7 +30,11 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
         <ol>
           <li>เริ่มงานส่วนตัว หรือเลือก workspace ที่ต้องการแชร์</li>
           <li>เลือก Skill / แบบฟอร์ม และแนบเฉพาะเอกสารที่เกี่ยวข้อง</li>
-          <li>ตรวจรายการข้อมูลและบริการ AI ก่อนกดยืนยันแต่ละคำขอ</li>
+          <li>
+            {cloudMode()
+              ? 'เชื่อม Google Workspace ในการตั้งค่า แล้วถามในแชตได้เลย เช่น “วันนี้มีประชุมไหม”'
+              : 'ตรวจรายการข้อมูลและบริการ AI ก่อนกดยืนยันแต่ละคำขอ'}
+          </li>
           <li>ตรวจคำตอบกับแหล่งอ้างอิง แก้ร่างและส่งออก ไม่มีการอนุมัติหรือส่งเอกสารแทนคุณ</li>
         </ol>
         <p className="small muted">

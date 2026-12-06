@@ -3,7 +3,6 @@ import {
   OrganizationKnowledge,
   SYSTEM_RULES,
   NO_ORGANIZATION_SOURCE_RULE,
-  RECEIPT_BUYER,
   assertSafeText,
   boundedContext,
   chunkText,
@@ -30,7 +29,7 @@ import { checked, clients, constantTimeEqual, requireEnv, safeCode, type Environ
 import { modelClient, requireProviderConsent } from './ai.ts';
 import { calendarEvents, driveText, wantsCalendar } from './google.ts';
 import { imageBase64 } from './files.ts';
-import { normalizeReceipt } from './receipt.ts';
+import { normalizeReceipt, RECEIPT_IMAGE_PROMPT } from './receipt.ts';
 import { receiptOcrSection, type ReceiptOcrHint } from '../../../packages/harness-core/src/receipt-ocr.ts';
 import { skillContext } from '../../../packages/harness-core/src/skill-context.ts';
 import {
@@ -67,7 +66,7 @@ function resourceSnapshot(payload: {
     memories: [...(payload.memories || [])].sort(byId),
   });
 }
-/** The OCR reading was validated by the api when the job started; anything else is ignored. */
+/** The API checks the hint before starting the receipt job. */
 export function receiptOcrPrompt(value: unknown) {
   const hint = value as Partial<ReceiptOcrHint> | null | undefined;
   if (!hint || typeof hint.text !== 'string' || !hint.text.trim() || typeof hint.engine !== 'string')
@@ -78,14 +77,7 @@ export function receiptOcrPrompt(value: unknown) {
     reviewLines: Number(hint.reviewLines) || 0,
   });
 }
-const receiptPrompt = `อ่านข้อความและจัดกลุ่มข้อมูลจากใบเสร็จในภาพเท่านั้น ไม่เติมสิ่งที่มองไม่เห็น
-ตอบ JSON ตามรูปแบบนี้: {"document_type":"full_tax_invoice|abbreviated_tax_invoice|cash_bill|general_receipt|unknown","complete":"complete|incomplete|uncertain","signature":"present|absent|uncertain","checks":[{"field":"ชื่อช่องข้อมูล","status":"found|missing|uncertain|mismatch","value":null,"evidence":null}],"next_steps":["ต้องทำอะไรต่อ"],"warnings":[]}
-checks ต้องมีหัวข้อ วันที่ ชื่อผู้ขาย ที่อยู่ผู้ขาย รายการสินค้า/บริการ ยอดรวม เลขที่เอกสาร เลขภาษีผู้ขาย ชื่อผู้ซื้อ ที่อยู่ผู้ซื้อ เลขภาษีผู้ซื้อ ภาษีมูลค่าเพิ่ม และลายเซ็นผู้รับเงิน แยกคนละรายการ ตรวจตามประเภทใบเสร็จและสิ่งที่ปรากฏ ข้อที่อ่านไม่ชัดให้ uncertain และไม่สรุปว่าเบิกได้
-สำหรับข้อมูลผู้ซื้อเทียบกับ ${JSON.stringify(RECEIPT_BUYER)} ตัดขีดและช่องว่างของเลขภาษีก่อนเปรียบเทียบ
-ยอมรับคำย่อที่อยู่ที่หมายถึงสถานที่เดียวกัน แต่ห้ามยอมรับเลขที่ หมู่ ตำบล จังหวัดหรือรหัสไปรษณีย์ผิด
-แยกลายเซ็นผู้รับเงิน ผู้ขายและผู้ซื้อ ลายเซ็นที่ไม่ชัดให้ uncertain การพบลายเซ็นไม่ยืนยันตัวบุคคล
-evidence ต้องเป็นข้อความที่อ่านได้จากภาพ ถ้าไม่มีให้ null ห้ามแต่งข้อกำหนดการเบิกจ่ายหรือสรุปว่าอนุมัติให้เบิกได้ ให้ระบุข้อที่ยังต้องให้คนตรวจ
-สรุปสิ่งที่ต้องทำต่อให้กระชับ ไม่เกินห้าข้อ`;
+
 export async function processOne(env: Environment, fetcher: typeof fetch = fetch) {
   const { service } = clients(env, undefined, fetcher);
   const job = await checked(service.rpc('claim_run'));
@@ -417,7 +409,7 @@ export async function processOne(env: Environment, fetcher: typeof fetch = fetch
           system: SYSTEM_RULES,
           prompt:
             job.kind === 'receipt'
-              ? receiptPrompt + receiptOcrPrompt(job.input.ocr)
+              ? RECEIPT_IMAGE_PROMPT + receiptOcrPrompt(job.input.ocr)
               : 'ถอดข้อความทั้งหมดตามลำดับหน้าและกลุ่มข้อมูล ห้ามเติมหรือแก้ข้อความที่อ่านไม่ชัด ตอบ JSON {"text":"ข้อความที่อ่านได้","truncated":false} หากไม่สามารถถอดครบให้ truncated เป็น true',
           json: true,
           image: { mime: image.mime, data: imageBase64(new Uint8Array(await blob.arrayBuffer())) },

@@ -1,13 +1,37 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
-import { processDriver } from '../workspace/process-driver.ts';
+import { probeRuntimeSandbox, processDriver, runtimeSandboxConfig } from '../workspace/process-driver.ts';
+import { LocalProviderGrant } from '../workspace/contract.ts';
 import { fileAudit } from './audit.ts';
-import { googleIdTokenAuth } from './auth.ts';
+import { internalTokens } from '../ai-proxy/internal-token.ts';
+import { googleIdTokenAuth, type Authenticator } from './auth.ts';
 import { createGateway } from './http.ts';
+import { FeedbackService } from './feedback.ts';
+import { FeedbackStore } from './feedback-store.ts';
+import { QuotaStore } from './quota-store.ts';
+import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
+import { skillLibrary } from './skills.ts';
+import { PersonalSkillStore } from './personal-skills.ts';
+import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
+import { MemoryStore } from './memories.ts';
+import { ProfileStore } from './profiles.ts';
+import { ReceiptService } from './receipts.ts';
+import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
+import { ReceiptPacketService } from './receipt-packets.ts';
+import { KnowledgeService } from './knowledge.ts';
+import { ScheduleService } from './schedules.ts';
+import { runPreferences } from './profiles.ts';
+import { GoogleService } from './google.ts';
+import { MorningBriefService } from './morning-brief.ts';
+import { fileInvites } from './invites.ts';
+import { systemStatus } from './system-status.ts';
+import { Presence } from './presence.ts';
+import { PhotoCache } from './photos.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -34,19 +58,93 @@ const number = (name: string, fallback: number) => {
 };
 
 const dataRoot = resolve(env('STEP_DATA_ROOT'));
+await mkdir(dataRoot, { recursive: true, mode: 0o700 });
+// Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
+const quotaStore = new QuotaStore(join(dataRoot, 'gateway-quotas.sqlite'));
+const sessionTtlDays = number('STEP_SESSION_TTL_DAYS', DEFAULT_SESSION_TTL_DAYS);
+if (sessionTtlDays > 90) {
+  console.error('STEP_SESSION_TTL_DAYS ต้องอยู่ระหว่าง 1 ถึง 90');
+  process.exit(2);
+}
+const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'), {
+  ttlMs: sessionTtlDays * 86_400_000,
+});
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
+// With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
+// shared key, so its AI use counts against that person's and department's monthly cap.
+const internalSecret = process.env.STEP_AI_INTERNAL_SECRET;
+const tokens = internalSecret ? internalTokens(internalSecret) : undefined;
+/** Email of each signed-in user id, filled in by every authenticated request (a runtime only starts on one). */
+const emails = new Map<string, string>();
+const runtimeToken = (ownerId: string) => {
+  if (!tokens) return aiKey ? { token: aiKey } : {};
+  const email = emails.get(ownerId);
+  if (!email) throw new Error('PROVIDER_NOT_CONNECTED');
+  return { token: tokens.sign({ userId: ownerId, email }) };
+};
 
+// Official-document work uses the organization's document model (step-long), as Desktop does on "AI ขององค์กร". On with
+// the organization's AI gateway; STEP_AI_DOCUMENT_MODEL=none keeps every run on STEP_AI_MODEL.
+const documentModel =
+  tokens && process.env.STEP_AI_DOCUMENT_MODEL?.trim() !== 'none' ? 'step-long' : undefined;
+// The answer length the AI gateway allows for STEP_AI_MODEL (its maxOutputTokens); unset keeps the engine's 8,192.
+const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
+  ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
+  : undefined;
+// The context window of the organization's models (their contextWindow in ai-gateway.json; with two models, the smaller).
+// Unset keeps the engine's 48,000-token budget for a model it does not know, which shortens long chats early.
+const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
+  ? Math.min(Math.max(number('STEP_AI_CONTEXT_WINDOW', 128_000), 16_384), 2_000_000)
+  : undefined;
+const grant = (ownerId: string) => ({
+  baseUrl: env('STEP_AI_BASE_URL'),
+  model: env('STEP_AI_MODEL'),
+  ...(documentModel ? { documentModel } : {}),
+  ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
+  ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
+  ...runtimeToken(ownerId),
+});
+const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
+const localModel = process.env.STEP_LOCAL_AI_MODEL;
+const localKey = process.env.STEP_LOCAL_AI_KEY;
+const localAi = (() => {
+  if (!localUrl && !localModel && !localKey) return undefined;
+  const parsed = LocalProviderGrant.safeParse({ baseUrl: localUrl, model: localModel, token: localKey });
+  if (!parsed.success) {
+    console.error(
+      'Local LLM: ตั้ง STEP_LOCAL_AI_BASE_URL เป็น http://127.0.0.1:<port>/v1 และตั้ง STEP_LOCAL_AI_MODEL',
+    );
+    process.exit(2);
+  }
+  return parsed.data;
+})();
+// Each Workspace runtime in its own sandbox (docs/runtime-sandbox.md). Asked for and not working = refuse to start.
+const runtimeSandbox = (() => {
+  try {
+    return runtimeSandboxConfig(process.env);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+if (runtimeSandbox.sandbox === 'none') {
+  console.warn('STEP_RUNTIME_SANDBOX=none: runtime ของแต่ละ Workspace ไม่ได้แยกระดับ OS (ใช้ได้เฉพาะทดลอง)');
+} else {
+  const probe = probeRuntimeSandbox(runtimeSandbox.sandbox, runtimeSandbox.limits);
+  if (!probe.ok) {
+    console.error(`STEP_RUNTIME_SANDBOX=${runtimeSandbox.sandbox} เปิดไม่ได้: ${probe.detail}`);
+    process.exit(2);
+  }
+  console.log(`Runtime sandbox: ${runtimeSandbox.sandbox} (${JSON.stringify(runtimeSandbox.limits)})`);
+}
 const manager = new RuntimeManager({
   dataRoot,
-  driver: processDriver(),
+  driver: processDriver(runtimeSandbox),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
-  grant: () => ({
-    baseUrl: env('STEP_AI_BASE_URL'),
-    model: env('STEP_AI_MODEL'),
-    ...(aiKey ? { token: aiKey } : {}),
-  }),
+  grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
 const audit = fileAudit(dataRoot);
 const quotas = {
@@ -54,19 +152,180 @@ const quotas = {
   activeRunsPerUser: number('STEP_QUOTA_ACTIVE_RUNS', DEFAULT_QUOTAS.activeRunsPerUser),
   runsPerUserPerDay: number('STEP_QUOTA_DAILY_RUNS', DEFAULT_QUOTAS.runsPerUserPerDay),
 };
+/** When each person was last written down as seen; at most once every few minutes, not on every request. */
+const lastSeen = new Map<string, number>();
+const SEEN_EVERY_MS = 5 * 60_000;
+/** The Google name and photo last written per person, so a sign-in rewrites them only when they changed. */
+const googleProfiles = new Map<string, string>();
+function recordIdentity(who: { userId: string; email: string; name?: string; picture?: string }) {
+  emails.set(who.userId, who.email);
+  const at = Date.now();
+  const google = who.name || who.picture ? JSON.stringify([who.name ?? '', who.picture ?? '']) : '';
+  if (google && googleProfiles.get(who.userId) !== google) {
+    googleProfiles.set(who.userId, google);
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.profile(who.userId, who.email, new Date(at).toISOString(), who);
+    } catch {
+      // The page shows the person's initial instead; signing in never fails because of it.
+    }
+  } else if (at - (lastSeen.get(who.userId) ?? 0) >= SEEN_EVERY_MS) {
+    lastSeen.set(who.userId, at);
+    try {
+      quotaStore.seen(who.userId, who.email, new Date(at).toISOString());
+    } catch {
+      // The member page shows an older time; signing in never fails because of it.
+    }
+  }
+}
+function remember(authenticate: Authenticator): Authenticator {
+  return async (authorization) => {
+    const who = await authenticate(authorization);
+    if (who) recordIdentity(who);
+    return who;
+  };
+}
+
+const runs = new RunService(manager, audit, quotas, Date.now, quotaStore);
+// The organization's Thai OCR on this machine (docs/receipts.md); unset means receipts cannot be checked here.
+const ocrUrl = process.env.STEP_OCR_URL || undefined;
+if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
+  console.error('STEP_OCR_URL ต้องเป็น http://127.0.0.1:<port> บนเครื่องนี้');
+  process.exit(2);
+}
+// The organization's meeting transcriber on this machine (deploy/thai-asr); unset means recording is not offered.
+const asrSocket = process.env.STEP_ASR_SOCKET || undefined;
+if (asrSocket && !asrSocket.startsWith('/')) {
+  console.error(
+    'STEP_ASR_SOCKET ต้องเป็นที่อยู่เต็มของ socket บนเครื่องนี้ เช่น /home/<user>/step-thai-asr/run/asr.sock',
+  );
+  process.exit(2);
+}
+const domains = list(env('STEP_ALLOWED_DOMAINS'));
+const invites = fileInvites(invitesFile, domains);
+const invited = () => invites.list();
+const admins = list(process.env.STEP_ADMINS ?? '');
+const profiles = new ProfileStore(dataRoot);
+// Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
+const privacy = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
+);
+const schedules = new ScheduleService({
+  dataRoot,
+  runs,
+  workspace: (actor, workspaceId) => manager.get(actor, workspaceId),
+  privacy: (text) => privacy.evaluatePrivacyGate(text),
+  invited: async (email) => (await invited()).has(email),
+  remember: (userId, email) => emails.set(userId, email),
+  preferences: async (userId) => runPreferences(await profiles.get(userId)),
+  audit,
+});
+await schedules.start();
+// People's own Google accounts, read-only (docs/google.md). Unset client id = Google is not offered here.
+const googleClientId = process.env.STEP_GOOGLE_WORKSPACE_CLIENT_ID || undefined;
+const google = googleClientId
+  ? new GoogleService({
+      dataRoot,
+      clientId: googleClientId,
+      clientSecret: env('STEP_GOOGLE_WORKSPACE_CLIENT_SECRET'),
+      redirectUri:
+        process.env.STEP_GOOGLE_REDIRECT_URI || `${env('STEP_APP_ORIGIN')}/gateway/api/google/callback`,
+      tokenKey: (() => {
+        const key = Buffer.from(env('STEP_GOOGLE_TOKEN_KEY'), 'base64');
+        if (key.length !== 32) {
+          console.error('STEP_GOOGLE_TOKEN_KEY ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
+          process.exit(2);
+        }
+        return key;
+      })(),
+      audit,
+    })
+  : undefined;
+// Per-file and per-person limits in MB; documents live in each Workspace's files folder.
+const files = new FileStore(manager, {
+  fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
+  userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
+});
 const server = createGateway({
   manager,
-  runs: new RunService(manager, audit, quotas),
+  runs,
+  receipts: new ReceiptService({
+    dataRoot,
+    ocrUrl,
+    // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
+    vision: process.env.STEP_RECEIPT_VISION !== 'off',
+    ai: grant,
+    reserve: (ownerId) => runs.reserveDaily(ownerId),
+  }),
+  receiptPackets: new ReceiptPacketService({
+    dataRoot,
+    ocrUrl,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+  }),
+  knowledge: new KnowledgeService({ dataRoot }),
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),
-  authenticate: googleIdTokenAuth({
-    clientId: env('STEP_GOOGLE_CLIENT_ID'),
-    domains: [...list(env('STEP_ALLOWED_DOMAINS'))],
-    // One email per line; read on every request so removing a line revokes access without a restart.
-    invited: async () => list(await readFile(invitesFile, 'utf8').catch(() => '')),
-    admins: list(process.env.STEP_ADMINS ?? ''),
+  skills: skillLibrary(),
+  personalSkills: new PersonalSkillStore(dataRoot),
+  memories: new MemoryStore(dataRoot),
+  profiles,
+  schedules,
+  // "แจ้งปัญหา / เสนอแนะ" goes to Desktop's intake unless STEP_FEEDBACK=off; STEP_FEEDBACK_URL names another one.
+  ...(process.env.STEP_FEEDBACK === 'off'
+    ? {}
+    : {
+        feedback: new FeedbackService({
+          manager,
+          profiles,
+          store: feedbackStore,
+          privacy: (text) => privacy.evaluatePrivacyGate(text),
+          url: process.env.STEP_FEEDBACK_URL || undefined,
+        }),
+      }),
+  feedbackStore,
+  ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
+  files,
+  ...(asrSocket
+    ? {
+        meetingAudio: new MeetingAudioService({
+          dataRoot,
+          files,
+          socket: asrSocket,
+          audit,
+          minutesPerDay: number('STEP_ASR_MINUTES_PER_DAY', DEFAULT_MINUTES_PER_DAY),
+        }),
+      }
+    : {}),
+  authenticate: remember(
+    googleIdTokenAuth({
+      clientId: env('STEP_GOOGLE_CLIENT_ID'),
+      domains: [...domains],
+      // One email per line; read on every request so removing a line revokes access without a restart.
+      invited,
+      admins,
+    }),
+  ),
+  sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
+  accounts: quotaStore,
+  presence: new Presence(),
+  photos: new PhotoCache(),
+  localAi: localAi && { model: localAi.model },
+  organizationAi: tokens
+    ? {
+        baseUrl: env('STEP_AI_BASE_URL'),
+        model: env('STEP_AI_MODEL'),
+        adminToken: (who) => tokens.signAdmin(who),
+      }
+    : undefined,
+  system: systemStatus({
+    dataRoot,
+    aiBaseUrl: env('STEP_AI_BASE_URL'),
+    aiModel: env('STEP_AI_MODEL'),
+    ocrUrl,
   }),
+  invites,
+  admins,
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
@@ -77,7 +336,15 @@ server.listen(port, host, () => console.log(`STeP Gateway: http://${host}:${port
 const shutdown = () => {
   clearInterval(sweep);
   server.close();
-  void manager.shutdown().finally(() => process.exit(0));
+  void schedules
+    .stop()
+    .then(() => manager.shutdown())
+    .finally(() => {
+      sessionStore.close();
+      quotaStore.close();
+      feedbackStore.close();
+      process.exit(0);
+    });
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

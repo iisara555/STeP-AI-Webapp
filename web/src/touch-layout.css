@@ -1,0 +1,117 @@
+/* Touch overrides follow the shared Desktop styles so mouse hover rules never hide touch actions. */
+@media (pointer: coarse) {
+  .task-touch-options {
+    display: inline-flex;
+    align-self: center;
+    width: 44px;
+    border: 0;
+    color: var(--muted);
+  }
+  .session:has(.task-touch-options) {
+    flex-wrap: wrap;
+  }
+  .sessions .session .session-actions {
+    display: none;
+  }
+  .sessions .session.actions-open .session-actions {
+    display: flex;
+    position: static;
+    flex: 1 0 100%;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    background: transparent;
+  }
+  .session.actions-open .session-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  .shell {
+    height: var(--keyboard-height, 100dvh);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+  .login {
+    padding-inline: max(var(--space-5), env(safe-area-inset-left))
+      max(var(--space-5), env(safe-area-inset-right));
+    padding-block: max(var(--space-5), env(safe-area-inset-top))
+      max(var(--space-5), env(safe-area-inset-bottom));
+  }
+  .sidebar {
+    top: var(--keyboard-top, 0px);
+    bottom: auto;
+    height: var(--keyboard-height, 100dvh);
+    padding-top: max(var(--space-3), env(safe-area-inset-top));
+    padding-left: max(var(--space-3), env(safe-area-inset-left));
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  }
+  .artifact-pane {
+    top: calc(env(safe-area-inset-top) + 52px);
+    bottom: env(safe-area-inset-bottom);
+    left: env(safe-area-inset-left);
+    right: env(safe-area-inset-right);
+    width: auto;
+  }
+  .palette-backdrop {
+    padding: max(var(--space-3), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right))
+      max(var(--space-3), env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
+  }
+  .palette {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+  }
+  .palette-list {
+    min-height: 0;
+  }
+  /* The footer keeps offline, elapsed and demo states, reclaiming space when only the online dot is present. */
+  .statusbar:has(.status-dot.ok):not(:has(.status-item + *, .badge)) {
+    display: none;
+  }
+  [data-keyboard='open'] .shell {
+    position: fixed;
+    top: var(--keyboard-top);
+    inset-inline: 0;
+    padding-bottom: 0;
+  }
+  [data-keyboard='open'] .palette-backdrop,
+  [data-keyboard='open'] .artifact-pane {
+    top: var(--keyboard-top);
+    bottom: auto;
+    height: var(--keyboard-height);
+  }
+  [data-keyboard='open'] .modal {
+    max-height: calc(var(--keyboard-height) - 24px);
+    position: fixed;
+    inset-block: var(--keyboard-top) auto;
+    margin-block: 12px;
+  }
+  [data-keyboard='open'] .home:focus-within .welcome,
+  [data-keyboard='open'] .home:focus-within .welcome-extras {
+    display: none;
+  }
+  [data-keyboard='open'] .chat-stage.home:focus-within > .composer-area {
+    margin: auto auto 0;
+    padding-block: var(--space-2);
+  }
+  [data-keyboard='open'] .composer textarea {
+    max-height: min(140px, calc(var(--keyboard-height) * 0.3));
+  }
+  .modal {
+    width: min(540px, calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px));
+  }
+}
+
+@media (max-width: 430px) {
+  .titlebar-workspace {
+    margin-left: 0;
+  }
+  .titlebar-workspace > svg {
+    display: none;
+  }
+  .titlebar-workspace select {
+    min-width: 0;
+  }
+}

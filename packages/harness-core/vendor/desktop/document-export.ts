@@ -39,7 +39,6 @@ import { TOR_LAYOUT, torClauseDocument, torFooterText, torNumberedBlock, torPres
 import { torPdfFurniture, torWordHeader } from './tor-furniture.ts';
 import { INVITATION_LAYOUT, INVITATION_RSVP_LABELS, invitationParts } from './invitation.ts';
 
-/** Web: drafts carry no uploaded images yet; the type keeps Desktop's image paths intact. */
 export type DocumentImage = { bytes: Uint8Array; width: number; height: number };
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
 /** Web: invitation QR codes are not drawn in the browser; the type keeps Desktop's invitation layout intact. */
@@ -1103,23 +1102,25 @@ export type ExportDocumentOptions = {
   presentation?: unknown;
   /** Reads a bundled font file named in its manifest; without it, fonts are not embedded. */
   fonts?: FontFile;
+  document?: DraftNode;
+  images?: Map<string, DocumentImage>;
 };
 
 // Web: drafts are Markdown, read the same way Desktop reads a model's draft.
 // TOR clauses typed on the next line of a paragraph are laid out as their own numbered paragraphs, as on Desktop.
-const draftDocument = (markdown: string, documentTool?: unknown) => {
+const draftDocument = (markdown: string, documentTool?: unknown, document?: DraftNode) => {
   if (markdown.length > 200000) throw new Error('DOCUMENT_TOO_LARGE');
-  const content = validateDocument(markdownDocument(markdown));
+  const content = validateDocument(document ?? markdownDocument(markdown));
   return documentTool === 'tor' ? torClauseDocument(content) : content;
 };
 
 /** Word bytes for a draft, with Desktop's layout, presentation and font embedding. */
 export async function exportDocx(markdown: string, options: ExportDocumentOptions = {}) {
-  const content = draftDocument(markdown, options.documentTool);
+  const content = draftDocument(markdown, options.documentTool, options.document);
   const presentation = resolvePresentation(options.presentation, typeof options.documentTool === 'string' ? options.documentTool : false);
   const layout = resolveDocumentLayout(options.documentTool, options.font, options.garuda);
   const bytes = new Uint8Array(
-    await Packer.toArrayBuffer(docx(content, { ...layout, presentation, images: new Map(), lists: new Map() })),
+    await Packer.toArrayBuffer(docx(content, { ...layout, presentation, images: options.images ?? new Map(), lists: new Map() })),
   );
   const result =
     presentation.embedFonts && options.fonts
@@ -1137,9 +1138,9 @@ export async function exportDocx(markdown: string, options: ExportDocumentOption
 export function exportPdfHtml(markdown: string, options: ExportDocumentOptions & { fontFaces?: string } = {}) {
   const layout = resolveDocumentLayout(options.documentTool, options.font, options.garuda);
   return pdfHtml(
-    draftDocument(markdown, options.documentTool),
+    draftDocument(markdown, options.documentTool, options.document),
     layout,
-    new Map(),
+    options.images ?? new Map(),
     resolvePresentation(options.presentation, layout.id || false),
     [],
     options.fontFaces,

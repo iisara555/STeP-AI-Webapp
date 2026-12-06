@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ChevronDown, FolderOpen, Menu, PanelLeft, Plus, Search, Share2 } from './icons.tsx';
+import {
+  ChevronDown,
+  FolderOpen,
+  Menu,
+  MessageSquareWarning,
+  PanelLeft,
+  Plus,
+  Search,
+  Share2,
+} from './icons.tsx';
 import type { Workspace } from '../../packages/harness-core/src/contracts.ts';
 import { THEMES, type Theme } from './ThemeSelect.tsx';
 export const mod =
@@ -15,7 +24,6 @@ export function TitleBar({
   groups,
   theme,
   onTheme,
-  title,
   sidebarOpen,
   onSidebar,
   onMobileMenu,
@@ -25,11 +33,11 @@ export function TitleBar({
   onWorkspace,
   onCreateWorkspace,
   onShare,
+  onFeedback,
 }: {
   groups: MenuGroup[];
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  title: string;
   sidebarOpen: boolean;
   onSidebar: () => void;
   onMobileMenu: () => void;
@@ -39,6 +47,8 @@ export function TitleBar({
   onWorkspace: (id: string) => void;
   onCreateWorkspace: () => void;
   onShare?: () => void;
+  /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
+  onFeedback?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -153,15 +163,23 @@ export function TitleBar({
           </button>
         </div>
       </div>
-      <button className="titlebar-command" onClick={onPalette} title="ค้นหางานและคำสั่ง">
+      {/* As on Desktop: the same quiet search field on every page; the page names itself in its own title bar. */}
+      <button className="titlebar-command" onClick={onPalette} aria-label="ค้นหางานหรือเนื้อหา">
         <Search size={13} aria-hidden="true" />
-        {/* The visible page title is part of the accessible name (WCAG 2.5.3); the purpose follows it. */}
-        {title && <span>{title}</span>}
-        <span className="sr-only">{title ? ' · ' : ''}ค้นหางานและคำสั่ง</span>
-        {!title && <span aria-hidden="true">ค้นหางานและคำสั่ง</span>}
+        <span>ค้นหางานหรือเนื้อหา</span>
         <kbd>{mod}K</kbd>
       </button>
       <div className="titlebar-end">
+        {onFeedback && (
+          <button
+            className="titlebar-icon"
+            aria-label="แจ้งปัญหา / เสนอแนะ"
+            title="แจ้งปัญหา / เสนอแนะ"
+            onClick={onFeedback}
+          >
+            <MessageSquareWarning size={15} />
+          </button>
+        )}
         {onShare && (
           <button className="titlebar-icon" aria-label="เชิญทีม" title="เชิญทีม" onClick={onShare}>
             <Share2 size={15} />
