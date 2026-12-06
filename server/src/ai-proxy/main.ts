@@ -55,6 +55,7 @@ if (!process.env.OPENROUTER_API_KEY_FILE && !process.env.OPENROUTER_API_KEY?.tri
 const openRouterKey = keyReader(process.env.OPENROUTER_API_KEY_FILE, process.env.OPENROUTER_API_KEY?.trim());
 delete process.env.OPENROUTER_API_KEY;
 const managementKey = keyReader(process.env.OPENROUTER_MANAGEMENT_KEY_FILE, undefined);
+const freeTrialKey = keyReader(process.env.OPENROUTER_FREE_TRIAL_KEY_FILE, undefined);
 
 const dataRoot = resolve(env('STEP_DATA_ROOT'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
@@ -75,6 +76,7 @@ const knowledgeRoot = process.env.STEP_KNOWLEDGE_DATA_ROOT;
 const server = createAiProxy({
   key: openRouterKey,
   managementKey,
+  freeTrialKey,
   cloudModelFile: resolve(dataRoot, 'cloud-model'),
   config,
   invited,

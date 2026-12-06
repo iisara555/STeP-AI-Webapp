@@ -120,6 +120,15 @@ const Department = z
 export const AiGatewayConfig = z
   .object({
     models: z.array(Model).min(1).max(20),
+    /** A separate, operator-approved OpenRouter test with a fixed synthetic prompt. */
+    freeTrial: z
+      .object({
+        approved: z.boolean().default(false),
+        upstream: OpenRouterModelId.refine((id) => id.endsWith(':free'), 'expected a free model'),
+        syntheticPrompt: z.string().trim().min(1).max(2000),
+      })
+      .strict()
+      .optional(),
     /** Picture models; empty (the default) turns picture creation off for the whole organization. */
     imageModels: z.array(ImageModel).max(10).default([]),
     /** OpenRouter provider slugs allowed to serve requests (e.g. google-vertex, amazon-bedrock); empty = any ZDR one. */

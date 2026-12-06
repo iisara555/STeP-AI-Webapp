@@ -8,6 +8,7 @@ import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import type { KnowledgeFeedFile } from './knowledge-feed.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { assertSafeText } from '../../../packages/harness-core/src/index.ts';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
   departmentOf,
@@ -45,6 +46,18 @@ const CatalogModel = z.object({
   architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
   pricing: z.object({ prompt: pricePerMillion, completion: pricePerMillion }),
   top_provider: z.object({ max_completion_tokens: z.number().int().positive().nullish() }).nullish(),
+});
+const TrialRequest = z.object({ consent: z.literal(true) }).strict();
+const TrialCatalogModel = CatalogModel.extend({
+  pricing: z.record(z.string(), pricePerMillion),
+});
+const TrialResponse = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string().trim().min(1).max(12000) }) })).min(1),
+  usage: z.object({
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+    cost: z.number().nonnegative().optional(),
+  }),
 });
 /** One picture as base64 (a 4K PNG can pass 20 MB). */
 const IMAGE_RESPONSE_LIMIT = 48 * 1024 * 1024;
@@ -86,6 +99,7 @@ export type AiProxyOptions = {
    */
   key: string | (() => Promise<string | undefined>);
   managementKey?: () => Promise<string | undefined>;
+  freeTrialKey?: () => Promise<string | undefined>;
   cloudModelFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
@@ -132,6 +146,7 @@ export function createAiProxy(options: AiProxyOptions) {
   const now = options.now ?? Date.now;
   const settleDelays = options.settleDelaysMs ?? [3_000, 10_000, 30_000];
   const active = new Map<string, number>();
+  let trialInFlight = false;
   const keyOf = typeof options.key === 'string' ? async () => options.key as string : options.key;
   async function openRouterKey() {
     const key = await keyOf().catch(() => undefined);
@@ -357,6 +372,91 @@ export function createAiProxy(options: AiProxyOptions) {
     return costOf(model, { prompt_tokens: estimateTokens, completion_tokens: 0 });
   }
 
+  async function freeTrial(req: IncomingMessage, res: ServerResponse, who: Who) {
+    if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+    const config = await settings();
+    const trial = config.freeTrial;
+    if (!trial?.approved)
+      throw new ProxyError(403, 'free_trial_disabled', 'ผู้ดูแลระบบยังไม่อนุมัติให้ทดลองโมเดลฟรี');
+    if (!TrialRequest.safeParse(await readJson(req, 1024)).success)
+      throw new ProxyError(400, 'free_trial_consent_required', 'ยืนยันว่าผู้ให้บริการอาจเก็บข้อความทดลอง');
+    try {
+      assertSafeText(trial.syntheticPrompt);
+    } catch {
+      throw new ProxyError(400, 'free_trial_prompt_blocked', 'ข้อความทดลองมีรูปแบบข้อมูลที่ไม่อนุญาต');
+    }
+    if (trialInFlight) throw new ProxyError(429, 'too_many_requests', 'มีการทดลองอยู่ รอสักครู่', 5);
+    trialInFlight = true;
+    try {
+      const key = await options.freeTrialKey?.().catch(() => undefined);
+      if (!key) throw new ProxyError(503, 'free_trial_not_ready', 'ยังไม่ได้ตั้งค่า key สำหรับทดลอง');
+      const catalog: unknown = await providerData('models', key);
+      if (!Array.isArray(catalog))
+        throw new ProxyError(503, 'catalog_unavailable', 'โหลดรายการโมเดลจาก OpenRouter ไม่สำเร็จ');
+      const eligible = catalog.some((entry: unknown) => {
+        const model = TrialCatalogModel.safeParse(entry);
+        if (!model.success) return false;
+        const { id, pricing, architecture } = model.data;
+        return (
+          id === trial.upstream &&
+          pricing.prompt === 0 &&
+          pricing.completion === 0 &&
+          Object.values(pricing).every((price) => price === 0) &&
+          architecture.input_modalities.includes('text') &&
+          architecture.output_modalities.includes('text')
+        );
+      });
+      if (!eligible)
+        throw new ProxyError(
+          400,
+          'free_trial_model_unavailable',
+          'โมเดลทดลองต้องรองรับข้อความและมีราคาศูนย์',
+        );
+      const response = await request(`${upstream}/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: trial.upstream,
+          messages: [{ role: 'user', content: trial.syntheticPrompt }],
+          max_tokens: 1024,
+          stream: false,
+          provider: {
+            data_collection: 'allow',
+            allow_fallbacks: false,
+            max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
+          },
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => {
+        throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+      });
+      if (!response.ok) {
+        const reason = await upstreamError(response);
+        throw mapUpstream(response, reason.contextTooLong);
+      }
+      const result = TrialResponse.safeParse(
+        await readLimited(response, 65536)
+          .then(JSON.parse)
+          .catch(() => undefined),
+      );
+      if (!result.success) throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
+      const { choices, usage } = result.data;
+      const model = { id: 'openrouter-free-trial', upstream: trial.upstream, price: { input: 0, output: 0 } };
+      const charged = usage.cost !== undefined && usage.cost !== 0;
+      await recorder(
+        who,
+        departmentOf(config, who.email)?.id ?? UNASSIGNED.id,
+        model,
+      )(charged ? 'error' : 'ok', costOf(model, usage));
+      if (charged)
+        throw new ProxyError(502, 'free_trial_unexpected_cost', 'ผู้ให้บริการรายงานค่าใช้จ่ายสำหรับการทดลอง');
+      return send(res, 200, { text: choices[0].message.content, usage, data_policy: 'free-may-train' });
+    } finally {
+      trialInFlight = false;
+    }
+  }
+
   async function chat(req: IncomingMessage, res: ServerResponse, who: Who) {
     const config = await settings();
     const input = await readJson(req);
@@ -578,7 +678,7 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
-  function recorder(who: Who, department: string, model: AiModel | AiImageModel) {
+  function recorder(who: Who, department: string, model: Pick<AiModel, 'id' | 'upstream'>) {
     const base = {
       userId: who.userId,
       email: who.email,
@@ -789,6 +889,8 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'POST' && path === '/v1/images') return await image(req, res, who);
       if (req.method === 'GET' && path === '/v1/usage')
         return send(res, 200, await usageOf(await settings(), who));
+      if (req.method === 'POST' && path === '/v1/admin/openrouter/free-trial')
+        return await freeTrial(req, res, who);
       if (path === '/v1/admin/openrouter' && (req.method === 'GET' || req.method === 'PUT')) {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         const config = await settings();
@@ -1003,7 +1105,7 @@ const NO_COST: Cost = {
   costSource: 'provider',
 };
 
-function costOf(model: AiModel, usage: any): Cost {
+function costOf(model: Pick<AiModel, 'price'>, usage: any): Cost {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
   const inputTokens = n(usage?.prompt_tokens);
   const outputTokens = n(usage?.completion_tokens);
@@ -1084,13 +1186,13 @@ async function readLimited(response: Response, limit: number) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  if (Number(req.headers['content-length'] ?? 0) > BODY_LIMIT) throw new Error('BODY_TOO_LARGE');
+async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
+  if (Number(req.headers['content-length'] ?? 0) > limit) throw new Error('BODY_TOO_LARGE');
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > BODY_LIMIT) throw new Error('BODY_TOO_LARGE');
+    if (size > limit) throw new Error('BODY_TOO_LARGE');
     chunks.push(chunk as Buffer);
   }
   try {

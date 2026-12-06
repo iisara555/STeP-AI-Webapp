@@ -102,7 +102,12 @@ const streamReply =
 
 async function setup(
   reply = streamReply(),
-  options: { settings?: unknown; internalSecret?: string; key?: () => Promise<string | undefined> } = {},
+  options: {
+    settings?: unknown;
+    internalSecret?: string;
+    key?: () => Promise<string | undefined>;
+    freeTrialKey?: () => Promise<string | undefined>;
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'ai-proxy-'));
   const settingsPath = join(dir, 'ai-gateway.json');
@@ -113,6 +118,7 @@ async function setup(
   const internal = options.internalSecret ? internalTokens(options.internalSecret, () => NOW) : undefined;
   const proxy = createAiProxy({
     key: options.key ?? KEY,
+    freeTrialKey: options.freeTrialKey,
     cloudModelFile: join(dir, 'cloud-model'),
     managementKey: async () => 'synthetic-billing',
     authenticate,
@@ -153,6 +159,102 @@ const ask = (model = 'step-chat', extra: Record<string, unknown> = {}) => ({
     { role: 'user', content: 'สวัสดี' },
   ],
   ...extra,
+});
+
+test('only an approved admin trial can send the configured synthetic prompt on a separate key', async () => {
+  const path = '/v1/admin/openrouter/free-trial';
+  const freeTrial = {
+    upstream: 'example/trial:free',
+    syntheticPrompt: 'แต่งประโยคภาษาไทยเกี่ยวกับดาวเคราะห์สมมติ',
+  };
+  const consent = { consent: true };
+  const trialKey = 'synthetic-trial-key';
+  let requestPrice = '0.5';
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models') {
+        return res.end(
+          JSON.stringify({
+            data: [
+              {
+                id: freeTrial.upstream,
+                name: 'Trial',
+                pricing: { prompt: '0', completion: '0', request: requestPrice },
+                architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+              },
+            ],
+          }),
+        );
+      }
+      return streamReply(0)(seen, res);
+    },
+    { settings: { ...SETTINGS, freeTrial }, freeTrialKey: async () => trialKey },
+  );
+  const setTrial = (trial: typeof freeTrial & { approved: boolean }) =>
+    writeFile(t.settingsPath, JSON.stringify({ ...SETTINGS, freeTrial: trial }));
+  try {
+    assert.equal((await t.call(path, 'admin', consent)).status, 403);
+    await setTrial({ ...freeTrial, approved: true });
+    assert.equal((await t.call(path, 'staff', consent)).status, 403);
+    assert.equal((await t.call(path, 'admin', {})).status, 400);
+    assert.equal((await t.call(path, 'admin', { ...consent, prompt: 'private text' })).status, 400);
+    assert.equal((await t.call('/v1/chat/completions', 'admin', ask(freeTrial.upstream))).status, 400);
+    assert.equal(t.upstream.seen.length, 0);
+    assert.equal((await t.call(path, 'admin', consent)).status, 400);
+    assert.deepEqual(
+      t.upstream.seen.map((seen) => seen.path),
+      ['/models'],
+    );
+    requestPrice = '0';
+    const result = await t.call(path, 'admin', consent);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), {
+      text: 'สวัสดี',
+      usage: { prompt_tokens: 1000, completion_tokens: 20, cost: 0 },
+      data_policy: 'free-may-train',
+    });
+    assert.deepEqual(t.upstream.seen.at(-1), {
+      path: '/chat/completions',
+      authorization: 'Bearer ' + trialKey,
+      body: {
+        model: freeTrial.upstream,
+        messages: [{ role: 'user', content: freeTrial.syntheticPrompt }],
+        max_tokens: 1024,
+        stream: false,
+        provider: {
+          data_collection: 'allow',
+          allow_fallbacks: false,
+          max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
+        },
+      },
+    });
+    const normal = await t.call('/v1/chat/completions', 'staff', ask('step-chat', { stream: false }));
+    assert.equal(normal.status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.authorization, 'Bearer ' + KEY);
+    assert.equal(t.upstream.seen.at(-1)?.body.provider.zdr, true);
+    assert.equal(t.upstream.seen.at(-1)?.body.provider.data_collection, 'deny');
+    await setTrial({ ...freeTrial, approved: false });
+    assert.equal((await t.call(path, 'admin', consent)).status, 403);
+  } finally {
+    await t.close();
+  }
+});
+
+test('an approved trial without a separate key cannot use the normal gateway key', async () => {
+  const t = await setup(streamReply(), {
+    settings: {
+      ...SETTINGS,
+      freeTrial: { approved: true, upstream: 'example/trial:free', syntheticPrompt: 'ข้อมูลสมมติ' },
+    },
+  });
+  try {
+    const result = await t.call('/v1/admin/openrouter/free-trial', 'admin', { consent: true });
+    assert.equal(result.status, 503);
+    assert.equal((await result.json()).error.code, 'free_trial_not_ready');
+    assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
 });
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
