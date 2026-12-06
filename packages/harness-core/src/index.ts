@@ -559,6 +559,12 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    CALENDAR_RANGE_TOO_LONG: {
+      title: 'ช่วงปฏิทินยาวเกิน 3 เดือนต่อครั้ง',
+      detail: 'แบ่งช่วงวันที่ให้อ่านครั้งละไม่เกิน 3 เดือน',
+      action: 'แบ่งช่วงวันที่',
+      retry: false,
+    },
     GOOGLE_OPERATION_UNSUPPORTED: {
       title: 'ยังทำสิ่งนี้กับ Google ไม่ได้',
       detail: 'บนเว็บอ่าน Google ได้อย่างเดียว ไม่แก้หรือส่งข้อมูล',

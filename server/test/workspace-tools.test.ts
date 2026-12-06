@@ -204,6 +204,7 @@ test('with a connected account, the AI can read only the Google services granted
           calendarId: 'primary',
           timeMin: '2026-11-30T00:00:00+07:00',
           timeMax: '2026-11-30T23:59:59+07:00',
+          calendarShape: 'events',
         },
       },
     ]);
