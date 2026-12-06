@@ -60,6 +60,87 @@ test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
 );
 
+test(
+  'the phone refreshes open chat and task history when returning from another device',
+  { tag: '@mobile' },
+  async ({ page, browser }) => {
+    const subject = 'e2e-cross-device';
+    const pc = await browser.newPage();
+    const headers = { Origin: APP, 'X-Step-Request': '1' };
+    try {
+      await signInCloud(pc, subject);
+      await signInCloud(page, subject);
+      const workspaces = `${GATEWAY}/api/workspaces`;
+      const workspace = await pc.request.post(workspaces, { headers, data: { name: 'งานทดสอบสองอุปกรณ์' } });
+      expect(workspace.ok()).toBe(true);
+      const root = `${workspaces}/${(await workspace.json()).id}`;
+      const first = await pc.request.post(root + '/conversations', {
+        headers,
+        data: { title: 'งานที่เปิดไว้บนมือถือ' },
+      });
+      expect(first.ok()).toBe(true);
+      const { sessionId } = await first.json();
+      await page.goto(APP);
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+      await Promise.all([
+        page.waitForResponse(
+          (response) => response.url().endsWith(`/conversations/${sessionId}/messages`) && response.ok(),
+        ),
+        page.getByRole('button', { name: /^งานที่เปิดไว้บนมือถือ/ }).click(),
+      ]);
+      const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+      await composer.fill('ข้อความที่ยังพิมพ์บนมือถือ');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      const second = await pc.request.post(root + '/conversations', {
+        headers,
+        data: { title: 'งานใหม่จากคอม' },
+      });
+      expect(second.ok()).toBe(true);
+      const project = await pc.request.post(workspaces, { headers, data: { name: 'โครงการทดสอบจากคอม' } });
+      expect(project.ok()).toBe(true);
+      const uploaded = await pc.request.post(
+        `${workspaces}/${(await project.json()).id}/files?name=${encodeURIComponent('บันทึกจากคอม.txt')}`,
+        {
+          headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+          data: Buffer.from('ข้อมูลสังเคราะห์'),
+        },
+      );
+      expect(uploaded.ok()).toBe(true);
+      const sent = await pc.request.post(root + '/runs', {
+        headers,
+        data: { sessionId, text: 'ข้อความใหม่ที่ส่งจากคอม', useGoogle: false },
+      });
+      expect(sent.ok()).toBe(true);
+      const { id } = await sent.json();
+      await expect
+        .poll(async () => (await (await pc.request.get(root + '/runs/' + id, { headers })).json()).status)
+        .toBe('done');
+      await expect(page.getByText('ข้อความใหม่ที่ส่งจากคอม', { exact: true })).toHaveCount(0);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(page.getByText('ข้อความใหม่ที่ส่งจากคอม', { exact: true })).toBeVisible();
+      await expect(composer).toHaveValue('ข้อความที่ยังพิมพ์บนมือถือ');
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+      await expect(page.getByRole('button', { name: /^งานใหม่จากคอม/ })).toBeVisible();
+      await page.getByRole('button', { name: 'ปิดเมนู', exact: true }).click();
+      await page
+        .getByRole('combobox', { name: 'เลือก workspace' })
+        .selectOption({ label: 'โครงการทดสอบจากคอม' });
+      await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+      await page.getByRole('menuitem', { name: /^เอกสาร/ }).click();
+      await expect(page.getByRole('heading', { name: 'บันทึกจากคอม.txt' })).toBeVisible();
+    } finally {
+      await pc.close();
+    }
+  },
+);
+
 test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
   await signInCloud(page);
   await page.addInitScript(() => {

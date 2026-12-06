@@ -48,6 +48,7 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { onForeground } from './foreground.ts';
 import {
   ApiError,
   saveBlob,
@@ -381,6 +382,31 @@ export function Chat({
     setDraftOpen(false);
     setSession((current) => (current?.id === id ? null : current));
   };
+  type SessionRead = { session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string };
+  const receiveConversation = useCallback(
+    (result: SessionRead, preparedTool?: string) => {
+      setMessages(result.messages);
+      drafts.receive(result.session);
+      setSession((current) =>
+        current?.id === result.session.id && current.version <= result.session.version
+          ? result.session
+          : current,
+      );
+      const tool =
+        preparedTool ||
+        result.documentTool ||
+        result.runs.find((entry) => entry.document_tool)?.document_tool;
+      const selected = isDocumentTool(tool) ? tool : undefined;
+      setDocumentTool(selected);
+      setRun(
+        result.runs.find((entry) => ['queued', 'running', 'waiting_approval'].includes(entry.status)) ||
+          result.runs[0] ||
+          null,
+      );
+      return selected;
+    },
+    [drafts, setSession],
+  );
   const navigation = useRef(0);
   useEffect(() => {
     const generation = ++navigation.current;
@@ -412,34 +438,17 @@ export function Chat({
     const id = session.id;
     let active = true;
     void host
-      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string }>(
-        'session.read',
-        { tenant, id },
-      )
+      .call<SessionRead>('session.read', { tenant, id })
       .then((result) => {
         if (!active) return;
-        setMessages(result.messages);
-        drafts.receive(result.session);
-        setSession((current) =>
-          current?.id === id && current.version <= result.session.version ? result.session : current,
-        );
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
-        const tool =
-          handoff?.documentTool ||
-          result.documentTool ||
-          result.runs.find((r) => r.document_tool)?.document_tool;
-        setDocumentTool(isDocumentTool(tool) ? tool : undefined);
-        setRun(
-          result.runs.find((r) => ['queued', 'running', 'waiting_approval'].includes(r.status)) ||
-            result.runs[0] ||
-            null,
-        );
+        const tool = receiveConversation(result, handoff?.documentTool);
         if (handoff?.submit) {
           if (cloud) {
             void submit(handoff.text, {
               id,
               documentIds: handoff.documents ?? [],
-              tool: isDocumentTool(tool) ? tool : undefined,
+              tool,
               hasAnswer: false,
               source: handoff.aiSource,
               images: handoff.images,
@@ -517,6 +526,30 @@ export function Chat({
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
+  useEffect(() => {
+    const id = session?.id;
+    if (!cloud || !id || busy || active) return;
+    let closed = false;
+    let pending = false;
+    const stop = onForeground(() => {
+      if (pending) return;
+      pending = true;
+      void host
+        .call<SessionRead>('session.read', { tenant, id })
+        .then((result) => {
+          if (closed || currentSession.current !== id) return;
+          receiveConversation(result);
+        })
+        .catch((error) => {
+          if (!closed && currentSession.current === id) denyRead(error, id);
+        })
+        .finally(() => (pending = false));
+    });
+    return () => {
+      closed = true;
+      stop();
+    };
+  }, [session?.id, tenant, host, receiveConversation, active, busy]);
   useEffect(() => setNotebook(null), [session?.id]);
   useEffect(() => {
     if (!cloud || !session?.id || active) return;
