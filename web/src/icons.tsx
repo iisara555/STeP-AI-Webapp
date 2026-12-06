@@ -3,36 +3,56 @@ import {
   ArrowUp as StillArrowUp,
   Blocks as StillBlocks,
   BookOpen as StillBookOpen,
+  Bookmark as StillBookmark,
+  Paperclip as StillPaperclip,
+  Pencil as StillPencil,
+  Pin as StillPin,
+  PinOff as StillPinOff,
+  ThumbsDown as StillThumbsDown,
+  ThumbsUp as StillThumbsUp,
+  Timer as StillTimer,
+  CalendarClock as StillCalendarClock,
+  Camera as StillCamera,
+  CalendarDays as StillCalendarDays,
   Brain as StillBrain,
   Check as StillCheck,
   CheckCircle2 as StillCheckCircle2,
   ChevronDown as StillChevronDown,
+  ChevronLeft as StillChevronLeft,
   ChevronRight as StillChevronRight,
   ChevronUp as StillChevronUp,
   Command as StillCommand,
   Copy as StillCopy,
   Download as StillDownload,
   Edit3 as StillEdit3,
+  Eye as StillEye,
   ExternalLink as StillExternalLink,
   FileImage as StillFileImage,
+  FileAudio as StillFileAudio,
   FileText as StillFileText,
   FolderOpen as StillFolderOpen,
   Heading2 as StillHeading2,
   History as StillHistory,
   Image as StillImage,
   Info as StillInfo,
+  Lightbulb as StillLightbulb,
   Link2 as StillLink2,
+  ListChecks as StillListChecks,
   List as StillList,
   LogOut as StillLogOut,
   Megaphone as StillMegaphone,
   Menu as StillMenu,
   MessageSquare as StillMessageSquare,
+  Mic as StillMic,
+  MessageSquareWarning as StillMessageSquareWarning,
   PanelLeft as StillPanelLeft,
   Pause as StillPause,
   Play as StillPlay,
   Plus as StillPlus,
+  Power as StillPower,
   Receipt as StillReceipt,
   RefreshCw as StillRefreshCw,
+  RotateCcw as StillRotateCcw,
   RotateCw as StillRotateCw,
   Save as StillSave,
   ScanText as StillScanText,
@@ -40,6 +60,7 @@ import {
   Share2 as StillShare2,
   ShieldCheck as StillShieldCheck,
   SlidersHorizontal as StillSlidersHorizontal,
+  Sun as StillSun,
   Sparkles as StillSparkles,
   Square as StillSquare,
   Table as StillTable,
@@ -48,6 +69,7 @@ import {
   Upload as StillUpload,
   UserRound as StillUserRound,
   Users as StillUsers,
+  Video as StillVideo,
   X as StillX,
 } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useRef } from 'react';
@@ -56,7 +78,7 @@ import { useReducedMotion } from './reduced-motion.ts';
 
 export type { LucideIcon, LucideProps } from 'lucide-react';
 // A loading indicator follows real work, rather than the interaction animation below.
-export { LoaderCircle } from 'lucide-react';
+export { ArrowRight, LoaderCircle } from 'lucide-react';
 
 // Shared with Desktop (desktop/src/icons.tsx). Individual CSS transforms compose with stateful ones.
 const movements = {
@@ -127,37 +149,61 @@ function animated(Drawing: LucideIcon, name: string, movement: Movement = 'pulse
 export const AlertCircle = /* @__PURE__ */ animated(StillAlertCircle, 'AlertCircle', 'pulse');
 export const ArrowUp = /* @__PURE__ */ animated(StillArrowUp, 'ArrowUp', 'up');
 export const Blocks = /* @__PURE__ */ animated(StillBlocks, 'Blocks', 'pulse');
+export const Bookmark = /* @__PURE__ */ animated(StillBookmark, 'Bookmark', 'pulse');
+export const Paperclip = /* @__PURE__ */ animated(StillPaperclip, 'Paperclip', 'document');
+export const Pencil = /* @__PURE__ */ animated(StillPencil, 'Pencil', 'pulse');
+export const Pin = /* @__PURE__ */ animated(StillPin, 'Pin', 'turn');
+export const PinOff = /* @__PURE__ */ animated(StillPinOff, 'PinOff', 'turn');
+export const ThumbsDown = /* @__PURE__ */ animated(StillThumbsDown, 'ThumbsDown', 'pulse');
+export const ThumbsUp = /* @__PURE__ */ animated(StillThumbsUp, 'ThumbsUp', 'pulse');
+export const Timer = /* @__PURE__ */ animated(StillTimer, 'Timer', 'pulse');
 export const BookOpen = /* @__PURE__ */ animated(StillBookOpen, 'BookOpen', 'document');
 export const Brain = /* @__PURE__ */ animated(StillBrain, 'Brain', 'pulse');
 export const Check = /* @__PURE__ */ animated(StillCheck, 'Check', 'pulse');
 export const CheckCircle2 = /* @__PURE__ */ animated(StillCheckCircle2, 'CheckCircle2', 'pulse');
 export const ChevronDown = /* @__PURE__ */ animated(StillChevronDown, 'ChevronDown', 'down');
+export const ChevronLeft = /* @__PURE__ */ animated(StillChevronLeft, 'ChevronLeft', 'right');
 export const ChevronRight = /* @__PURE__ */ animated(StillChevronRight, 'ChevronRight', 'right');
 export const ChevronUp = /* @__PURE__ */ animated(StillChevronUp, 'ChevronUp', 'up');
 export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse');
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
+export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
+export const Camera = /* @__PURE__ */ animated(StillCamera, 'Camera', 'pulse');
+export const CalendarDays = /* @__PURE__ */ animated(StillCalendarDays, 'CalendarDays', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
+export const Eye = /* @__PURE__ */ animated(StillEye, 'Eye', 'pulse');
 export const ExternalLink = /* @__PURE__ */ animated(StillExternalLink, 'ExternalLink', 'right');
 export const FileImage = /* @__PURE__ */ animated(StillFileImage, 'FileImage', 'document');
+export const FileAudio = /* @__PURE__ */ animated(StillFileAudio, 'FileAudio', 'document');
 export const FileText = /* @__PURE__ */ animated(StillFileText, 'FileText', 'document');
 export const FolderOpen = /* @__PURE__ */ animated(StillFolderOpen, 'FolderOpen', 'document');
 export const Heading2 = /* @__PURE__ */ animated(StillHeading2, 'Heading2', 'pulse');
 export const History = /* @__PURE__ */ animated(StillHistory, 'History', 'refresh');
 export const Image = /* @__PURE__ */ animated(StillImage, 'Image', 'document');
 export const Info = /* @__PURE__ */ animated(StillInfo, 'Info', 'pulse');
+export const Lightbulb = /* @__PURE__ */ animated(StillLightbulb, 'Lightbulb', 'pulse');
 export const Link2 = /* @__PURE__ */ animated(StillLink2, 'Link2', 'turn');
 export const List = /* @__PURE__ */ animated(StillList, 'List', 'pulse');
+export const ListChecks = /* @__PURE__ */ animated(StillListChecks, 'ListChecks', 'pulse');
 export const LogOut = /* @__PURE__ */ animated(StillLogOut, 'LogOut', 'right');
 export const Megaphone = /* @__PURE__ */ animated(StillMegaphone, 'Megaphone', 'document');
 export const Menu = /* @__PURE__ */ animated(StillMenu, 'Menu', 'pulse');
 export const MessageSquare = /* @__PURE__ */ animated(StillMessageSquare, 'MessageSquare', 'pulse');
+export const MessageSquareWarning = /* @__PURE__ */ animated(
+  StillMessageSquareWarning,
+  'MessageSquareWarning',
+  'pulse',
+);
+export const Mic = /* @__PURE__ */ animated(StillMic, 'Mic', 'turn');
 export const PanelLeft = /* @__PURE__ */ animated(StillPanelLeft, 'PanelLeft', 'pulse');
 export const Pause = /* @__PURE__ */ animated(StillPause, 'Pause', 'pulse');
 export const Play = /* @__PURE__ */ animated(StillPlay, 'Play', 'pulse');
 export const Plus = /* @__PURE__ */ animated(StillPlus, 'Plus', 'add');
+export const Power = /* @__PURE__ */ animated(StillPower, 'Power', 'pulse');
 export const Receipt = /* @__PURE__ */ animated(StillReceipt, 'Receipt', 'document');
 export const RefreshCw = /* @__PURE__ */ animated(StillRefreshCw, 'RefreshCw', 'refresh');
+export const RotateCcw = /* @__PURE__ */ animated(StillRotateCcw, 'RotateCcw', 'refresh');
 export const RotateCw = /* @__PURE__ */ animated(StillRotateCw, 'RotateCw', 'refresh');
 export const Save = /* @__PURE__ */ animated(StillSave, 'Save', 'down');
 export const ScanText = /* @__PURE__ */ animated(StillScanText, 'ScanText', 'pulse');
@@ -169,6 +215,7 @@ export const SlidersHorizontal = /* @__PURE__ */ animated(
   'SlidersHorizontal',
   'turn',
 );
+export const Sun = /* @__PURE__ */ animated(StillSun, 'Sun', 'turn');
 export const Sparkles = /* @__PURE__ */ animated(StillSparkles, 'Sparkles', 'pulse');
 export const Square = /* @__PURE__ */ animated(StillSquare, 'Square', 'pulse');
 export const Table = /* @__PURE__ */ animated(StillTable, 'Table', 'pulse');
@@ -177,4 +224,5 @@ export const Unlink = /* @__PURE__ */ animated(StillUnlink, 'Unlink', 'turn');
 export const Upload = /* @__PURE__ */ animated(StillUpload, 'Upload', 'up');
 export const UserRound = /* @__PURE__ */ animated(StillUserRound, 'UserRound', 'pulse');
 export const Users = /* @__PURE__ */ animated(StillUsers, 'Users', 'pulse');
+export const Video = /* @__PURE__ */ animated(StillVideo, 'Video', 'pulse');
 export const X = /* @__PURE__ */ animated(StillX, 'X', 'add');

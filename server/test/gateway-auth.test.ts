@@ -52,6 +52,19 @@ test('an invited, verified Google account of the organization signs in with a st
   });
 });
 
+test('the Google name and photo come along at sign-in; a photo from anywhere else is dropped', async () => {
+  const picture = 'https://lh3.googleusercontent.com/a/ACg8ocSynthetic=s96-c';
+  assert.deepEqual(await auth()(token({ ...valid, name: ' สมชาย ทดสอบ ', picture })), {
+    userId: 'g110169484474386276334',
+    email: 'staff@step.example',
+    admin: true,
+    name: 'สมชาย ทดสอบ',
+    picture,
+  });
+  const other = await auth()(token({ ...valid, picture: 'https://evil.example/me.jpg' }));
+  assert.equal(other?.picture, undefined);
+});
+
 test('every other token is refused', async () => {
   const check = auth();
   const cases: [string, string | undefined][] = [
@@ -87,4 +100,19 @@ test('removing someone from the invite list takes effect on their next request',
   assert.ok(await check(token(valid)));
   invited.delete('staff@step.example');
   assert.equal(await check(token(valid)), null);
+});
+
+test('the organization AI gateway accepts the web client and STeP Desktop client, and no other audience', async () => {
+  const desktop = 'synthetic-desktop.apps.googleusercontent.com';
+  const both = googleIdTokenAuth({
+    clientId: [CLIENT, desktop],
+    domains: ['step.example'],
+    invited: () => new Set(['staff@step.example']),
+    keys: async () => [{ ...publicKey.export({ format: 'jwk' }), kid: KID }],
+    now: () => NOW,
+  });
+  assert.equal((await both(token(valid)))?.email, 'staff@step.example');
+  assert.equal((await both(token({ ...valid, aud: desktop })))?.email, 'staff@step.example');
+  assert.equal(await both(token({ ...valid, aud: 'other.apps.googleusercontent.com' })), null);
+  assert.equal(await both(token({ ...valid, aud: [CLIENT, desktop] })), null);
 });

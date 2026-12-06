@@ -28,7 +28,7 @@ async function mountDrafts(page: Page, initialRead: 'normal' | 'delayed' | 'deni
     return route.continue();
   });
   await page.goto('/?demo=1');
-  await expect(page.getByRole('heading', { name: /ให้ AI ร่างงานหนัก/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เริ่มจากเรื่องไหนดี' })).toBeVisible();
   await page.evaluate(async (initialRead) => {
     const resources = performance.getEntriesByType('resource').map((entry) => entry.name);
     const reactUrl = resources.find((url) => url.includes('/react.js?'));
@@ -165,13 +165,16 @@ async function mountDrafts(page: Page, initialRead: 'normal' | 'delayed' | 'deni
 
 async function editor(page: Page) {
   const field = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
-  if (!(await field.isVisible())) await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  const open = page.getByRole('button', { name: 'เปิดร่าง', exact: true });
+  // After a remount the pane can arrive a moment after the task; wait for one of the two before choosing.
+  await expect(field.or(open).first()).toBeVisible();
+  if (!(await field.isVisible())) await open.click();
   return field;
 }
 
 async function select(page: Page, task: 'A' | 'B') {
   await page.evaluate((task) => (window as HarnessWindow).draftAsyncRegression.select(task), task);
-  await expect(page.locator('.topbar-heading strong')).toHaveText('SYNTHETIC TASK ' + task);
+  await expect(page.locator('.topbar-heading :is(strong, h1)')).toHaveText('SYNTHETIC TASK ' + task);
 }
 
 test('late saves keep the active task and its edits across switching and Chat remounting', async ({
@@ -187,9 +190,9 @@ test('late saves keep the active task and its edits across switching and Chat re
   await (await editor(page)).fill('Unsaved draft B');
   await page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true }).fill('Unsent request B');
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(0));
-  await expect(page.locator('.topbar-heading strong')).toHaveText('SYNTHETIC TASK B');
-  await expect(await editor(page)).toHaveValue('Unsaved draft B');
-  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })).toHaveValue(
+  await expect(page.locator('.topbar-heading :is(strong, h1)')).toHaveText('SYNTHETIC TASK B');
+  await expect(await editor(page)).toHaveText('Unsaved draft B');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })).toHaveText(
     'Unsent request B',
   );
 
@@ -206,15 +209,15 @@ test('late saves keep the active task and its edits across switching and Chat re
     state.select('B');
     state.show(true);
   });
-  await expect(page.locator('.topbar-heading strong')).toHaveText('SYNTHETIC TASK B');
-  await expect(await editor(page)).toHaveValue('Unsaved draft B');
+  await expect(page.locator('.topbar-heading :is(strong, h1)')).toHaveText('SYNTHETIC TASK B');
+  await expect(await editor(page)).toHaveText('Unsaved draft B');
   await page
     .getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })
     .fill('Unsent request after remount');
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(1));
-  await expect(page.locator('.topbar-heading strong')).toHaveText('SYNTHETIC TASK B');
-  await expect(await editor(page)).toHaveValue('Unsaved draft B');
-  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })).toHaveValue(
+  await expect(page.locator('.topbar-heading :is(strong, h1)')).toHaveText('SYNTHETIC TASK B');
+  await expect(await editor(page)).toHaveText('Unsaved draft B');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })).toHaveText(
     'Unsent request after remount',
   );
   await verifyLocal();
@@ -231,8 +234,8 @@ test('editing during a pending save preserves newer text and the next save uses 
     .toBe(1);
   await (await editor(page)).fill('Newer unsaved text');
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(0));
-  await expect(await editor(page)).toHaveValue('Newer unsaved text');
-  await expect(page.getByText('ร่าง Markdown · ยังไม่บันทึก', { exact: true })).toBeVisible();
+  await expect(await editor(page)).toHaveText('Newer unsaved text');
+  await expect(page.getByText('ร่าง · ยังไม่บันทึก', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.writes.length))
@@ -243,8 +246,8 @@ test('editing during a pending save preserves newer text and the next save uses 
     { version: 2, draft: 'Newer unsaved text' },
   ]);
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(1));
-  await expect(page.getByText('ร่าง Markdown · บันทึกแล้ว', { exact: true })).toBeVisible();
-  await expect(await editor(page)).toHaveValue('Newer unsaved text');
+  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(await editor(page)).toHaveText('Newer unsaved text');
   await verifyLocal();
 });
 
@@ -253,8 +256,8 @@ test('a delayed initial session read cannot overwrite a draft already being type
   await (await editor(page)).fill('Typed before session read returned');
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveRead!());
   await expect(page.getByText('Synthetic session read completed', { exact: true })).toBeVisible();
-  await expect(await editor(page)).toHaveValue('Typed before session read returned');
-  await expect(page.getByText('ร่าง Markdown · ยังไม่บันทึก', { exact: true })).toBeVisible();
+  await expect(await editor(page)).toHaveText('Typed before session read returned');
+  await expect(page.getByText('ร่าง · ยังไม่บันทึก', { exact: true })).toBeVisible();
   await verifyLocal();
 });
 

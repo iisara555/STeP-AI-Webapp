@@ -17,7 +17,9 @@ Copied from `iisara555/STeP-AI-Harness` at
   `.ts` extensions for web/server tooling. `starters.ts` uses Thai labels directly and
   exposes the team keys; it never uses team selection for authorization.
 - `desktop/document-tools.ts` additionally takes the TOR content-by-type reference from Harness #234
-  (`83cd2a7`) and the memo/letter writing reference from #235 (`1df44e0`). No reference bodies are
+  (`83cd2a7`) and the memo/letter writing reference from #235 (`1df44e0`), plus the synthetic form-filling
+  examples (`fieldExample`) and trimmed field hints from `c7f9c34f` (omitting Desktop's `other` tool because
+  the web keeps five document profiles). No reference bodies are
   vendored; the operator imports those working files separately with their source commit.
   The web reads the TOR content guide before the other optional references so a long worked example
   does not use up its remaining context budget first; skipped references remain explicit in the review.
@@ -37,13 +39,25 @@ Copied from `iisara555/STeP-AI-Harness` at
   below. Changes: imports; `DocumentImage` is declared
   locally and image bytes are encoded with `btoa`; `pdfHtml` accepts extra `@font-face` rules; the
   spreadsheet, slide, Markdown-file and agency-template (`document-template.ts`) exports and file writing
-  are removed; `exportDocx`/`exportPdfHtml` replace `exportDocument` and read the Markdown draft with
-  upstream `markdownDocument`.
+  are removed; `exportDocx`/`exportPdfHtml` take a validated Desktop document and its owned images or
+  parse an existing Markdown draft with upstream `markdownDocument`.
 - The browser copy carries the same Thai export corrections as the Desktop release candidate: TOR
   agency/front-matter blocks are left aligned, Word receives both Thai language attributes for line
   breaking, and tables set explicit text alignment. The public STeP organization reference is included
   in the browser document request and trusted drafting contract; a different user-supplied agency remains
   authoritative for that task.
+- 2026-11-17 resync: `desktop/draft.ts`, `desktop/document-layout.ts`, `desktop/document-presentation.ts`,
+  `desktop/thai-typography.ts` and `desktop/document-export.ts` were brought to Harness `00c61e4` (branch
+  `claude/saraban-nine`, the saraban output work) by a three-way merge from `90ee71c`, keeping the browser changes above.
+  This brings the saraban print layout (memo title 29 pt and 20 pt labels, 2.5 cm indent, the ที่ and sender row of an
+  external letter, "- ๒ -" page numbers from page 2, minutes order and spacing) and the TOR layout. Added with it,
+  unchanged apart from `.ts` import extensions: `desktop/tor-layout.ts`, `desktop/tor-furniture.ts`,
+  `desktop/invitation.ts` (needed by `document-presentation.ts`; the web passes no invitation) and
+  `desktop/step-tor-logo.ts` (decoded with `atob`; provenance in `docs/third-party-notices/step-tor-letterhead.md`).
+  `pdfHtml` takes the upstream `presentation` and `qrs` arguments before the web's `fontFaces`; `InvitationQr` is
+  declared locally because QR codes are not drawn in the browser. Not carried over: the TOR PDF header and footer
+  templates (Desktop prints them with `printToPDF`; the browser print has no such hook), the invitation print fonts,
+  and the export checks panel (`saraban-checks.ts`).
 - `desktop/document-fonts.ts` is upstream `desktop/electron/document-fonts.ts` with a font loader in place
   of the file system, Web Crypto hashes and the platform `DOMParser`; the manifest pin, per-file hashes
   and the package edits are unchanged. The font files themselves are the unchanged upstream

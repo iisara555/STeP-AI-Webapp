@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Edit3, Plus, Trash2 } from './icons.tsx';
 import type { Memory } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
+import { cloudMode } from './gateway.ts';
+const cloud = cloudMode();
 import { Empty, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 const kindLabel = (kind: Memory['kind']) => MEMORY_KINDS.find(([k]) => k === kind)?.[1] || kind;
 const daysLeft = (iso: string | null) =>
@@ -28,7 +30,11 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
       <div className="page-heading">
         <div>
           <h1>ความจำ</h1>
-          <p>แก้ไขหรือลบได้เสมอ ความจำส่วนตัวจะไม่ติดไปกับบทสนทนาที่แชร์</p>
+          <p>
+            {cloud
+              ? 'แก้ไขหรือลบได้เสมอ ใช้กับงานของคุณที่เกี่ยวข้อง'
+              : 'แก้ไขหรือลบได้เสมอ ความจำส่วนตัวจะไม่ติดไปกับบทสนทนาที่แชร์'}
+          </p>
         </div>
         <button
           className="primary"
@@ -41,15 +47,18 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
           เพิ่มความจำ
         </button>
       </div>
-      <Segmented
-        label="ความจำที่แสดง"
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: 'private', label: 'ส่วนตัว' },
-          { value: 'workspace', label: 'แชร์ใน workspace', disabled: !workspace },
-        ]}
-      />
+      {/* Cloud Workspace keeps each person's memories to themselves; nothing is shared in a Workspace. */}
+      {!cloud && (
+        <Segmented
+          label="ความจำที่แสดง"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'private', label: 'ส่วนตัว' },
+            { value: 'workspace', label: 'แชร์ใน workspace', disabled: !workspace },
+          ]}
+        />
+      )}
       <div className="card-grid">
         {rows.map((m) => (
           <article className="memory-card" key={m.id}>
@@ -126,6 +135,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
               <input
                 name="title"
                 defaultValue={editing === 'new' ? '' : editing.title}
+                placeholder="เช่น รูปแบบคำตอบที่ชอบ หรือชื่อฝ่ายของฉัน"
                 required
                 maxLength={120}
                 autoFocus
@@ -136,6 +146,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
               <textarea
                 name="body"
                 defaultValue={editing === 'new' ? '' : editing.body}
+                placeholder="เช่น ตอบเป็นข้อ ๆ ขึ้นต้นด้วยข้อสรุป และแยกข้อเท็จจริงกับข้อเสนอแนะ"
                 required
                 maxLength={4000}
                 rows={6}

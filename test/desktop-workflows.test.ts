@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DOCUMENT_TOOLS,
+  fieldExample,
   prepareDocument,
   literalSearch,
 } from '../packages/harness-core/src/desktop-workflows.ts';
@@ -33,6 +34,27 @@ test('all five document profiles retain source values and unresolved facts in a 
   assert.match(tor.message, /อาคาร A ชั้น 2 อาคารอำนวยการอุทยานวิทยาศาสตร์ภูมิภาค/);
   assert.throws(() => prepareDocument('tor', { invented: 'ข้อมูล' }, 'service'), /INVALID_DOCUMENT_FIELDS/);
   assert.throws(() => prepareDocument('memo', { subject: 'x'.repeat(6001) }, 'approval'), /INPUT_LIMIT/);
+});
+test('every document field carries a UI-only example that never leaks into prepared drafts or requests', () => {
+  assert.equal(fieldExample('letter', 'subject', 'invitation'), 'ขอเชิญเข้าร่วมกิจกรรมแลกเปลี่ยนผลงาน');
+  for (const tool of DOCUMENT_TOOLS) {
+    for (const variant of tool.variants) {
+      const prepared = prepareDocument(tool.id, {}, variant.id);
+      for (const f of tool.fields) {
+        const example = fieldExample(tool.id, f.key, variant.id);
+        assert.ok(
+          example && example.trim().length > 0,
+          `missing example for ${tool.id}.${variant.id}.${f.key}`,
+        );
+        assert.equal(prepared.draft.includes(example), false, `draft leaked example for ${tool.id}.${f.key}`);
+        assert.equal(
+          prepared.message.includes(example),
+          false,
+          `message leaked example for ${tool.id}.${f.key}`,
+        );
+      }
+    }
+  }
 });
 test('media keeps unsupported claims and unfinished guides out of copy-ready prompts', () => {
   const empty = compileMedia(normalizeMedia({ type: 'GUIDE', topic: 'ตัวอย่าง' }));

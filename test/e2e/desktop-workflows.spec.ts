@@ -27,22 +27,33 @@ test('document form creates an editable private draft and waits for AI consent',
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(/USER_INPUT/);
   const draft = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
-  await expect(draft).toHaveValue(/โครงการสังเคราะห์/);
-  await expect(page.getByRole('button', { name: 'ใช้เป็นร่าง' })).toHaveCount(0);
+  await expect(draft).toContainText('โครงการสังเคราะห์');
+  await expect(page.getByRole('button', { name: 'เปิดในผลงาน' })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await draft.fill(
-    '# บันทึกข้อความ\n\nเรื่อง ทดสอบ\n\n## หัวเรื่อง\n\n- ข้อแรก\n\n| รายการ | จำนวน |\n| --- | --- |\n| ทดสอบ | 2 |',
-  );
-  // A memo starts on the สารบรรณ page with Thai page numbers and the 1.5 cm Garuda, as on Desktop.
+  await page.getByRole('tab', { name: 'Markdown', exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'ร่าง Markdown' })
+    .fill(
+      '# บันทึกข้อความ\n\nเรื่อง ทดสอบ\n\n## หัวเรื่อง\n\n- ข้อแรก\n\n| รายการ | จำนวน |\n| --- | --- |\n| ทดสอบ | 2 |',
+    );
+  // A memo starts on the สารบรรณ page with "- ๒ -" page numbers from page 2 and the 1.5 cm Garuda, as on Desktop.
   await page.getByRole('button', { name: 'ตั้งค่าส่งออก', exact: true }).click();
   await expect(page.getByLabel('การจัดหน้า', { exact: true })).toHaveValue('saraban');
-  await expect(page.getByLabel('รูปแบบเลขหน้า', { exact: true })).toHaveValue('thai');
+  await expect(page.getByLabel('รูปแบบเลขหน้า', { exact: true })).toHaveValue('saraban');
+  await expect(page.getByLabel('ตำแหน่งเลขหน้า', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('ตราครุฑ', { exact: true })).toHaveValue('auto');
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'ส่งออก', exact: true }).click();
   const zip = await JSZip.loadAsync(await readFile((await (await downloaded).path())!));
   const xml = (await zip.file('word/document.xml')!.async('string')).replace(/​/g, '');
-  const header = (await zip.file('word/header1.xml')!.async('string')).replace(/​/g, '');
+  // Page 1 has its own header with the Garuda; later pages carry the page number.
+  const headers = await Promise.all(
+    Object.keys(zip.files)
+      .filter((n) => /^word\/header\d+\.xml$/.test(n))
+      .map(async (n) => (await zip.file(n)!.async('string')).replace(/​/g, '')),
+  );
+  const header = headers.find((h) => h.includes('<w:drawing>')) || '';
+  expect(headers.some((h) => h.includes('PAGE'))).toBe(true);
   expect(header).toContain('บันทึกข้อความ');
   expect(header).toContain('cx="540000"');
   expect(xml).toContain('หัวเรื่อง');
@@ -74,12 +85,73 @@ test('document form creates an editable private draft and waits for AI consent',
     ).toEqual([]);
   }
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await expect(
     page.getByRole('dialog').getByRole('heading', { name: 'ข้อมูลที่จะให้ AI อ่าน' }),
   ).toBeVisible();
   expect(external).toEqual([]);
 });
+test('rich tools keep document structure through saving, history and A4 export', async ({ page }) => {
+  await page.goto('/?demo=1');
+  await menu(page, 'เครื่องมือร่างเอกสาร');
+  await page.getByRole('textbox', { name: 'ชื่อเอกสาร / ชื่อโครงการ', exact: true }).fill('เอกสารทดสอบ');
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'ผลงาน' });
+  const field = pane.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
+  await field.fill('หัวเรื่องสังเคราะห์');
+  await pane.getByLabel('รูปแบบข้อความ').selectOption('title');
+  await expect(field.locator('h1[data-document-title]')).toHaveText('หัวเรื่องสังเคราะห์');
+
+  await field.press('Control+a');
+  await pane.getByRole('button', { name: 'ตัวหนา', exact: true }).click();
+  await expect(field.locator('h1 strong')).toHaveText('หัวเรื่องสังเคราะห์');
+  await field.press('End');
+  await field.press('Enter');
+  await pane.getByRole('button', { name: 'แทรกตาราง', exact: true }).click();
+  await expect(field.locator('table tr')).toHaveCount(3);
+  await pane.getByRole('combobox', { name: 'จัดการตาราง' }).selectOption('row');
+  await expect(field.locator('table tr')).toHaveCount(4);
+  await pane.getByRole('button', { name: 'เลิกทำ', exact: true }).click();
+  await expect(field.locator('table tr')).toHaveCount(3);
+  await pane.getByRole('button', { name: 'ทำซ้ำ', exact: true }).click();
+  await expect(field.locator('table tr')).toHaveCount(4);
+  await field.locator('h1').click();
+  await field.press('End');
+  await field.press('Enter');
+  await pane.locator('input[type="file"]').setInputFiles({
+    name: 'synthetic.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4f5wTAASYAdCX+d6sAAAAAElFTkSuQmCC',
+      'base64',
+    ),
+  });
+  await expect(field.locator('.document-image img')).toHaveAttribute('src', /^data:image\/png/);
+  await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(pane.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await pane.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
+  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  await expect(field.locator('h1 strong')).toHaveText('หัวเรื่องสังเคราะห์');
+  await expect(field.locator('table tr')).toHaveCount(4);
+  await expect(field.locator('.document-image img')).toHaveAttribute('src', /^data:image\/png/);
+
+  await pane.getByRole('button', { name: 'ประวัติเวอร์ชัน' }).click();
+  await pane.getByRole('combobox', { name: 'เลือกเวอร์ชัน' }).selectOption('1');
+  await expect(pane.getByRole('region', { name: 'ความแตกต่างของร่าง' })).toContainText('หัวเรื่องสังเคราะห์');
+  await pane.getByRole('button', { name: 'ประวัติเวอร์ชัน' }).click();
+  await pane.getByRole('tab', { name: 'หน้ากระดาษ' }).click();
+  const preview = page.frameLocator('iframe[title="ตัวอย่างหน้ากระดาษ"]');
+  await expect(preview.getByText('หัวเรื่องสังเคราะห์')).toBeVisible();
+  await expect(preview.locator('img[src^="data:image/png"]')).toHaveCount(1);
+  const download = page.waitForEvent('download');
+  await pane.getByRole('button', { name: 'ส่งออก', exact: true }).click();
+  const archive = await JSZip.loadAsync(await readFile((await (await download).path())!));
+  expect(await archive.file('word/document.xml')!.async('string')).toContain('<w:drawing>');
+  expect(Object.keys(archive.files).some((name) => /^word\/media\/.+\.png$/.test(name))).toBe(true);
+  expect(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+});
+
 test('a drafted document lands in the workbench while the review stays in the conversation', async ({
   page,
 }) => {
@@ -89,17 +161,17 @@ test('a drafted document lands in the workbench while the review stays in the co
   await page.getByRole('textbox', { name: 'เรื่อง', exact: true }).fill('โครงการสังเคราะห์');
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('ผลตรวจตัวอย่าง', { exact: false })).toBeVisible();
   const draft = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
-  await expect(draft).toHaveValue(/# ขอบเขตของงาน \(ตัวอย่าง\)/);
-  await expect(draft).not.toHaveValue(/ผลตรวจตัวอย่าง|document_review/);
+  await expect(draft).toContainText(/ขอบเขตของงาน \(ตัวอย่าง\)/);
+  await expect(draft).not.toContainText(/ผลตรวจตัวอย่าง|document_review/);
   // As in Desktop, a later question is answered as chat and leaves the draft alone.
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ลาพักร้อนสะสมได้กี่วัน');
-  await page.getByRole('button', { name: 'ส่งข้อความ', exact: true }).click();
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('นี่คือคำตอบตัวอย่าง', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toHaveCount(1);
@@ -162,7 +234,7 @@ test('history search finds draft contents without sending a new AI request', asy
     .getByRole('textbox', { name: 'ชื่อเอกสาร / ชื่อโครงการ', exact: true })
     .fill('needle-synthetic-50%');
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
-  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toContainText(
     /needle-synthetic/,
   );
   await menu(page, 'ค้นงานเก่า');
@@ -171,7 +243,7 @@ test('history search finds draft contents without sending a new AI request', asy
   await expect(page.locator('.history-results button')).toHaveCount(1);
   await page.locator('.history-results button').click();
   await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true })).toContainText(
     /needle-synthetic/,
   );
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI', exact: true })).toHaveValue('');
@@ -190,10 +262,10 @@ test('Desktop reference is searchable and dark theme remains accessible after re
 });
 test('command search selects a page and desktop rail can collapse', async ({ page }, info) => {
   await page.goto('/?demo=1');
-  await expect(page.getByRole('heading', { name: /ให้ AI ร่างงานหนัก/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'เริ่มจากเรื่องไหนดี' })).toBeVisible();
   await page.keyboard.press('Control+k');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'คำค้น', exact: true }).fill('สื่อภายใน');
-  await page.getByRole('dialog').getByRole('button', { name: 'สื่อภายใน', exact: true }).click();
+  await page.getByRole('dialog').getByRole('combobox', { name: 'ค้นหางานและคำสั่ง' }).fill('สื่อภายใน');
+  await page.getByRole('dialog').getByRole('option', { name: 'สื่อภายใน', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'สื่อภายใน', exact: true })).toBeVisible();
   if (info.project.name === 'desktop') {
     await page.getByRole('button', { name: 'ย่อแถบงาน', exact: true }).click();
@@ -213,4 +285,43 @@ test('new workflow pages fit the viewport and pass accessibility checks in both 
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations).toEqual([]);
     await theme(page, 'สว่าง');
   }
+});
+test('chat composer and workflow forms show concrete Thai examples', async ({ page }) => {
+  await page.goto('/?demo=1');
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(composer).toHaveAttribute(
+    'placeholder',
+    'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill',
+  );
+  await menu(page, 'สื่อภายใน');
+  await expect(page.getByRole('textbox', { name: 'หัวข้อ', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น วิธีใช้ตู้ประชุม หรือประกาศเปลี่ยนพื้นที่ทำงาน',
+  );
+  await expect(page.getByRole('textbox', { name: 'ข้อมูลต้นเรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'บอกสารสำคัญ ขั้นตอน หรือรายละเอียดที่ต้องมี',
+  );
+  await menu(page, 'เครื่องมือร่างเอกสาร');
+  await expect(page.getByRole('textbox', { name: 'ชื่อเอกสาร / ชื่อโครงการ', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น จ้างพัฒนาระบบจองห้องประชุม (เว้นไว้ได้)',
+  );
+  await page.getByRole('button', { name: 'ร่างบันทึกข้อความ', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'เรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น ขออนุมัติจัดอบรมการใช้ AI ในงานเอกสาร (เว้นไว้ได้)',
+  );
+  await page.getByRole('button', { name: 'ร่างหนังสือราชการ', exact: true }).click();
+  await page.getByRole('combobox', { name: 'รูปแบบ', exact: true }).selectOption('invitation');
+  await expect(page.getByRole('textbox', { name: 'เรื่อง', exact: true })).toHaveAttribute(
+    'placeholder',
+    'เช่น ขอเชิญเข้าร่วมกิจกรรมแลกเปลี่ยนผลงาน (เว้นไว้ได้)',
+  );
+  await page.getByRole('textbox', { name: 'เรื่อง', exact: true }).fill('เชิญร่วมประชุมสังเคราะห์');
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  await expect(composer).toHaveAttribute(
+    'placeholder',
+    'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้',
+  );
 });

@@ -1,0 +1,1097 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Authenticator } from '../src/gateway/auth.ts';
+import { AiGatewayConfig, configFile } from '../src/ai-proxy/config.ts';
+import { internalTokens } from '../src/ai-proxy/internal-token.ts';
+import { monthOf, UsageLedger } from '../src/ai-proxy/ledger.ts';
+import { createAiProxy } from '../src/ai-proxy/proxy.ts';
+import { compatibleRun } from '../../harness/src/modules/providers/compatible.js';
+
+// Synthetic people, departments and a fake OpenRouter; nothing leaves the machine.
+const NOW = Date.UTC(2026, 10, 18, 6, 0, 0);
+const KEY = 'sk-or-v1-synthetic-organization-key';
+const STAFF = { userId: 'g1001', email: 'staff@step.example', admin: false };
+const OTHER = { userId: 'g1002', email: 'other@step.example', admin: false };
+const ADMIN = { userId: 'g1003', email: 'admin@step.example', admin: true };
+const people: Record<string, typeof STAFF> = { staff: STAFF, other: OTHER, admin: ADMIN };
+
+const SETTINGS = AiGatewayConfig.parse({
+  models: [
+    {
+      id: 'step-long',
+      label: 'งานยาว',
+      upstream: 'anthropic/claude-sonnet-5.5',
+      price: { input: 2, output: 10 },
+      maxOutputTokens: 32000,
+    },
+    {
+      id: 'step-chat',
+      label: 'งานทั่วไป',
+      upstream: 'anthropic/claude-haiku-5.5',
+      price: { input: 0.1, output: 0.5 },
+      maxOutputTokens: 8192,
+      contextWindow: 128_000,
+      default: true,
+    },
+  ],
+  providers: ['google-vertex', 'amazon-bedrock'],
+  budget: { orgMonthlyUsd: 100, userMonthlyUsd: 3, thbPerUsd: 33 },
+  departments: [
+    { id: 'it', name: 'งานไอที', monthlyUsd: 10, userMonthlyUsd: 5, members: ['staff@step.example'] },
+  ],
+});
+
+const authenticate: Authenticator = async (header) =>
+  people[/^Bearer (\w+)$/.exec(header ?? '')?.[1] ?? ''] ?? null;
+
+type Seen = { path: string; authorization?: string; body: any };
+
+async function fakeOpenRouter(reply: (seen: Seen, res: import('node:http').ServerResponse) => void) {
+  const seen: Seen[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const text = Buffer.concat(chunks).toString('utf8');
+    const entry = {
+      path: req.url ?? '',
+      authorization: req.headers.authorization,
+      body: text ? JSON.parse(text) : undefined,
+    };
+    seen.push(entry);
+    reply(entry, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+const streamReply =
+  (cost = 0.0123) =>
+  (seen: Seen, res: import('node:http').ServerResponse) => {
+    if (seen.path.startsWith('/generation')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({ data: { total_cost: 0.0042, tokens_prompt: 900, tokens_completion: 12 } }),
+      );
+    }
+    if (!seen.body.stream) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          id: 'gen-1',
+          choices: [{ message: { role: 'assistant', content: 'สวัสดี' } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 20, cost },
+        }),
+      );
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(': OPENROUTER PROCESSING\n\n');
+    res.write(`data: ${JSON.stringify({ id: 'gen-2', choices: [{ delta: { content: 'สวัส' } }] })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({ id: 'gen-2', choices: [{ delta: { content: 'ดี' }, finish_reason: 'stop' }] })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({ id: 'gen-2', choices: [], usage: { prompt_tokens: 2000, completion_tokens: 40, cost } })}\n\n`,
+    );
+    res.end('data: [DONE]\n\n');
+  };
+
+async function setup(
+  reply = streamReply(),
+  options: { settings?: unknown; internalSecret?: string; key?: () => Promise<string | undefined> } = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'ai-proxy-'));
+  const settingsPath = join(dir, 'ai-gateway.json');
+  await writeFile(settingsPath, JSON.stringify(options.settings ?? SETTINGS));
+  const upstream = await fakeOpenRouter(reply);
+  const invited = new Set(Object.values(people).map((p) => p.email));
+  const ledger = new UsageLedger(dir);
+  const internal = options.internalSecret ? internalTokens(options.internalSecret, () => NOW) : undefined;
+  const proxy = createAiProxy({
+    key: options.key ?? KEY,
+    cloudModelFile: join(dir, 'cloud-model'),
+    managementKey: async () => 'synthetic-billing',
+    authenticate,
+    invited: () => invited,
+    config: configFile(settingsPath),
+    ledger,
+    upstream: upstream.url,
+    now: () => NOW,
+    settleDelaysMs: [10],
+    ...(internal ? { internal } : {}),
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  const call = (path: string, who: string | undefined, body?: unknown, init: RequestInit = {}) =>
+    fetch(base + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      ...init,
+      headers: {
+        ...(who ? { authorization: `Bearer ${who}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const close = async () => {
+    await new Promise((resolve) => proxy.close(resolve));
+    await new Promise((resolve) => (upstream.server as Server).close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { dir, settingsPath, upstream, ledger, invited, internal, call, close };
+}
+
+const ask = (model = 'step-chat', extra: Record<string, unknown> = {}) => ({
+  model,
+  stream: true,
+  messages: [
+    { role: 'system', content: 'ตอบเป็นภาษาไทย' },
+    { role: 'user', content: 'สวัสดี' },
+  ],
+  ...extra,
+});
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
+  for (let i = 0; i < 100; i++) {
+    const value = await read();
+    if (done(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('timed out');
+}
+
+test('staff see the organization models by their STeP names, default first, never the upstream ids', async () => {
+  const t = await setup();
+  try {
+    const response = await t.call('/v1/models', 'staff');
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(
+      body.data.map((m: any) => [m.id, m.name]),
+      [
+        ['step-chat', 'งานทั่วไป'],
+        ['step-long', 'งานยาว'],
+      ],
+    );
+    // Each model's answer limit, so Desktop does not cut long drafts at its 8,192-token default.
+    assert.deepEqual(
+      body.data.map((m: any) => [m.max_completion_tokens, m.top_provider.max_completion_tokens]),
+      [
+        [8192, 8192],
+        [32000, 32000],
+      ],
+    );
+    // The context window an administrator set, so Desktop keeps long chats within it; none = the app's own default.
+    assert.deepEqual(
+      body.data.map((m: any) => [m.context_length, m.top_provider.context_length]),
+      [
+        [128_000, 128_000],
+        [undefined, undefined],
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(body), /anthropic|sonnet|haiku/);
+    // Also served under /ai for a shared host name.
+    assert.equal((await t.call('/ai/v1/models', 'staff')).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a streamed answer passes through unchanged and the organization key, model, ZDR and caps are applied upstream', async () => {
+  const t = await setup();
+  try {
+    const response = await t.call(
+      '/v1/chat/completions',
+      'staff',
+      ask('step-chat', {
+        max_tokens: 50_000,
+        provider: { zdr: false },
+        models: ['openai/gpt-x'],
+        plugins: [{ id: 'web' }],
+      }),
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+    const text = await response.text();
+    assert.match(text, /สวัส/);
+    assert.match(text, /\[DONE\]/);
+    const sent = t.upstream.seen[0];
+    assert.equal(sent.path, '/chat/completions');
+    assert.equal(sent.authorization, `Bearer ${KEY}`);
+    assert.equal(sent.body.model, 'anthropic/claude-haiku-5.5');
+    assert.equal(sent.body.max_tokens, 8192, 'clamped to the model cap');
+    assert.deepEqual(sent.body.provider, {
+      zdr: true,
+      data_collection: 'deny',
+      only: ['google-vertex', 'amazon-bedrock'],
+    });
+    assert.equal(sent.body.models, undefined, 'a client cannot add fallback models');
+    assert.equal(sent.body.plugins, undefined, 'a client cannot turn on web plugins');
+    assert.deepEqual(sent.body.stream_options, { include_usage: true });
+    assert.match(sent.body.user, /^[0-9a-f]{32}$/);
+    assert.doesNotMatch(JSON.stringify(sent.body), /staff@|g1001/);
+
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    assert.equal(totals.org.usd, 0.0123);
+    assert.equal(totals.departments.get('it')?.usd, 0.0123);
+    // The totals count the request before its line is appended to the month's file, so wait for the line.
+    const line = JSON.parse(
+      await until(
+        async () =>
+          (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8').catch(() => '')).trim(),
+        (text) => text.length > 0,
+      ),
+    );
+    assert.equal(line.email, 'staff@step.example');
+    assert.equal(line.inputTokens, 2000);
+    assert.equal(line.costSource, 'provider');
+    assert.doesNotMatch(JSON.stringify(line), /สวัส|ตอบเป็น/, 'no prompt or answer text in the usage file');
+  } finally {
+    await t.close();
+  }
+});
+
+test('a non-streamed answer is recorded too, and a missing cost is estimated from the price list', async () => {
+  const t = await setup((seen, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        choices: [{ message: { content: 'ok' } }],
+        usage: { prompt_tokens: 1_000_000, completion_tokens: 0 },
+      }),
+    );
+  });
+  try {
+    const response = await t.call('/v1/chat/completions', 'other', ask('step-long', { stream: false }));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).choices[0].message.content, 'ok');
+    const totals = await t.ledger.totals(monthOf(NOW));
+    assert.equal(totals.users.get('g1002')?.usd, 2, '1M input tokens at $2');
+    assert.ok(totals.departments.has('unassigned'));
+  } finally {
+    await t.close();
+  }
+});
+
+test('people without an organization sign-in, or asking for another model, are refused before OpenRouter is called', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await t.call('/v1/chat/completions', undefined, ask())).status, 401);
+    assert.equal((await t.call('/v1/chat/completions', 'stranger', ask())).status, 401);
+    const wrong = await t.call('/v1/chat/completions', 'staff', ask('anthropic/claude-sonnet-5.5'));
+    assert.equal(wrong.status, 400);
+    assert.equal((await wrong.json()).error.code, 'model_not_allowed');
+    const browser = await t.call('/v1/models', 'staff', undefined, {
+      headers: { origin: 'https://evil.example' },
+    });
+    assert.equal(browser.status, 403);
+    assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('monthly caps stop a person, then a department, then the organization, with a quota error Desktop understands', async () => {
+  const t = await setup();
+  try {
+    const record = (userId: string, email: string, department: string, costUsd: number) =>
+      t.ledger.record({
+        at: new Date(NOW).toISOString(),
+        userId,
+        email,
+        department,
+        model: 'step-chat',
+        upstream: 'x/y',
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        costUsd,
+        costSource: 'provider',
+        outcome: 'ok',
+      });
+    await record('g1002', 'other@step.example', 'unassigned', 3); // the default per-person cap is $3
+    const person = await t.call('/v1/chat/completions', 'other', ask());
+    assert.equal(person.status, 429);
+    assert.equal((await person.json()).error.code, 'quota_exceeded');
+
+    // staff's own cap is $5 (department override), but the IT department as a whole is capped at $10.
+    await record('g9999', 'it-someone@step.example', 'it', 10);
+    const department = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(department.status, 429);
+    assert.match((await department.json()).error.message, /งานไอที/);
+
+    await record('g9998', 'big@step.example', 'unassigned', 90);
+    const org = await t.call('/v1/chat/completions', 'admin', ask());
+    assert.equal(org.status, 429);
+    assert.match((await org.json()).error.message, /องค์กร/);
+    assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('OpenRouter running out of credit reaches Desktop as a quota error, not a sign-in problem', async () => {
+  const t = await setup((seen, res) => {
+    res.writeHead(402, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }));
+  });
+  try {
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).error.code, 'credit_balance_exhausted');
+  } finally {
+    await t.close();
+  }
+});
+
+test('a too-long prompt comes back as context_length_exceeded', async () => {
+  const t = await setup((seen, res) => {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: { code: 400, message: "This endpoint's maximum context length is 1000000 tokens" },
+      }),
+    );
+  });
+  try {
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'context_length_exceeded');
+  } finally {
+    await t.close();
+  }
+});
+
+test('a stream cut short is still charged with the figure OpenRouter reports for the generation', async () => {
+  const t = await setup((seen, res) => {
+    if (seen.path.startsWith('/generation')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({ data: { total_cost: 0.0042, tokens_prompt: 900, tokens_completion: 12 } }),
+      );
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ id: 'gen-cut', choices: [{ delta: { content: 'ครึ่ง' } }] })}\n\n`);
+    // the connection drops without usage or [DONE]
+    setTimeout(() => res.destroy(), 20);
+  });
+  try {
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    await response.text().catch(() => '');
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    assert.equal(totals.org.usd, 0.0042);
+    assert.ok(t.upstream.seen.some((s) => s.path === '/generation?id=gen-cut'));
+  } finally {
+    await t.close();
+  }
+});
+
+test('people see their own month; only administrators see the department and per-person report', async () => {
+  const t = await setup();
+  try {
+    await (await t.call('/v1/chat/completions', 'staff', ask())).text();
+    await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    const mine = await (await t.call('/v1/usage', 'staff')).json();
+    assert.deepEqual(mine, {
+      month: '2026-11',
+      spentUsd: 0.0123,
+      capUsd: 5,
+      requests: 1,
+      images: 0,
+      imageCap: 0,
+      thbPerUsd: 33,
+      spentThb: 0,
+    });
+    assert.equal((await t.call('/v1/admin/usage', 'staff')).status, 403);
+    const report = await (await t.call('/v1/admin/usage?month=2026-11', 'admin')).json();
+    assert.equal(report.org.capUsd, 100);
+    assert.deepEqual(
+      report.departments.map((d: any) => [d.name, d.spentUsd, d.capUsd]),
+      [['งานไอที', 0.0123, 10]],
+    );
+    assert.deepEqual(report.users[0], {
+      email: 'staff@step.example',
+      department: 'งานไอที',
+      spentUsd: 0.0123,
+      spentThb: 0,
+      capUsd: 5,
+      requests: 1,
+      images: 0,
+    });
+  } finally {
+    await t.close();
+  }
+});
+
+test('usage survives a restart: totals are rebuilt from the month file', async () => {
+  const t = await setup();
+  try {
+    await (await t.call('/v1/chat/completions', 'staff', ask())).text();
+    await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    const fresh = await new UsageLedger(t.dir).totals(monthOf(NOW));
+    assert.equal(fresh.users.get('g1001')?.usd, 0.0123);
+    assert.equal(fresh.departments.get('it')?.requests, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test('Cloud Workspace runtimes use a signed token in their owner name, revoked when the owner is uninvited', async () => {
+  const t = await setup(streamReply(), { internalSecret: 'x'.repeat(40) });
+  try {
+    const token = t.internal!.sign({ userId: 'g1002', email: 'other@step.example' });
+    assert.equal((await t.call('/v1/models', token)).status, 200);
+    const forged = token.slice(0, -2) + (token.endsWith('AA') ? 'BB' : 'AA');
+    assert.equal((await t.call('/v1/models', forged)).status, 401);
+    const response = await t.call('/v1/chat/completions', token, ask());
+    await response.text();
+    await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.users.get('g1002')?.requests === 1,
+    );
+    t.invited.delete('other@step.example');
+    assert.equal((await t.call('/v1/models', token)).status, 401);
+    const expired = internalTokens('x'.repeat(40), () => NOW - 8 * 86_400_000).sign({
+      userId: 'g1001',
+      email: 'staff@step.example',
+    });
+    assert.equal((await t.call('/v1/models', expired)).status, 401);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a broken settings file fails closed: no request goes to OpenRouter', async () => {
+  const t = await setup();
+  try {
+    await writeFile(t.settingsPath, JSON.stringify({ ...SETTINGS, budget: { orgMonthlyUsd: -1 } }));
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, 'ai_config_invalid');
+    assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('settings reject a person in two departments and duplicate model names', () => {
+  const twice = {
+    ...SETTINGS,
+    departments: [
+      { id: 'a', name: 'A', monthlyUsd: 1, members: ['x@step.example'] },
+      { id: 'b', name: 'B', monthlyUsd: 1, members: ['X@step.example'] },
+    ],
+  };
+  assert.equal(AiGatewayConfig.safeParse(twice).success, false);
+  assert.equal(
+    AiGatewayConfig.safeParse({ ...SETTINGS, models: [SETTINGS.models[0], SETTINGS.models[0]] }).success,
+    false,
+  );
+});
+
+const ROUTED = AiGatewayConfig.parse({
+  models: [
+    {
+      id: 'step-chat',
+      label: 'งานทั่วไป',
+      upstream: 'deepseek/deepseek-v4.1-flash',
+      price: { input: 0.051, output: 0.203 },
+      default: true,
+      providers: ['deepinfra', 'novita'],
+      quantizations: ['fp8'],
+      fallback: 'step-backup',
+    },
+    {
+      id: 'step-vision',
+      label: 'อ่านภาพและใบเสร็จ',
+      upstream: 'google/gemini-3.8-flash',
+      price: { input: 0.825, output: 4.125 },
+    },
+    {
+      id: 'step-backup',
+      label: 'สำรอง',
+      upstream: 'anthropic/claude-haiku-5.5',
+      price: { input: 0.1, output: 0.5 },
+    },
+    {
+      id: 'step-long',
+      label: 'เอกสารทางการ',
+      upstream: 'anthropic/claude-sonnet-5.5',
+      price: { input: 2, output: 10 },
+    },
+  ],
+  providers: ['google-vertex', 'amazon-bedrock'],
+  routes: { images: 'step-vision' },
+  budget: { orgMonthlyUsd: 100, userMonthlyUsd: 3 },
+});
+
+const picture = (model = 'step-chat') =>
+  ask(model, {
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'อ่านใบเสร็จนี้' },
+          { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        ],
+      },
+    ],
+  });
+
+test('task routing: text goes to the default model on its own FP8 providers, a picture to the image model', async () => {
+  const t = await setup(streamReply(), { settings: ROUTED });
+  try {
+    for (const body of [ask(), picture(), picture('step-long')])
+      assert.equal(
+        (await (await t.call('/v1/chat/completions', 'staff', body)).text()).includes('[DONE]'),
+        true,
+      );
+    const [text, image, chosen] = t.upstream.seen.map((s) => s.body);
+    assert.equal(text.model, 'deepseek/deepseek-v4.1-flash');
+    assert.deepEqual(text.provider, {
+      zdr: true,
+      data_collection: 'deny',
+      only: ['deepinfra', 'novita'],
+      quantizations: ['fp8'],
+    });
+    assert.equal(image.model, 'google/gemini-3.8-flash');
+    assert.deepEqual(image.provider.only, ['google-vertex', 'amazon-bedrock']);
+    assert.equal(image.provider.quantizations, undefined);
+    assert.equal(chosen.model, 'anthropic/claude-sonnet-5.5', 'a model picked on purpose is kept');
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 3,
+    );
+    assert.equal(totals.org.requests, 3);
+    // The totals count a request before its line is appended to the month's file, so wait for the third line.
+    const lines = await until(
+      async () =>
+        (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l).model),
+      (models) => models.length === 3,
+    );
+    assert.deepEqual(lines.sort(), ['step-chat', 'step-long', 'step-vision']);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a picture sent to a model marked vision: false goes to the reader; Desktop sees which models take pictures', async () => {
+  const settings = JSON.parse(JSON.stringify(ROUTED));
+  settings.models.find((m: any) => m.id === 'step-vision').vision = true;
+  settings.models.find((m: any) => m.id === 'step-long').vision = false;
+  const t = await setup(streamReply(), { settings });
+  try {
+    for (const body of [picture('step-long'), ask('step-long'), picture('step-vision')])
+      assert.equal(
+        (await (await t.call('/v1/chat/completions', 'staff', body)).text()).includes('[DONE]'),
+        true,
+      );
+    assert.deepEqual(
+      t.upstream.seen.map((s) => s.body.model),
+      ['google/gemini-3.8-flash', 'anthropic/claude-sonnet-5.5', 'google/gemini-3.8-flash'],
+    );
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    const inputs = Object.fromEntries(listed.map((m: any) => [m.id, m.architecture?.input_modalities]));
+    assert.deepEqual(inputs, {
+      'step-chat': ['text', 'image', 'file'],
+      'step-vision': ['text', 'image', 'file'],
+      'step-backup': undefined,
+      'step-long': ['text', 'image', 'file'],
+    });
+  } finally {
+    await t.close();
+  }
+});
+
+test('without a reader, a model marked vision: false is listed as text only', async () => {
+  const settings = JSON.parse(JSON.stringify(ROUTED));
+  delete settings.routes;
+  settings.models.find((m: any) => m.id === 'step-long').vision = false;
+  const t = await setup(streamReply(), { settings });
+  try {
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    assert.deepEqual(listed.find((m: any) => m.id === 'step-long').architecture.input_modalities, ['text']);
+    assert.equal(listed.find((m: any) => m.id === 'step-chat').architecture, undefined);
+  } finally {
+    await t.close();
+  }
+});
+
+test('when the default model has no provider up, the stand-in answers once; a credit error is never retried', async () => {
+  let credit = false;
+  const t = await setup(
+    (seen, res) => {
+      if (credit) {
+        res.writeHead(402, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }));
+      }
+      if (seen.body?.model === 'deepseek/deepseek-v4.1-flash') {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code: 503, message: 'No instances available' } }));
+      }
+      streamReply()(seen, res);
+    },
+    { settings: ROUTED },
+  );
+  try {
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /สวัส/);
+    assert.deepEqual(
+      t.upstream.seen.map((s) => s.body.model),
+      ['deepseek/deepseek-v4.1-flash', 'anthropic/claude-haiku-5.5'],
+    );
+    assert.deepEqual(t.upstream.seen[1].body.provider.only, ['google-vertex', 'amazon-bedrock']);
+
+    credit = true;
+    const refused = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(refused.status, 429);
+    assert.equal((await refused.json()).error.code, 'credit_balance_exhausted');
+    assert.equal(t.upstream.seen.length, 3, 'no second call after a credit error');
+  } finally {
+    await t.close();
+  }
+});
+
+test('settings reject a route or fallback that names no model', () => {
+  const base = JSON.parse(JSON.stringify(ROUTED));
+  assert.throws(() => AiGatewayConfig.parse({ ...base, routes: { images: 'step-missing' } }));
+  const blind = JSON.parse(JSON.stringify(ROUTED));
+  blind.models.find((m: any) => m.id === 'step-vision').vision = false;
+  assert.throws(() => AiGatewayConfig.parse(blind), /reads pictures/);
+  base.models[0].fallback = 'step-chat';
+  assert.throws(() => AiGatewayConfig.parse(base));
+});
+
+test('installed before the key exists: AI requests wait with ai_not_ready, then work once the key is in place', async () => {
+  let key: string | undefined;
+  const t = await setup(streamReply(), { key: async () => key });
+  try {
+    assert.deepEqual(await (await t.call('/healthz', undefined)).json(), { ok: true, ready: false });
+    const waiting = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(waiting.status, 503);
+    assert.equal((await waiting.json()).error.code, 'ai_not_ready');
+    assert.equal(
+      (await t.call('/v1/chat/completions', 'stranger', ask())).status,
+      401,
+      'sign-in is still checked first',
+    );
+    assert.equal(t.upstream.seen.length, 0);
+
+    key = KEY;
+    assert.deepEqual(await (await t.call('/healthz', undefined)).json(), { ok: true, ready: true });
+    const response = await t.call('/v1/chat/completions', 'staff', ask());
+    assert.equal(response.status, 200);
+    await response.text();
+    assert.equal(t.upstream.seen[0].authorization, `Bearer ${KEY}`);
+  } finally {
+    await t.close();
+  }
+});
+
+const PICTURE = Buffer.from('synthetic picture bytes').toString('base64');
+const WITH_IMAGES = {
+  ...SETTINGS,
+  imageModels: [
+    {
+      id: 'step-image',
+      label: 'สร้างรูป',
+      upstream: 'openai/gpt-image-2.5-sunburst',
+      pricePerImageUsd: 0.05,
+      default: true,
+      providers: ['openai'],
+    },
+  ],
+  budget: { ...SETTINGS.budget, userMonthlyImages: 2 },
+};
+const pictureReply =
+  (cost: number | null = 0.04) =>
+  (seen: Seen, res: import('node:http').ServerResponse) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(
+      JSON.stringify({
+        created: 1_790_000_000,
+        data: [{ b64_json: PICTURE, media_type: 'image/png' }],
+        ...(cost === null ? {} : { usage: { prompt_tokens: 12, completion_tokens: 4000, cost } }),
+        provider: 'OpenAI',
+      }),
+    );
+  };
+
+test('pictures go through the Images API with the organization key, ZDR, one picture and the STeP model name', async () => {
+  const t = await setup(pictureReply(), { settings: WITH_IMAGES });
+  try {
+    const models = (await (await t.call('/v1/images/models', 'staff')).json()) as any;
+    assert.deepEqual(
+      models.data.map((m: { id: string }) => m.id),
+      ['step-image'],
+    );
+    const response = await t.call('/ai/v1/images', 'staff', {
+      prompt: 'ต้นไม้สีเขียว',
+      aspect_ratio: '1:1',
+      n: 1,
+      provider: { zdr: false },
+      model: 'step-image',
+    });
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as any;
+    assert.deepEqual(body, {
+      created: 1_790_000_000,
+      model: 'step-image',
+      data: [{ b64_json: PICTURE, media_type: 'image/png' }],
+    });
+    const sent = t.upstream.seen[0];
+    assert.equal(sent.path, '/images');
+    assert.equal(sent.authorization, `Bearer ${KEY}`);
+    assert.equal(sent.body.model, 'openai/gpt-image-2.5-sunburst');
+    assert.equal(sent.body.n, 1);
+    assert.equal(sent.body.response_format, 'b64_json');
+    assert.equal(sent.body.aspect_ratio, '1:1');
+    assert.deepEqual(sent.body.provider, { zdr: true, only: ['openai'] });
+    assert.match(sent.body.user, /^[a-f0-9]{32}$/);
+    const totals = await t.ledger.totals(monthOf(NOW));
+    assert.equal(totals.users.get(STAFF.userId)?.usd, 0.04);
+    assert.equal(totals.users.get(STAFF.userId)?.images, 1);
+    const mine = (await (await t.call('/v1/usage', 'staff')).json()) as any;
+    assert.equal(mine.images, 1);
+    assert.equal(mine.imageCap, 2);
+  } finally {
+    await t.close();
+  }
+});
+
+test('pictures stop at the monthly picture count; an unknown cost uses the settings price', async () => {
+  const t = await setup(pictureReply(null), { settings: WITH_IMAGES });
+  try {
+    for (let i = 0; i < 2; i++)
+      assert.equal((await t.call('/v1/images', 'other', { prompt: 'ภูเขา' })).status, 200);
+    const third = await t.call('/v1/images', 'other', { prompt: 'ภูเขา' });
+    assert.equal(third.status, 429);
+    assert.equal(((await third.json()) as any).error.code, 'quota_exceeded');
+    assert.equal(t.upstream.seen.length, 2);
+    const totals = await t.ledger.totals(monthOf(NOW));
+    assert.equal(totals.users.get(OTHER.userId)?.usd, 0.1, '2 pictures at the $0.05 settings price');
+  } finally {
+    await t.close();
+  }
+});
+
+test('picture requests are refused without picture models, for another model, more than one picture or no prompt', async () => {
+  const off = await setup(pictureReply());
+  try {
+    const response = await off.call('/v1/images', 'staff', { prompt: 'ต้นไม้' });
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as any).error.code, 'images_disabled');
+    assert.deepEqual(((await (await off.call('/v1/images/models', 'staff')).json()) as any).data, []);
+  } finally {
+    await off.close();
+  }
+  const t = await setup(pictureReply(), { settings: WITH_IMAGES });
+  try {
+    for (const body of [
+      { prompt: 'ต้นไม้', model: 'openai/gpt-image-2' },
+      { prompt: 'ต้นไม้', model: 'step-chat' },
+      { prompt: 'ต้นไม้', n: 4 },
+      { prompt: '' },
+      {},
+    ])
+      assert.equal((await t.call('/v1/images', 'staff', body)).status, 400, JSON.stringify(body));
+    assert.equal((await t.call('/v1/images', undefined, { prompt: 'ต้นไม้' })).status, 401);
+    assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a picture model with no Zero Data Retention provider says so, and a failed picture costs nothing', async () => {
+  const t = await setup(
+    (_seen, res) => {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { code: 404, message: 'No endpoint found for model' } }));
+    },
+    { settings: WITH_IMAGES },
+  );
+  try {
+    const response = await t.call('/v1/images', 'staff', { prompt: 'ต้นไม้' });
+    assert.equal(response.status, 502);
+    assert.equal(((await response.json()) as any).error.code, 'image_unavailable');
+    const totals = await t.ledger.totals(monthOf(NOW));
+    assert.equal(totals.users.get(STAFF.userId)?.usd, 0);
+    assert.equal(totals.users.get(STAFF.userId)?.images, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('settings reject an image model that reuses a text model name', () => {
+  assert.throws(() =>
+    AiGatewayConfig.parse({
+      ...WITH_IMAGES,
+      imageModels: [{ ...WITH_IMAGES.imageModels[0], id: 'step-chat' }],
+    }),
+  );
+});
+
+test('only admins see provider balances and change the persistent Cloud model', async () => {
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/key')
+        return res.end(
+          JSON.stringify({ data: { usage: 6, limit: 20, limit_remaining: 14, label: 'private' } }),
+        );
+      if (seen.path === '/credits')
+        return res.end(JSON.stringify({ data: { total_credits: 100, total_usage: 25.25 } }));
+      if (seen.path === '/models') return res.end(JSON.stringify({ data: [] }));
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret' },
+  );
+  const path = '/v1/admin/openrouter';
+  const token = t.internal!.sign(STAFF);
+  try {
+    for (const who of ['staff', token]) {
+      assert.equal((await t.call(path, who)).status, 403);
+      assert.equal((await t.call(path, who, { model: 'step-long' }, { method: 'PUT' })).status, 403);
+    }
+    assert.equal(t.upstream.seen.length, 0);
+    const view = await (await t.call(path, 'admin')).json();
+    assert.deepEqual(view.key, { used: 6, limit: 20, remaining: 14 });
+    assert.deepEqual(view.account, { used: 25.25, remaining: 74.75 });
+    assert.equal(t.upstream.seen.find((s) => s.path === '/key')?.authorization, 'Bearer ' + KEY);
+    assert.equal(
+      t.upstream.seen.find((s) => s.path === '/credits')?.authorization,
+      'Bearer synthetic-billing',
+    );
+    assert.doesNotMatch(JSON.stringify(view), /private|synthetic-billing|sk-or-/);
+    assert.equal((await t.call(path, 'admin', { model: 'anything' }, { method: 'PUT' })).status, 400);
+    assert.equal((await t.call(path, 'admin', { model: 'step-long' }, { method: 'PUT' })).status, 200);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, 'step-long');
+    assert.equal((await readFile(join(t.dir, 'cloud-model'), 'utf8')).trim(), 'step-long');
+    for (const [who, model] of [
+      [token, SETTINGS.models[0].upstream],
+      ['staff', SETTINGS.models[1].upstream],
+    ]) {
+      assert.equal(
+        (await t.call('/v1/chat/completions', who, ask('step-chat', { stream: false }))).status,
+        200,
+      );
+      assert.equal(t.upstream.seen.at(-1)?.body.model, model);
+    }
+    assert.equal((await t.call(path, 'admin', { model: null }, { method: 'PUT' })).status, 200);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, null);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the admin catalog exposes live text models and sets one for Workspace only', async () => {
+  const id = 'synthetic-provider/' + 'synthetic-chat-'.repeat(4);
+  const row = {
+    name: 'Synthetic Chat',
+    architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+    pricing: { prompt: '0.000001', completion: '0.000002' },
+    top_provider: { max_completion_tokens: 4096 },
+  };
+  const fallback = { ...SETTINGS, budget: { ...SETTINGS.budget, orgMonthlyUsd: 0 } };
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models')
+        return res.end(
+          JSON.stringify({
+            data: [
+              { ...row, id },
+              {
+                ...row,
+                id: 'synthetic/vision-only',
+                architecture: { ...row.architecture, output_modalities: ['image'] },
+              },
+              { ...row, id: 'synthetic/no-price', pricing: { ...row.pricing, prompt: '-1' } },
+            ],
+          }),
+        );
+      if (seen.path === '/key' || seen.path === '/credits') return res.end('{}');
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret', settings: SETTINGS },
+  );
+  const path = '/v1/admin/openrouter';
+  const choose = (model: string | null) => t.call(path, 'admin', { model }, { method: 'PUT' });
+  const askPath = '/v1/chat/completions';
+  try {
+    const view = await (await t.call(path, 'admin')).json();
+    assert.deepEqual(view.catalog, [{ id, label: row.name, upstream: id, price: { input: 1, output: 2 } }]);
+    assert.equal(t.upstream.seen.find((s) => s.path === '/models')?.authorization, 'Bearer ' + KEY);
+    assert.equal((await choose('synthetic/unknown')).status, 400);
+    assert.equal((await choose(id)).status, 200);
+    assert.equal((await readFile(join(t.dir, 'cloud-model'), 'utf8')).trim(), id);
+    assert.equal((await (await t.call(path, 'admin')).json()).model, id);
+    const runtime = t.internal!.sign(STAFF);
+    const message = ask('step-chat', { stream: false, max_tokens: 9000 });
+    assert.equal((await t.call(askPath, runtime, message)).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, id);
+    assert.equal(t.upstream.seen.at(-1)?.body.max_tokens, 4096);
+    assert.deepEqual(t.upstream.seen.at(-1)?.body.provider, {
+      zdr: true,
+      data_collection: 'deny',
+      only: SETTINGS.providers,
+    });
+    // A model asked for on purpose (the document model for official documents) is kept over the Workspace model.
+    assert.equal((await t.call(askPath, runtime, ask('step-long', { stream: false }))).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, SETTINGS.models[0].upstream);
+    assert.equal((await t.call(askPath, 'staff', message)).status, 200);
+    assert.equal(t.upstream.seen.at(-1)?.body.model, SETTINGS.models[1].upstream);
+    assert.equal((await t.call(askPath, 'staff', ask(id))).status, 400);
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/models').length, 1);
+    await writeFile(t.settingsPath, JSON.stringify(fallback));
+    assert.equal((await t.call(askPath, runtime, message)).status, 429);
+    assert.equal((await choose(null)).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('an unavailable account balance leaves an unlimited key visible', async () => {
+  const t = await setup((seen, res) => {
+    if (seen.path === '/key')
+      return res.end(JSON.stringify({ data: { usage: 0, limit: null, limit_remaining: null } }));
+    res.writeHead(403);
+    res.end();
+  });
+  try {
+    const view = await (await t.call('/v1/admin/openrouter', 'admin')).json();
+    assert.equal(view.account, null);
+    assert.deepEqual(view.key, { used: 0, limit: null, remaining: null });
+  } finally {
+    await t.close();
+  }
+});
+
+/** A fake OpenRouter whose streamed answers are reasoning only for the first `empty` chat calls. */
+const emptyThenAnswer = (empty: number) => (seen: Seen, res: import('node:http').ServerResponse) => {
+  if (seen.path.startsWith('/generation')) {
+    res.writeHead(404);
+    return res.end();
+  }
+  const chats = emptyCalls.get(res.req.socket.localPort ?? 0) ?? 0;
+  emptyCalls.set(res.req.socket.localPort ?? 0, chats + 1);
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const id = `gen-${chats + 1}`;
+  if (chats < empty) {
+    res.write(`data: ${JSON.stringify({ id, choices: [{ delta: { reasoning: 'คิดอยู่' } }] })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({ id, choices: [{ delta: { content: '' }, finish_reason: 'stop' }] })}\n\n`,
+    );
+  } else {
+    res.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: 'ระยะทาง ' } }] })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({ id, choices: [{ delta: { content: '5 กม.' }, finish_reason: 'stop' }] })}\n\n`,
+    );
+  }
+  res.write(
+    `data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50, cost: 0.001 } })}\n\n`,
+  );
+  res.end('data: [DONE]\n\n');
+};
+const emptyCalls = new Map<number, number>();
+
+test('an answer that is only reasoning is asked again with reasoning off, behind the same stream', async () => {
+  const t = await setup(emptyThenAnswer(1));
+  try {
+    const response = await t.call('/v1/chat/completions', 'staff', ask('step-chat'));
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions');
+    assert.equal(chats.length, 2);
+    assert.equal(chats[0].body.reasoning, undefined);
+    assert.deepEqual(chats[1].body.reasoning, { enabled: false });
+    assert.equal(chats[1].body.model, chats[0].body.model);
+    // The first stream's end is held back: one finish, one [DONE], and the answer from the second call.
+    assert.match(text, /คิดอยู่/);
+    assert.match(text, /5 กม\./);
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+    assert.equal(text.match(/finish_reason":"stop"/g)?.length, 1);
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 2,
+    );
+    assert.equal(totals.org.usd, 0.002, 'both calls are billed and counted');
+  } finally {
+    await t.close();
+  }
+});
+
+test('a model that answers empty twice hands the request to its emptyAnswerFallback', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.models.find((m: any) => m.id === 'step-chat').emptyAnswerFallback = 'step-long';
+  const t = await setup(emptyThenAnswer(2), { settings });
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions');
+    assert.deepEqual(
+      chats.map((c) => c.body.model),
+      ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'],
+    );
+    assert.equal(chats[2].body.reasoning, undefined, 'the stand-in is asked as the client asked');
+    assert.match(text, /5 กม\./);
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test('without a stand-in, an answer still empty after the retry ends the stream as the model ended it', async () => {
+  const t = await setup(emptyThenAnswer(5));
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/chat/completions').length, 2);
+    assert.doesNotMatch(text, /5 กม\./);
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+    assert.equal(text.match(/finish_reason":"stop"/g)?.length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test('emptyAnswerFallback must name another model', () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.models[1].emptyAnswerFallback = 'step-chat';
+  assert.throws(() => AiGatewayConfig.parse(settings), /emptyAnswerFallback/);
+});
+
+test('the engine reads the recovered stream as one answer', async () => {
+  const t = await setup(emptyThenAnswer(1));
+  try {
+    const answer = await compatibleRun(
+      'จาก step ไปหอประชุม',
+      { baseUrl: 'http://127.0.0.1/v1', model: 'step-chat' },
+      { key: 'staff', emit: () => {} },
+      (async (_url: string, init: RequestInit) =>
+        t.call('/v1/chat/completions', 'staff', JSON.parse(String(init.body)), {
+          signal: init.signal ?? null,
+        })) as unknown as typeof fetch,
+    );
+    assert.equal(answer, 'ระยะทาง 5 กม.');
+  } finally {
+    await t.close();
+  }
+});
