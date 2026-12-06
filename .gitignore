@@ -25,3 +25,4 @@ web/.impeccable/questions/
 deploy/web-search/searxng/settings.yml
 deploy/thai-asr/engine/
 deploy/thai-asr/run/
+eval/doc-parity/results/
