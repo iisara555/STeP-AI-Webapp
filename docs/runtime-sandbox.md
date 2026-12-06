@@ -63,6 +63,14 @@ Gateway เป็น `systemd --user` service บน host ซึ่ง Ubuntu �
 Deploy ครั้งต่อไป: `git -C ~/step-gateway-host checkout --detach origin/main`, `npm ci` เมื่อ lockfile เปลี่ยน,
 `systemctl --user restart step-gateway` (web ยัง build ตามเดิม)
 
+หากรุ่นใหม่เปลี่ยนวิธีรับงานผ่าน socket ของ ASR ให้อัปเดตและตรวจ health ของตัวถอดเสียงก่อน restart Gateway
+
+ทดสอบโหลดและกู้สถานะด้วยข้อมูลสังเคราะห์จาก checkout บน Linux ที่มี systemd user และ Bubblewrap
+
+```bash
+node --import tsx --import ./server/src/register.mjs server/test/support/workspace-recovery-load.ts 180
+```
+
 ## ช่องว่างที่ยังเหลือ
 
 - network: runtime ใช้ network ของ host (ต้องเรียก AI gateway และ search front บน 127.0.0.1) จึงยังต่อบริการ
