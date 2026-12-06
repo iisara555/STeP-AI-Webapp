@@ -17,7 +17,8 @@ import { Busy, Empty, FreeTierNote, Modal, Visibility, bytes, Segmented } from '
 import { saveBlob } from './host.ts';
 import { uploadFile } from './uploads.ts';
 import { cloudMode } from './gateway.ts';
-import { FilePreviewPane, type WorkspacePreviewData } from './FilePreviewPane.tsx';
+import { FilePreviewPane } from './FilePreviewPane.tsx';
+import { DeleteDocumentDialog } from './DeleteDocumentDialog.tsx';
 /** Cloud Workspace keeps files in the person's Workspace, where the AI reads them when asked; no Drive or indexing. */
 const cloud = cloudMode();
 export function Documents({
@@ -37,24 +38,7 @@ export function Documents({
       (DocumentRecord & { providerName: string; providerConsent?: string }) | null
     >(null),
     [notice, setNotice] = useState(''),
-    [previewDoc, setPreviewDoc] = useState<DocumentRecord | null>(null),
-    [previewData, setPreviewData] = useState<WorkspacePreviewData | null>(null),
-    [previewLoading, setPreviewLoading] = useState(false);
-  const openPreview = async (doc: DocumentRecord) => {
-    setPreviewDoc(doc);
-    setPreviewData(null);
-    setPreviewLoading(true);
-    try {
-      const result = await host.call<WorkspacePreviewData>('document.preview', {
-        id: doc.object_path || doc.id,
-      });
-      setPreviewData(result);
-    } catch (err) {
-      fail(err);
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
+    [previewId, setPreviewId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const rows = data.documents.filter(
     (d) =>
@@ -64,6 +48,7 @@ export function Documents({
       (!cloud || d.workspace_id === (workspace?.id ?? null)) &&
       d.name.toLowerCase().includes(search.toLowerCase()),
   );
+  const previewDoc = rows.find((doc) => doc.id === previewId);
   const upload = async (file: File) => {
     setBusy(true);
     setNotice('');
@@ -244,7 +229,7 @@ export function Documents({
                     <button
                       type="button"
                       className="text-link document-open-link"
-                      onClick={() => void openPreview(d)}
+                      onClick={() => setPreviewId(d.id)}
                     >
                       {d.name}
                     </button>
@@ -288,7 +273,7 @@ export function Documents({
                         type="button"
                         aria-label={'ดูไฟล์ ' + d.name}
                         title="ดูไฟล์"
-                        onClick={() => void openPreview(d)}
+                        onClick={() => setPreviewId(d.id)}
                       >
                         <Eye size={17} />
                       </button>
@@ -317,23 +302,12 @@ export function Documents({
         </div>
         {previewDoc && (
           <FilePreviewPane
+            key={previewDoc.id}
             name={previewDoc.name}
-            data={previewData}
-            loading={previewLoading}
-            loadPdfBytes={async () =>
-              new Uint8Array(await (await host.download(previewDoc.object_path!)).arrayBuffer())
-            }
-            onDownload={() =>
-              void host
-                .download(previewDoc.object_path!)
-                .then((blob) => saveBlob(blob, previewDoc.name))
-                .catch(fail)
-            }
+            path={previewDoc.object_path || previewDoc.id}
+            host={host}
             onUseInChat={onUseInChat}
-            onClose={() => {
-              setPreviewDoc(null);
-              setPreviewData(null);
-            }}
+            onClose={() => setPreviewId(null)}
             fail={fail}
           />
         )}
@@ -364,29 +338,18 @@ export function Documents({
         </div>
       )}
       {deleting && (
-        <Modal title="ลบเอกสาร" onClose={() => setDeleting(null)}>
-          <p>
-            {cloud
-              ? `ลบ “${deleting.name}” ออกจาก Workspace ของคุณ`
-              : `ลบ “${deleting.name}” และข้อมูลที่เตรียมไว้สำหรับค้นหาออกจาก STeP `}
-            {deleting.source_kind === 'drive' && 'ต้นฉบับใน Google Drive จะยังอยู่'}
-          </p>
-          <footer>
-            <button onClick={() => setDeleting(null)}>ยกเลิก</button>
-            <button
-              className="danger"
-              onClick={() =>
-                void host
-                  .call('document.delete', { tenant, id: deleting.id })
-                  .then(refresh)
-                  .then(() => setDeleting(null))
-                  .catch(fail)
-              }
-            >
-              ลบเอกสาร
-            </button>
-          </footer>
-        </Modal>
+        <DeleteDocumentDialog
+          file={deleting}
+          cloud={cloud}
+          host={host}
+          tenant={tenant}
+          refresh={refresh}
+          fail={fail}
+          onClose={(deleted) => {
+            setDeleting(null);
+            if (deleted && previewId === deleting.id) setPreviewId(null);
+          }}
+        />
       )}
       {consent && (
         <Modal title="เตรียมเอกสารให้ AI อ่าน" onClose={() => setConsent(null)}>
