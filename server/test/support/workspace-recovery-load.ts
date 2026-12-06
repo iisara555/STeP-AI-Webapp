@@ -138,7 +138,7 @@ try {
           ),
         ]);
         assert.equal(result.status, 'review');
-        assert.equal(saved.status, 'done', saved.code);
+        assert.equal(saved.status, 'done', saved.code ?? 'Expected transcript to finish');
         if (person === first) transcriptName = saved.file!.name;
         turns++;
         recordings++;

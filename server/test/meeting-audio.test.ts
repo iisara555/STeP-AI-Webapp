@@ -449,7 +449,7 @@ test('cancelling a running recording keeps the next recording queued through ASR
           async () => meetingAudio.get('bob', b.id),
           (j) => j.status === 'done' || j.status === 'failed',
         );
-        assert.equal(done.status, 'done', done.code);
+        assert.equal(done.status, 'done', done.code ?? 'Expected transcript to finish');
       } finally {
         release();
       }
