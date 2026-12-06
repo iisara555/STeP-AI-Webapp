@@ -7,6 +7,7 @@ import { googleIdTokenAuth } from '../gateway/auth.ts';
 import { configFile } from './config.ts';
 import { internalTokens } from './internal-token.ts';
 import { UsageLedger } from './ledger.ts';
+import { knowledgeFeed } from './knowledge-feed.ts';
 import { createAiProxy } from './proxy.ts';
 
 const env = (name: string) => {
@@ -68,6 +69,8 @@ try {
 const invited = async () => list(await readFile(invitesFile, 'utf8').catch(() => ''));
 const secret = process.env.STEP_AI_INTERNAL_SECRET;
 const admins = list(process.env.STEP_ADMINS ?? '');
+// The Cloud Workspace Gateway's data folder, where administrators publish knowledge from the web (optional).
+const knowledgeRoot = process.env.STEP_KNOWLEDGE_DATA_ROOT;
 
 const server = createAiProxy({
   key: openRouterKey,
@@ -78,6 +81,7 @@ const server = createAiProxy({
   admins,
   ledger: new UsageLedger(dataRoot),
   ...(secret ? { internal: internalTokens(secret) } : {}),
+  ...(knowledgeRoot ? { knowledge: knowledgeFeed(resolve(knowledgeRoot)) } : {}),
   authenticate: googleIdTokenAuth({
     // The web app's client and STeP Desktop's installed-app client, comma separated.
     clientId: [...list(env('STEP_GOOGLE_CLIENT_IDS'))],
@@ -88,7 +92,7 @@ const server = createAiProxy({
 });
 const host = process.env.STEP_AI_GATEWAY_HOST ?? '127.0.0.1';
 const port = Number(process.env.STEP_AI_GATEWAY_PORT ?? 8788);
-server.requestTimeout = 0; // long answers stream for minutes; each upstream call has its own 15-minute limit
+server.requestTimeout = 0; // long answers stream for minutes; each upstream call has its own 30-minute limit
 server.listen(port, host, async () =>
   console.log(
     `STeP AI gateway: http://${host}:${port}/v1${(await openRouterKey()) ? '' : ' (ยังไม่มี OpenRouter key: รอไฟล์ key)'}`,

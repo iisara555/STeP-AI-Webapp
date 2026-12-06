@@ -3,8 +3,18 @@
 // identity, and a Workspace or run is found only under its owner.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { AskInput, DRAFT_MAX, HostCalls, WorkspaceError, WorkspaceName } from '../workspace/contract.ts';
-import type { GoogleRequest } from '../../../harness/desktop/electron/google-operations.ts';
+import {
+  AskInput,
+  VISION_BYTES_MAX,
+  DOC_IMAGE_MAX,
+  DraftEdit,
+  DraftImageAdd,
+  HostCalls,
+  WorkspaceError,
+  WorkspaceId,
+  WorkspaceName,
+} from '../workspace/contract.ts';
+import type { CloudGoogleRequest } from '../google-reads.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -20,8 +30,21 @@ import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
-import { SendFeedback, type FeedbackService } from './feedback.ts';
+import { FEEDBACK_CATEGORIES, SendFeedback, type FeedbackService } from './feedback.ts';
+import {
+  FEEDBACK_STATUSES,
+  type FeedbackCategory,
+  type FeedbackStatus,
+  type FeedbackStore,
+} from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
+import type { KnowledgeService } from './knowledge.ts';
+import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
+import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
+import type { MeetingAudioService } from './meeting-audio.ts';
+import { ImportPersonalSkill, PERSONAL_SKILL_PREFIX, type PersonalSkillStore } from './personal-skills.ts';
+import { isProfilePhoto, PROFILE_PHOTO_MAX_CHARS } from '../../../packages/harness-core/src/profile-photo.ts';
+import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
   manager: RuntimeManager;
@@ -35,6 +58,7 @@ export type GatewayOptions = {
   now?: () => number;
   /** The organization's Skills; without it the Skills routes answer an empty list and runs cannot name one. */
   skills?: SkillLibrary;
+  personalSkills?: PersonalSkillStore;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
@@ -43,6 +67,8 @@ export type GatewayOptions = {
   profiles?: ProfileStore;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
+  /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
+  meetingAudio?: MeetingAudioService;
   /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
@@ -50,6 +76,13 @@ export type GatewayOptions = {
   morningBrief?: MorningBriefService;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  /** Who has the app open now (any signed-in request marks them); without it nobody shows as online. */
+  presence?: {
+    touch(who: { userId: string; email: string }): void;
+    online(): { userId: string; email: string }[];
+  };
+  /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
+  photos?: { get(url: string): Promise<string | null> };
   /** The invite list the administrator manages; without it invites can only be changed on the server. */
   invites?: InviteList;
   /** Administrator emails (STEP_ADMINS), shown as such and never removable from the page. */
@@ -62,7 +95,13 @@ export type GatewayOptions = {
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   feedback?: FeedbackService;
+  /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
+  feedbackStore?: FeedbackStore;
   /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
+  /** Organization knowledge registry + optional administrator-refreshed Knowledge Pack overlay. */
+  knowledge?: KnowledgeService;
+  /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
+  receiptPackets?: ReceiptPacketService;
   sessions?: {
     store: SessionStore;
     invited: () => Set<string> | Promise<Set<string>>;
@@ -73,18 +112,49 @@ export type GatewayOptions = {
 };
 
 const InviteBody = z.object({ email: z.string().max(254) });
+const SaveKnowledge = z
+  .object({
+    title: z.string().min(1).max(KNOWLEDGE_LIMITS.titleChars),
+    keywords: z
+      .array(z.string().max(KNOWLEDGE_LIMITS.keywordChars))
+      .max(KNOWLEDGE_LIMITS.keywords)
+      .default([]),
+    owner: z.string().max(31).optional(),
+    content: z.string().min(1).max(KNOWLEDGE_LIMITS.contentBytes),
+    /** The administrator read what the privacy gate flagged and confirms the document may be used as it is. */
+    privacyConfirmed: z.boolean().optional(),
+  })
+  .strict();
+const RestoreKnowledge = z.object({ version: z.number().int().min(1).max(1_000_000) }).strict();
 const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
+const MemberBillingReport = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  users: z.array(
+    z.object({
+      email: z.string(),
+      inputTokens: z.number().nonnegative(),
+      outputTokens: z.number().nonnegative(),
+      spentUsd: z.number().nonnegative(),
+    }),
+  ),
+});
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
-const DRAFT_BODY_LIMIT = 1024 * 1024;
+const DRAFT_BODY_LIMIT = 2 * 1024 * 1024;
+const DRAFT_IMAGE_BODY_LIMIT = Math.ceil(DOC_IMAGE_MAX / 3) * 4 + 100;
 
 const SaveProfile = z.object({
   display_name: z.string().max(60).default(''),
   team: z.string().max(20).default(''),
   avatar: z.string().max(20).default(''),
+  avatar_image: z
+    .string()
+    .max(PROFILE_PHOTO_MAX_CHARS)
+    .refine((value) => value === '' || isProfilePhoto(value))
+    .optional(),
   assistant_name: z.string().max(60).default(''),
   chat_language: z.enum(['auto', 'th', 'en']).default('auto'),
   personality: z.enum(['coworker', 'professional', 'concise', 'custom']).default('coworker'),
@@ -92,7 +162,15 @@ const SaveProfile = z.object({
   interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
   language_style: z.enum(['standard', 'northern-thai']).default('standard'),
 });
-const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
+/** A run may carry the pictures of one turn (VISION_BYTES_MAX decoded, as base64 in JSON). */
+const RUN_BODY_LIMIT = Math.ceil(VISION_BYTES_MAX / 3) * 4 + 200_000;
+const StartRun = AskInput.omit({
+  memories: true,
+  preferences: true,
+  scheduled: true,
+  google: true,
+  personalSkill: true,
+}).extend({
   useMemory: z.boolean().default(false),
   /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
   useGoogle: z.boolean().optional(),
@@ -102,11 +180,17 @@ const RelevantQuery = z.object({ text: z.string().max(20_000) });
 const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
 
-const SaveDraft = z.object({ text: z.string().max(DRAFT_MAX), revision: z.number().int().min(0) });
+const SaveDraft = DraftEdit.omit({ sessionId: true });
 const EditConversation = z
   .object({ title: z.string().trim().min(1).max(120).optional(), pinned: z.boolean().optional() })
   .refine((edit) => edit.title !== undefined || edit.pinned !== undefined);
 const RateAnswer = z.object({ rating: z.enum(['good', 'fix']).nullable() });
+const UpdateFeedback = z
+  .object({
+    status: z.enum(FEEDBACK_STATUSES).optional(),
+    adminNote: z.string().trim().max(1000).optional(),
+  })
+  .refine((patch) => patch.status !== undefined || patch.adminNote !== undefined);
 const STATUS: Record<string, number> = {
   FEEDBACK_INVALID: 400,
   FEEDBACK_PRIVACY: 422,
@@ -132,6 +216,9 @@ const STATUS: Record<string, number> = {
   RUN_NOT_FOUND: 404,
   CONVERSATION_NOT_FOUND: 404,
   SKILL_NOT_FOUND: 404,
+  PERSONAL_SKILL_EXISTS: 409,
+  PERSONAL_SKILL_PRIVATE_TEXT: 400,
+  PERSONAL_SKILL_LIMIT: 409,
   FILE_NOT_FOUND: 404,
   MEMORY_NOT_FOUND: 404,
   MEMORY_INVALID: 400,
@@ -147,6 +234,16 @@ const STATUS: Record<string, number> = {
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
   RECEIPT_OCR_UNAVAILABLE: 503,
+  ASR_NOT_CONFIGURED: 503,
+  ASR_UNAVAILABLE: 503,
+  ASR_BUSY: 503,
+  ASR_QUEUE_FULL: 503,
+  AUDIO_BUSY: 409,
+  AUDIO_EMPTY: 400,
+  AUDIO_TOO_LARGE: 413,
+  AUDIO_UNSUPPORTED: 415,
+  QUOTA_DAILY_AUDIO: 429,
+  VISION_LOCAL_UNSUPPORTED: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_LIMIT: 409,
   CRON_INVALID: 400,
@@ -167,6 +264,11 @@ const STATUS: Record<string, number> = {
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
   DRAFT_CONFLICT: 409,
+  INVALID_DOCUMENT: 400,
+  DOCUMENT_IMAGE_INVALID: 400,
+  DOCUMENT_IMAGE_NOT_FOUND: 404,
+  DOCUMENT_IMAGE_LIMIT: 413,
+  VERSION_NOT_FOUND: 404,
   INVALID_DOCUMENT_TOOL: 400,
   RUN_ALREADY_ACTIVE: 409,
   RUN_NOT_ACTIVE: 409,
@@ -178,6 +280,36 @@ const STATUS: Record<string, number> = {
   RUNTIME_CAPACITY: 503,
   PROVIDER_NOT_CONNECTED: 503,
   AUTH_KEYS_UNAVAILABLE: 503,
+  KNOWLEDGE_NOT_FOUND: 404,
+  KNOWLEDGE_NOT_EDITABLE: 409,
+  KNOWLEDGE_INVALID: 400,
+  KNOWLEDGE_VERSION_NOT_FOUND: 404,
+  KNOWLEDGE_MANAGED_HERE: 409,
+  KNOWLEDGE_PACK_DISABLED: 403,
+  KNOWLEDGE_PACK_INVALID: 502,
+  KNOWLEDGE_PACK_CHECKSUM_FAILED: 502,
+  KNOWLEDGE_PACK_DOWNLOAD_FAILED: 502,
+  KNOWLEDGE_PACK_LIMIT: 502,
+  KNOWLEDGE_PACK_PROXY_UNAVAILABLE: 502,
+  COMPONENT_BUSY: 409,
+  PREVIEW_UNSUPPORTED: 415,
+  PREVIEW_UNREADABLE: 422,
+  PREVIEW_LIMIT: 413,
+  FILE_LIMIT: 413,
+  APPROVAL_EXPIRED: 409,
+  TASK_LIMIT: 429,
+  PACKET_NOT_FOUND: 404,
+  PACKET_CONFLICT: 409,
+  PACKET_DUPLICATE_SOURCE: 409,
+  PACKET_DOCUMENT_LIMIT: 413,
+  PACKET_PAGE_LIMIT: 413,
+  PACKET_SOURCE_LIMIT: 413,
+  PACKET_PDF_UNREADABLE: 400,
+  PACKET_PDF_LIMIT: 400,
+  PACKET_REVIEW_STALE: 409,
+  PACKET_EMPTY: 400,
+  INVALID_EXPORT: 400,
+  PACKET_SOURCE_NOT_FOUND: 404,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -201,18 +333,25 @@ export function createGateway(options: GatewayOptions) {
     memories,
     profiles,
     receipts,
+    meetingAudio,
     schedules,
     google,
     morningBrief,
     accounts,
+    presence,
+    photos,
     invites,
     system,
     feedback,
+    feedbackStore,
+    knowledge,
+    receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
-  // A runtime's Google read during a run: only for its owner's run that was allowed Google, made here with the
-  // person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
+  // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
+  // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
+    if (method === 'googleWrite') return googleWrite(ownerId, workspaceId, params);
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
     if (!read.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -220,7 +359,7 @@ export function createGateway(options: GatewayOptions) {
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
     try {
       const data = await googleService().read(ownerId, {
-        operation: read.data.operation as GoogleRequest['operation'],
+        operation: read.data.operation as CloudGoogleRequest['operation'],
         ...(read.data.params ? { params: read.data.params } : {}),
       });
       audit({ actor: ownerId, action: 'google.read', workspaceId, runId, outcome: 'read' });
@@ -229,6 +368,33 @@ export function createGateway(options: GatewayOptions) {
       audit({
         actor: ownerId,
         action: 'google.read',
+        workspaceId,
+        runId,
+        outcome: 'failed',
+        code: codeOf(error),
+      });
+      throw error;
+    }
+  };
+  // The runtime asked the employee in chat to confirm this exact write (ADR 0002) before sending it here;
+  // scheduled runs have nobody to confirm, so they never write.
+  const googleWrite = async (ownerId: string, workspaceId: string, params: unknown) => {
+    const write = HostCalls.googleWrite.safeParse(params);
+    if (!write.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    const runId = runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId);
+    if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    try {
+      const data = await googleService().write(ownerId, {
+        operation: write.data.operation,
+        ...(write.data.params ? { params: write.data.params } : {}),
+        ...(write.data.body ? { body: write.data.body } : {}),
+      });
+      audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
+      return data;
+    } catch (error) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
         workspaceId,
         runId,
         outcome: 'failed',
@@ -257,6 +423,29 @@ export function createGateway(options: GatewayOptions) {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
   };
+  const knowledgeService = () => {
+    if (!knowledge) throw new GatewayError('NOT_FOUND');
+    return knowledge;
+  };
+  const packetService = () => {
+    if (!receiptPackets) throw new GatewayError('NOT_FOUND');
+    return receiptPackets;
+  };
+  const AnswerQuestion = z.object({
+    sessionId: z.string().min(1).max(200),
+    answer: z.string().max(2000).nullable(),
+  });
+  const PacketImportBody = z.object({ revision: z.number().int().min(0) });
+  const PacketExportBody = z.object({
+    revision: z.number().int().min(0),
+    format: z.enum([
+      'packet-pdf',
+      'voucher-docx',
+      'blank-docx',
+      'disbursement-docx',
+      'blank-disbursement-docx',
+    ]),
+  });
   const fileStore = () => {
     if (!files) throw new GatewayError('NOT_FOUND');
     return files;
@@ -334,12 +523,95 @@ export function createGateway(options: GatewayOptions) {
     return { ...result, configured: true, defaultModel: ai.model };
   };
 
+  const memberBilling = async (who: Identity) => {
+    const ai = options.organizationAi;
+    if (!ai?.adminToken) return null;
+    try {
+      const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/usage', {
+        headers: { authorization: `Bearer ${ai.adminToken(who)}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      return MemberBillingReport.parse(await response.json());
+    } catch {
+      return null;
+    }
+  };
+
+  /** Adds (no id) or replaces a knowledge document after the privacy gate; flagged text waits for confirmation. */
+  const saveKnowledge = async (who: Identity, id: string | undefined, raw: unknown) => {
+    adminOnly(who);
+    const { privacyConfirmed, ...input } = parseBody(SaveKnowledge, raw);
+    const service = knowledgeService();
+    const findings = await service.privacyFindings(`${input.title}\n${input.content}`);
+    if (findings.length && !privacyConfirmed) return { saved: false, privacy: findings };
+    const result = await service.editor.save(id, input, who.email);
+    audit({
+      actor: who.userId,
+      action: id ? 'knowledge.edit' : 'knowledge.add',
+      outcome: `v${result.version}`,
+      ...(findings.length ? { code: 'PRIVACY_CONFIRMED' } : {}),
+    });
+    return { saved: true, ...result };
+  };
+
+  /**
+   * How a person appears on the administrator's page: the Google name and whether a photo exists (fetched separately
+   * by id), else the name and drawing they chose in their own profile.
+   */
+  const face = async (account: { userId: string; name?: string; picture?: string }) => {
+    const own = profiles ? await profiles.get(account.userId).catch(() => null) : null;
+    const name = account.name || own?.display_name || undefined;
+    return {
+      id: account.userId,
+      ...(name ? { name } : {}),
+      ...(account.picture && photos ? { photo: true } : own?.avatar ? { avatar: own.avatar } : {}),
+    };
+  };
+
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    // The web app asks this every minute while it is open; being signed in is what marks the person online.
+    ['GET', /^\/api\/presence$/, async () => ({ ok: true })],
+    [
+      'GET',
+      /^\/api\/admin\/online$/,
+      // Who has the app open now, with the face the member page shows; nothing about what they are doing.
+      async ({ who }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const known = new Map((accounts?.accounts(today, 1) ?? []).map((a) => [a.userId, a]));
+        const online = presence?.online() ?? [];
+        const people = await Promise.all(
+          online.map(async (person) => ({
+            email: person.email,
+            you: person.userId === who.userId,
+            ...(await face(known.get(person.userId) ?? { userId: person.userId })),
+          })),
+        );
+        return { people: people.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email, 'th')) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/photos\/(g[0-9]{1,40})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const account = accounts?.accounts(today, 1).find((a) => a.userId === params[0]);
+        const src = account?.picture && photos ? await photos.get(account.picture) : null;
+        if (!src) throw new GatewayError('NOT_FOUND');
+        return { src };
+      },
+    ],
     [
       'GET',
       /^\/api\/admin\/members$/,
@@ -348,19 +620,34 @@ export function createGateway(options: GatewayOptions) {
         adminOnly(who);
         const today = new Date(now()).toISOString().slice(0, 10);
         const seen = new Map((accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email, a]));
-        const invited = [...(invites ? await invites.list() : new Set<string>())].sort();
+        const [inviteList, billing] = await Promise.all([invites?.list(), memberBilling(who)]);
+        const invited = [...(inviteList ?? [])].sort();
+        const paid = new Map<string, { tokens: number; spentUsd: number }>();
+        for (const entry of billing?.users ?? []) {
+          const email = entry.email.toLowerCase();
+          const sum = paid.get(email) ?? { tokens: 0, spentUsd: 0 };
+          sum.tokens += entry.inputTokens + entry.outputTokens;
+          sum.spentUsd += entry.spentUsd;
+          paid.set(email, sum);
+        }
         return {
           recentDays: RECENT_DAYS,
           editable: Boolean(invites),
+          billingMonth: billing?.month ?? null,
           members: await Promise.all(
             invited.map(async (email) => {
               const account = seen.get(email);
+              const entry = paid.get(email.toLowerCase());
               return {
                 email,
                 admin: admins.has(email),
                 you: email === who.email,
+                ...(billing && (account || entry)
+                  ? { tokens: entry?.tokens ?? 0, spentUsd: entry?.spentUsd ?? 0 }
+                  : {}),
                 ...(account
                   ? {
+                      ...(await face(account)),
                       lastSeen: account.lastSeen,
                       runsRecent: account.runsRecent,
                       ...(await usageOf(account.userId)),
@@ -402,14 +689,108 @@ export function createGateway(options: GatewayOptions) {
         return { ok: true };
       },
     ],
+    [
+      'GET',
+      /^\/api\/admin\/feedback$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const search = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const statusRaw = search.get('status');
+        const status: FeedbackStatus | 'all' =
+          !statusRaw || statusRaw === 'all'
+            ? 'all'
+            : FEEDBACK_STATUSES.includes(statusRaw as FeedbackStatus)
+              ? (statusRaw as FeedbackStatus)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const categoryRaw = search.get('category');
+        const category: FeedbackCategory | 'all' =
+          !categoryRaw || categoryRaw === 'all'
+            ? 'all'
+            : FEEDBACK_CATEGORIES.includes(categoryRaw as FeedbackCategory)
+              ? (categoryRaw as FeedbackCategory)
+              : (() => {
+                  throw new GatewayError('INVALID_INPUT');
+                })();
+        const limitRaw = search.get('limit');
+        let limit = 100;
+        if (limitRaw !== null && limitRaw !== '') {
+          const parsed = Number(limitRaw);
+          if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 200)
+            throw new GatewayError('INVALID_INPUT');
+          limit = parsed;
+        }
+        const today = new Date(now()).toISOString().slice(0, 10);
+        if (!feedbackStore) {
+          return {
+            enabled: false,
+            counts: { total: 0, new: 0, reviewing: 0, resolved: 0, dismissed: 0 },
+            ratings: {
+              recentDays: RECENT_DAYS,
+              today: { good: 0, fix: 0 },
+              recent: { good: 0, fix: 0 },
+              total: { good: 0, fix: 0 },
+            },
+            items: [],
+          };
+        }
+        return {
+          enabled: true,
+          ...feedbackStore.list({ status, category, limit }),
+          ratings: feedbackStore.ratingSummary(today, RECENT_DAYS),
+        };
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/admin\/feedback\/([0-9a-f-]{36})$/,
+      async ({ req, who, params }) => {
+        adminOnly(who);
+        if (!feedbackStore) throw new GatewayError('NOT_FOUND');
+        const patch = parseBody(UpdateFeedback, await readJson(req));
+        const updated = feedbackStore.update(params[0], patch, who.email);
+        if (!updated) throw new GatewayError('NOT_FOUND');
+        audit({ actor: who.userId, action: 'feedback.update', outcome: updated.status });
+        return updated;
+      },
+    ],
     ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
-    // The same list for every invited person: organization Skills only, no one's data.
-    ['GET', /^\/api\/skills$/, async () => (skills ? skills.list() : [])],
+    [
+      'GET',
+      /^\/api\/skills$/,
+      async ({ who }) => {
+        const [organization, personal] = await Promise.all([
+          skills?.list() ?? [],
+          options.personalSkills?.list(who.userId) ?? [],
+        ]);
+        return [...organization, ...personal];
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/skills\/personal$/,
+      async ({ req, who }) => {
+        if (!options.personalSkills) throw new GatewayError('NOT_FOUND');
+        const input = parseBody(ImportPersonalSkill, await readJson(req, 120_000));
+        try {
+          const saved = await options.personalSkills.add(who.userId, input);
+          audit({ actor: who.userId, action: 'personal-skill.add', outcome: 'saved' });
+          return saved;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'PACK_SKILL_INVALID')
+            throw new GatewayError('INVALID_INPUT');
+          throw error;
+        }
+      },
+    ],
     [
       'GET',
       /^\/api\/skills\/([a-z0-9][a-z0-9-]{0,80})$/,
-      async ({ params }) => {
-        const skill = await skills?.read(params[0]);
+      async ({ who, params }) => {
+        const skill = params[0].startsWith(PERSONAL_SKILL_PREFIX)
+          ? await options.personalSkills?.get(who.userId, params[0])
+          : await skills?.read(params[0]);
         if (!skill) throw new GatewayError('SKILL_NOT_FOUND');
         return skill;
       },
@@ -472,8 +853,19 @@ export function createGateway(options: GatewayOptions) {
     [
       'POST',
       new RegExp(`^/api/workspaces/${WS}/conversations$`),
-      async ({ who, params }) => {
-        const conversation = await manager.newConversation(who.userId, params[0]);
+      async ({ req, who, params }) => {
+        const hasBody =
+          Number(req.headers['content-length'] ?? 0) > 0 || Boolean(req.headers['transfer-encoding']);
+        const raw = hasBody ? await readJson(req) : {};
+        const parsed = parseBody(
+          z.object({
+            claimPacketId: z.uuid().optional(),
+            title: z.string().trim().max(120).optional(),
+          }),
+          raw,
+        );
+        if (parsed.claimPacketId) await packetService().get(who.userId, parsed.claimPacketId);
+        const conversation = await manager.newConversation(who.userId, params[0], parsed);
         audit({
           actor: who.userId,
           action: 'conversation.create',
@@ -499,6 +891,27 @@ export function createGateway(options: GatewayOptions) {
     ],
     [
       'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan$`),
+      async ({ who, params }) => ({ plan: await manager.plan(who.userId, params[0], params[1]) }),
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ who, params }) => manager.chatNotes(who.userId, params[0], params[1]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
+      async ({ req, who, params }) => {
+        const { notes } = parseBody(
+          z.object({ notes: z.array(z.string().max(2000)).max(20) }).strict(),
+          await readJson(req),
+        );
+        return manager.chatNotesSave(who.userId, params[0], { sessionId: params[1], notes });
+      },
+    ],
+    [
+      'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ who, params }) => manager.draft(who.userId, params[0], params[1]),
     ],
@@ -506,16 +919,40 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft$`),
       async ({ req, who, params }) => {
-        const { text, revision } = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
+        const edit = parseBody(SaveDraft, await readJson(req, DRAFT_BODY_LIMIT));
         const saved = await manager.saveDraft(who.userId, params[0], {
           sessionId: params[1],
-          text,
-          revision,
+          ...edit,
         });
         // Who and where only: the audit never holds the draft.
         audit({ actor: who.userId, action: 'draft.save', workspaceId: params[0], outcome: 'saved' });
         return saved;
       },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/versions/([0-9]+)$`),
+      async ({ who, params }) =>
+        manager.draftVersion(who.userId, params[0], { sessionId: params[1], revision: Number(params[2]) }),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(
+          DraftImageAdd.omit({ sessionId: true }),
+          await readJson(req, DRAFT_IMAGE_BODY_LIMIT),
+        );
+        return manager.addDraftImage(who.userId, params[0], { sessionId: params[1], ...input });
+      },
+    ],
+    [
+      'GET',
+      new RegExp(
+        `^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/images/([A-Fa-f0-9-]{36})$`,
+      ),
+      async ({ who, params }) =>
+        manager.draftImage(who.userId, params[0], { sessionId: params[1], assetId: params[2] }),
     ],
     // Desktop's task-row actions and answer ratings. The audit records who and where, never a title or the answer.
     [
@@ -555,6 +992,10 @@ export function createGateway(options: GatewayOptions) {
           index: Number(params[2]),
           rating,
         });
+        feedbackStore?.recordRating(
+          { userId: who.userId, workspaceId: params[0], sessionId: params[1], index: Number(params[2]) },
+          rating,
+        );
         audit({
           actor: who.userId,
           action: 'answer.feedback',
@@ -580,6 +1021,27 @@ export function createGateway(options: GatewayOptions) {
         audit({ actor: who.userId, action: 'file.upload', workspaceId: params[0], outcome: 'saved' });
         res.statusCode = 201;
         return saved;
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/files/([^/]+)/preview$`),
+      async ({ who, params }) => fileStore().preview(who.userId, params[0], fileName(params[1])),
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/questions$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        return runs.pendingQuestions(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/questions/${TASK}$`),
+      async ({ req, who, params }) => {
+        const { sessionId, answer } = parseBody(AnswerQuestion, await readJson(req));
+        return runs.answerQuestion(who.userId, params[0], sessionId, params[1], answer);
       },
     ],
     [
@@ -619,9 +1081,17 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs$`),
       async ({ req, res, who, params }) => {
-        const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req));
+        const { useMemory, useGoogle, ...input } = parseBody(StartRun, await readJson(req, RUN_BODY_LIMIT));
+        if (input.claimPacketId) await packetService().get(who.userId, input.claimPacketId);
         if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
-        if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
+        // The organization's local model reads text only; pictures go to the cloud reader.
+        if (input.images && input.aiSource === 'local') throw new GatewayError('VISION_LOCAL_UNSUPPORTED');
+        const personal = input.skill?.startsWith(PERSONAL_SKILL_PREFIX)
+          ? await options.personalSkills?.get(who.userId, input.skill)
+          : undefined;
+        if (input.skill && !personal && !(await skills?.usable(input.skill)))
+          throw new GatewayError('SKILL_NOT_FOUND');
+        if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
@@ -632,6 +1102,12 @@ export function createGateway(options: GatewayOptions) {
         res.statusCode = 202;
         return runs.start(who.userId, params[0], {
           ...input,
+          ...(personal
+            ? {
+                skill: undefined,
+                personalSkill: { title: personal.title, instructions: personal.instructions },
+              }
+            : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
           ...(preferences ? { preferences } : {}),
           ...(connection ? { google: { account: connection.email, services: connection.services } } : {}),
@@ -648,8 +1124,54 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
     ],
+    // Meeting transcription (docs/meeting-audio.md): whether it is offered here and the minutes left today.
+    [
+      'GET',
+      /^\/api\/meeting-audio\/status$/,
+      async ({ who }) => meetingAudio?.status(who.userId) ?? { available: false, minutesLeft: 0 },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/meeting-audio$`),
+      // The body is the recording; ?type= its MIME type, ?name= a picked file's own name (none for a recording).
+      async ({ req, res, who, params }) => {
+        if (!meetingAudio) throw new GatewayError('ASR_NOT_CONFIGURED');
+        await manager.get(who.userId, params[0]);
+        const query = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const type = query.get('type') ?? '';
+        const name = query.get('name') ?? undefined;
+        if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
+        const job = await meetingAudio.start(who.userId, params[0], req, { type, name });
+        res.statusCode = 202;
+        return job;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.get(who.userId, params[0]);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/meeting-audio\/(aud_[0-9a-f]{32})\/cancel$/,
+      async ({ who, params }) => {
+        if (!meetingAudio) throw new GatewayError('NOT_FOUND');
+        return meetingAudio.cancel(who.userId, params[0]);
+      },
+    ],
     // Whether receipts can be checked here, so the web can say so before anyone uploads one.
-    ['GET', /^\/api\/receipts\/status$/, async () => ({ available: Boolean(receipts?.available) })],
+    // `pictures`: the picture itself goes to the organization's AI, which the web's consent must say.
+    [
+      'GET',
+      /^\/api\/receipts\/status$/,
+      async ({ who }) => ({
+        available: Boolean(receipts?.available),
+        pictures: receipts?.available ? await receipts.readsPicturesFor(who.userId) : false,
+      }),
+    ],
     ['GET', /^\/api\/receipts$/, async ({ who }) => (receipts ? receipts.list(who.userId) : [])],
     [
       'POST',
@@ -790,7 +1312,7 @@ export function createGateway(options: GatewayOptions) {
             : '';
         const identity = bearer || extra;
         try {
-          const sent = await feedback.send(who.userId, identity, input);
+          const sent = await feedback.send(who.userId, identity, input, who.email);
           audit({ actor: who.userId, action: 'feedback.send', outcome: 'sent' });
           return sent;
         } catch (error) {
@@ -848,6 +1370,220 @@ export function createGateway(options: GatewayOptions) {
           id,
           title,
         }));
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/knowledge$/,
+      async ({ who }) => {
+        const overview = await knowledgeService().list();
+        return { ...overview, canManage: Boolean(who.admin || admins.has(who.email)) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/knowledge\/([a-z0-9_-]{1,80})$/i,
+      async ({ params }) => ({ document: await knowledgeService().read(params[0]) }),
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/refresh$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().refresh();
+        audit({
+          actor: who.userId,
+          action: 'knowledge.refresh',
+          outcome: result.status.updated ? 'updated' : 'current',
+        });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/knowledge\/reset$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const result = await knowledgeService().reset();
+        audit({ actor: who.userId, action: 'knowledge.reset', outcome: 'reset' });
+        return result;
+      },
+    ],
+    // Administrators edit organization knowledge here; each change is a new version on this server (knowledge-editor.ts).
+    [
+      'GET',
+      /^\/api\/admin\/knowledge\/history$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return knowledgeService().editor.history();
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        return knowledgeService().editor.source(params[0]);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/knowledge\/documents$/,
+      async ({ req, who }) => saveKnowledge(who, undefined, await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ req, who, params }) => saveKnowledge(who, params[0], await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/knowledge\/documents\/([a-z0-9_-]{1,80})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const result = await knowledgeService().editor.withdraw(params[0], who.email);
+        audit({ actor: who.userId, action: 'knowledge.withdraw', outcome: `v${result.version}` });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/knowledge\/restore$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const { version } = parseBody(RestoreKnowledge, await readJson(req));
+        const result = await knowledgeService().editor.restore(version, who.email);
+        audit({ actor: who.userId, action: 'knowledge.restore', outcome: `v${result.version}` });
+        return result;
+      },
+    ],
+    ['GET', /^\/api\/receipt-packets$/, async ({ who }) => packetService().list(who.userId)],
+    [
+      'POST',
+      /^\/api\/receipt-packets$/,
+      async ({ res, who }) => {
+        const created = await packetService().create(who.userId);
+        audit({ actor: who.userId, action: 'receipt-packet.create', outcome: 'created' });
+        res.statusCode = 201;
+        return created;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/receipt-packets\/privacy-preview$/,
+      async ({ req }) => {
+        const { text } = parseBody(z.object({ text: z.string().max(4000) }), await readJson(req));
+        return packetService().privacyPreview(text);
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => packetService().get(who.userId, params[0]),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ req, who, params }) => {
+        const body = (await readJson(req, DRAFT_BODY_LIMIT)) as { packet?: unknown };
+        const packet = (body && typeof body === 'object' && 'packet' in body ? body.packet : body) as any;
+        if (!packet || typeof packet !== 'object' || packet.id !== params[0])
+          throw new GatewayError('INVALID_INPUT');
+        return packetService().save(who.userId, packet);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}$`),
+      async ({ who, params }) => {
+        await packetService().delete(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'receipt-packet.delete', outcome: 'deleted' });
+        return true;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources$`),
+      async ({ req, who, params }) => {
+        const svc = packetService();
+        const url = new URL(req.url ?? '/', 'http://gateway');
+        const ctype = String(req.headers['content-type'] || '');
+        if (ctype.includes('application/json')) {
+          const parsed = parseBody(
+            z.object({
+              revision: z.number().int().min(0),
+              workspaceId: WorkspaceId,
+              fileName: z.string().min(1).max(400),
+              review: z.any().optional(),
+            }),
+            await readJson(req, REVIEW_BODY_LIMIT),
+          );
+          const bytes = await fileStore().read(
+            who.userId,
+            parsed.workspaceId,
+            fileName(parsed.fileName),
+            PACKET_LIMITS.sourceBytes,
+          );
+          return svc.addSources(
+            who.userId,
+            params[0],
+            parsed.revision,
+            [{ name: parsed.fileName, bytes }],
+            parsed.review,
+          );
+        }
+        const revision = Number(url.searchParams.get('revision') ?? NaN);
+        const name = url.searchParams.get('name') ?? '';
+        if (!Number.isSafeInteger(revision) || revision < 0 || !name || name.length > 400)
+          throw new GatewayError('INVALID_INPUT');
+        const bytes = Buffer.from(await readBytes(req, PACKET_LIMITS.sourceBytes));
+        return svc.addSources(who.userId, params[0], revision, [{ name, bytes }]);
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}$`),
+      async ({ req, who, params }) => {
+        const revision = Number(
+          new URL(req.url ?? '/', 'http://gateway').searchParams.get('revision') ?? NaN,
+        );
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new GatewayError('INVALID_INPUT');
+        return packetService().removeSource(who.userId, params[0], revision, params[1]);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}/read$`),
+      async ({ who, params }) => packetService().readSource(who.userId, params[0], params[1]),
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/import-disbursement$`),
+      async ({ req, who, params }) => {
+        const { revision } = parseBody(PacketImportBody, await readJson(req));
+        return packetService().importDisbursement(who.userId, params[0], revision);
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/receipt-packets/${TASK}/export$`),
+      async ({ req, res, who, params }) => {
+        const { revision, format } = parseBody(PacketExportBody, await readJson(req));
+        const exported = await packetService().exportPacket(
+          who.userId,
+          params[0],
+          revision,
+          format as PacketExportFormat,
+        );
+        res.writeHead(200, {
+          'Content-Type': exported.mime,
+          'Content-Length': String(exported.bytes.length),
+          'Content-Disposition': `attachment; filename="${exported.filename}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end(exported.bytes);
+        return undefined;
       },
     ],
     [
@@ -925,6 +1661,7 @@ export function createGateway(options: GatewayOptions) {
           if (!who) throw new GatewayError('UNAUTHENTICATED');
           const created = sessions.store.create({ userId: who.userId, email: who.email });
           sessions.onAuthenticated?.(who);
+          presence?.touch(who);
           res.setHeader(
             'Set-Cookie',
             sessionCookieHeader(created.token, {
@@ -981,6 +1718,7 @@ export function createGateway(options: GatewayOptions) {
       }
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
+      presence?.touch(who);
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);
       if (req.method === 'GET' && events) return await stream(req, res, who, events[1], url);

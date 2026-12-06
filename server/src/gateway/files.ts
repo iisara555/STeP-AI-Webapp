@@ -7,12 +7,18 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { link, lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { extname, join } from 'node:path';
+import { filePreview, type FilePreview } from '../../../harness/desktop/electron/office-preview.ts';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import { GatewayError } from './runs.ts';
 
 export type StoredFile = { name: string; bytes: number; modifiedAt: string; mime: string };
+
+export type WorkspaceFilePreview =
+  | FilePreview
+  | { kind: 'text'; text: string; markdown: boolean; truncated: boolean }
+  | { kind: 'pdf'; bytes: number };
 
 export type FileLimits = {
   /** Largest single file. */
@@ -156,6 +162,35 @@ export class FileStore {
   }
 
   /** The file to send, or FILE_NOT_FOUND for anything that is not a plain file of this Workspace. */
+  async preview(actor: string, workspaceId: string, name: string): Promise<WorkspaceFilePreview> {
+    const path = await this.plainFile(actor, workspaceId, name);
+    const ext = extname(name).toLowerCase();
+    const info = await lstat(path);
+    if (ext === '.pdf') {
+      if (info.size > this.limits.fileBytes) throw new GatewayError('FILE_TOO_LARGE');
+      return { kind: 'pdf', bytes: info.size };
+    }
+    if (ext === '.txt' || ext === '.md' || ext === '.csv') {
+      const limit = Math.min(this.limits.fileBytes, 2 * 1024 * 1024);
+      if (info.size > limit) throw new GatewayError('FILE_LIMIT');
+      const raw = await readFile(path, 'utf8');
+      const MAX_CHARS = 400_000;
+      const truncated = raw.length > MAX_CHARS;
+      return {
+        kind: 'text',
+        text: truncated ? raw.slice(0, MAX_CHARS) : raw,
+        markdown: ext === '.md',
+        truncated,
+      };
+    }
+    if (['.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx', '.pptx'].includes(ext)) {
+      if (info.size > this.limits.fileBytes) throw new GatewayError('FILE_TOO_LARGE');
+      const bytes = await readFile(path);
+      return filePreview(bytes, ext);
+    }
+    throw new GatewayError('PREVIEW_UNSUPPORTED');
+  }
+
   async open(actor: string, workspaceId: string, name: string) {
     const path = await this.plainFile(actor, workspaceId, name);
     const info = await lstat(path);

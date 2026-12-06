@@ -4,6 +4,7 @@ import type { Host } from './host.ts';
 import { ApiError } from './host.ts';
 import type {
   Snapshot,
+  Conversation,
   ChatMessage,
   Run,
   ReceiptResult,
@@ -15,6 +16,11 @@ const tenant = '10000000-0000-4000-8000-000000000001',
   user = '20000000-0000-4000-8000-000000000001',
   workspace = '30000000-0000-4000-8000-000000000001';
 export function demoHost(): Host {
+  const draftImages = new Map<string, { session: string; data: string; width: number; height: number }>();
+  const draftVersions = new Map<
+    string,
+    Map<number, { text: string; document?: Conversation['draft_document'] }>
+  >();
   const data: Snapshot = {
     ai: {
       provider: 'gemini',
@@ -198,15 +204,46 @@ export function demoHost(): Host {
             };
           case 'session.delete': {
             data.sessions = data.sessions.filter((s) => s.id !== p.id);
+            draftVersions.delete(String(p.id));
+            for (const [key, image] of draftImages) if (image.session === p.id) draftImages.delete(key);
             return { ok: true };
           }
           case 'session.draft': {
             const row = data.sessions.find((s) => s.id === p.id);
             if (!row) throw new ApiError('ACCESS_DENIED');
             if (row.version !== p.version) throw new ApiError('VERSION_CONFLICT');
+            const versions = draftVersions.get(row.id) ?? new Map();
+            versions.set(row.version - 1, { text: row.draft, document: row.draft_document });
+            draftVersions.set(row.id, versions);
+            row.draft_versions = [
+              { revision: row.version - 1, at: new Date().toISOString() },
+              ...(row.draft_versions ?? []),
+            ];
             row.draft = String(p.draft);
+            row.draft_document = p.document as Conversation['draft_document'];
             row.version++;
             return { ...row };
+          }
+          case 'session.draftVersion': {
+            const value = draftVersions.get(String(p.id))?.get(Number(p.revision));
+            if (!value) throw new ApiError('VERSION_NOT_FOUND');
+            return value;
+          }
+          case 'session.addDraftImage': {
+            if (!data.sessions.some((s) => s.id === p.id)) throw new ApiError('ACCESS_DENIED');
+            const assetId = crypto.randomUUID();
+            draftImages.set(assetId, {
+              session: String(p.id),
+              data: String(p.data),
+              width: Number(p.width),
+              height: Number(p.height),
+            });
+            return { assetId, widthCm: 12, alt: '' };
+          }
+          case 'session.draftImage': {
+            const image = draftImages.get(String(p.assetId));
+            if (!image || image.session !== p.id) throw new ApiError('DOCUMENT_IMAGE_NOT_FOUND');
+            return image;
           }
           case 'context.plan':
             return {
@@ -434,12 +471,34 @@ export function demoHost(): Host {
               runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
               workspaces: { count: 2, limit: 10 },
             };
+          case 'cloud.presence':
+            return { ok: true };
+          // Made-up people with the app open; their faces are the bundled drawings, never a real photo.
+          case 'cloud.online':
+            return {
+              people: [
+                { id: 'g1', email: 'demo@step.example', you: true, name: 'ผู้ทดลอง', avatar: 'avatar-03' },
+                {
+                  id: 'g2',
+                  email: 'staff@step.example',
+                  you: false,
+                  name: 'สมใจ ตัวอย่าง',
+                  avatar: 'avatar-07',
+                },
+                { id: 'g3', email: 'finance@step.example', you: false, name: 'เอกชัย ตัวอย่าง' },
+              ],
+            };
+          case 'cloud.photo':
+            throw new ApiError('NOT_FOUND');
           case 'cloud.members':
             return {
               recentDays: 30,
               editable: true,
               members: [
                 {
+                  id: 'g1',
+                  name: 'ผู้ทดลอง',
+                  avatar: 'avatar-03',
                   email: 'demo@step.example',
                   admin: true,
                   you: true,
@@ -449,7 +508,18 @@ export function demoHost(): Host {
                   runs: { today: 11, perDay: 300, active: 0, activeLimit: 2 },
                   workspaces: { count: 2, limit: 10 },
                 },
-                { email: 'staff@step.example', admin: false, you: false },
+                {
+                  id: 'g2',
+                  name: 'สมใจ ตัวอย่าง',
+                  avatar: 'avatar-07',
+                  email: 'staff@step.example',
+                  admin: false,
+                  you: false,
+                  lastSeen: new Date().toISOString(),
+                  runsRecent: 9,
+                  runs: { today: 3, perDay: 300, active: 0, activeLimit: 2 },
+                },
+                { email: 'new@step.example', admin: false, you: false },
               ],
             };
           case 'cloud.health':

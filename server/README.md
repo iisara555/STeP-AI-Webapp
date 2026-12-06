@@ -19,7 +19,7 @@
 - `storage.ts` โฟลเดอร์ `<data>/users/<user>/workspaces/<ws>/` สิทธิ์ 0700 ตรวจ id ก่อนสร้าง path ทุกครั้ง
 - `manager.ts` `RuntimeManager` ทุกคำสั่งรับผู้ใช้ที่กระทำ และหา Workspace ใต้โฟลเดอร์ของผู้ใช้คนนั้นเท่านั้น
 - `process-driver.ts` + `runtime-main.ts` driver สำหรับพัฒนา: หนึ่ง Workspace เป็นหนึ่ง Node process ที่ cwd อยู่ใน `files/`
-  และได้ environment แค่ id กับโฟลเดอร์ของตัวเอง ยังไม่ใช่ container จึงห้ามใช้เป็น isolation ของ production
+  และได้ environment แค่ id กับโฟลเดอร์ของตัวเอง production ต้องตั้ง `STEP_RUNTIME_SANDBOX=systemd` ([runtime-sandbox.md](../docs/runtime-sandbox.md))
 - ระยะ 2: runtime เปิด engine ของ Desktop บน `<ws>/workspace.sqlite` ของตัวเอง Manager ส่งคำขอผ่านช่องทางส่วนตัว
   (`connect`/`ask`/`conversations`) `ask` กับ Workspace ที่หยุดอยู่จะ resume ให้เอง และ runtime ที่ยังมีงานค้างจะไม่ถูกหยุดเพราะ idle
 - AI endpoint และ token มาจาก `grant()` ทุกครั้งที่ start/resume token อยู่ใน memory ของ runtime เท่านั้น ไม่ลง SQLite
@@ -68,14 +68,16 @@ provider แบบ OpenAI-compatible (เช่น Qwen บน ik-node-01) ค�
   ไม่ตั้ง = ไม่ค้นเว็บเหมือนเดิม ทดลองแบบไม่ต้อง login ได้ด้วย
   `npm run engine:ask -- --workspace-tools --web-search http://127.0.0.1:8890 "คำถาม"`
 
-## ตรวจใบเสร็จด้วย Typhoon OCR (2026-11-29)
+## ตรวจใบเสร็จ (2026-11-29, อ่านจากภาพ 2026-12-04)
 
-`src/gateway/receipts.ts` ให้หน้า "ตรวจใบเสร็จ AFP" ใช้ได้ใน Cloud Workspace: Typhoon OCR บนเครื่องนี้อ่านข้อความไทย แล้ว AI
-ขององค์กรจัดกลุ่มเป็นผลตรวจ (ไม่ส่งภาพให้ AI) วิธีติดตั้ง ข้อจำกัด และการปิดอยู่ใน [`docs/receipts.md`](../docs/receipts.md)
+`src/gateway/receipts.ts` ให้หน้า "ตรวจใบเสร็จ AFP" ใช้ได้ใน Cloud Workspace: AI ขององค์กรอ่านภาพใบเสร็จเองเมื่อโมเดลรับภาพ
+ไม่อย่างนั้นหรือเมื่อ AI ล้ม Typhoon OCR บนเครื่องนี้อ่านข้อความไทยแล้ว AI จัดกลุ่มเป็นผลตรวจ วิธีติดตั้ง ข้อจำกัด และการปิดอยู่ใน
+[`docs/receipts.md`](../docs/receipts.md)
 
 - route: `GET /api/receipts/status`, `POST /api/workspaces/:ws/receipts?file=` (body = สำเนาที่เว็บปรับภาพแล้ว หรือว่างเพื่ออ่านไฟล์เดิม),
   `GET /api/receipts`, `GET /api/receipts/:id`, `PUT /api/receipts/:id/review`
-- เปิดด้วย `STEP_OCR_URL=http://127.0.0.1:8766` ใน environment ของ Gateway (รับเฉพาะ loopback) ไม่ตั้ง = หน้าตรวจใบเสร็จบอกว่ายังไม่เปิด
+- ถอดเสียงประชุม (`docs/meeting-audio.md`): ตั้ง `STEP_ASR_SOCKET=<path ของ socket ของ deploy/thai-asr>`; route `GET /api/meeting-audio/status`, `POST /api/workspaces/:ws/meeting-audio?type=&name=` (body = เสียง), `GET /api/meeting-audio/:id`, `POST /api/meeting-audio/:id/cancel`
+- AI ขององค์กรอ่านภาพใบเสร็จเองเมื่อโมเดลรับภาพ (`STEP_RECEIPT_VISION=off` ปิด) และใช้ OCR สำรองเมื่อตั้ง `STEP_OCR_URL=http://127.0.0.1:8766` (รับเฉพาะ loopback) รายละเอียดใน `docs/receipts.md`
 
 ## งานตั้งเวลา (2026-11-29)
 
@@ -126,23 +128,23 @@ Docker socket หรือ SQLite
 - `GET /api/admin/health` สำหรับผู้ดูแลตาม `STEP_ADMINS`: นับ runtime และงานรายวัน ไม่มีชื่อ เจ้าของ หรือเนื้อหา และผู้ดูแลก็ยังเปิด
   Workspace ของคนอื่นไม่ได้
 
-| Method | Path                                                  | ทำอะไร                                                                                  |
-| ------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| GET    | `/healthz`                                            | liveness ไม่ต้อง login                                                                  |
-| GET    | `/api/me`                                             | ตัวตนที่ Gateway เห็น                                                                   |
-| GET    | `/api/workspaces`                                     | Workspace ของตัวเอง                                                                     |
-| POST   | `/api/workspaces`                                     | สร้าง `{ name }`                                                                        |
-| GET    | `/api/workspaces/:ws`                                 | สถานะ                                                                                   |
-| POST   | `/api/workspaces/:ws/start` · `/stop`                 | เปิด/หยุด runtime (ข้อมูลอยู่ครบ)                                                       |
-| GET    | `/api/workspaces/:ws/conversations`                   | บทสนทนา (Workspace ที่หยุดอยู่อ่านจากดัชนี ไม่ปลุก runtime)                             |
-| POST   | `/api/workspaces/:ws/conversations`                   | สร้างบทสนทนาเปล่า                                                                       |
-| GET    | `/api/workspaces/:ws/conversations/:session/messages` | ข้อความในบทสนทนา                                                                        |
-| POST   | `/api/workspaces/:ws/runs`                            | เริ่มงาน `{ text, sessionId? }` ได้ 202 ทันที                                           |
-| GET    | `/api/workspaces/:ws/runs` · `/runs/:run`             | สถานะงาน                                                                                |
-| POST   | `/api/workspaces/:ws/runs/:run/cancel`                | ยกเลิก                                                                                  |
-| GET    | `/api/workspaces/:ws/events`                          | SSE: `run`, `delta`, `discard`, `activity`                                              |
-| GET    | `/api/skills` · `/api/skills/:key`                    | Skill ขององค์กรจาก harness ที่ pin (ไม่รวม draft/retired และ Skill ของผู้ดูแล/นักพัฒนา) |
-| GET    | `/api/admin/health`                                   | ตัวเลขสำหรับผู้ดูแล                                                                     |
+| Method | Path                                                  | ทำอะไร                                                                                                                               |
+| ------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/healthz`                                            | liveness ไม่ต้อง login                                                                                                               |
+| GET    | `/api/me`                                             | ตัวตนที่ Gateway เห็น                                                                                                                |
+| GET    | `/api/workspaces`                                     | Workspace ของตัวเอง                                                                                                                  |
+| POST   | `/api/workspaces`                                     | สร้าง `{ name }`                                                                                                                     |
+| GET    | `/api/workspaces/:ws`                                 | สถานะ                                                                                                                                |
+| POST   | `/api/workspaces/:ws/start` · `/stop`                 | เปิด/หยุด runtime (ข้อมูลอยู่ครบ)                                                                                                    |
+| GET    | `/api/workspaces/:ws/conversations`                   | บทสนทนา (Workspace ที่หยุดอยู่อ่านจากดัชนี ไม่ปลุก runtime)                                                                          |
+| POST   | `/api/workspaces/:ws/conversations`                   | สร้างบทสนทนาเปล่า                                                                                                                    |
+| GET    | `/api/workspaces/:ws/conversations/:session/messages` | ข้อความในบทสนทนา                                                                                                                     |
+| POST   | `/api/workspaces/:ws/runs`                            | เริ่มงาน `{ text, sessionId? }` ได้ 202 ทันที                                                                                        |
+| GET    | `/api/workspaces/:ws/runs` · `/runs/:run`             | สถานะงาน                                                                                                                             |
+| POST   | `/api/workspaces/:ws/runs/:run/cancel`                | ยกเลิก                                                                                                                               |
+| GET    | `/api/workspaces/:ws/events`                          | SSE: `run`, `delta`, `discard`, `activity`                                                                                           |
+| GET    | `/api/skills` · `/api/skills/:key`                    | Skill ขององค์กรจาก harness ที่ pin (ไม่รวม draft/retired และ Skill ของผู้ดูแล/นักพัฒนา ยกเว้น draft ที่เปิดไว้ใน `WEB_DRAFT_SKILLS`) |
+| GET    | `/api/admin/health`                                   | ตัวเลขสำหรับผู้ดูแล                                                                                                                  |
 
 ```bash
 STEP_DATA_ROOT=/srv/step/data \
@@ -166,7 +168,9 @@ npm run gateway        # ฟังที่ 127.0.0.1:8787 ให้ reverse pro
 
 `scripts/backup-workspace-data.mjs` สำรองทั้งโฟลเดอร์ `STEP_DATA_ROOT` (Workspace ทุกคน, quota, รายงานการใช้ AI, audit) ระหว่างที่
 Gateway ยังทำงานอยู่ได้ ไฟล์ SQLite คัดลอกด้วย online backup ของ SQLite จึงไม่ได้ไฟล์ที่เขียนค้างครึ่งทาง ไฟล์อื่นคัดลอกตรง ๆ
-ข้าม symlink และไฟล์ข้าง SQLite (`-wal`, `-shm`) ทุกไฟล์มีขนาดและ SHA-256 ใน `manifest.json` ผลลัพธ์บอกแค่จำนวน ไม่มีชื่อไฟล์หรือเนื้อหา
+ข้าม symlink ไฟล์ข้าง SQLite (`-wal`, `-shm`) และโฟลเดอร์พักเสียงดิบ `meeting-audio` ส่วนบทถอดความที่บันทึกแล้วอยู่ใน backup
+ทุกไฟล์มีขนาดและ SHA-256 ใน `manifest.json` ผลลัพธ์บอกแค่จำนวน ไม่มีชื่อไฟล์หรือเนื้อหา
+ถ้า manifest รุ่นเก่าระบุไฟล์พักเสียงดิบ คำสั่ง `verify` จะแจ้งจำนวนใน `rawAudio` และข้ามไฟล์นั้นระหว่างกู้คืน
 ต้องใช้ Node 22.16 ขึ้นไป
 
 ```bash

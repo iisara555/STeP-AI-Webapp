@@ -1,6 +1,7 @@
 // The organization's Skills as the web's Skills page shows them, read from the pinned harness (the same files the
 // engine uses), in the shape scripts/export-harness.mjs gives the Supabase pilot. Retired, archived and draft Skills
-// and the administrators' and developers' Skills are left out, so a person can only see and pick what staff may use.
+// and the administrators' and developers' Skills are left out, so a person can only see and pick what staff may use;
+// the owner opens a draft Skill to staff by name in WEB_DRAFT_SKILLS, and it keeps its draft stage on the page.
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,6 +30,8 @@ export type SkillLibrary = {
 export const SkillKey = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const HIDDEN_STAGES = new Set(['retired', 'archived', 'draft']);
 const STAFF_HIDDEN_OWNERS = new Set(['ai-admin', 'developer']);
+/** Draft Skills the owner opened to staff on the web (as Desktop lists them); still marked draft, not approved. */
+export const WEB_DRAFT_SKILLS = new Set(['sustainable-event', 'step-calendar-scheduler']);
 /** Same folder as engine.ts's HARNESS_ROOT; not imported, so the Gateway's type check stays out of the engine. */
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');
 /** Skills that need Desktop's browser and the person's own sign-ins. */
@@ -74,8 +77,9 @@ async function load(root: string, version: string) {
   const skills = new Map<string, SkillView>();
   for (const [key, entry] of Object.entries(registry.skills)) {
     if (!SkillKey.test(key) || !entry?.path) continue;
-    if (HIDDEN_STAGES.has(entry.governance?.lifecycle?.stage) || STAFF_HIDDEN_OWNERS.has(entry.owner))
-      continue;
+    const stage = entry.governance?.lifecycle?.stage;
+    const opened = stage === 'draft' && WEB_DRAFT_SKILLS.has(key);
+    if ((HIDDEN_STAGES.has(stage) && !opened) || STAFF_HIDDEN_OWNERS.has(entry.owner)) continue;
     const file = await inside(root, entry.path);
     const instructions = await readFile(file, 'utf8');
     const front = instructions.match(/^---\r?\n([\s\S]*?)\r?\n---/);

@@ -10,15 +10,37 @@ const mimeTypes: Record<string, string> = {
   webp: 'image/webp',
   txt: 'text/plain',
   md: 'text/markdown',
+  csv: 'text/csv',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
+export const uploadAccept = Object.keys(mimeTypes)
+  .map((ext) => '.' + ext)
+  .join(',');
+
+export function transferredFiles(transfer: DataTransfer): File[] {
+  const files = Array.from(transfer.files);
+  if (files.length) return files;
+  // Some browsers expose pasted images through items only.
+  return Array.from(transfer.items).flatMap((item) => {
+    const file = item.kind === 'file' ? item.getAsFile() : null;
+    return file ? [file] : [];
+  });
+}
+
 export function normalizeFile(file: File) {
-  const ext = file.name.split('.').pop()?.toLowerCase() || '',
-    mime = mimeTypes[ext];
-  if (!mime) throw new Error('FILE_UNSUPPORTED');
-  return new File([file], file.name, { type: mime, lastModified: file.lastModified });
+  const dot = file.name.lastIndexOf('.');
+  if (dot >= 0) {
+    const ext = file.name.slice(dot + 1).toLowerCase();
+    if (!Object.hasOwn(mimeTypes, ext)) throw new Error('FILE_UNSUPPORTED');
+    return new File([file], file.name, { type: mimeTypes[ext], lastModified: file.lastModified });
+  }
+  // A screenshot pasted from the clipboard may only have a MIME type and a generic name.
+  const inferred = Object.keys(mimeTypes).find((ext) => mimeTypes[ext] === file.type);
+  if (!inferred) throw new Error('FILE_UNSUPPORTED');
+  const name = (file.name || 'ไฟล์แนบ') + '.' + inferred;
+  return new File([file], name, { type: file.type, lastModified: file.lastModified });
 }
 export async function uploadFile(
   host: Host,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  BookOpen,
   Brain,
   ChevronRight,
   Search,
@@ -19,23 +20,29 @@ import {
 import type { AiService, Membership } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
 import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
-import { ThemeChoice, type Theme } from './ThemeSelect.tsx';
+import { FontStyleChoice, ThemeChoice, useFontStyle, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
-import { CloudAdmin, CloudUsage } from './CloudUsage.tsx';
+import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
+import { KnowledgeSection } from './KnowledgeSection.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'account', 'google', 'privacy', 'usage', 'team']);
+const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
-/** What a Cloud Workspace person can let STeP read now; Gmail and Drive come with reading Google in chat. */
+/** Google Workspace permissions a Cloud Workspace person can grant (writes always ask per-action confirmation). */
 const CLOUD_GOOGLE: [string, string][] = [
   ['calendar-read', 'อ่านนัดหมายใน Google Calendar'],
+  ['calendar', 'สร้างและแก้ไขนัดหมายใน Google Calendar'],
   ['tasks-read', 'อ่านงานใน Google Tasks'],
+  ['tasks', 'สร้างและแก้ไขงานใน Google Tasks'],
   ['gmail-read', 'อ่านอีเมลใน Gmail'],
+  ['gmail-draft', 'สร้างและแก้ไขฉบับร่างอีเมลใน Gmail'],
+  ['gmail-send', 'ส่งอีเมลผ่าน Gmail'],
   ['drive-read', 'อ่านไฟล์ใน Google Drive'],
+  ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides และ Drive'],
 ];
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
@@ -78,6 +85,8 @@ export function SettingsView({
     /** Cloud Workspace: the Google services to ask for on the next connect. */
     [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
+  const [fontStyle, setFontStyle] = useFontStyle();
+  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
     admin = own?.role === 'owner' || own?.role === 'admin';
@@ -153,12 +162,18 @@ export function SettingsView({
       icon: SlidersHorizontal,
       terms: 'ชื่อ ทีม รูป โปรไฟล์ ผู้ช่วย ภาษา สไตล์ profile language',
     },
+    {
+      key: 'knowledge',
+      title: 'คลังความรู้ STeP',
+      icon: BookOpen,
+      terms: 'คลังความรู้ ระเบียบ คู่มือ เอกสารองค์กร ประกาศ อัปเดต SHA-256 knowledge pack',
+    },
     { key: 'ai', title: 'เชื่อมต่อ AI', icon: Sparkles, terms: 'โมเดล model Gemini OpenRouter ทดลอง วงเงิน' },
     {
       key: 'account',
       title: 'บัญชีและองค์กร',
       icon: Users,
-      terms: 'ธีม สี สว่าง มืด ออกจากระบบ theme account',
+      terms: 'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ theme font account',
     },
     {
       key: 'google',
@@ -180,7 +195,10 @@ export function SettingsView({
             title: cloud ? 'ผู้ดูแลระบบ' : 'จัดการสมาชิก',
             icon: Users,
             terms:
-              'สมาชิก เชิญ admin ' + (cloud ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ' : ''),
+              'สมาชิก เชิญ admin ' +
+              (cloud
+                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback สมาชิก token ค่าใช้จ่าย'
+                : ''),
           },
         ]
       : []),
@@ -188,6 +206,11 @@ export function SettingsView({
   const term = query.trim().toLowerCase();
   const matches = tabs.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const selectTab = (key: string) => {
+    if (key === 'team' && term) {
+      if (/feedback|ความเห็น|ข้อเสนอแนะ|แจ้งปัญหา|คะแนน/.test(term)) setAdminSection('feedback');
+      else if (/openrouter|model|โมเดล|เครดิต|credit|วงเงิน|ยอดคงเหลือ/.test(term)) setAdminSection('ai');
+      else if (/สมาชิก|token|ค่าใช้จ่าย/.test(term)) setAdminSection('members');
+    }
     setTab(key);
     setQuery('');
     const button = document.getElementById('settings-tab-' + key);
@@ -316,6 +339,10 @@ export function SettingsView({
                   <span aria-hidden="true">ธีมหน้าจอ</span>
                   <ThemeChoice theme={theme} onChange={onTheme} />
                 </div>
+                <div className="theme-field">
+                  <span aria-hidden="true">แบบอักษรภาษาไทย</span>
+                  <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
+                </div>
                 <button onClick={onLogout}>
                   <LogOut size={16} />
                   ออกจากระบบในเครื่องนี้
@@ -323,6 +350,7 @@ export function SettingsView({
               </div>
             </>
           )}
+          {tab === 'knowledge' && cloud && <KnowledgeSection host={host} fail={fail} />}
           {tab === 'ai' && (
             <>
               <h2 className="sr-only">เชื่อมต่อ AI</h2>
@@ -454,34 +482,26 @@ export function SettingsView({
                 </div>
                 <ul className="plain-list">
                   {cloud ? (
-                    // Before connecting the person picks what to allow (Gmail and Drive are off unless picked);
-                    // after, the list is what Google actually granted.
-                    CLOUD_GOOGLE.map(([id, label]) =>
-                      google && google.status !== 'none' ? (
-                        google.services?.includes(id) && (
-                          <li key={id}>
-                            <CheckCircle2 size={17} />
-                            {label}
-                          </li>
-                        )
-                      ) : (
-                        <li key={id}>
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={chosen.includes(id)}
-                              disabled={chosen.length === 1 && chosen.includes(id)}
-                              onChange={(e) =>
-                                setChosen((old) =>
-                                  e.target.checked ? [...old, id] : old.filter((value) => value !== id),
-                                )
-                              }
-                            />
-                            {label}
-                          </label>
-                        </li>
-                      ),
-                    )
+                    CLOUD_GOOGLE.map(([id, label]) => (
+                      <li key={id}>
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(id)}
+                            disabled={chosen.length === 1 && chosen.includes(id)}
+                            onChange={(e) =>
+                              setChosen((old) =>
+                                e.target.checked ? [...old, id] : old.filter((value) => value !== id),
+                              )
+                            }
+                          />
+                          <span>{label}</span>
+                          {google?.status === 'ready' && google.services?.includes(id) && (
+                            <CheckCircle2 size={15} aria-label="อนุญาตแล้ว" />
+                          )}
+                        </label>
+                      </li>
+                    ))
                   ) : (
                     <>
                       <li>
@@ -586,7 +606,7 @@ export function SettingsView({
           {cloud && tab === 'team' && admin && (
             <>
               <h2 className="sr-only">ผู้ดูแลระบบ</h2>
-              <CloudAdmin host={host} onError={fail} />
+              <CloudAdmin host={host} onError={fail} section={adminSection} onSection={setAdminSection} />
             </>
           )}
           {!cloud && tab === 'usage' && (
@@ -694,7 +714,7 @@ export function SettingsView({
           >
             <label>
               อีเมลบัญชี Google
-              <input type="email" name="email" autoFocus required />
+              <input type="email" name="email" placeholder="ชื่อ@step.cmu.ac.th" autoFocus required />
             </label>
             <label>
               สิทธิ์

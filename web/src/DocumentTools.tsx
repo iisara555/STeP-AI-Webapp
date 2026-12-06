@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   DOCUMENT_TOOLS,
+  fieldExample,
   prepareDocument,
   type PreparedWork,
 } from '../../packages/harness-core/src/desktop-workflows.ts';
@@ -25,6 +26,11 @@ export function DocumentTools({
   const [variant, setVariant] = useState('service');
   const [busy, setBusy] = useState(false);
   const tool = DOCUMENT_TOOLS.find((t) => t.id === id)!;
+  // UI-only example placeholder matching Desktop (document-tool-app.tsx); never sent as form values.
+  const placeholder = (key: string) => {
+    const example = fieldExample(tool.id, key, variant);
+    return example ? `เช่น ${example} (เว้นไว้ได้)` : 'เว้นได้หากยังไม่มีข้อมูล';
+  };
   return (
     <>
       <div className="page-heading">
@@ -99,14 +105,19 @@ export function DocumentTools({
                     rows={3}
                     maxLength={1800}
                     value={values[f.key] || ''}
+                    placeholder={placeholder(f.key)}
                     onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                   />
                 ) : (
                   <input
                     maxLength={500}
                     value={values[f.key] || ''}
+                    placeholder={placeholder(f.key)}
                     onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                   />
+                )}
+                {f.missingAction === 'draft-proposal' && (
+                  <small className="muted">AI ช่วยเสนอร่างให้พิจารณา</small>
                 )}
                 {f.key === 'unit' && organization && values.unit === organization ? (
                   <small className="muted">

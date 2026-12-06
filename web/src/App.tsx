@@ -19,6 +19,7 @@ import type {
   Skill,
 } from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
+import { onForeground } from './foreground.ts';
 import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
@@ -163,11 +164,10 @@ export function App() {
   const authenticatedUser = useRef('');
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
-  useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftScope = useRef(drafts);
   draftScope.current = drafts;
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
-  const hasUnsaved = drafts.hasUnsaved();
+  const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
   // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
   useEffect(() => {
@@ -343,10 +343,14 @@ export function App() {
       navigate(returnPath(new URLSearchParams(location.search).get('next')), true);
     else if (signedIn && !pageAvailable(page)) navigate('/', true);
   }, [authReady, signedIn, pathname, route, page]);
+  const snapshotRequest = useRef(0);
+  const snapshotApplied = useRef(0);
   const refresh = useCallback(async () => {
     const current = epoch.current;
+    const request = ++snapshotRequest.current;
     const snapshot = await loadSnapshot(host);
-    if (current !== epoch.current) return;
+    if (current !== epoch.current || request < snapshotApplied.current) return;
+    snapshotApplied.current = request;
     setData(snapshot);
     setTenant((t) => (snapshot.tenants.some((x) => x.id === t) ? t : snapshot.tenants[0]?.id || ''));
   }, [host]);
@@ -357,6 +361,27 @@ export function App() {
       .catch(setError)
       .finally(() => setLoading(false));
   }, [signedIn, authReady, refresh, authGeneration]);
+  // Cloud Workspace: while the app is open, a quiet call each minute keeps the person shown as online to the
+  // administrator. Nothing about what they are doing is sent, and a failed call changes nothing on screen.
+  useEffect(() => {
+    if (!gateway || demo || !signedIn || !authReady) return;
+    const ping = () => void host.call('cloud.presence').catch(() => undefined);
+    let refreshing = false;
+    const stop = onForeground(() => {
+      ping();
+      if (refreshing) return;
+      refreshing = true;
+      void refresh()
+        .catch(() => undefined)
+        .finally(() => (refreshing = false));
+    });
+    ping();
+    const timer = setInterval(ping, 60_000);
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
+  }, [host, demo, signedIn, authReady, refresh]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),
@@ -364,7 +389,16 @@ export function App() {
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
     window.addEventListener('step-update-ready', ready);
+    let active = true;
+    if (import.meta.env.PROD && 'serviceWorker' in navigator)
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((registration) => {
+          if (active && registration?.waiting && navigator.serviceWorker.controller) ready();
+        })
+        .catch(() => undefined);
     return () => {
+      active = false;
       window.removeEventListener('online', on);
       window.removeEventListener('offline', off);
       window.removeEventListener('step-update-ready', ready);
@@ -385,6 +419,7 @@ export function App() {
   };
   const fail = useCallback((e: unknown) => setError(e), []);
   const useSkill = (selected: Skill) => {
+    if (selected.metadata.personal === true) return;
     if (selected.skill_key === 'receipt-audit') changePage('receipt');
     else {
       setSkill(selected);
@@ -394,7 +429,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource'> = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -624,6 +659,7 @@ export function App() {
       .slice(0, 1)
       .toUpperCase(),
     avatar: memberProfile?.avatar || '',
+    picture: memberProfile?.avatar_image,
     name: shownName,
     // As on Desktop: the assistant and team once the employee has set them, otherwise the organization and role.
     detail: memberProfile
@@ -786,7 +822,14 @@ export function App() {
                   onReport={intake ? setReport : undefined}
                 />
               )}
-              {page === 'documents' && <Documents {...props} />}
+              {page === 'documents' && (
+                <Documents
+                  {...props}
+                  onUseInChat={(text) =>
+                    void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
+                  }
+                />
+              )}
               {page === 'memory' && <Memories {...props} />}
               {page === 'receipt' && <ReceiptView {...props} />}
               {page === 'schedules' && (
@@ -1021,7 +1064,12 @@ export function App() {
             </label>
             <label>
               รายละเอียด
-              <textarea name="description" maxLength={1000} rows={3} />
+              <textarea
+                name="description"
+                maxLength={1000}
+                rows={3}
+                placeholder="เช่น รวมเอกสารและร่างงานสำหรับการประชุมประจำเดือน (เว้นไว้ได้)"
+              />
             </label>
             <footer>
               <button type="button" onClick={() => setDialog(null)}>
@@ -1056,7 +1104,7 @@ export function App() {
             </p>
             <label>
               อีเมลพนักงานที่เป็นสมาชิก STeP แล้ว
-              <input name="email" type="email" required autoFocus />
+              <input name="email" type="email" placeholder="ชื่อ@step.cmu.ac.th" required autoFocus />
             </label>
             <label>
               สิทธิ์

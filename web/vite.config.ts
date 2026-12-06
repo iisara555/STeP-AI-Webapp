@@ -2,9 +2,23 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'desktop-browser-shims',
+      enforce: 'pre',
+      resolveId(source, importer) {
+        if (
+          importer &&
+          importer.replace(/\\/g, '/').includes('/harness/desktop/src/') &&
+          (source === './app-shared' || source === './app-shared.tsx')
+        ) {
+          return fileURLToPath(new URL('./src/desktop-app-shared-shim.ts', import.meta.url));
+        }
+      },
+    },
     {
       name: 'private-safe-app-shell',
       generateBundle(_, bundle) {
@@ -38,7 +52,7 @@ export default defineConfig({
         // Document readers and exporters can be large on cellular. Cache only their public build files on first use.
         const documentTools = Object.keys(bundle)
           .filter((name) =>
-            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|DraftExport|jszip\.min)-.+\.m?js$/.test(
+            /^assets\/(?:pdf-tools|pdf\.worker(?:\.min)?|word-export|document-export|DraftExport|DraftPage|DraftEditor|draft-editor|tiptap|prosemirror|jszip\.min)-.+\.m?js$/.test(
               name,
             ),
           )
@@ -61,6 +75,7 @@ export default defineConfig({
                 /\.(js|css|woff2|webp)$/.test(n) &&
                 !/(^|\/)avatar-\d+/.test(n) &&
                 !answerOnly.has(n) &&
+                !/(?:ReceiptPacketBridge|receipt-packet)/.test(n) &&
                 !documentTools.includes('/' + n) &&
                 !/(^|\/)KaTeX_/.test(n),
             )
@@ -85,16 +100,32 @@ export default defineConfig({
     },
   ],
   // Lazy export code would otherwise make the dev server discover these on first use and reload the page.
-  optimizeDeps: { include: ['docx', 'jszip', 'mdast-util-from-markdown'] },
+  optimizeDeps: {
+    include: [
+      'docx',
+      'jszip',
+      'mdast-util-from-markdown',
+      '@tiptap/react',
+      '@tiptap/extension-table',
+      '@tiptap/starter-kit',
+    ],
+  },
   build: {
     chunkSizeWarningLimit: 700,
     // The CSP allows fonts from this site only (font-src 'self'), so small font subsets are never inlined as data URIs.
     assetsInlineLimit: (file) => (/\.(?:woff2?|ttf)$/.test(file) ? false : undefined),
     rollupOptions: {
       output: {
+        assetFileNames(asset) {
+          // The Workspace nginx serves .js as JavaScript, which module workers require.
+          return asset.names.includes('pdf.worker.min.mjs')
+            ? 'assets/pdf.worker.min-[hash].js'
+            : 'assets/[name]-[hash][extname]';
+        },
         manualChunks(id) {
           if (id.includes('pdfjs-dist')) return 'pdf-tools';
           if (id.includes('node_modules/docx/')) return 'word-export';
+          if (/node_modules\/(?:@tiptap\/|prosemirror-)/.test(id)) return 'tiptap';
         },
       },
     },

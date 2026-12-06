@@ -12,18 +12,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
-import { fileInvites } from '../../src/gateway/invites.ts';
-import { RunService } from '../../src/gateway/runs.ts';
+import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
+import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
+import { MeetingAudioService } from '../../src/gateway/meeting-audio.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
+import { KnowledgeService } from '../../src/gateway/knowledge.ts';
+import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
+import { QuotaStore } from '../../src/gateway/quota-store.ts';
+import { Presence } from '../../src/gateway/presence.ts';
+import { fileInvites } from '../../src/gateway/invites.ts';
+import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import type {
   AskResult,
   ConversationMessage,
+  DraftState,
   RuntimeDriver,
   RuntimeEvent,
 } from '../../src/workspace/contract.ts';
@@ -35,26 +44,33 @@ const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
 
 function scriptedDriver(): RuntimeDriver {
-  const conversations = new Map<
-    string,
-    {
-      title: string;
-      messages: ConversationMessage[];
-      draft: string;
-      revision: number;
-      pinned?: boolean;
-      updatedAt: string;
-    }
-  >();
+  type ScriptedConversation = {
+    title: string;
+    messages: ConversationMessage[];
+    draft: string;
+    document?: DraftState['document'];
+    revision: number;
+    pinned?: boolean;
+    claimPacketId?: string;
+    updatedAt: string;
+  };
+  const plans = new Map<string, unknown>();
+  const notebooks = new Map<string, { text: string; at: string }[]>();
+  const workspaceConversations = new Map<string, Map<string, ScriptedConversation>>();
   const running = new Map<string, () => void>();
   let next = 0;
   return {
-    async start() {
+    async start({ workspaceId }) {
+      // Keep each workspace's conversations available after its runtime restarts.
+      const conversations =
+        workspaceConversations.get(workspaceId) ?? new Map<string, ScriptedConversation>();
+      workspaceConversations.set(workspaceId, conversations);
       const listeners = new Set<(event: RuntimeEvent) => void>();
       let exit: (code: number | null) => void = () => {};
       const emit = (event: RuntimeEvent) => listeners.forEach((listener) => listener(event));
+      const questions = new Questions((event) => emit(event as unknown as RuntimeEvent));
       return {
-        health: async () => ({ ok: true, workspaceId: '' }),
+        health: async () => ({ ok: true, workspaceId }),
         onExit: (listener) => void (exit = listener),
         onEvent: (listener) => void listeners.add(listener),
         stop: async () => exit(0),
@@ -63,10 +79,11 @@ function scriptedDriver(): RuntimeDriver {
           if (method === 'newConversation') {
             const sessionId = `e2e${++next}`;
             conversations.set(sessionId, {
-              title: '',
+              title: params?.title || '',
               messages: [],
               draft: '',
               revision: 0,
+              ...(params?.claimPacketId ? { claimPacketId: params.claimPacketId } : {}),
               updatedAt: new Date().toISOString(),
             });
             return { sessionId };
@@ -86,6 +103,7 @@ function scriptedDriver(): RuntimeDriver {
               status: running.has(id) ? 'running' : c.messages.length ? 'review' : 'idle',
               updatedAt: c.updatedAt,
               ...(c.pinned ? { pinned: true } : {}),
+              ...(c.claimPacketId ? { claimPacketId: c.claimPacketId } : {}),
             }));
           if (method === 'messages')
             return (conversations.get(params.sessionId)?.messages ?? []).map((m, index) => ({ ...m, index }));
@@ -119,9 +137,33 @@ function scriptedDriver(): RuntimeDriver {
             if (method === 'saveDraft') {
               if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
               conversation.draft = params.text;
+              conversation.document = params.document;
               conversation.revision++;
             }
-            return { text: conversation.draft, revision: conversation.revision };
+            return {
+              text: conversation.draft,
+              revision: conversation.revision,
+              document: conversation.document,
+            };
+          }
+          if (method === 'plan') return plans.get(params.sessionId) ?? null;
+          if (method === 'chatNotes' || method === 'chatNotesSave') {
+            if (method === 'chatNotesSave')
+              notebooks.set(
+                params.sessionId,
+                [...new Set((params.notes as string[]).map((n) => n.trim()).filter(Boolean))].map((text) => ({
+                  text,
+                  at: new Date().toISOString(),
+                })),
+              );
+            return {
+              notes: notebooks.get(params.sessionId) ?? [],
+              documents: plans.has(params.sessionId) ? ['คู่มือการจัดอบรม (สังเคราะห์)'] : [],
+            };
+          }
+          if (method === 'answerQuestion') {
+            questions.respond(params.questionId, params.answer);
+            return { ok: true };
           }
           if (method === 'cancel') {
             running.get(params.sessionId)?.();
@@ -133,6 +175,76 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            // An approved plan the AI could not finish in one request (phase 4 of the long-chat plan), then carried on
+            // with "ทำต่อตามแผน" (continuePlan): no new message, the checklist follows the plan events.
+            if (params.continuePlan || String(params.text || '').includes('__E2E_PLAN__')) {
+              if (params.continuePlan) conversation.messages.pop();
+              const finished = Boolean(params.continuePlan);
+              const plan = {
+                goal: 'รายงานสรุปการอบรม',
+                tasks: [
+                  { title: 'อ่านเอกสารการอบรม', status: 'done', note: 'อ่านครบ 3 ไฟล์' },
+                  { title: 'ร่างรายงานสรุป', status: finished ? 'done' : 'todo' },
+                ],
+                approvedAt: '2026-12-05T03:00:00.000Z',
+                run: finished
+                  ? { status: 'completed', rounds: 1, maxRounds: 3, reason: 'completed' }
+                  : { status: 'budget', rounds: 3, maxRounds: 3, reason: 'budget' },
+              };
+              plans.set(params.sessionId, plan);
+              emit({ sessionId: params.sessionId, type: 'plan', plan } as any);
+              const answer = finished ? 'ร่างรายงานสรุปเสร็จแล้ว' : 'อ่านเอกสารครบแล้ว ยังเหลือร่างรายงาน';
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
+            if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
+              const abort = new AbortController();
+              running.set(params.sessionId, () => abort.abort());
+              return (async (): Promise<AskResult> => {
+                try {
+                  const picked = await questions.ask(
+                    params.sessionId,
+                    'ต้องการสรุปข้อมูลในรูปแบบไหน',
+                    ['แบบตารางสรุป', 'แบบรายการสั้น'],
+                    abort.signal,
+                  );
+                  if (abort.signal.aborted) {
+                    return {
+                      sessionId: params.sessionId,
+                      status: 'cancelled',
+                      code: 'CANCELLED',
+                      sources: [],
+                    };
+                  }
+                  const rich = [
+                    '> [!NOTE]',
+                    '> เลือกรูปแบบ: ' + (picked || 'ไม่ได้เลือก'),
+                    '',
+                    'ค่าใช้จ่ายรวม $100 + 25 = 125$ บาท',
+                    '',
+                    '```mermaid',
+                    'flowchart TD',
+                    '  A[เริ่มต้น] --> B[ตรวจเอกสาร]',
+                    '```',
+                  ].join('\n');
+                  emit({ sessionId: params.sessionId, type: 'delta', text: rich });
+                  const ms = Date.now() - started;
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: rich,
+                    at: new Date().toISOString(),
+                    ms,
+                  });
+                  conversation.updatedAt = new Date().toISOString();
+                  return { sessionId: params.sessionId, status: 'review', answer: rich, sources: [] };
+                } catch {
+                  return { sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] };
+                } finally {
+                  running.delete(params.sessionId);
+                }
+              })();
+            }
             return new Promise<AskResult>((done) => {
               let index = 0;
               const timer = setInterval(() => {
@@ -179,24 +291,43 @@ function scriptedDriver(): RuntimeDriver {
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
-const invitesPath = join(dataRoot, 'invites.txt');
-await writeFile(invitesPath, 'e2e@step.example\nadmin@step.example\n', { mode: 0o600 });
-const invites = fileInvites(invitesPath, new Set(['step.example']));
+const files = new FileStore(manager);
+const invitesFile = join(dataRoot, 'invites.txt');
+await writeFile(invitesFile, 'e2e@step.example\nadmin@step.example\nnew@step.example\n', { mode: 0o600 });
+const invites = fileInvites(invitesFile, new Set(['step.example']));
 const invited = () => invites.list();
 const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
+const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const authenticate: Authenticator = async (header) => {
   const payload = /^Bearer [^.]+.([^.]+).[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   if (claims.sub === 'e2e-admin')
     return { userId: 'g90000000000000000001', email: 'admin@step.example', admin: true };
+  if (claims.sub === 'e2e-cross-device')
+    return { userId: 'g90000000000000000003', email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
 };
 // Real admin routes on both gateways, with synthetic provider balances returned entirely in process.
+const ledger = new UsageLedger(dataRoot);
+await ledger.record({
+  at: new Date().toISOString(),
+  userId: 'g90000000000000000002',
+  email: 'e2e@step.example',
+  department: 'synthetic',
+  model: 'synthetic',
+  upstream: 'synthetic',
+  inputTokens: 321,
+  outputTokens: 123,
+  cachedTokens: 0,
+  costUsd: 0.017,
+  costSource: 'provider',
+  outcome: 'ok',
+});
 const ai = createAiProxy({
   authenticate,
   invited,
@@ -205,7 +336,7 @@ const ai = createAiProxy({
   key: 'synthetic',
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
-  ledger: new UsageLedger(dataRoot),
+  ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
   fetch: async (url) => {
     if (String(url).endsWith('/key'))
@@ -228,7 +359,7 @@ const ai = createAiProxy({
 });
 await new Promise<void>((done) => ai.listen(0, '127.0.0.1', done));
 const audit = () => {};
-const runs = new RunService(manager, audit);
+const runs = new RunService(manager, audit, { ...DEFAULT_QUOTAS, activeRunsPerUser: 10 });
 // Desktop's own privacy gate from the pinned harness, as main.ts loads it.
 const privacy = await import('../../../harness/src/modules/privacy/index.js');
 const schedules = new ScheduleService({
@@ -243,11 +374,25 @@ const schedules = new ScheduleService({
 });
 await schedules.start();
 const profiles = new ProfileStore(dataRoot);
+// The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
+const accounts = new QuotaStore(':memory:');
+const signedInAt = new Date().toISOString();
+accounts.profile('g90000000000000000001', 'admin@step.example', signedInAt, {
+  name: 'ผู้ดูแล ทดสอบ',
+  picture: 'https://lh3.googleusercontent.com/a/synthetic-admin=s96-c',
+});
+accounts.profile('g90000000000000000002', 'e2e@step.example', signedInAt, {
+  name: 'สมใจ ทดสอบ',
+  picture: 'https://lh3.googleusercontent.com/a/synthetic-staff=s96-c',
+});
+const syntheticPhoto = (hue: number) =>
+  'data:image/svg+xml;base64,' +
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 45% 62%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 88%)"/><path d="M14 96c4-22 18-31 34-31s30 9 34 31z" fill="hsl(${hue} 40% 88%)"/></svg>`,
+  ).toString('base64');
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   sessions: { store: sessionStore, invited, admins },
-  invites,
-  admins,
   localAi: { model: 'synthetic-local' },
   organizationAi: {
     baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
@@ -261,7 +406,21 @@ createGateway({
   audit,
   origin: ORIGIN,
   skills: skillLibrary(),
-  files: new FileStore(manager),
+  personalSkills: new PersonalSkillStore(dataRoot),
+  files,
+  meetingAudio: new MeetingAudioService({
+    dataRoot,
+    files,
+    async *transcribe(audio) {
+      let size = 0;
+      for await (const chunk of audio) size += chunk.length;
+      if (size === 0) {
+        yield { type: 'error', code: 'AUDIO_TRANSCRIPTION_FAILED' };
+        return;
+      }
+      yield { type: 'done', transcript: '[00:00] ทดสอบบันทึกการประชุม', durationSec: 2, truncated: false };
+    },
+  }),
   memories: new MemoryStore(dataRoot),
   profiles,
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
@@ -269,12 +428,21 @@ createGateway({
   feedback: new FeedbackService({
     manager,
     profiles,
+    store: feedbackStore,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
     fetcher: async (_url, init) => {
       const sent = JSON.parse(String(init.body));
       return Response.json({ ok: true, id: sent.answer ? 'FB-E2E-ANSWER' : 'FB-E2E-0001' });
     },
   }),
+  feedbackStore,
+  accounts,
+  invites,
+  admins,
+  presence: new Presence(),
+  photos: { get: async (url) => syntheticPhoto(url.includes('admin') ? 28 : 200) },
+  knowledge: new KnowledgeService({ dataRoot }),
+  receiptPackets: new ReceiptPacketService({ dataRoot }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,

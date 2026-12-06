@@ -88,6 +88,7 @@ export function CommandPalette({
         .filter(
           (s) =>
             (!s.tenant_id || s.tenant_id === tenant) &&
+            s.metadata.personal !== true &&
             !s.metadata.developerOnly &&
             !s.metadata.webUnsupported,
         )

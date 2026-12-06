@@ -252,6 +252,24 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    KNOWLEDGE_INVALID: {
+      title: 'บันทึกเอกสารไม่ได้',
+      detail: 'ตรวจว่ามีชื่อและเนื้อหา และไฟล์ไม่เกิน 512 KB',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_NOT_EDITABLE: {
+      title: 'เอกสารนี้แก้จากหน้านี้ไม่ได้',
+      detail: 'เอกสารนี้ไม่ได้อยู่ในคลังความรู้ที่แก้บนเว็บได้',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_MANAGED_HERE: {
+      title: 'คลังความรู้แก้จากเว็บแล้ว',
+      detail: 'ใช้ประวัติรุ่นเพื่อย้อนกลับแทนการดึงชุดจาก GitHub',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     INVITE_REQUIRED: {
       title: 'บัญชีนี้ยังไม่ได้รับเชิญ',
       detail: 'ขอให้ผู้ดูแล STeP เพิ่มบัญชี Google นี้ในรายชื่อพนักงาน',
@@ -268,6 +286,18 @@ export function errorView(code: string): ErrorView {
       title: 'AI ขององค์กรยังไม่พร้อมใช้',
       detail: 'ผู้ดูแลต้องตั้งค่าบริการ AI และวงเงินก่อนเริ่มใช้งาน',
       action: 'ดูการตั้งค่า',
+      retry: false,
+    },
+    VISION_LOCAL_UNSUPPORTED: {
+      title: 'Local LLM อ่านภาพไม่ได้',
+      detail: 'เลือก AI ขององค์กรเพื่อให้อ่านภาพหรือ PDF สแกน แล้วส่งใหม่',
+      action: 'เลือก AI ขององค์กร',
+      retry: false,
+    },
+    ATTACH_IMAGES_LIMIT: {
+      title: 'ภาพที่แนบมากเกินไป',
+      detail: 'ส่งได้ครั้งละไม่เกิน 30 ภาพหรือหน้า PDF สแกน แบ่งส่งเป็นหลายข้อความ',
+      action: 'แบ่งไฟล์',
       retry: false,
     },
     LOCAL_AI_NOT_CONFIGURED: {
@@ -397,6 +427,24 @@ export function errorView(code: string): ErrorView {
       action: 'ดูเอกสาร',
       retry: false,
     },
+    DOCUMENT_IMAGE_INVALID: {
+      title: 'เปิดรูปสำหรับแทรกในร่างไม่ได้',
+      detail: 'เลือกรูป PNG หรือ JPEG ที่เปิดได้ตามปกติ',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_LIMIT: {
+      title: 'รูปภาพหรือพื้นที่รูปในร่างเกินขนาดที่รองรับ',
+      detail: 'ลองเลือกรูปขนาดเล็กลง',
+      action: 'เลือกรูป',
+      retry: false,
+    },
+    DOCUMENT_IMAGE_NOT_FOUND: {
+      title: 'ไม่พบรูปภาพของงานนี้',
+      detail: 'เปิดร่างและแทรกรูปที่ต้องการอีกครั้ง',
+      action: 'แก้ร่าง',
+      retry: false,
+    },
     DOCUMENT_FONT_UNAVAILABLE: {
       title: 'โหลดฟอนต์สำหรับฝังในไฟล์ไม่ได้',
       detail: 'ไฟล์ฟอนต์ไม่ครบหรือไม่ตรงกับที่ตรวจไว้ ปิด “ฝังฟอนต์” ในตั้งค่าส่งออกแล้วส่งออกใหม่ได้',
@@ -413,6 +461,30 @@ export function errorView(code: string): ErrorView {
       title: 'PDF มีมากกว่า 30 หน้า',
       detail: 'แบ่งเอกสารเป็นไฟล์ละไม่เกิน 30 หน้า แล้วอัปโหลดใหม่',
       action: 'ดูเอกสาร',
+      retry: false,
+    },
+    FILE_UNSUPPORTED: {
+      title: 'ไฟล์ชนิดนี้ยังแนบไม่ได้',
+      detail: 'เลือก PDF, รูป PNG/JPG/WebP, TXT, Markdown, CSV หรือไฟล์ Word, Excel, PowerPoint รุ่นปัจจุบัน',
+      action: 'เลือกไฟล์ใหม่',
+      retry: false,
+    },
+    PERSONAL_SKILL_EXISTS: {
+      title: 'มี Skill ส่วนตัวชื่อนี้แล้ว',
+      detail: 'เปลี่ยน name ในส่วนหัวของไฟล์แล้วลองใหม่',
+      action: 'แก้ชื่อ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_PRIVATE_TEXT: {
+      title: 'พบข้อมูลส่วนบุคคลหรือความลับใน Skill',
+      detail: 'นำข้อมูลดังกล่าวออกจากคำแนะนำก่อนบันทึก',
+      action: 'แก้คำแนะนำ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_LIMIT: {
+      title: 'จำนวน Skill ส่วนตัวถึงขีดจำกัด',
+      detail: 'บัญชีหนึ่งบันทึกได้สูงสุด 50 Skill',
+      action: 'ดู Skill',
       retry: false,
     },
     FILE_INVALID: {
@@ -487,6 +559,12 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    CALENDAR_RANGE_TOO_LONG: {
+      title: 'ช่วงปฏิทินยาวเกิน 3 เดือนต่อครั้ง',
+      detail: 'แบ่งช่วงวันที่ให้อ่านครั้งละไม่เกิน 3 เดือน',
+      action: 'แบ่งช่วงวันที่',
+      retry: false,
+    },
     GOOGLE_OPERATION_UNSUPPORTED: {
       title: 'ยังทำสิ่งนี้กับ Google ไม่ได้',
       detail: 'บนเว็บอ่าน Google ได้อย่างเดียว ไม่แก้หรือส่งข้อมูล',
@@ -544,6 +622,12 @@ export function errorView(code: string): ErrorView {
     PROVIDER_STREAM_INVALID: {
       title: 'อ่านคำตอบจาก AI ไม่สำเร็จ',
       detail: 'บริการส่งคำตอบมาไม่ครบ โปรดลองอีกครั้ง หากยังไม่ได้ให้แจ้งผู้ดูแล',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    TOOL_REQUEST_UNREADABLE: {
+      title: 'อ่านคำสั่งเครื่องมือจาก AI ไม่สำเร็จ',
+      detail: 'ลองส่งคำขอเดิมอีกครั้ง หากเป็นตารางขนาดใหญ่ ให้ระบุเฉพาะชีตหรือคอลัมน์ที่ต้องการก่อน',
       action: 'ลองอีกครั้ง',
       retry: true,
     },

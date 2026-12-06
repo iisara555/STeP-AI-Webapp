@@ -12,19 +12,23 @@ import {
   ThumbsUp as StillThumbsUp,
   Timer as StillTimer,
   CalendarClock as StillCalendarClock,
+  Camera as StillCamera,
   CalendarDays as StillCalendarDays,
   Brain as StillBrain,
   Check as StillCheck,
   CheckCircle2 as StillCheckCircle2,
   ChevronDown as StillChevronDown,
+  ChevronLeft as StillChevronLeft,
   ChevronRight as StillChevronRight,
   ChevronUp as StillChevronUp,
   Command as StillCommand,
   Copy as StillCopy,
   Download as StillDownload,
   Edit3 as StillEdit3,
+  Eye as StillEye,
   ExternalLink as StillExternalLink,
   FileImage as StillFileImage,
+  FileAudio as StillFileAudio,
   FileText as StillFileText,
   FolderOpen as StillFolderOpen,
   Heading2 as StillHeading2,
@@ -39,6 +43,7 @@ import {
   Megaphone as StillMegaphone,
   Menu as StillMenu,
   MessageSquare as StillMessageSquare,
+  Mic as StillMic,
   MessageSquareWarning as StillMessageSquareWarning,
   PanelLeft as StillPanelLeft,
   Pause as StillPause,
@@ -47,6 +52,7 @@ import {
   Power as StillPower,
   Receipt as StillReceipt,
   RefreshCw as StillRefreshCw,
+  RotateCcw as StillRotateCcw,
   RotateCw as StillRotateCw,
   Save as StillSave,
   ScanText as StillScanText,
@@ -156,16 +162,20 @@ export const Brain = /* @__PURE__ */ animated(StillBrain, 'Brain', 'pulse');
 export const Check = /* @__PURE__ */ animated(StillCheck, 'Check', 'pulse');
 export const CheckCircle2 = /* @__PURE__ */ animated(StillCheckCircle2, 'CheckCircle2', 'pulse');
 export const ChevronDown = /* @__PURE__ */ animated(StillChevronDown, 'ChevronDown', 'down');
+export const ChevronLeft = /* @__PURE__ */ animated(StillChevronLeft, 'ChevronLeft', 'right');
 export const ChevronRight = /* @__PURE__ */ animated(StillChevronRight, 'ChevronRight', 'right');
 export const ChevronUp = /* @__PURE__ */ animated(StillChevronUp, 'ChevronUp', 'up');
 export const Command = /* @__PURE__ */ animated(StillCommand, 'Command', 'pulse');
 export const Copy = /* @__PURE__ */ animated(StillCopy, 'Copy', 'document');
 export const Download = /* @__PURE__ */ animated(StillDownload, 'Download', 'down');
 export const CalendarClock = /* @__PURE__ */ animated(StillCalendarClock, 'CalendarClock', 'pulse');
+export const Camera = /* @__PURE__ */ animated(StillCamera, 'Camera', 'pulse');
 export const CalendarDays = /* @__PURE__ */ animated(StillCalendarDays, 'CalendarDays', 'pulse');
 export const Edit3 = /* @__PURE__ */ animated(StillEdit3, 'Edit3', 'pulse');
+export const Eye = /* @__PURE__ */ animated(StillEye, 'Eye', 'pulse');
 export const ExternalLink = /* @__PURE__ */ animated(StillExternalLink, 'ExternalLink', 'right');
 export const FileImage = /* @__PURE__ */ animated(StillFileImage, 'FileImage', 'document');
+export const FileAudio = /* @__PURE__ */ animated(StillFileAudio, 'FileAudio', 'document');
 export const FileText = /* @__PURE__ */ animated(StillFileText, 'FileText', 'document');
 export const FolderOpen = /* @__PURE__ */ animated(StillFolderOpen, 'FolderOpen', 'document');
 export const Heading2 = /* @__PURE__ */ animated(StillHeading2, 'Heading2', 'pulse');
@@ -185,6 +195,7 @@ export const MessageSquareWarning = /* @__PURE__ */ animated(
   'MessageSquareWarning',
   'pulse',
 );
+export const Mic = /* @__PURE__ */ animated(StillMic, 'Mic', 'turn');
 export const PanelLeft = /* @__PURE__ */ animated(StillPanelLeft, 'PanelLeft', 'pulse');
 export const Pause = /* @__PURE__ */ animated(StillPause, 'Pause', 'pulse');
 export const Play = /* @__PURE__ */ animated(StillPlay, 'Play', 'pulse');
@@ -192,6 +203,7 @@ export const Plus = /* @__PURE__ */ animated(StillPlus, 'Plus', 'add');
 export const Power = /* @__PURE__ */ animated(StillPower, 'Power', 'pulse');
 export const Receipt = /* @__PURE__ */ animated(StillReceipt, 'Receipt', 'document');
 export const RefreshCw = /* @__PURE__ */ animated(StillRefreshCw, 'RefreshCw', 'refresh');
+export const RotateCcw = /* @__PURE__ */ animated(StillRotateCcw, 'RotateCcw', 'refresh');
 export const RotateCw = /* @__PURE__ */ animated(StillRotateCw, 'RotateCw', 'refresh');
 export const Save = /* @__PURE__ */ animated(StillSave, 'Save', 'down');
 export const ScanText = /* @__PURE__ */ animated(StillScanText, 'ScanText', 'pulse');

@@ -55,6 +55,8 @@ function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[
         }),
       });
     }
+    if (init?.method === 'POST' && url.startsWith('https://www.googleapis.com/calendar/v3/calendars/'))
+      return json(200, { id: 'event_demo_1', htmlLink: 'https://calendar.example/event_demo_1' });
     if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events'))
       return json(200, { items: options.events ?? [] });
     if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists'))
@@ -299,7 +301,7 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
       status: 'none',
       services: [],
     });
-    assert.equal((await call('POST', '/api/google/connect', { services: ['gmail-send'] })).status, 400);
+    assert.equal((await call('POST', '/api/google/connect', { services: ['chat'] })).status, 400);
     const { url } = await (await call('POST', '/api/google/connect', { services: ['calendar-read'] })).json();
     const state = new URL(url).searchParams.get('state')!;
 
@@ -469,6 +471,95 @@ test('without Google configured the page says so', async () => {
     assert.equal((await (await fetch(base + '/api/google')).json()).configured, false);
     assert.equal((await fetch(base + '/api/brief')).status, 404);
   } finally {
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a confirmed Calendar write from a run reaches Google; scheduled and finished runs cannot write', async () => {
+  const scope =
+    'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events';
+  const { dataRoot, service, audit, google } = await setup(fakeGoogle({ scope }));
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const server = createGateway({ manager, runs, authenticate, audit: (e) => audit.push(e), google: service });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const event = {
+    operation: 'calendar.createEvent',
+    params: { calendarId: 'calendar@step.example' },
+    body: {
+      summary: '(TA TB) แผนงานสังเคราะห์',
+      start: '2026-12-08T14:00:00+07:00',
+      end: '2026-12-08T15:00:00+07:00',
+      attendees: ['ta@step.example'],
+    },
+  };
+  try {
+    await connect(service, ['calendar']);
+    const ws = await (await call('alice', 'POST', '/api/workspaces', { name: 'งาน' })).json();
+    const run = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'ลงปฏิทินองค์กรให้หน่อย' })
+    ).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    const write = (sessionId: string, request: Record<string, unknown> = event) =>
+      runtime.host('googleWrite', { sessionId, ...request });
+
+    assert.deepEqual(await write(run.sessionId), {
+      id: 'event_demo_1',
+      htmlLink: 'https://calendar.example/event_demo_1',
+    });
+    const posted = google.calls.find((c) => c.url.includes('/calendars/calendar%40step.example/events'));
+    assert.ok(posted?.url.endsWith('?sendUpdates=all'));
+    assert.equal(JSON.parse(posted!.body!).summary, '(TA TB) แผนงานสังเคราะห์');
+    // A read operation sent as a write is refused.
+    await assert.rejects(
+      write(run.sessionId, {
+        operation: 'calendar.events',
+        params: {
+          calendarId: 'primary',
+          timeMin: '2026-12-08T00:00:00+07:00',
+          timeMax: '2026-12-09T00:00:00+07:00',
+        },
+      }),
+      { code: 'GOOGLE_OPERATION_UNSUPPORTED' },
+    );
+    runtime.answer(run.sessionId, 'ลงนัดแล้ว');
+    while (runs.googleRun('alice', ws.id, run.sessionId)) await new Promise((done) => setTimeout(done, 5));
+    // Writes are tied to a running conversation.
+    await assert.rejects(write(run.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    // A scheduled run may read but never write: nobody is there to confirm.
+    const scheduled = await runs.start('alice', ws.id, {
+      text: 'สรุปนัดเช้านี้',
+      google: { account: 'alice@step.example', services: ['calendar'] },
+      scheduled: { title: 'สรุปนัดเช้านี้' },
+    });
+    assert.ok(runs.googleRun('alice', ws.id, scheduled.sessionId));
+    await assert.rejects(write(scheduled.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    assert.deepEqual(
+      audit.filter((e) => e.action === 'google.write').map((e) => [e.outcome, e.code]),
+      [
+        ['written', undefined],
+        ['failed', 'GOOGLE_OPERATION_UNSUPPORTED'],
+      ],
+    );
+    assert.ok(!JSON.stringify(audit).includes('แผนงานสังเคราะห์'), 'no event details in the audit');
+  } finally {
+    server.closeAllConnections();
     server.close();
     await manager.shutdown();
     await rm(dataRoot, { recursive: true, force: true });

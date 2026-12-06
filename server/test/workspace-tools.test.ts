@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
@@ -10,6 +10,69 @@ import { withGoogle } from '../src/google-tool.ts';
 
 const tool = (name: string, input: string, args?: Record<string, unknown>) =>
   '```step-tool\n' + JSON.stringify({ tool: name, input, ...(args ? { args } : {}) }) + '\n```';
+
+test('an Excel request recovers from malformed tool JSON and saves a usable workbook', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-excel-create-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const spec = {
+    sheets: [
+      {
+        name: 'งบทดสอบ',
+        columns: [
+          { label: 'รหัส', type: 'text' },
+          { label: 'ยอด', type: 'currency' },
+        ],
+        rows: [['00123', 150]],
+        formulas: [{ cell: 'B3', formula: 'SUM(B2:B2)' }],
+      },
+    ],
+  };
+  const runtime: Runtime = async () => ({
+    adapter: {
+      run: async (prompt: string, _connection: unknown, context: any) => {
+        if (!context.system?.includes('Tools in this Cloud Workspace')) return 'คำตอบทั่วไป';
+        if (!prompt.includes('<tool_results>')) return '```step-tool\n{"tool":"sheet_create",\n```';
+        if (!prompt.includes('required-in-spreadsheet-application'))
+          return tool('sheet_create', 'งบทดสอบ.xlsx', { spec });
+        return 'สร้างไฟล์ งบทดสอบ.xlsx แล้ว';
+      },
+    } as any,
+    context: { cwd: files, env: {} },
+  });
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: { filesDir: files },
+  });
+  engine.store.put('connection', 'central', {
+    id: 'central',
+    provider: 'compatible',
+    mode: 'api',
+    ready: true,
+  });
+  try {
+    const session = engine.store.create('central', 'cc');
+    await engine.work.run(session.id, 'ทำไฟล์ Excel งบทดสอบจากข้อมูลสังเคราะห์', '', true, undefined, 'chat');
+    const saved = engine.store.session(session.id);
+    assert.match(
+      saved.messages.at(-1)?.text || '',
+      /สร้างไฟล์ งบทดสอบ\.xlsx แล้ว/,
+      JSON.stringify(saved.runs?.at(-1)?.steps?.flatMap((step) => step.tools || [])),
+    );
+    const { default: ExcelJS } = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load((await readFile(join(files, 'งบทดสอบ.xlsx'))) as never);
+    const sheet = workbook.getWorksheet('งบทดสอบ')!;
+    assert.equal(sheet.getCell('A2').value, '00123');
+    assert.equal(sheet.getCell('B2').value, 150);
+    assert.deepEqual(sheet.getCell('B3').value, { formula: 'SUM(B2:B2)' });
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('the Cloud Workspace policy turns on only the tool loop; every other risky feature stays off', () => {
   assert.equal(serverPolicy().features.toolLoop, false);
@@ -56,7 +119,7 @@ test('a Workspace run reads a STeP document and its own file on the server, then
     const session = engine.store.create('central', 'cc');
     await engine.work.run(
       session.id,
-      'ชื่อผู้ซื้อในใบเสร็จต้องเป็นอะไร เทียบกับ notes.md',
+      'ช่วยตรวจสอบจากไฟล์ notes.md และเทียบกับชื่อผู้ซื้อในใบเสร็จ STeP',
       '',
       true,
       undefined,
@@ -141,6 +204,7 @@ test('with a connected account, the AI can read only the Google services granted
           calendarId: 'primary',
           timeMin: '2026-11-30T00:00:00+07:00',
           timeMax: '2026-11-30T23:59:59+07:00',
+          calendarShape: 'events',
         },
       },
     ]);

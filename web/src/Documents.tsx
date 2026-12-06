@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Download,
+  Eye,
   FileText,
   FolderOpen,
   Link2,
@@ -16,9 +17,19 @@ import { Busy, Empty, FreeTierNote, Modal, Visibility, bytes, Segmented } from '
 import { saveBlob } from './host.ts';
 import { uploadFile } from './uploads.ts';
 import { cloudMode } from './gateway.ts';
+import { FilePreviewPane } from './FilePreviewPane.tsx';
+import { DeleteDocumentDialog } from './DeleteDocumentDialog.tsx';
 /** Cloud Workspace keeps files in the person's Workspace, where the AI reads them when asked; no Drive or indexing. */
 const cloud = cloudMode();
-export function Documents({ host, data, tenant, workspace, refresh, fail }: ViewProps) {
+export function Documents({
+  host,
+  data,
+  tenant,
+  workspace,
+  refresh,
+  fail,
+  onUseInChat,
+}: ViewProps & { onUseInChat?: (text: string) => void }) {
   const [filter, setFilter] = useState<'private' | 'workspace'>('private'),
     [search, setSearch] = useState(''),
     [busy, setBusy] = useState(false),
@@ -26,20 +37,29 @@ export function Documents({ host, data, tenant, workspace, refresh, fail }: View
     [consent, setConsent] = useState<
       (DocumentRecord & { providerName: string; providerConsent?: string }) | null
     >(null),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [previewId, setPreviewId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const rows = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
       d.visibility === filter &&
       (filter === 'private' ? d.owner_id === data.user.id : d.workspace_id === workspace?.id) &&
+      (!cloud || d.workspace_id === (workspace?.id ?? null)) &&
       d.name.toLowerCase().includes(search.toLowerCase()),
   );
+  const previewDoc = rows.find((doc) => doc.id === previewId);
   const upload = async (file: File) => {
     setBusy(true);
     setNotice('');
     try {
-      await uploadFile(host, tenant, filter === 'workspace' ? workspace?.id || null : null, filter, file);
+      await uploadFile(
+        host,
+        tenant,
+        cloud || filter === 'workspace' ? (workspace?.id ?? null) : null,
+        filter,
+        file,
+      );
       await refresh();
       setNotice(cloud ? 'เก็บไฟล์แล้ว · ถามถึงไฟล์นี้ในแชตได้เลย' : 'เก็บไฟล์แล้ว · ยังไม่ได้ส่งให้ AI');
     } catch (e) {
@@ -196,66 +216,101 @@ export function Documents({ host, data, tenant, workspace, refresh, fail }: View
           {notice}
         </p>
       )}
-      <div className="document-list">
-        {rows.map((d) => (
-          <article key={d.id} className="document-row">
-            <div className="document-icon">
-              {d.mime.startsWith('image/') ? <ImageIcon size={24} /> : <FileText size={24} />}
-            </div>
-            <div className="document-info">
-              <h2>{d.name}</h2>
-              <p>
-                <Visibility shared={d.visibility === 'workspace'} />
-                <span>{d.source_kind === 'drive' ? 'ต้นฉบับอยู่ใน Google Drive' : bytes(d.bytes)}</span>
-                <span>
-                  {d.status === 'ready'
-                    ? 'พร้อมใช้'
-                    : d.status === 'uploading'
-                      ? 'ยังอัปโหลดไม่เสร็จ'
-                      : d.status === 'processing'
-                        ? 'กำลังอ่านเอกสาร'
-                        : 'ต้องตรวจสอบ'}
-                </span>
-              </p>
-            </div>
-            <div className="inline-actions">
-              {d.source_kind === 'upload' && d.status === 'ready' && (
-                <>
-                  {!cloud && (
+      <div className={previewDoc ? 'document-workspace has-preview' : 'document-workspace'}>
+        <div className="document-list">
+          {rows.map((d) => (
+            <article key={d.id} className="document-row">
+              <div className="document-icon">
+                {d.mime.startsWith('image/') ? <ImageIcon size={24} /> : <FileText size={24} />}
+              </div>
+              <div className="document-info">
+                <h2>
+                  {cloud && d.status === 'ready' ? (
                     <button
-                      disabled={busy || data.ai?.textOnly}
+                      type="button"
+                      className="text-link document-open-link"
+                      onClick={() => setPreviewId(d.id)}
+                    >
+                      {d.name}
+                    </button>
+                  ) : (
+                    d.name
+                  )}
+                </h2>
+                <p>
+                  <Visibility shared={d.visibility === 'workspace'} />
+                  <span>{d.source_kind === 'drive' ? 'ต้นฉบับอยู่ใน Google Drive' : bytes(d.bytes)}</span>
+                  <span>
+                    {d.status === 'ready'
+                      ? 'พร้อมใช้'
+                      : d.status === 'uploading'
+                        ? 'ยังอัปโหลดไม่เสร็จ'
+                        : d.status === 'processing'
+                          ? 'กำลังอ่านเอกสาร'
+                          : 'ต้องตรวจสอบ'}
+                  </span>
+                </p>
+              </div>
+              <div className="inline-actions">
+                {d.source_kind === 'upload' && d.status === 'ready' && (
+                  <>
+                    {!cloud && (
+                      <button
+                        disabled={busy || data.ai?.textOnly}
+                        onClick={() =>
+                          setConsent({
+                            ...d,
+                            providerName: data.ai?.displayName || 'Google Gemini API',
+                            providerConsent: data.ai?.consentId,
+                          })
+                        }
+                      >
+                        เตรียมให้ AI ค้น
+                      </button>
+                    )}
+                    {cloud && (
+                      <button
+                        type="button"
+                        aria-label={'ดูไฟล์ ' + d.name}
+                        title="ดูไฟล์"
+                        onClick={() => setPreviewId(d.id)}
+                      >
+                        <Eye size={17} />
+                      </button>
+                    )}
+                    <button
+                      aria-label={'ดาวน์โหลด ' + d.name}
                       onClick={() =>
-                        setConsent({
-                          ...d,
-                          providerName: data.ai?.displayName || 'Google Gemini API',
-                          providerConsent: data.ai?.consentId,
-                        })
+                        void host
+                          .download(d.object_path!)
+                          .then((blob) => saveBlob(blob, d.name))
+                          .catch(fail)
                       }
                     >
-                      เตรียมให้ AI ค้น
+                      <Download size={17} />
                     </button>
-                  )}
-                  <button
-                    aria-label={'ดาวน์โหลด ' + d.name}
-                    onClick={() =>
-                      void host
-                        .download(d.object_path!)
-                        .then((blob) => saveBlob(blob, d.name))
-                        .catch(fail)
-                    }
-                  >
-                    <Download size={17} />
+                  </>
+                )}
+                {d.owner_id === data.user.id && (
+                  <button aria-label={'ลบ ' + d.name} onClick={() => setDeleting(d)}>
+                    <Trash2 size={17} />
                   </button>
-                </>
-              )}
-              {d.owner_id === data.user.id && (
-                <button aria-label={'ลบ ' + d.name} onClick={() => setDeleting(d)}>
-                  <Trash2 size={17} />
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+        {previewDoc && (
+          <FilePreviewPane
+            key={previewDoc.id}
+            name={previewDoc.name}
+            path={previewDoc.object_path || previewDoc.id}
+            host={host}
+            onUseInChat={onUseInChat}
+            onClose={() => setPreviewId(null)}
+            fail={fail}
+          />
+        )}
       </div>
       {!rows.length && (
         <Empty
@@ -283,29 +338,18 @@ export function Documents({ host, data, tenant, workspace, refresh, fail }: View
         </div>
       )}
       {deleting && (
-        <Modal title="ลบเอกสาร" onClose={() => setDeleting(null)}>
-          <p>
-            {cloud
-              ? `ลบ “${deleting.name}” ออกจาก Workspace ของคุณ`
-              : `ลบ “${deleting.name}” และข้อมูลที่เตรียมไว้สำหรับค้นหาออกจาก STeP `}
-            {deleting.source_kind === 'drive' && 'ต้นฉบับใน Google Drive จะยังอยู่'}
-          </p>
-          <footer>
-            <button onClick={() => setDeleting(null)}>ยกเลิก</button>
-            <button
-              className="danger"
-              onClick={() =>
-                void host
-                  .call('document.delete', { tenant, id: deleting.id })
-                  .then(refresh)
-                  .then(() => setDeleting(null))
-                  .catch(fail)
-              }
-            >
-              ลบเอกสาร
-            </button>
-          </footer>
-        </Modal>
+        <DeleteDocumentDialog
+          file={deleting}
+          cloud={cloud}
+          host={host}
+          tenant={tenant}
+          refresh={refresh}
+          fail={fail}
+          onClose={(deleted) => {
+            setDeleting(null);
+            if (deleted && previewId === deleting.id) setPreviewId(null);
+          }}
+        />
       )}
       {consent && (
         <Modal title="เตรียมเอกสารให้ AI อ่าน" onClose={() => setConsent(null)}>

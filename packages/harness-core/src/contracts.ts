@@ -1,3 +1,5 @@
+import type { DraftNode } from '../vendor/desktop/draft.ts';
+
 export type Visibility = 'private' | 'workspace';
 export type MemberRole = 'owner' | 'admin' | 'member';
 export interface AiService {
@@ -61,6 +63,7 @@ export interface MemberProfile {
   display_name: string;
   team: string;
   avatar: string;
+  avatar_image?: string;
   assistant_name: string;
   chat_language: 'auto' | 'th' | 'en';
   personality: 'coworker' | 'professional' | 'concise' | 'custom';
@@ -96,6 +99,8 @@ export interface Conversation {
   title: string;
   version: number;
   draft: string;
+  draft_document?: DraftNode;
+  draft_versions?: { revision: number; at: string }[];
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
   /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */

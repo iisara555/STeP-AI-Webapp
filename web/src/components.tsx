@@ -3,6 +3,7 @@ import { X, AlertCircle, Copy, LoaderCircle } from './icons.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ApiError } from './host.ts';
 import type { Memory } from '../../packages/harness-core/src/contracts.ts';
+import { isProfilePhoto } from '../../packages/harness-core/src/profile-photo.ts';
 import chatArt from './assets/illustrations/chat.webp';
 import connectionsArt from './assets/illustrations/connections.webp';
 import ideaArt from './assets/illustrations/idea.webp';
@@ -78,10 +79,13 @@ export function Modal({
   title,
   children,
   onClose,
+  className,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  /** Extra class on the dialog, e.g. `wide` for an editor. */
+  className?: string;
 }) {
   const id = useId(),
     ref = useRef<HTMLDialogElement>(null);
@@ -93,7 +97,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={className ? `modal ${className}` : 'modal'}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
@@ -204,14 +208,16 @@ export const avatarSrc = (id: string) => avatarFiles[`./assets/avatars/${id}.web
 /** The employee's chosen drawing, or the first letter of their name in a circle, as on Desktop. */
 export function Avatar({
   id,
+  picture,
   fallback,
   className = '',
 }: {
   id?: string;
+  picture?: string;
   fallback: string;
   className?: string;
 }) {
-  const src = id ? avatarSrc(id) : undefined;
+  const src = isProfilePhoto(picture) ? picture : id ? avatarSrc(id) : undefined;
   return (
     <span className={`avatar-badge ${src ? 'has-picture' : ''} ${className}`} aria-hidden="true">
       {src ? <img src={src} alt="" draggable={false} /> : fallback}
