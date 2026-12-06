@@ -30,6 +30,7 @@ import { modelClient, requireProviderConsent } from './ai.ts';
 import { calendarEvents, driveText, wantsCalendar } from './google.ts';
 import { imageBase64 } from './files.ts';
 import { normalizeReceipt, RECEIPT_IMAGE_PROMPT } from './receipt.ts';
+import { receiptOcrSection, type ReceiptOcrHint } from '../../../packages/harness-core/src/receipt-ocr.ts';
 import { skillContext } from '../../../packages/harness-core/src/skill-context.ts';
 import {
   SELECTION_SYSTEM,
@@ -65,6 +66,18 @@ function resourceSnapshot(payload: {
     memories: [...(payload.memories || [])].sort(byId),
   });
 }
+/** The API checks the hint before starting the receipt job. */
+export function receiptOcrPrompt(value: unknown) {
+  const hint = value as Partial<ReceiptOcrHint> | null | undefined;
+  if (!hint || typeof hint.text !== 'string' || !hint.text.trim() || typeof hint.engine !== 'string')
+    return '';
+  return receiptOcrSection({
+    engine: hint.engine,
+    text: hint.text,
+    reviewLines: Number(hint.reviewLines) || 0,
+  });
+}
+
 export async function processOne(env: Environment, fetcher: typeof fetch = fetch) {
   const { service } = clients(env, undefined, fetcher);
   const job = await checked(service.rpc('claim_run'));
@@ -396,7 +409,7 @@ export async function processOne(env: Environment, fetcher: typeof fetch = fetch
           system: SYSTEM_RULES,
           prompt:
             job.kind === 'receipt'
-              ? RECEIPT_IMAGE_PROMPT
+              ? RECEIPT_IMAGE_PROMPT + receiptOcrPrompt(job.input.ocr)
               : 'ถอดข้อความทั้งหมดตามลำดับหน้าและกลุ่มข้อมูล ห้ามเติมหรือแก้ข้อความที่อ่านไม่ชัด ตอบ JSON {"text":"ข้อความที่อ่านได้","truncated":false} หากไม่สามารถถอดครบให้ truncated เป็น true',
           json: true,
           image: { mime: image.mime, data: imageBase64(new Uint8Array(await blob.arrayBuffer())) },

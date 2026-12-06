@@ -32,11 +32,12 @@ const clean = (value: unknown) =>
  * One line per OCR line. A line whose numbers the two readers did not agree on starts with [ตรวจ] and carries the
  * other reading, so the model and the person treat that value as unconfirmed.
  */
-export function receiptOcrHint(result: OcrResult | null | undefined): ReceiptOcrHint | null {
-  if (!result || typeof result !== 'object') return null;
+export function receiptOcrHint(value: unknown): ReceiptOcrHint | null {
+  if (!value || typeof value !== 'object') return null;
+  const result = value as OcrResult;
   const lines: string[] = [];
   let reviewLines = 0;
-  for (const page of result.pages || []) {
+  for (const page of Array.isArray(result.pages) ? result.pages : []) {
     if (page?.source === 'native_pdf_text') {
       lines.push(
         ...String(page.text || '')
@@ -46,7 +47,7 @@ export function receiptOcrHint(result: OcrResult | null | undefined): ReceiptOcr
       );
       continue;
     }
-    for (const line of page?.lines || []) {
+    for (const line of Array.isArray(page?.lines) ? page.lines : []) {
       const text = clean(line?.text);
       if (!text) continue;
       if (line.needs_review === true) {

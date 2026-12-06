@@ -18,6 +18,7 @@ import { RECEIPT_BUYER, errorView } from '../../packages/harness-core/src/index.
 import type { ViewProps } from './App.tsx';
 import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
+import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
 import { ApiError, saveBlob } from './host.ts';
 import { cloudMode } from './gateway.ts';
 import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.ts';
@@ -51,6 +52,8 @@ type Item = {
   name: string;
   /** The file as picked on this device; none for stored files and earlier checks. */
   file: File | null;
+  /** Prepared copy used by the Supabase pilot's optional Thai OCR. */
+  ocrFile?: File;
   /** Object URL of `file` when it is a picture, for the strip and the preview. */
   thumb: string;
   document: DocumentRecord | null;
@@ -247,12 +250,15 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             const doc = await uploadFile(host, tenant, null, 'private', item.file!);
             if (mine !== generation.current) return;
             let warnings: string[] = [];
+            let ocrFile = !cloud && host.readReceiptText ? item.file! : undefined;
             if (item.file!.type.startsWith('image/')) {
               const prepared = await prepareReceipt(item.file!);
               await uploadFile(host, tenant, null, 'private', prepared.file, doc.id);
               warnings = prepared.warnings;
+              if (ocrFile) ocrFile = prepared.file;
             }
-            if (mine === generation.current) patch(item.key, { document: doc, phase: 'ready', warnings });
+            if (mine === generation.current)
+              patch(item.key, { document: doc, phase: 'ready', warnings, ocrFile });
           } catch (e) {
             if (mine !== generation.current) return;
             remove(item.key);
@@ -283,6 +289,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       await uploadFile(host, tenant, null, 'private', prepared.file, current.document.id);
       patch(key, {
         rotation: next,
+        ocrFile: current.ocrFile ? prepared.file : undefined,
         warnings: prepared.warnings,
         phase: 'ready',
         result: null,
@@ -330,6 +337,11 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
         patch(key, { phase: 'reading', run: null, result: null, confirmed: false, saved: false, error: '' });
         let value: Run | null;
         try {
+          const ocr =
+            item.ocrFile && host.readReceiptText
+              ? receiptOcrHint(await host.readReceiptText(item.ocrFile))
+              : null;
+          if (mine !== generation.current) return;
           const run = await host.call<Run>('run.start', {
             tenant,
             document: item.document.id,
@@ -337,6 +349,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             requestId: crypto.randomUUID(),
             consent: true,
             providerConsent,
+            ...(ocr ? { ocr } : {}),
           });
           if (mine !== generation.current) return;
           patch(key, { run });

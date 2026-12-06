@@ -554,6 +554,13 @@
 - รอเจ้าของ: ยืนยันว่ารุ่น GPT Image ที่จะใช้มีผู้ให้บริการแบบ ZDR บน OpenRouter และราคาจริง แล้วเพิ่ม `imageModels` ในไฟล์ตั้งค่า
   ทดสอบกับ OpenRouter ปลอมเท่านั้น
 
+## 2026-11-20 · Typhoon OCR สำหรับใบเสร็จใน Supabase pilot
+
+- เพิ่มบริการ OCR เสริมหลังผู้ใช้ยืนยันอ่านใบเสร็จ nginx ตรวจ token กับ Supabase ก่อนส่งไฟล์
+  Worker ใช้ข้อความจาก OCR ช่วยเทียบภาพ ส่วน Cloud Workspace ใช้เส้นทางตรวจใบเสร็จของ Gateway
+- ต้นแบบบน ik-node-01 ใช้ข้อมูลสังเคราะห์และแยกจากบริการจริง การเปิดใช้กับ Supabase pilot ต้องใช้ Edge Functions
+  และบิลด์ homelab ที่รองรับ พร้อมตรวจด้วยบัญชีจริง
+
 ## 2026-11-18 · AI ขององค์กร: gateway กลางสำหรับ OpenRouter
 
 - ที่ประชุมอนุมัติซื้อเครดิต OpenRouter งบเริ่มต้น 4,000 บาท เพิ่ม `server/src/ai-proxy/` (`npm run ai-gateway`) เป็นทางเดียวที่
