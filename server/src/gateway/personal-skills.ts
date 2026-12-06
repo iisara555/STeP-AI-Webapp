@@ -4,8 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { normalizeSkillText } from '../../../harness/src/modules/packs/index.js';
 import { evaluatePrivacyGate } from '../../../harness/src/modules/privacy/index.js';
-import { PERSONAL_SKILL_CHARS } from '../../../packages/harness-core/src/contracts.ts';
-import { parse, UserId } from '../workspace/contract.ts';
+import { parse, UserId, PERSONAL_SKILL_CHARS } from '../workspace/contract.ts';
 import { GatewayError } from './runs.ts';
 import type { SkillView } from './skills.ts';
 

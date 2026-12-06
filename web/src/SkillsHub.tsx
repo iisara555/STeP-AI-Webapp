@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
-import { PERSONAL_SKILL_CHARS, type Skill } from '../../packages/harness-core/src/contracts.ts';
+import type { Skill } from '../../packages/harness-core/src/contracts.ts';
 import { Busy, Empty, ErrorNotice, Modal } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
 const cloud = cloudMode();
+// The import limit enforced by the Gateway's Workspace contract.
+const PERSONAL_SKILL_CHARS = 18_000;
 const scopeText = (value: unknown) => {
   const scope = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const lines: string[] = [];

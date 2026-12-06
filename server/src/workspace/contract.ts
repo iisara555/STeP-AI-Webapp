@@ -3,7 +3,6 @@ import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { PERSONAL_SKILL_CHARS } from '../../../packages/harness-core/src/contracts.ts';
 
 /** Starts with a letter or digit, so `.`, `..` and hidden names can never become a folder. */
 export const UserId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i);
@@ -118,6 +117,7 @@ export const VisionImages = z
     message: 'pictures too large',
   });
 
+export const PERSONAL_SKILL_CHARS = 18_000;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),

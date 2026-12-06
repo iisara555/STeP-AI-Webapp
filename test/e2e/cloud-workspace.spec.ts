@@ -287,7 +287,7 @@ test('a personal Skill can be imported and selected only from the composer slash
   });
   await expect(page.getByLabel('คำแนะนำ Skill')).toHaveValue(/สรุปเป็นสองข้อ/);
   await page.getByRole('button', { name: 'บันทึก Skill' }).click();
-  await expect(page.getByRole('status')).toContainText('/personal-tidy-notes');
+  await expect(page.getByRole('status').filter({ hasText: '/personal-tidy-notes' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'ใช้ Skill ตรวจบันทึกของฉัน' })).toHaveCount(0);
   await page.goto(APP);
   const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
