@@ -601,6 +601,12 @@ export function errorView(code: string): ErrorView {
       action: 'ลองอีกครั้ง',
       retry: true,
     },
+    TOOL_REQUEST_UNREADABLE: {
+      title: 'อ่านคำสั่งเครื่องมือจาก AI ไม่สำเร็จ',
+      detail: 'ลองส่งคำขอเดิมอีกครั้ง หากเป็นตารางขนาดใหญ่ ให้ระบุเฉพาะชีตหรือคอลัมน์ที่ต้องการก่อน',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
     UPLOAD_PENDING: {
       title: 'มีไฟล์ที่ยังอัปโหลดไม่เสร็จ',
       detail: 'รอการอัปโหลดเดิม หรือลบรายการที่ค้างก่อนเพิ่มไฟล์ใหม่',

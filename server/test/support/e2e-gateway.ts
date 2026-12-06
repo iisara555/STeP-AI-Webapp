@@ -300,6 +300,8 @@ const authenticate: Authenticator = async (header) => {
   const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
   if (claims.sub === 'e2e-admin')
     return { userId: 'g90000000000000000001', email: 'admin@step.example', admin: true };
+  if (claims.sub === 'e2e-cross-device')
+    return { userId: 'g90000000000000000003', email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
