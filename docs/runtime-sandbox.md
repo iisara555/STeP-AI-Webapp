@@ -52,7 +52,8 @@ Gateway เป็น `systemd --user` service บน host ซึ่ง Ubuntu �
    ติดตั้ง `deploy/gateway-host/step-gateway.service` และ `systemctl --user enable --now step-gateway`
 6. ตรวจ: `journalctl --user -u step-gateway` มี `Runtime sandbox: systemd`, healthz 127.0.0.1:8787 และ
    :10000/gateway/healthz ตอบ 200, ถามหนึ่งคำถามแล้ว `systemctl --user list-units 'step-runtime-*'` เห็น scope ของ
-   Workspace นั้น
+   Workspace นั้น จากนั้นตรวจใบเสร็จสังเคราะห์และอัดเสียงทดสอบตาม [ตรวจใบเสร็จ](receipts.md)
+   และ [ถอดเสียงประชุม](meeting-audio.md) เพราะทั้งสองงานใช้บริการร่วมจาก Gateway
 
 ย้อนกลับ: `systemctl --user disable --now step-gateway` แล้ว `docker compose up -d gateway` ใน
 `~/step-gateway-trial` (ข้อมูลอยู่ที่เดียวกัน ไม่ต้องย้าย)

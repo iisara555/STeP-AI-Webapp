@@ -60,6 +60,80 @@ test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
 );
 
+test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
+  await signInCloud(page);
+  await page.addInitScript(() => {
+    // Give the native MediaRecorder a real audio track without depending on a runner's capture device.
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const capture = audio.createMediaStreamDestination();
+      tone.connect(capture);
+      tone.start();
+      await audio.resume();
+      return capture.stream;
+    };
+  });
+  await page.goto(APP);
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await composer.fill('/meeting-summary');
+  await page.getByRole('option', { name: /สรุป.*ประชุม/ }).click();
+  await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
+  await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
+
+  const completed = page.waitForResponse(async (response) => {
+    if (!response.ok() || !/\/api\/meeting-audio\/aud_[a-f0-9]+$/.test(response.url())) return false;
+    return (await response.json()).status === 'done';
+  });
+  await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
+  const job = await (await completed).json();
+  await expect(page.getByRole('button', { name: /นำไฟล์ออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+
+  const transcript = await page.request.get(
+    `${GATEWAY}/api/workspaces/${job.workspaceId}/files/${encodeURIComponent(job.file.name)}`,
+    { headers: { Origin: APP, 'X-Step-Request': '1' } },
+  );
+  expect(transcript.ok()).toBe(true);
+  expect(await transcript.text()).toContain('ทดสอบบันทึกการประชุม');
+});
+
+test(
+  'receipt history on mobile shows the actual reader, model and elapsed time',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page);
+    const receipt = {
+      id: 'rcpt_' + '1'.repeat(32),
+      workspaceId: 'ws_' + '1'.repeat(32),
+      file: 'synthetic-receipt.jpg',
+      status: 'done',
+      startedAt: '2026-12-06T01:00:00.000Z',
+      finishedAt: '2026-12-06T01:01:12.000Z',
+      result: {
+        document_type: 'general_receipt',
+        complete: 'uncertain',
+        signature: 'uncertain',
+        checks: [],
+        next_steps: [],
+        warnings: [],
+      },
+      ocr: { engine: 'Typhoon OCR', reviewLines: 0 },
+      reading: { model: 'synthetic/text', ocrReason: 'model-list-unavailable' },
+    };
+    await page.route('**/api/receipts', (route) => route.fulfill({ json: [receipt] }));
+    await page.route(`**/api/receipts/${receipt.id}`, (route) => route.fulfill({ json: receipt }));
+    await page.goto(APP + '/receipt');
+    await page
+      .locator('.receipt-history')
+      .getByRole('button', { name: /ดูผลตรวจ/ })
+      .click();
+    const details = page.getByText(/อ่านด้วย Typhoon OCR/);
+    await expect(details).toContainText('ตรวจความสามารถของโมเดลไม่ได้');
+    await expect(details).toContainText('synthetic/text');
+    await expect(details).toContainText('ใช้เวลา 72 วินาที');
+  },
+);
+
 test('dropping files over the conversation attaches supported files without sending a request', async ({
   page,
 }) => {
