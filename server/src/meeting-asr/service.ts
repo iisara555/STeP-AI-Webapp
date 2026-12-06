@@ -270,6 +270,7 @@ export function asrServer(options: {
       return answer(res, 413, { code: 'AUDIO_TOO_LARGE' });
     if (busy) return answer(res, 503, { code: 'ASR_BUSY' });
     busy = true;
+    if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
     const controller = new AbortController();
     const stop = () => {
       if (!res.writableFinished) controller.abort();
@@ -347,7 +348,7 @@ export function asrServer(options: {
     }
   }
 
-  return createServer((req, res) => {
+  const handle = (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://asr').pathname;
     if (req.method === 'GET' && path === '/health') return answer(res, 200, { ok: true, busy });
     if (req.method === 'POST' && path === '/transcribe')
@@ -356,7 +357,8 @@ export function asrServer(options: {
         else res.end();
       });
     answer(res, 404, { code: 'NOT_FOUND' });
-  });
+  };
+  return createServer(handle).on('checkContinue', handle);
 }
 
 /** Answers only after the sender has finished sending, so the sender is never cut off mid-write. */

@@ -118,14 +118,19 @@ export function socketTranscribe(socketPath: string): Transcribe {
           method: 'POST',
           // One request per recording; nothing to keep open between them.
           agent: false,
-          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes) },
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(bytes),
+            Expect: '100-continue',
+          },
           signal,
         },
         resolve,
       );
       req.on('error', () => reject(new GatewayError(signal.aborted ? 'CANCELLED' : 'ASR_UNAVAILABLE')));
       audio.on('error', () => req.destroy());
-      audio.pipe(req);
+      req.once('continue', () => audio.pipe(req));
+      req.flushHeaders();
     });
     response.on('error', () => {});
     response.setEncoding('utf8');
