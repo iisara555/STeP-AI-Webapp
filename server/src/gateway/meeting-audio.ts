@@ -11,6 +11,7 @@ import { request, type IncomingMessage } from 'node:http';
 import { extname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Audit } from './audit.ts';
 import type { FileStore, StoredFile } from './files.ts';
 import { GatewayError } from './runs.ts';
@@ -41,6 +42,7 @@ type Job = MeetingAudioJob & {
   /** The person's own file name, for a picked file; a recording has none. */
   source?: string;
   controller: AbortController;
+  cancelling?: Promise<void>;
 };
 
 /** Answers the transcriber gives, one JSON line each. */
@@ -71,6 +73,9 @@ export type MeetingAudioOptions = {
 export const MEETING_AUDIO_MAX_BYTES = 200 * 1024 * 1024;
 export const DEFAULT_MINUTES_PER_DAY = 240;
 const QUEUE_LIMIT = 10;
+const ASR_TIMEOUT_MS = 15 * 60_000;
+const ASR_BUSY_WAIT_MS = 15_000;
+const ASR_BUSY_RETRY_MS = 250;
 /** Finished jobs answer status reads this long, so a tab that was asleep still finds its transcript. */
 const KEEP_FINISHED_MS = 6 * 60 * 60_000;
 const ID = /^aud_[0-9a-f]{32}$/;
@@ -113,16 +118,22 @@ export function socketTranscribe(socketPath: string): Transcribe {
           method: 'POST',
           // One request per recording; nothing to keep open between them.
           agent: false,
-          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes) },
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(bytes),
+            Expect: '100-continue',
+          },
           signal,
         },
         resolve,
       );
       req.on('error', () => reject(new GatewayError(signal.aborted ? 'CANCELLED' : 'ASR_UNAVAILABLE')));
       audio.on('error', () => req.destroy());
-      audio.pipe(req);
+      req.once('continue', () => audio.pipe(req));
+      req.flushHeaders();
     });
     response.on('error', () => {});
+    response.setEncoding('utf8');
     if (response.statusCode !== 200) {
       let body = '';
       for await (const chunk of response) if (body.length < 4096) body += chunk;
@@ -185,6 +196,8 @@ function stamp(at: number) {
 export class MeetingAudioService {
   private readonly jobs = new Map<string, Job>();
   private readonly queue: Job[] = [];
+  /** Reserves one place per person before reading any upload bytes. */
+  private readonly activeActors = new Set<string>();
   private running?: Job;
   /** Minutes read per person per Bangkok day: `<owner>:<day>` → minutes. */
   private readonly minutes = new Map<string, number>();
@@ -233,16 +246,12 @@ export class MeetingAudioService {
     if (!this.transcribe) throw new GatewayError('ASR_NOT_CONFIGURED');
     const ext = audioExtension(input.type, input.name);
     if (this.status(actor).minutesLeft <= 0) throw new GatewayError('QUOTA_DAILY_AUDIO');
-    if (
-      [...this.jobs.values()].some(
-        (j) => j.ownerId === actor && (j.status === 'queued' || j.status === 'running'),
-      )
-    )
-      throw new GatewayError('AUDIO_BUSY');
-    if (this.queue.length >= this.queueLimit) throw new GatewayError('ASR_QUEUE_FULL');
+    if (this.activeActors.has(actor)) throw new GatewayError('AUDIO_BUSY');
+    if (this.activeActors.size >= this.queueLimit + Number(Boolean(this.running)))
+      throw new GatewayError('ASR_QUEUE_FULL');
     const declared = Number(body.headers?.['content-length'] ?? NaN);
     if (Number.isFinite(declared) && declared > this.maxBytes) throw new GatewayError('AUDIO_TOO_LARGE');
-    await this.ready;
+    this.activeActors.add(actor);
     const id = 'aud_' + randomBytes(16).toString('hex');
     const path = join(this.dir, `${id}.${ext}`);
     const max = this.maxBytes;
@@ -254,10 +263,15 @@ export class MeetingAudioService {
       },
     });
     try {
+      await this.ready;
       await pipeline(body, cap, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
       if (size < 12) throw new GatewayError('AUDIO_EMPTY');
     } catch (error) {
-      await rm(path, { force: true });
+      try {
+        await rm(path, { force: true });
+      } finally {
+        this.activeActors.delete(actor);
+      }
       throw error instanceof GatewayError ? error : new GatewayError('UPLOAD_FAILED');
     }
     const job: Job = {
@@ -286,8 +300,11 @@ export class MeetingAudioService {
   async cancel(actor: string, id: string): Promise<MeetingAudioJob> {
     const job = this.own(actor, id);
     if (job.status === 'queued') {
-      this.queue.splice(this.queue.indexOf(job), 1);
-      await this.finish(job, { status: 'cancelled', code: 'CANCELLED' });
+      if (!job.cancelling) {
+        this.queue.splice(this.queue.indexOf(job), 1);
+        job.cancelling = this.finish(job, { status: 'cancelled', code: 'CANCELLED' });
+      }
+      await job.cancelling;
     } else if (job.status === 'running') {
       job.controller.abort();
     }
@@ -302,9 +319,9 @@ export class MeetingAudioService {
   }
 
   private view(job: Job): MeetingAudioJob {
-    const { ownerId: _o, path: _p, bytes: _b, source: _s, controller: _c, ...shown } = job;
+    const { ownerId: _o, path: _p, bytes: _b, source: _s, controller: _c, cancelling: _x, ...shown } = job;
     return job.status === 'queued'
-      ? { ...shown, ahead: this.queue.indexOf(job) + (this.running ? 1 : 0) }
+      ? { ...shown, ahead: Math.max(0, this.queue.indexOf(job) + Number(Boolean(this.running))) }
       : shown;
   }
 
@@ -321,6 +338,7 @@ export class MeetingAudioService {
     await rm(job.path, { force: true }).catch(() => {});
     Object.assign(job, patch, { finishedAt: new Date(this.now()).toISOString() });
     delete job.progress;
+    this.activeActors.delete(job.ownerId);
     this.options.audit?.({
       actor: job.ownerId,
       action: 'meeting.transcribe',
@@ -345,17 +363,11 @@ export class MeetingAudioService {
   }
 
   private async read(job: Job) {
-    const transcribe = this.transcribe!;
+    const timeout = AbortSignal.timeout(ASR_TIMEOUT_MS);
+    const signal = AbortSignal.any([job.controller.signal, timeout]);
     try {
-      const size = (await lstat(job.path)).size;
-      let done: Extract<Line, { type: 'done' }> | undefined;
-      for await (const line of transcribe(createReadStream(job.path), size, job.controller.signal)) {
-        if (line.type === 'progress')
-          job.progress = { chunk: line.chunk, totalChunks: line.totalChunks, percent: line.percent };
-        else if (line.type === 'error') throw new GatewayError(line.code);
-        else done = line;
-      }
-      if (job.controller.signal.aborted) throw new GatewayError('CANCELLED');
+      const done = await this.transcribeJob(job, signal);
+      signal.throwIfAborted();
       if (!done?.transcript?.trim()) throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
       const at = this.now();
       const title = job.source ?? `บันทึกเสียงประชุม-${stamp(Date.parse(job.createdAt))}`;
@@ -389,10 +401,42 @@ export class MeetingAudioService {
       const cancelled = job.controller.signal.aborted;
       const code = cancelled
         ? 'CANCELLED'
-        : error instanceof GatewayError
+        : !timeout.aborted && error instanceof GatewayError
           ? error.code
           : 'AUDIO_TRANSCRIPTION_FAILED';
       await this.finish(job, { status: cancelled ? 'cancelled' : 'failed', code });
+    }
+  }
+
+  private async transcribeJob(job: Job, signal: AbortSignal) {
+    const size = (await lstat(job.path)).size;
+    const waitUntil = Date.now() + ASR_BUSY_WAIT_MS;
+    for (;;) {
+      signal.throwIfAborted();
+      const audio = createReadStream(job.path);
+      let done: Extract<Line, { type: 'done' }> | undefined;
+      try {
+        for await (const line of this.transcribe!(audio, size, signal)) {
+          if (line.type === 'progress')
+            job.progress = { chunk: line.chunk, totalChunks: line.totalChunks, percent: line.percent };
+          else if (line.type === 'error') throw new GatewayError(line.code);
+          else done = line;
+        }
+        return done;
+      } catch (error) {
+        // After cancellation the worker may still be releasing the previous recording.
+        if (
+          !(error instanceof GatewayError) ||
+          error.code !== 'ASR_BUSY' ||
+          job.progress ||
+          done ||
+          Date.now() >= waitUntil
+        )
+          throw error;
+      } finally {
+        audio.destroy();
+      }
+      await delay(ASR_BUSY_RETRY_MS, undefined, { signal, ref: false });
     }
   }
 }

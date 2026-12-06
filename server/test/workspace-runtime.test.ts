@@ -167,7 +167,7 @@ test('a crashed runtime is reported as failed and can be started again', async (
   });
 });
 
-test('the shared server admits only maxRunning runtimes and stops idle ones', async () => {
+test('the shared server stops idle runtimes after their last activity', async () => {
   let clock = 0;
   const { driver, started } = fakeDriver();
   await withManager(
@@ -177,8 +177,6 @@ test('the shared server admits only maxRunning runtimes and stops idle ones', as
       await manager.start('alice', a.id);
       await manager.start('alice', a.id); // already running: no second runtime
       assert.deepEqual(started, [a.id]);
-      await assert.rejects(() => manager.start('bob', b.id), code('RUNTIME_CAPACITY'));
-
       clock = 10 * 60_000;
       assert.deepEqual(await manager.sweepIdle(), [], 'not idle long enough');
       clock = 31 * 60_000;
@@ -192,6 +190,58 @@ test('the shared server admits only maxRunning runtimes and stops idle ones', as
       assert.deepEqual(await manager.sweepIdle(), [], 'activity resets the idle timer');
     },
     { driver, maxRunning: 1, idleMs: 30 * 60_000, now: () => clock },
+  );
+});
+
+test('at capacity the least recently used free slot is reclaimed without interrupting an active call', async () => {
+  let clock = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let entered!: () => void;
+  const inFlight = new Promise<void>((resolve) => (entered = resolve));
+  const { driver } = fakeDriver();
+  const start = driver.start.bind(driver);
+  driver.start = async (spec) => {
+    const handle = await start(spec);
+    handle.call = async () => {
+      entered();
+      await held;
+      return {} as never;
+    };
+    return handle;
+  };
+  await withManager(
+    async (manager) => {
+      const a = await manager.create('alice', { name: 'A' });
+      const b = await manager.create('bob', { name: 'B' });
+      const c = await manager.create('carol', { name: 'C' });
+      const d = await manager.create('dan', { name: 'D' });
+      const e = await manager.create('eve', { name: 'E' });
+      const calls = [manager.newConversation('alice', a.id)];
+      try {
+        await inFlight;
+        clock++;
+        await manager.start('bob', b.id);
+        clock++;
+        await manager.start('carol', c.id);
+        clock++;
+        await manager.start('dan', d.id);
+        assert.equal((await manager.get('alice', a.id)).state, 'running');
+        assert.equal((await manager.get('bob', b.id)).state, 'stopped');
+        assert.equal((await manager.get('carol', c.id)).state, 'running');
+        assert.equal(manager.stats().running, 3);
+
+        calls.push(manager.newConversation('carol', c.id), manager.newConversation('dan', d.id));
+        for (let i = 0; i < 100 && manager.stats().busy < 3; i++)
+          await new Promise((done) => setTimeout(done, 10));
+        assert.equal(manager.stats().busy, 3);
+        await assert.rejects(() => manager.start('eve', e.id), code('RUNTIME_CAPACITY'));
+      } finally {
+        release();
+        await Promise.all(calls);
+      }
+    },
+    { driver, maxRunning: 3, now: () => clock },
   );
 });
 

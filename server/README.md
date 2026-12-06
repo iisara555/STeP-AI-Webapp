@@ -168,7 +168,9 @@ npm run gateway        # ฟังที่ 127.0.0.1:8787 ให้ reverse pro
 
 `scripts/backup-workspace-data.mjs` สำรองทั้งโฟลเดอร์ `STEP_DATA_ROOT` (Workspace ทุกคน, quota, รายงานการใช้ AI, audit) ระหว่างที่
 Gateway ยังทำงานอยู่ได้ ไฟล์ SQLite คัดลอกด้วย online backup ของ SQLite จึงไม่ได้ไฟล์ที่เขียนค้างครึ่งทาง ไฟล์อื่นคัดลอกตรง ๆ
-ข้าม symlink และไฟล์ข้าง SQLite (`-wal`, `-shm`) ทุกไฟล์มีขนาดและ SHA-256 ใน `manifest.json` ผลลัพธ์บอกแค่จำนวน ไม่มีชื่อไฟล์หรือเนื้อหา
+ข้าม symlink ไฟล์ข้าง SQLite (`-wal`, `-shm`) และโฟลเดอร์พักเสียงดิบ `meeting-audio` ส่วนบทถอดความที่บันทึกแล้วอยู่ใน backup
+ทุกไฟล์มีขนาดและ SHA-256 ใน `manifest.json` ผลลัพธ์บอกแค่จำนวน ไม่มีชื่อไฟล์หรือเนื้อหา
+ถ้า manifest รุ่นเก่าระบุไฟล์พักเสียงดิบ คำสั่ง `verify` จะแจ้งจำนวนใน `rawAudio` และข้ามไฟล์นั้นระหว่างกู้คืน
 ต้องใช้ Node 22.16 ขึ้นไป
 
 ```bash
