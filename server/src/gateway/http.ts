@@ -42,6 +42,7 @@ import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
 import type { MeetingAudioService } from './meeting-audio.ts';
+import { isProfilePhoto, PROFILE_PHOTO_MAX_CHARS } from '../../../packages/harness-core/src/profile-photo.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
 export type GatewayOptions = {
@@ -136,6 +137,11 @@ const SaveProfile = z.object({
   display_name: z.string().max(60).default(''),
   team: z.string().max(20).default(''),
   avatar: z.string().max(20).default(''),
+  avatar_image: z
+    .string()
+    .max(PROFILE_PHOTO_MAX_CHARS)
+    .refine((value) => value === '' || isProfilePhoto(value))
+    .optional(),
   assistant_name: z.string().max(60).default(''),
   chat_language: z.enum(['auto', 'th', 'en']).default('auto'),
   personality: z.enum(['coworker', 'professional', 'concise', 'custom']).default('coworker'),

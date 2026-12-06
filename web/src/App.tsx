@@ -658,6 +658,7 @@ export function App() {
       .slice(0, 1)
       .toUpperCase(),
     avatar: memberProfile?.avatar || '',
+    picture: memberProfile?.avatar_image,
     name: shownName,
     // As on Desktop: the assistant and team once the employee has set them, otherwise the organization and role.
     detail: memberProfile
