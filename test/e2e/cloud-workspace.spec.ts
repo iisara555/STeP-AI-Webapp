@@ -128,7 +128,7 @@ test(
       await expect(composer).toHaveValue('ข้อความที่ยังพิมพ์บนมือถือ');
       await page.getByRole('button', { name: 'เปิดเมนู' }).click();
       await expect(page.getByRole('button', { name: /^งานใหม่จากคอม/ })).toBeVisible();
-      await page.getByRole('button', { name: 'ปิดเมนู' }).click();
+      await page.getByRole('button', { name: 'ปิดเมนู', exact: true }).click();
       await page
         .getByRole('combobox', { name: 'เลือก workspace' })
         .selectOption({ label: 'โครงการทดสอบจากคอม' });
