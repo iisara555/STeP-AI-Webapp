@@ -193,7 +193,7 @@ test(
 );
 
 test('the right-hand files tab previews PDF, Word, PowerPoint, images and text', async ({ page }) => {
-  await signInCloud(page, 'e2e-file-previews');
+  await signInCloud(page, 'e2e-cross-device');
   const headers = { Origin: APP, 'X-Step-Request': '1' };
   const workspace = await page.request.post(GATEWAY + '/api/workspaces', {
     headers,
