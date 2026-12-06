@@ -608,7 +608,9 @@ test('a natural-language meeting question reads the connected calendar through t
     const calls: { ownerId: string; workspaceId: string; method: string; params: any }[] = [];
     manager.host = async (ownerId, workspaceId, method, params) => {
       calls.push({ ownerId, workspaceId, method, params });
-      return { items: [{ summary: 'ประชุมทีม (สังเคราะห์)' }] };
+      return (params as any).params?.pageToken === 'follow'
+        ? { items: [{ summary: 'ประชุมทีม (สังเคราะห์)' }] }
+        : { items: [], nextPageToken: 'follow' };
     };
     provider.script((system, prompt) =>
       !system.includes('google_workspace')
@@ -635,12 +637,14 @@ test('a natural-language meeting question reads the connected calendar through t
     });
     assert.equal(result.status, 'review', String(result.code));
     assert.equal(result.answer, 'วันนี้มีประชุมทีม');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].ownerId, 'alice');
     assert.equal(calls[0].workspaceId, w.id);
     assert.equal(calls[0].method, 'googleRead');
     assert.equal(calls[0].params.sessionId, result.sessionId);
     assert.equal(calls[0].params.operation, 'calendar.events');
+    assert.equal(calls[1].params.params.pageToken, 'follow');
+    assert.equal(calls[1].params.params.timeMax, calls[0].params.params.timeMax);
 
     // A connected conversation can answer unrelated requests without reading Google.
     provider.script(() => 'สี่');
@@ -650,14 +654,14 @@ test('a natural-language meeting question reads the connected calendar through t
       google: { account: 'alice@step.example', services: ['calendar-read'] },
     });
     assert.equal(general.answer, 'สี่');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     provider.script(undefined);
 
     // A subsequent run without an active connection has no Google tool.
     const next = await manager.ask('alice', w.id, { text: 'ขอบคุณ', sessionId: result.sessionId });
     assert.equal(next.answer, 'คำตอบทดสอบ');
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   });
 });
 

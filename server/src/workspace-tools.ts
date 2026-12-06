@@ -34,6 +34,7 @@ import { fetchPublic, publicUrl } from '../../harness/desktop/electron/web-fetch
 import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { safeFileName } from './gateway/files.ts';
 import { cloudGoogleInvocation } from './google-reads.ts';
+import { readCalendarEvents } from './google-calendar.ts';
 import {
   formatGoogleWriteConfirmation,
   googleInstructions,
@@ -713,6 +714,8 @@ export function workspaceToolsHost(
           const body = calendarBodyAlias(target, a.body as Record<string, unknown> | undefined);
           if (!op.write) {
             if (body !== undefined) throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
+            if (target === 'calendar.events')
+              return { operation: target, data: await readCalendarEvents(google.read, params, signal) };
             return { operation: target, data: await google.read(target, params) };
           }
           if (!google.write || !harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
