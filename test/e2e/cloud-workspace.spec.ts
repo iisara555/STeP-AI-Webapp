@@ -100,6 +100,16 @@ test(
         data: { title: 'งานใหม่จากคอม' },
       });
       expect(second.ok()).toBe(true);
+      const project = await pc.request.post(workspaces, { headers, data: { name: 'โครงการทดสอบจากคอม' } });
+      expect(project.ok()).toBe(true);
+      const uploaded = await pc.request.post(
+        `${workspaces}/${(await project.json()).id}/files?name=${encodeURIComponent('บันทึกจากคอม.txt')}`,
+        {
+          headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+          data: Buffer.from('ข้อมูลสังเคราะห์'),
+        },
+      );
+      expect(uploaded.ok()).toBe(true);
       const sent = await pc.request.post(root + '/runs', {
         headers,
         data: { sessionId, text: 'ข้อความใหม่ที่ส่งจากคอม', useGoogle: false },
@@ -118,6 +128,13 @@ test(
       await expect(composer).toHaveValue('ข้อความที่ยังพิมพ์บนมือถือ');
       await page.getByRole('button', { name: 'เปิดเมนู' }).click();
       await expect(page.getByRole('button', { name: /^งานใหม่จากคอม/ })).toBeVisible();
+      await page.getByRole('button', { name: 'ปิดเมนู' }).click();
+      await page
+        .getByRole('combobox', { name: 'เลือก workspace' })
+        .selectOption({ label: 'โครงการทดสอบจากคอม' });
+      await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+      await page.getByRole('menuitem', { name: /^เอกสาร/ }).click();
+      await expect(page.getByRole('heading', { name: 'บันทึกจากคอม.txt' })).toBeVisible();
     } finally {
       await pc.close();
     }

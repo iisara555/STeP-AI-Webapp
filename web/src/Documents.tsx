@@ -61,13 +61,20 @@ export function Documents({
       d.tenant_id === tenant &&
       d.visibility === filter &&
       (filter === 'private' ? d.owner_id === data.user.id : d.workspace_id === workspace?.id) &&
+      (!cloud || d.workspace_id === (workspace?.id ?? null)) &&
       d.name.toLowerCase().includes(search.toLowerCase()),
   );
   const upload = async (file: File) => {
     setBusy(true);
     setNotice('');
     try {
-      await uploadFile(host, tenant, filter === 'workspace' ? workspace?.id || null : null, filter, file);
+      await uploadFile(
+        host,
+        tenant,
+        cloud || filter === 'workspace' ? (workspace?.id ?? null) : null,
+        filter,
+        file,
+      );
       await refresh();
       setNotice(cloud ? 'เก็บไฟล์แล้ว · ถามถึงไฟล์นี้ในแชตได้เลย' : 'เก็บไฟล์แล้ว · ยังไม่ได้ส่งให้ AI');
     } catch (e) {

@@ -391,14 +391,19 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     })) as T;
   }
 
-  /** The home Workspace's files as the Documents page lists them; ids and paths are `<workspace>/<file name>`. */
-  function documentRecord(workspaceId: string, userId: string, file: GatewayFile): DocumentRecord {
+  /** Each file stays private to its owner. The UI uses null for the home Workspace. */
+  function documentRecord(
+    workspaceId: string,
+    userId: string,
+    file: GatewayFile,
+    selectedWorkspaceId: string | null = null,
+  ): DocumentRecord {
     const id = `${workspaceId}/${encodeURIComponent(file.name)}`;
     return {
       id,
       tenant_id: CLOUD_TENANT,
       owner_id: userId,
-      workspace_id: null,
+      workspace_id: selectedWorkspaceId,
       visibility: 'private',
       name: file.name,
       mime: file.mime.split(';')[0],
@@ -625,8 +630,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           ),
         ),
       ),
-      workspaces.then(([first]) =>
-        first ? request<GatewayFile[]>('GET', `/api/workspaces/${first.id}/files`) : [],
+      workspaces.then((rows) =>
+        Promise.all(rows.map((ws) => request<GatewayFile[]>('GET', `/api/workspaces/${ws.id}/files`))),
       ),
       request<Skill[]>('GET', '/api/skills'),
       request<Memory[]>('GET', '/api/memories'),
@@ -686,7 +691,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         })),
       sessions,
       memories,
-      documents: files.map((file) => documentRecord(home, me.userId, file)),
+      documents: files.flatMap((group, i) =>
+        group.map((file) => documentRecord(list[i].id, me.userId, file, i === 0 ? null : list[i].id)),
+      ),
       skills,
       profiles: profile ? [profile] : [],
     };
