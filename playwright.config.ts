@@ -10,7 +10,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     launchOptions: {
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
-      args: ['--no-sandbox'],
+      args: ['--no-sandbox', '--use-fake-device-for-media-stream'],
     },
   },
   webServer: [

@@ -20,6 +20,7 @@ import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
+import { MeetingAudioService } from '../../src/gateway/meeting-audio.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import { KnowledgeService } from '../../src/gateway/knowledge.ts';
 import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
@@ -287,6 +288,7 @@ function scriptedDriver(): RuntimeDriver {
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
+const files = new FileStore(manager);
 const invited = new Set(['e2e@step.example', 'admin@step.example']);
 const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
@@ -383,7 +385,20 @@ createGateway({
   audit,
   origin: ORIGIN,
   skills: skillLibrary(),
-  files: new FileStore(manager),
+  files,
+  meetingAudio: new MeetingAudioService({
+    dataRoot,
+    files,
+    async *transcribe(audio) {
+      let size = 0;
+      for await (const chunk of audio) size += chunk.length;
+      if (size === 0) {
+        yield { type: 'error', code: 'AUDIO_TRANSCRIPTION_FAILED' };
+        return;
+      }
+      yield { type: 'done', transcript: '[00:00] ทดสอบบันทึกการประชุม', durationSec: 2, truncated: false };
+    },
+  }),
   memories: new MemoryStore(dataRoot),
   profiles,
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer

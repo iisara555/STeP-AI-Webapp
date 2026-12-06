@@ -204,6 +204,9 @@ type GatewayReceipt = {
   status: 'running' | 'done' | 'failed';
   code?: string;
   startedAt: string;
+  finishedAt?: string;
+  ocr?: { engine: string };
+  reading?: { model?: string; ocrReason?: string };
   result?: unknown;
   review?: unknown;
   reviewedAt?: string;
@@ -410,6 +413,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function toReceiptRun(check: GatewayReceipt): Promise<Run> {
+    const elapsedMs = Date.parse(check.finishedAt ?? '') - Date.parse(check.startedAt);
     return {
       id: check.id,
       tenant_id: CLOUD_TENANT,
@@ -420,7 +424,17 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       status: RECEIPT_STATUS[check.status],
       error_code: check.code ?? null,
       partial: '',
-      result: check.result ? { receipt: check.result } : null,
+      result: check.result
+        ? {
+            receipt: check.result,
+            receiptReading: {
+              source: check.ocr ? 'ocr' : 'image',
+              model: check.reading?.model,
+              ocrReason: check.reading?.ocrReason,
+              elapsedMs: Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined,
+            },
+          }
+        : null,
       created_at: check.startedAt,
     };
   }

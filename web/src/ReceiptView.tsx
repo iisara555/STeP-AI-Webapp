@@ -99,7 +99,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     [historyOpen, setHistoryOpen] = useState(false),
     // Cloud Workspace reads receipts with the organization's AI (pictures) or its Thai OCR, when either is on.
     [ocrReady, setOcrReady] = useState(true),
-    [pictures, setPictures] = useState(false),
     [receiptMode, setReceiptMode] = useState<'review' | 'packet'>('review'),
     [packetOpened, setPacketOpened] = useState(false),
     [sourceToken, setSourceToken] = useState('');
@@ -127,6 +126,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const current = items.find((item) => item.key === currentKey) || null;
   const document = current?.document || null;
   const result = current?.result || null;
+  const readingInfo = (current?.run?.result as { receiptReading?: ReceiptReading } | null)?.receiptReading;
   const uploading = items.some((item) => item.phase === 'uploading');
   const waiting = items.filter((item) => item.document && ['ready', 'failed'].includes(item.phase));
   const nextUnsaved = items.find((item) => item.key !== currentKey && item.phase === 'done' && !item.saved);
@@ -142,11 +142,8 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   useEffect(() => {
     if (!cloud) return;
     void host
-      .call<{ available: boolean; pictures?: boolean }>('receipt.status')
-      .then((status) => {
-        setOcrReady(status.available);
-        setPictures(status.pictures === true);
-      })
+      .call<{ available: boolean }>('receipt.status')
+      .then((status) => setOcrReady(status.available))
       .catch(() => {});
   }, [cloud, host]);
   useEffect(() => {
@@ -531,9 +528,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       ? 'กำลังรอคิวตรวจใบเสร็จ'
       : current?.phase === 'reading'
         ? cloud
-          ? pictures
-            ? 'AI กำลังอ่านใบเสร็จ'
-            : 'กำลังอ่านภาษาไทยด้วย Typhoon OCR ราว 1 นาที'
+          ? 'กำลังตรวจใบเสร็จ'
           : 'กำลังอ่านข้อความและจัดกลุ่มข้อมูล'
         : current?.phase === 'queued'
           ? 'รอคิวอ่าน'
@@ -846,6 +841,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                     {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
                   </button>
                 </div>
+                {readingInfo && <p className="muted">{receiptReadingLabel(readingInfo)}</p>}
                 <select
                   aria-label="ประเภทใบเสร็จ"
                   value={result.document_type}
@@ -971,7 +967,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       {consent && consent.keys.length > 0 && (
         <ConsentDialog
           cloud={cloud}
-          pictures={pictures}
           names={consent.keys.map((key) => items.find((item) => item.key === key)?.name || 'ใบเสร็จ')}
           providerName={consent.providerName}
           ai={data.ai}
@@ -981,6 +976,29 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       )}
     </div>
   );
+}
+
+type ReceiptReading = { source: 'ocr' | 'image'; model?: string; ocrReason?: string; elapsedMs?: number };
+
+const ocrReasons: Record<string, string> = {
+  'vision-disabled': 'ปิดการอ่านภาพจาก AI',
+  'file-too-large': 'ไฟล์เกินขนาดที่ส่งให้ AI อ่านภาพได้',
+  'model-text-only': 'โมเดลที่ใช้ยังอ่านภาพไม่ได้',
+  'model-list-unavailable': 'ตรวจความสามารถของโมเดลไม่ได้',
+  'image-service-error': 'บริการ AI อ่านภาพขัดข้อง',
+  'image-result-invalid': 'ผลอ่านภาพไม่อยู่ในรูปแบบที่ใช้ตรวจได้',
+};
+
+function receiptReadingLabel(info: ReceiptReading) {
+  const seconds = info.elapsedMs === undefined ? undefined : Math.round(info.elapsedMs / 1000);
+  return [
+    info.source === 'ocr' ? 'อ่านด้วย Typhoon OCR' : 'อ่านภาพด้วย AI ขององค์กร',
+    info.ocrReason && ocrReasons[info.ocrReason],
+    info.model && (info.source === 'ocr' ? `AI ตรวจข้อความด้วย ${info.model}` : info.model),
+    seconds !== undefined && `ใช้เวลา ${seconds} วินาที`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function SavedNote() {
@@ -994,7 +1012,6 @@ function SavedNote() {
 
 function ConsentDialog({
   cloud,
-  pictures,
   names,
   providerName,
   ai,
@@ -1002,7 +1019,6 @@ function ConsentDialog({
   onConfirm,
 }: {
   cloud: boolean;
-  pictures: boolean;
   names: string[];
   providerName: string;
   ai: ViewProps['data']['ai'];
@@ -1014,21 +1030,14 @@ function ConsentDialog({
     names.length === 1 ? 'นับเป็นงานหนึ่งครั้งของวันนี้' : `นับเป็นงาน ${names.length} ครั้งของวันนี้`;
   return (
     <Modal title="ส่งใบเสร็จให้ AI อ่าน" onClose={onCancel}>
-      {cloud && pictures ? (
+      {cloud ? (
         <>
           <p>
-            ส่งภาพ {what} ให้ AI ขององค์กรอ่าน {count}
-          </p>
-          <p className="muted">ตรวจผลเทียบต้นฉบับก่อนนำไปใช้</p>
-        </>
-      ) : cloud ? (
-        <>
-          <p>
-            อ่าน {what} ด้วย Typhoon OCR บนเซิร์ฟเวอร์ขององค์กร แล้วให้ AI ขององค์กรตรวจข้อความที่อ่านได้
-            ภาพไม่ถูกส่งให้ AI {count}
+            ให้ AI ขององค์กรตรวจ {what} {count}
           </p>
           <p className="muted">
-            AI เห็นเฉพาะข้อความ จึงตรวจลายเซ็นไม่ได้ ดูลายเซ็นจากต้นฉบับเอง และตรวจผลเทียบต้นฉบับก่อนนำไปใช้
+            ถ้าโมเดลรองรับ ระบบจะส่งภาพให้ AI อ่านโดยตรง หากอ่านภาพไม่ได้ Typhoon OCR
+            จะอ่านบนเซิร์ฟเวอร์ขององค์กร แล้วส่งเฉพาะข้อความให้ AI ตรวจ เทียบผลและลายเซ็นกับต้นฉบับก่อนนำไปใช้
           </p>
         </>
       ) : (
