@@ -1450,6 +1450,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'skill.read':
             return request<Skill>('GET', `/api/skills/${encodeURIComponent(String(input.key ?? ''))}`);
+          case 'skill.import':
+            return request<Skill>('POST', '/api/skills/personal', {
+              text: input.text,
+              fileName: input.fileName,
+            });
           case 'run.read': {
             const id = String(input.id);
             if (isReceiptId(id))

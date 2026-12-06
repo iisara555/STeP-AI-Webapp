@@ -418,12 +418,11 @@ test('a sandboxed runtime reaches the host loopback but not another workspace or
 test('the real runtime answers through a loopback AI endpoint from inside the Bubblewrap sandbox', async () => {
   assert.deepEqual(probeRuntimeSandbox('bwrap'), { ok: true });
   // Stands for the organization's AI gateway on 127.0.0.1; nothing leaves the machine.
-  let requests = 0;
+  const requests: string[] = [];
   const provider = createHttpServer(async (req, res) => {
-    for await (const _chunk of req) {
-      /* drain */
-    }
-    requests++;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (chunks.length) requests.push(Buffer.concat(chunks).toString('utf8'));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'คำตอบจาก sandbox' } }] })}\n\n`);
     res.end('data: [DONE]\n\n');
@@ -436,9 +435,22 @@ test('the real runtime answers through a loopback AI endpoint from inside the Bu
         const w = await manager.create('alice', { name: 'A' });
         const health = await manager.start('alice', w.id).then(() => manager.health('alice', w.id));
         assert.equal(health.ok, true);
-        const answer = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย' });
+        const instructions = 'SYNTHETIC_PERSONAL_WORKFLOW ให้เสนอชื่อสองแบบ';
+        const answer = await manager.ask('alice', w.id, {
+          text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย',
+          personalSkill: { title: 'ขั้นตอนส่วนตัว', instructions },
+        });
         assert.equal(answer.status, 'review');
-        assert.ok(requests > 0);
+        assert.ok(requests.some((body) => body.includes('<personal_skill>') && body.includes(instructions)));
+        requests.length = 0;
+        const followup = await manager.ask('alice', w.id, {
+          sessionId: answer.sessionId,
+          text: 'ช่วยตั้งชื่อโครงการอ่านหนังสือ',
+        });
+        assert.equal(followup.status, 'review');
+        assert.ok(
+          requests.length > 0 && requests.every((body) => !body.includes('SYNTHETIC_PERSONAL_WORKFLOW')),
+        );
       },
       {
         driver: processDriver({ sandbox: 'bwrap' }),

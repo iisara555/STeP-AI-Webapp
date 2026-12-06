@@ -42,6 +42,7 @@ import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
 import type { MeetingAudioService } from './meeting-audio.ts';
+import { ImportPersonalSkill, PERSONAL_SKILL_PREFIX, type PersonalSkillStore } from './personal-skills.ts';
 import { isProfilePhoto, PROFILE_PHOTO_MAX_CHARS } from '../../../packages/harness-core/src/profile-photo.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
@@ -57,6 +58,7 @@ export type GatewayOptions = {
   now?: () => number;
   /** The organization's Skills; without it the Skills routes answer an empty list and runs cannot name one. */
   skills?: SkillLibrary;
+  personalSkills?: PersonalSkillStore;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
@@ -162,7 +164,13 @@ const SaveProfile = z.object({
 });
 /** A run may carry the pictures of one turn (VISION_BYTES_MAX decoded, as base64 in JSON). */
 const RUN_BODY_LIMIT = Math.ceil(VISION_BYTES_MAX / 3) * 4 + 200_000;
-const StartRun = AskInput.omit({ memories: true, preferences: true, scheduled: true, google: true }).extend({
+const StartRun = AskInput.omit({
+  memories: true,
+  preferences: true,
+  scheduled: true,
+  google: true,
+  personalSkill: true,
+}).extend({
   useMemory: z.boolean().default(false),
   /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
   useGoogle: z.boolean().optional(),
@@ -208,6 +216,9 @@ const STATUS: Record<string, number> = {
   RUN_NOT_FOUND: 404,
   CONVERSATION_NOT_FOUND: 404,
   SKILL_NOT_FOUND: 404,
+  PERSONAL_SKILL_EXISTS: 409,
+  PERSONAL_SKILL_PRIVATE_TEXT: 400,
+  PERSONAL_SKILL_LIMIT: 409,
   FILE_NOT_FOUND: 404,
   MEMORY_NOT_FOUND: 404,
   MEMORY_INVALID: 400,
@@ -745,13 +756,41 @@ export function createGateway(options: GatewayOptions) {
       },
     ],
     ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
-    // The same list for every invited person: organization Skills only, no one's data.
-    ['GET', /^\/api\/skills$/, async () => (skills ? skills.list() : [])],
+    [
+      'GET',
+      /^\/api\/skills$/,
+      async ({ who }) => {
+        const [organization, personal] = await Promise.all([
+          skills?.list() ?? [],
+          options.personalSkills?.list(who.userId) ?? [],
+        ]);
+        return [...organization, ...personal];
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/skills\/personal$/,
+      async ({ req, who }) => {
+        if (!options.personalSkills) throw new GatewayError('NOT_FOUND');
+        const input = parseBody(ImportPersonalSkill, await readJson(req, 120_000));
+        try {
+          const saved = await options.personalSkills.add(who.userId, input);
+          audit({ actor: who.userId, action: 'personal-skill.add', outcome: 'saved' });
+          return saved;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'PACK_SKILL_INVALID')
+            throw new GatewayError('INVALID_INPUT');
+          throw error;
+        }
+      },
+    ],
     [
       'GET',
       /^\/api\/skills\/([a-z0-9][a-z0-9-]{0,80})$/,
-      async ({ params }) => {
-        const skill = await skills?.read(params[0]);
+      async ({ who, params }) => {
+        const skill = params[0].startsWith(PERSONAL_SKILL_PREFIX)
+          ? await options.personalSkills?.get(who.userId, params[0])
+          : await skills?.read(params[0]);
         if (!skill) throw new GatewayError('SKILL_NOT_FOUND');
         return skill;
       },
@@ -1047,7 +1086,12 @@ export function createGateway(options: GatewayOptions) {
         if (input.aiSource === 'local' && !options.localAi) throw new GatewayError('LOCAL_AI_NOT_CONFIGURED');
         // The organization's local model reads text only; pictures go to the cloud reader.
         if (input.images && input.aiSource === 'local') throw new GatewayError('VISION_LOCAL_UNSUPPORTED');
-        if (input.skill && !(await skills?.usable(input.skill))) throw new GatewayError('SKILL_NOT_FOUND');
+        const personal = input.skill?.startsWith(PERSONAL_SKILL_PREFIX)
+          ? await options.personalSkills?.get(who.userId, input.skill)
+          : undefined;
+        if (input.skill && !personal && !(await skills?.usable(input.skill)))
+          throw new GatewayError('SKILL_NOT_FOUND');
+        if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
@@ -1058,6 +1102,12 @@ export function createGateway(options: GatewayOptions) {
         res.statusCode = 202;
         return runs.start(who.userId, params[0], {
           ...input,
+          ...(personal
+            ? {
+                skill: undefined,
+                personalSkill: { title: personal.title, instructions: personal.instructions },
+              }
+            : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
           ...(preferences ? { preferences } : {}),
           ...(connection ? { google: { account: connection.email, services: connection.services } } : {}),

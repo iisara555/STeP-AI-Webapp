@@ -117,6 +117,7 @@ export const VisionImages = z
     message: 'pictures too large',
   });
 
+export const PERSONAL_SKILL_CHARS = 18_000;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),
@@ -130,6 +131,13 @@ export const AskInput = z.object({
   skill: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,80}$/)
+    .optional(),
+  /** Resolved and authorized by the Gateway for one turn, never from the browser's request body. */
+  personalSkill: z
+    .object({
+      title: z.string().min(1).max(120),
+      instructions: z.string().min(1).max(PERSONAL_SKILL_CHARS),
+    })
     .optional(),
   /**
    * A drafting page's document (TOR, memo…): the run revises this conversation's draft with that tool's Skill and

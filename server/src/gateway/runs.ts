@@ -109,6 +109,7 @@ export class RunService {
       | 'text'
       | 'sessionId'
       | 'skill'
+      | 'personalSkill'
       | 'documentTool'
       | 'claimPacketId'
       | 'sourceText'
@@ -173,6 +174,7 @@ export class RunService {
           text: input.text,
           sessionId,
           skill: input.skill,
+          ...(input.personalSkill ? { personalSkill: input.personalSkill } : {}),
           documentTool: input.documentTool,
           memories: input.memories,
           preferences: input.preferences,

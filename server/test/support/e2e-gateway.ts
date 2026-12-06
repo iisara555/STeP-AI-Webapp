@@ -17,6 +17,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
@@ -404,6 +405,7 @@ createGateway({
   audit,
   origin: ORIGIN,
   skills: skillLibrary(),
+  personalSkills: new PersonalSkillStore(dataRoot),
   files,
   meetingAudio: new MeetingAudioService({
     dataRoot,

@@ -469,6 +469,24 @@ export function errorView(code: string): ErrorView {
       action: 'เลือกไฟล์ใหม่',
       retry: false,
     },
+    PERSONAL_SKILL_EXISTS: {
+      title: 'มี Skill ส่วนตัวชื่อนี้แล้ว',
+      detail: 'เปลี่ยน name ในส่วนหัวของไฟล์แล้วลองใหม่',
+      action: 'แก้ชื่อ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_PRIVATE_TEXT: {
+      title: 'พบข้อมูลส่วนบุคคลหรือความลับใน Skill',
+      detail: 'นำข้อมูลดังกล่าวออกจากคำแนะนำก่อนบันทึก',
+      action: 'แก้คำแนะนำ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_LIMIT: {
+      title: 'จำนวน Skill ส่วนตัวถึงขีดจำกัด',
+      detail: 'บัญชีหนึ่งบันทึกได้สูงสุด 50 Skill',
+      action: 'ดู Skill',
+      retry: false,
+    },
     FILE_INVALID: {
       title: 'เปิดไฟล์นี้ไม่ได้',
       detail: 'ตรวจว่าไฟล์เปิดได้ในเครื่อง และบันทึกใหม่เป็น PDF รูปภาพ หรือไฟล์ Office ที่รองรับ',
