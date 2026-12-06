@@ -292,7 +292,10 @@ function scriptedDriver(): RuntimeDriver {
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
 const files = new FileStore(manager);
-const invited = new Set(['e2e@step.example', 'admin@step.example']);
+const invitesFile = join(dataRoot, 'invites.txt');
+await writeFile(invitesFile, 'e2e@step.example\nadmin@step.example\nnew@step.example\n', { mode: 0o600 });
+const invites = fileInvites(invitesFile, new Set(['step.example']));
+const invited = () => invites.list();
 const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
@@ -327,7 +330,7 @@ await ledger.record({
 });
 const ai = createAiProxy({
   authenticate,
-  invited: () => invited,
+  invited,
   admins,
   internal: tokens,
   key: 'synthetic',
@@ -382,8 +385,6 @@ accounts.profile('g90000000000000000002', 'e2e@step.example', signedInAt, {
   name: 'สมใจ ทดสอบ',
   picture: 'https://lh3.googleusercontent.com/a/synthetic-staff=s96-c',
 });
-const invitesFile = join(dataRoot, 'invites.txt');
-await writeFile(invitesFile, [...invited, 'new@step.example'].join('\n') + '\n', { mode: 0o600 });
 const syntheticPhoto = (hue: number) =>
   'data:image/svg+xml;base64,' +
   Buffer.from(
@@ -391,7 +392,7 @@ const syntheticPhoto = (hue: number) =>
   ).toString('base64');
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
-  sessions: { store: sessionStore, invited: () => invited, admins },
+  sessions: { store: sessionStore, invited, admins },
   localAi: { model: 'synthetic-local' },
   organizationAi: {
     baseUrl: `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`,
@@ -436,7 +437,7 @@ createGateway({
   }),
   feedbackStore,
   accounts,
-  invites: fileInvites(invitesFile, new Set(['step.example'])),
+  invites,
   admins,
   presence: new Presence(),
   photos: { get: async (url) => syntheticPhoto(url.includes('admin') ? 28 : 200) },
