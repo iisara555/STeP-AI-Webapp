@@ -4,8 +4,9 @@
 // Zero Data Retention, and stops a person, department or the whole organization at its monthly cap.
 // Prompts and answers pass through in memory only: nothing here logs or stores their text.
 import { randomUUID, createHash } from 'node:crypto';
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import { z } from 'zod';
+import type { KnowledgeFeedFile } from './knowledge-feed.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
@@ -14,6 +15,9 @@ import {
   userCapUsd,
   defaultModel,
   defaultImageModel,
+  inputModalities,
+  readerFor,
+  openTo,
   OpenRouterModelId,
   type AiGatewayConfig,
   type AiImageModel,
@@ -27,6 +31,8 @@ export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 const BODY_LIMIT = 24 * 1024 * 1024;
 const RESPONSE_LIMIT = 8 * 1024 * 1024;
 const CATALOG_TTL_MS = 5 * 60_000;
+/** One upstream chat call; longer than Desktop's 20-minute model step so the step decides when to stop. */
+export const UPSTREAM_TIMEOUT_MS = 30 * 60_000;
 const pricePerMillion = z
   .string()
   .trim()
@@ -87,6 +93,8 @@ export type AiProxyOptions = {
   /** Delays before asking OpenRouter for the cost of a request whose stream ended early (tests shorten them). */
   admins?: Set<string>;
   settleDelaysMs?: number[];
+  /** Web-edited organization knowledge for Desktop (knowledge-feed.ts); unset = no knowledge feed here. */
+  knowledge?: (path: string) => Promise<KnowledgeFeedFile | undefined>;
 };
 
 type Who = Identity & { cloud?: boolean; adminOnly?: boolean };
@@ -294,6 +302,12 @@ export function createAiProxy(options: AiProxyOptions) {
     body.model = model.upstream;
     body.max_tokens = Math.max(1, Math.min(asked ?? model.maxOutputTokens, model.maxOutputTokens));
     if (body.stream === true) body.stream_options = { include_usage: true };
+    if (model.endpoint) {
+      // The organization's own server: plain OpenAI fields only, nothing OpenRouter-specific and no pseudonym.
+      delete body.reasoning;
+      if (model.endpoint.reasoningEffort) body.reasoning_effort = model.endpoint.reasoningEffort;
+      return body;
+    }
     body.usage = { include: true };
     // Zero Data Retention and no training on our prompts, on every request, whatever the account settings are.
     const providers = model.providers ?? config.providers;
@@ -314,7 +328,7 @@ export function createAiProxy(options: AiProxyOptions) {
     model: AiModel,
     estimateTokens: number,
   ): Promise<Cost> {
-    if (generationId && /^[\w-]{1,120}$/.test(generationId)) {
+    if (!model.endpoint && generationId && /^[\w-]{1,120}$/.test(generationId)) {
       for (const delay of settleDelays) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
@@ -346,19 +360,25 @@ export function createAiProxy(options: AiProxyOptions) {
   async function chat(req: IncomingMessage, res: ServerResponse, who: Who) {
     const config = await settings();
     const input = await readJson(req);
-    const asked = config.models.find((m) => m.id === input.model);
+    const asked = config.models.find((m) => m.id === input.model && openTo(m, who.email));
     if (!asked) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
     const key = await openRouterKey();
-    // Task-based routing: a picture or PDF sent to the default model uses the configured reader first.
-    const imageModel = config.models.find((m) => m.id === config.routes.images);
-    const attachmentRoute = imageModel && carriesAttachment(input.messages) && asked === defaultModel(config);
-    const selected = who.cloud && !attachmentRoute ? await selectedCloudModelId() : null;
-    const modelForChat = selected ? await cloudModel(config, selected, key) : undefined;
-    if (selected?.includes('/') && !modelForChat)
+    // Task-based routing: a picture or PDF sent to the default model, or to a model that cannot read pictures, uses
+    // the configured reader first.
+    const imageModel = carriesAttachment(input.messages) ? readerFor(config, asked) : undefined;
+    const attachmentRoute = Boolean(imageModel);
+    // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
+    // model for official documents) is kept.
+    const selected =
+      who.cloud && !attachmentRoute && asked === defaultModel(config) ? await selectedCloudModelId() : null;
+    const pickedForChat = selected ? await cloudModel(config, selected, key) : undefined;
+    // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
+    const modelForChat = pickedForChat && openTo(pickedForChat, who.email) ? pickedForChat : undefined;
+    if (selected?.includes('/') && !pickedForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
-    const first = attachmentRoute ? imageModel : (modelForChat ?? asked);
+    const first = imageModel ?? modelForChat ?? asked;
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
@@ -376,7 +396,7 @@ export function createAiProxy(options: AiProxyOptions) {
           const reason = await upstreamError(response);
           console.error('ai upstream', response.status, reason.code, model.id);
           await record('error', costOf(model, {}));
-          const fallback = config.models.find((m) => m.id === model.fallback);
+          const fallback = config.models.find((m) => m.id === model.fallback && openTo(m, who.email));
           // Providers down, overloaded or none left under our data rules: try the stand-in once.
           if (fallback && attempt === 0 && retryable(response.status) && !abort.signal.aborted) {
             model = fallback;
@@ -387,9 +407,48 @@ export function createAiProxy(options: AiProxyOptions) {
         const body = upstreamBody(input, model, config, who);
         // Rough size of the prompt in tokens, only for estimating a request OpenRouter never reported on.
         const estimateTokens = Math.ceil(JSON.stringify(body).length / 3);
-        if (input.stream === true)
-          await stream(response, res, abort.signal, model, record, estimateTokens, settle);
-        else {
+        if (input.stream === true) {
+          let result = await stream(
+            response,
+            res,
+            abort.signal,
+            model,
+            record,
+            estimateTokens,
+            settle,
+            false,
+          );
+          // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
+          // reasoning off, then on the model's emptyAnswerFallback. The client sees one stream that ends in an answer.
+          for (const next of emptyAnswerPlan(input, model, config)) {
+            if (!result.empty || abort.signal.aborted) break;
+            const again = await callUpstream(next.input, next.model, config, who, abort.signal);
+            if (!again) break;
+            const recordAgain = recorder(who, department, next.model);
+            if (!again.ok) {
+              const reason = await upstreamError(again);
+              console.error('ai upstream', again.status, reason.code, next.model.id, 'empty-answer retry');
+              await recordAgain('error', costOf(next.model, {}));
+              continue;
+            }
+            const estimateAgain = Math.ceil(
+              JSON.stringify(upstreamBody(next.input, next.model, config, who)).length / 3,
+            );
+            result = await stream(
+              again,
+              res,
+              abort.signal,
+              next.model,
+              recordAgain,
+              estimateAgain,
+              settle,
+              true,
+            );
+          }
+          // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
+          if (result.empty) for (const event of result.tail) res.write(event);
+          res.end();
+        } else {
           const text = await readLimited(response, RESPONSE_LIMIT);
           let data: any;
           try {
@@ -539,6 +598,7 @@ export function createAiProxy(options: AiProxyOptions) {
     who: Who,
     signal: AbortSignal,
   ): Promise<Response | undefined> {
+    if (model.endpoint) return ownServer(input, model, config, who, signal);
     const key = await openRouterKey();
     try {
       return await request(`${upstream}/chat/completions`, {
@@ -550,11 +610,56 @@ export function createAiProxy(options: AiProxyOptions) {
         },
         body: JSON.stringify(upstreamBody(input, model, config, who)),
         redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]),
+        // A long draft (a TOR past 30,000 tokens) can stream for many minutes on a slow provider.
+        signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
       });
     } catch {
       if (signal.aborted) return undefined;
       throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+    }
+  }
+
+  /**
+   * One call to the organization's own server. A missing address, a server that does not start answering in time or
+   * cannot be reached comes back as a 503 response, so the model's fallback answers instead of the person seeing an
+   * error. Undefined when the employee went away.
+   */
+  async function ownServer(
+    input: Record<string, unknown>,
+    model: AiModel,
+    config: AiGatewayConfig,
+    who: Who,
+    signal: AbortSignal,
+  ): Promise<Response | undefined> {
+    const endpoint = model.endpoint!;
+    const down = (code: string) =>
+      new Response(JSON.stringify({ error: { code, message: code } }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      });
+    const base = await ownServerUrl(endpoint.baseUrlFile);
+    if (!base) return down('endpoint_not_set');
+    const key = endpoint.keyFile ? await ownServerKey(endpoint.keyFile) : undefined;
+    if (endpoint.keyFile && !key) return down('endpoint_key_missing');
+    const connect = new AbortController();
+    const timer = setTimeout(() => connect.abort(), endpoint.connectTimeoutSeconds * 1000);
+    try {
+      return await request(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(upstreamBody(input, model, config, who)),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, connect.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      });
+    } catch {
+      if (signal.aborted) return undefined;
+      return down(connect.signal.aborted ? 'endpoint_timeout' : 'endpoint_unreachable');
+    } finally {
+      // Only the wait for the first answer is limited; a long answer may stream on.
+      clearTimeout(timer);
     }
   }
 
@@ -632,13 +737,44 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'GET' && path === '/v1/models') {
         const config = await settings();
         const first = defaultModel(config);
-        const models = [first, ...config.models.filter((m) => m !== first)];
+        const models = [first, ...config.models.filter((m) => m !== first && openTo(m, who.email))];
         return send(res, 200, {
           object: 'list',
-          data: models.map((m) => ({ id: m.id, name: m.label, object: 'model', owned_by: 'step' })),
+          // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
+          data: models.map((m) => {
+            const inputs = inputModalities(config, m);
+            return {
+              id: m.id,
+              name: m.label,
+              object: 'model',
+              owned_by: 'step',
+              max_completion_tokens: m.maxOutputTokens,
+              // The window staff apps may fill, so Desktop keeps long chats within it instead of its 48,000 default.
+              ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              top_provider: {
+                max_completion_tokens: m.maxOutputTokens,
+                ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              },
+              // Desktop offers reading a picture or a scanned PDF only on a model listed with "image".
+              ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
+            };
+          }),
         });
       }
       if (req.method === 'POST' && path === '/v1/chat/completions') return await chat(req, res, who);
+      if (req.method === 'GET' && path.startsWith('/v1/knowledge/')) {
+        // 404 tells Desktop this server does not manage knowledge, so it keeps its usual Knowledge Pack source.
+        const file = await options.knowledge?.(path.slice('/v1/knowledge/'.length));
+        if (!file)
+          throw new ProxyError(404, 'knowledge_not_managed', 'ไม่มีคลังความรู้ขององค์กรบนเครื่องนี้');
+        res.writeHead(200, {
+          'content-type': file.type,
+          'content-length': String(file.body.length),
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        return void res.end(file.body);
+      }
       if (req.method === 'GET' && path === '/v1/images/models') {
         const config = await settings();
         const first = defaultImageModel(config);
@@ -699,6 +835,11 @@ export function createAiProxy(options: AiProxyOptions) {
   });
 }
 
+/**
+ * Pass one upstream stream to the client, event by event, watching for the final usage figure and for an empty answer.
+ * When the stream ends normally with no answer text and no tool call, its end (the finish event and [DONE]) is held
+ * back and returned, so the caller can ask again behind the same response. The caller ends the response.
+ */
 async function stream(
   response: Response,
   res: ServerResponse,
@@ -707,57 +848,145 @@ async function stream(
   record: (outcome: UsageEntry['outcome'], cost: Cost) => Promise<void>,
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
-) {
-  res.writeHead(200, {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-accel-buffering': 'no',
-  });
+  started: boolean,
+): Promise<{ empty: boolean; tail: string[] }> {
+  if (!started)
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    });
   let usage: unknown;
   let generationId: string | undefined;
+  // Sizes only, never the text: enough to tell an empty answer (reasoning and no reply) from a cut stream in the log.
+  let answerChars = 0;
+  let reasoningChars = 0;
+  let toolCalls = false;
+  let finishReason = '';
+  let ended = false;
+  let holding = false;
+  const tail: string[] = [];
   let pending = '';
   const decoder = new TextDecoder();
   const reader = response.body!.getReader();
-  // Watch the events go by for the final usage figure; the bytes reach the client unchanged.
-  const watch = (text: string) => {
-    pending += text;
-    let end: number;
-    while ((end = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, end).trim();
-      pending = pending.slice(end + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]' || !data.startsWith('{')) continue;
+  const write = async (event: string) => {
+    if (holding) {
+      tail.push(event);
+      return;
+    }
+    if (!res.write(event)) await new Promise((resolve) => res.once('drain', resolve));
+  };
+  // Events reach the client unchanged; only an empty answer's end is held back.
+  const take = async (event: string) => {
+    for (const line of event.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const data = trimmed.slice(5).trim();
+      if (data === '[DONE]') {
+        ended = true;
+        continue;
+      }
+      if (!data.startsWith('{')) continue;
       try {
-        const event = JSON.parse(data);
-        if (typeof event.id === 'string') generationId ??= event.id;
-        if (event.usage) usage = event.usage;
+        const parsed = JSON.parse(data);
+        if (typeof parsed.id === 'string') generationId ??= parsed.id;
+        if (parsed.usage) usage = parsed.usage;
+        for (const choice of Array.isArray(parsed.choices) ? parsed.choices : []) {
+          const delta = choice?.delta;
+          if (typeof delta?.content === 'string') answerChars += delta.content.length;
+          if (typeof delta?.reasoning === 'string') reasoningChars += delta.reasoning.length;
+          else if (typeof delta?.reasoning_content === 'string')
+            reasoningChars += delta.reasoning_content.length;
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) toolCalls = true;
+          if (delta?.function_call) toolCalls = true;
+          if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+        }
       } catch {
         // not ours to judge; the client parses the stream
       }
     }
-    if (pending.length > 1_000_000) pending = '';
+    if (!holding && (finishReason === 'stop' || ended) && !answerChars && !toolCalls) holding = true;
+    await write(event);
   };
   let finished = false;
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      watch(decoder.decode(chunk.value, { stream: true }));
-      if (!res.write(chunk.value)) await new Promise((resolve) => res.once('drain', resolve));
+      pending += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary: number;
+      while ((boundary = pending.indexOf('\n\n')) >= 0) {
+        await take(pending.slice(0, boundary + 2));
+        pending = pending.slice(boundary + 2);
+      }
+      // A single event this large is not a chat delta; pass it on rather than hold it in memory.
+      if (pending.length > 1_000_000) {
+        await write(pending);
+        pending = '';
+      }
     }
+    pending += decoder.decode();
+    if (pending) await take(pending);
     finished = true;
   } catch {
     // the client went away or the upstream stream broke
   } finally {
     await reader.cancel().catch(() => {});
-    res.end();
   }
-  // Recording happens after the response has ended so a slow cost lookup never holds the client.
+  // Recording happens after the stream has ended so a slow cost lookup never holds the client.
   const outcome = signal.aborted ? 'cancelled' : finished ? 'ok' : 'error';
+  const empty = outcome === 'ok' && holding;
+  if (empty)
+    console.error(
+      'ai stream empty answer',
+      model.id,
+      finishReason || 'no-finish',
+      `reasoning=${reasoningChars}`,
+    );
+  else if (holding) for (const event of tail.splice(0)) if (!res.writableEnded) res.write(event);
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
     (cost) => record(outcome, cost),
   );
+  return { empty, tail };
+}
+
+/**
+ * The base URL of the organization's own server, from a file an administrator updates when the tunnel address changes.
+ * Only https, or http to this machine, so a typo cannot send prompts in the clear across the network.
+ */
+async function ownServerUrl(path: string) {
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim().replace(/\/+$/, '');
+  if (!text || text.length > 400) return undefined;
+  try {
+    const url = new URL(text);
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash) return undefined;
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && local)) return text;
+  } catch {
+    // not a URL
+  }
+  return undefined;
+}
+
+/** The own server's key: one line, from a file only its owner can read (like the OpenRouter key file). */
+async function ownServerKey(path: string) {
+  const info = await stat(path).catch(() => null);
+  if (!info || info.mode & 0o077) {
+    if (info) console.error('ไฟล์ key ของเซิร์ฟเวอร์ AI ต้อง chmod 600 จึงยังไม่ใช้');
+    return undefined;
+  }
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim();
+  return /^[\x21-\x7e]{8,500}$/.test(text) ? text : undefined;
+}
+
+/** The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. */
+function emptyAnswerPlan(input: Record<string, unknown>, model: AiModel, config: AiGatewayConfig) {
+  const plan: { input: Record<string, unknown>; model: AiModel }[] = [
+    { input: { ...input, reasoning: { enabled: false } }, model },
+  ];
+  const fallback = config.models.find((m) => m.id === model.emptyAnswerFallback);
+  if (fallback) plan.push({ input, model: fallback });
+  return plan;
 }
 
 type Cost = Pick<

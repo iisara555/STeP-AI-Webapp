@@ -1,5 +1,18 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Download, FileImage, Receipt, RotateCw, ScanText, Upload } from './icons.tsx';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  FileImage,
+  Image as ImageIcon,
+  Receipt,
+  RotateCw,
+  ScanText,
+  Upload,
+  X,
+} from './icons.tsx';
 import type { DocumentRecord, ReceiptResult, Run } from '../../packages/harness-core/src/contracts.ts';
 import { RECEIPT_BUYER, errorView } from '../../packages/harness-core/src/index.ts';
 import type { ViewProps } from './App.tsx';
@@ -19,27 +32,105 @@ const types: Record<ReceiptResult['document_type'], string> = {
   unknown: 'ยังระบุประเภทไม่ได้',
 };
 const statuses = { found: 'พบข้อมูล', missing: 'ไม่พบ', uncertain: 'อ่านไม่ชัด', mismatch: 'ข้อมูลไม่ตรง' };
+
+/**
+ * Picture types the camera may hand over. Listing them (not image/*) makes iOS Safari convert a HEIC photo to JPEG,
+ * which the Gateway and the image worker both read.
+ */
+const CAMERA_ACCEPT = 'image/jpeg,image/png,image/webp';
+const FILE_ACCEPT = '.jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf';
+const CAMERA_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+/** Errors while polling a check that only mean "ask again later"; the check itself goes on. */
+const RETRY_READ = new Set(['NETWORK_ERROR', 'SERVER_ERROR', 'INTERNAL_ERROR', 'DATA_ERROR']);
+const HISTORY_SHOWN = 8;
+
+type Phase = 'uploading' | 'ready' | 'queued' | 'reading' | 'done' | 'failed';
+/** One receipt on this page: a photo just taken, a file picked, a stored file or an earlier check. */
+type Item = {
+  key: string;
+  name: string;
+  /** The file as picked on this device; none for stored files and earlier checks. */
+  file: File | null;
+  /** Object URL of `file` when it is a picture, for the strip and the preview. */
+  thumb: string;
+  document: DocumentRecord | null;
+  phase: Phase;
+  rotation: number;
+  warnings: string[];
+  run: Run | null;
+  result: ReceiptResult | null;
+  confirmed: boolean;
+  saved: boolean;
+  error?: string;
+};
+
+const codeOf = (e: unknown) =>
+  e instanceof ApiError ? e.code : e instanceof Error ? e.message : 'NETWORK_ERROR';
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const two = (n: number) => String(n).padStart(2, '0');
+
+/** Phone cameras name every photo alike ("image.jpg" on iPhone); give each one a name staff can find later. */
+function namedCapture(file: File, index: number, at: Date) {
+  const ext = CAMERA_EXT[file.type];
+  if (!ext) return file;
+  const stamp = `${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`;
+  return new File([file], `ใบเสร็จ-${stamp}${index ? '-' + (index + 1) : ''}.${ext}`, {
+    type: file.type,
+    lastModified: file.lastModified,
+  });
+}
+
+function isTouch() {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
 export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
-  const [document, setDocument] = useState<DocumentRecord | null>(null),
+  const [items, setItemsState] = useState<Item[]>([]),
+    [currentKey, setCurrentKeyState] = useState(''),
     [preview, setPreview] = useState(''),
-    [busy, setBusy] = useState(false),
-    [consent, setConsent] = useState<{ providerName: string; providerConsent?: string } | null>(null),
-    [run, setRun] = useState<Run | null>(null),
-    [result, setResult] = useState<ReceiptResult | null>(null),
-    [confirmed, setConfirmed] = useState(false),
-    [saved, setSaved] = useState(false),
-    [warnings, setWarnings] = useState<string[]>([]),
+    [consent, setConsent] = useState<{
+      keys: string[];
+      providerName: string;
+      providerConsent?: string;
+    } | null>(null),
+    [reading, setReading] = useState(false),
+    [progress, setProgress] = useState<{ index: number; total: number } | null>(null),
     [history, setHistory] = useState<Run[]>([]),
-    [rotation, setRotation] = useState(0),
-    // Cloud Workspace reads receipts with the organization's Thai OCR on its own server, when that is running.
+    [historyOpen, setHistoryOpen] = useState(false),
+    // Cloud Workspace reads receipts with the organization's AI (pictures) or its Thai OCR, when either is on.
     [ocrReady, setOcrReady] = useState(true),
     [receiptMode, setReceiptMode] = useState<'review' | 'packet'>('review'),
     [packetOpened, setPacketOpened] = useState(false),
     [sourceToken, setSourceToken] = useState('');
   const cloud = cloudMode();
-  const input = useRef<HTMLInputElement>(null),
-    localFile = useRef<File | null>(null),
-    current = useRef(0);
+  const touch = useMemo(isTouch, []);
+  const fileInput = useRef<HTMLInputElement>(null),
+    cameraInput = useRef<HTMLInputElement>(null),
+    itemsRef = useRef<Item[]>([]),
+    currentRef = useRef(''),
+    uploads = useRef<Promise<unknown>>(Promise.resolve()),
+    /** Bumped on unmount and tenant change, so uploads and reads of the old page stop touching state. */
+    generation = useRef(0);
+
+  const setItems = (edit: (prev: Item[]) => Item[]) => {
+    itemsRef.current = edit(itemsRef.current);
+    setItemsState(itemsRef.current);
+  };
+  const patch = (key: string, change: Partial<Item>) =>
+    setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...change } : item)));
+  const select = (key: string) => {
+    currentRef.current = key;
+    setCurrentKeyState(key);
+  };
+
+  const current = items.find((item) => item.key === currentKey) || null;
+  const document = current?.document || null;
+  const result = current?.result || null;
+  const readingInfo = (current?.run?.result as { receiptReading?: ReceiptReading } | null)?.receiptReading;
+  const uploading = items.some((item) => item.phase === 'uploading');
+  const waiting = items.filter((item) => item.document && ['ready', 'failed'].includes(item.phase));
+  const nextUnsaved = items.find((item) => item.key !== currentKey && item.phase === 'done' && !item.saved);
+
   const receipts = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
@@ -47,6 +138,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       d.status === 'ready' &&
       (d.mime.startsWith('image/') || d.mime === 'application/pdf'),
   );
+
   useEffect(() => {
     if (!cloud) return;
     void host
@@ -55,15 +147,42 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       .catch(() => {});
   }, [cloud, host]);
   useEffect(() => {
+    const mine = ++generation.current;
     void host
       .call<Run[]>('receipt.history', { tenant })
-      .then(setHistory)
+      .then((runs) => mine === generation.current && setHistory(runs))
       .catch(() => {});
     return () => {
-      current.current++;
+      generation.current++;
+      for (const item of itemsRef.current) if (item.thumb) URL.revokeObjectURL(item.thumb);
+      itemsRef.current = [];
+      setItemsState([]);
+      select('');
+      setReading(false);
     };
   }, [tenant, host]);
+  // The preview, and the fingerprint the packet uses to recognise this exact file.
   useEffect(() => {
+    const item = itemsRef.current.find((i) => i.key === currentKey);
+    if (item?.file) {
+      let active = true;
+      if (item.thumb) setPreview(item.thumb);
+      void item.file
+        .arrayBuffer()
+        .then((bytes) => crypto.subtle.digest('SHA-256', bytes))
+        .then((digest) => {
+          if (active)
+            setSourceToken(
+              Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''),
+            );
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+        setPreview('');
+        setSourceToken('');
+      };
+    }
     if (!document?.object_path) {
       setPreview('');
       setSourceToken('');
@@ -91,167 +210,272 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       setPreview('');
       setSourceToken('');
     };
-  }, [document?.id, host]);
-  useEffect(() => {
-    if (!run || !['queued', 'running'].includes(run.status)) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      let awaitingResult = true;
-      try {
-        const value = await host.call<Run>('run.read', { tenant, id: run.id });
-        if (!active) return;
-        setRun(value);
-        awaitingResult = ['queued', 'running'].includes(value.status);
-        if (value.status === 'completed') {
-          const receipt = (value.result as { receipt?: ReceiptResult })?.receipt;
-          if (!receipt) throw new Error('PROVIDER_STREAM_INVALID');
-          setResult(receipt);
-          setConfirmed(false);
-          setSaved(false);
-          setBusy(false);
-          const records = await host.call<Run[]>('receipt.history', { tenant });
-          if (active) setHistory(records);
-        } else if (['failed', 'cancelled', 'interrupted'].includes(value.status)) {
-          setBusy(false);
-          if (value.error_code) fail(new Error(value.error_code));
-        } else timer = setTimeout(poll, 1500);
-      } catch (e) {
-        if (active) {
-          fail(e);
-          const code = e instanceof ApiError ? e.code : e instanceof Error ? e.message : 'NETWORK_ERROR';
-          if (
-            awaitingResult &&
-            ['NETWORK_ERROR', 'SERVER_ERROR', 'INTERNAL_ERROR', 'DATA_ERROR'].includes(code)
-          ) {
-            // Only retry reading the existing job; never start another OCR request here.
-            timer = setTimeout(poll, 5000);
-          } else setBusy(false);
+  }, [currentKey, document?.id, host]);
+
+  /** Stores each picked file (and its prepared copy) one after another, in the order they were picked. */
+  const add = (list: File[], camera: boolean) => {
+    if (!list.length) return;
+    const at = new Date();
+    const fresh: Item[] = list.map((picked, i) => {
+      const file = camera ? namedCapture(picked, i, at) : picked;
+      return {
+        key: crypto.randomUUID(),
+        name: file.name,
+        file,
+        thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : '',
+        document: null,
+        phase: 'uploading',
+        rotation: 0,
+        warnings: [],
+        run: null,
+        result: null,
+        confirmed: false,
+        saved: false,
+      };
+    });
+    setItems((prev) => [...prev, ...fresh]);
+    // Stay on a result being reviewed; otherwise show the newest receipt.
+    const shown = itemsRef.current.find((item) => item.key === currentRef.current);
+    if (!shown || shown.phase !== 'done' || shown.saved) select(fresh[0].key);
+    const mine = generation.current;
+    uploads.current = uploads.current
+      .catch(() => {})
+      .then(async () => {
+        for (const item of fresh) {
+          if (mine !== generation.current) return;
+          try {
+            const doc = await uploadFile(host, tenant, null, 'private', item.file!);
+            if (mine !== generation.current) return;
+            let warnings: string[] = [];
+            if (item.file!.type.startsWith('image/')) {
+              const prepared = await prepareReceipt(item.file!);
+              await uploadFile(host, tenant, null, 'private', prepared.file, doc.id);
+              warnings = prepared.warnings;
+            }
+            if (mine === generation.current) patch(item.key, { document: doc, phase: 'ready', warnings });
+          } catch (e) {
+            if (mine !== generation.current) return;
+            remove(item.key);
+            fail(e);
+          }
         }
-      }
-    };
-    timer = setTimeout(poll, 1000);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [run?.id, tenant, host]);
-  const upload = async (file: File) => {
-    setBusy(true);
-    setResult(null);
-    setRun(null);
-    setConfirmed(false);
-    setSaved(false);
-    setWarnings([]);
-    setRotation(0);
-    localFile.current = file;
-    const token = ++current.current;
-    try {
-      const doc = await uploadFile(host, tenant, null, 'private', file);
-      if (token !== current.current) return;
-      setDocument(doc);
-      if (file.type.startsWith('image/')) {
-        const prepared = await prepareReceipt(file);
-        await uploadFile(host, tenant, null, 'private', prepared.file, doc.id);
-        if (token === current.current) setWarnings(prepared.warnings);
-      }
-      await refresh();
-    } catch (e) {
-      fail(e);
-    } finally {
-      if (token === current.current) setBusy(false);
-      if (input.current) input.current.value = '';
+        if (mine === generation.current) await refresh();
+      });
+  };
+  const remove = (key: string) => {
+    const index = itemsRef.current.findIndex((item) => item.key === key);
+    const item = itemsRef.current[index];
+    if (!item) return;
+    if (item.thumb) URL.revokeObjectURL(item.thumb);
+    setItems((prev) => prev.filter((i) => i.key !== key));
+    if (currentRef.current === key) {
+      const rest = itemsRef.current;
+      select(rest[Math.min(index, rest.length - 1)]?.key || '');
     }
   };
   const rotate = async () => {
-    if (!document || !localFile.current) return;
-    setBusy(true);
-    const next = (rotation + 90) % 360;
+    if (!current?.document || !current.file) return;
+    const key = current.key;
+    const next = (current.rotation + 90) % 360;
+    patch(key, { phase: 'uploading' });
     try {
-      const prepared = await prepareReceipt(localFile.current, next);
-      await uploadFile(host, tenant, null, 'private', prepared.file, document.id);
-      setRotation(next);
-      setWarnings(prepared.warnings);
-      setResult(null);
-      setRun(null);
-      setConfirmed(false);
-      setSaved(false);
+      const prepared = await prepareReceipt(current.file, next);
+      await uploadFile(host, tenant, null, 'private', prepared.file, current.document.id);
+      patch(key, {
+        rotation: next,
+        warnings: prepared.warnings,
+        phase: 'ready',
+        result: null,
+        run: null,
+        confirmed: false,
+        saved: false,
+      });
     } catch (e) {
+      patch(key, { phase: current.phase === 'uploading' ? 'ready' : current.phase });
       fail(e);
-    } finally {
-      setBusy(false);
     }
   };
-  const start = async () => {
-    if (!document || !consent) return;
-    setBusy(true);
-    setConsent(null);
-    setResult(null);
-    try {
-      setRun(
-        await host.call<Run>('run.start', {
-          tenant,
-          document: document.id,
-          kind: 'receipt',
-          requestId: crypto.randomUUID(),
-          consent: true,
-          providerConsent: consent.providerConsent,
-        }),
-      );
-    } catch (e) {
-      setBusy(false);
-      fail(e);
+
+  /** Waits for one check to end. Only reads the existing job again; never starts another reading here. */
+  const finished = async (key: string, run: Run, mine: number): Promise<Run | null> => {
+    let delay = 1000;
+    for (;;) {
+      await sleep(delay);
+      if (mine !== generation.current) return null;
+      try {
+        const value = await host.call<Run>('run.read', { tenant, id: run.id });
+        if (mine !== generation.current) return null;
+        patch(key, { run: value });
+        if (!['queued', 'running'].includes(value.status)) return value;
+        delay = 1500;
+      } catch (e) {
+        if (mine !== generation.current) return null;
+        fail(e);
+        if (!RETRY_READ.has(codeOf(e))) throw e;
+        delay = 5000;
+      }
     }
+  };
+  /** Reads the receipts one at a time: the server checks one per person at a time. */
+  const readAll = async (keys: string[], providerConsent?: string) => {
+    const mine = generation.current;
+    const todo = keys.filter((key) => itemsRef.current.find((i) => i.key === key)?.document);
+    setReading(true);
+    try {
+      for (const [n, key] of todo.entries()) {
+        if (mine !== generation.current) return;
+        const item = itemsRef.current.find((i) => i.key === key);
+        if (!item?.document || item.phase !== 'queued') continue;
+        setProgress({ index: n + 1, total: todo.length });
+        patch(key, { phase: 'reading', run: null, result: null, confirmed: false, saved: false, error: '' });
+        let value: Run | null;
+        try {
+          const run = await host.call<Run>('run.start', {
+            tenant,
+            document: item.document.id,
+            kind: 'receipt',
+            requestId: crypto.randomUUID(),
+            consent: true,
+            providerConsent,
+          });
+          if (mine !== generation.current) return;
+          patch(key, { run });
+          value = await finished(key, run, mine).catch((e) => {
+            // finished() already showed it; the check may still be running on the server.
+            patch(key, { phase: 'failed', error: codeOf(e) });
+            throw e;
+          });
+        } catch (e) {
+          if (mine !== generation.current) return;
+          if (itemsRef.current.find((i) => i.key === key)?.phase === 'reading') {
+            patch(key, { phase: 'failed', error: codeOf(e) });
+            fail(e);
+          }
+          // Nothing more is sent until the person presses the button again.
+          setItems((prev) => prev.map((i) => (i.phase === 'queued' ? { ...i, phase: 'ready' } : i)));
+          return;
+        }
+        if (!value) return;
+        const receipt =
+          value.status === 'completed' ? (value.result as { receipt?: ReceiptResult })?.receipt : undefined;
+        if (receipt) {
+          patch(key, { phase: 'done', result: receipt });
+          // Open the result unless the person is already reviewing another one.
+          const shown = itemsRef.current.find((i) => i.key === currentRef.current);
+          if (!shown || shown.key === key || shown.phase !== 'done' || shown.saved) select(key);
+          void host
+            .call<Run[]>('receipt.history', { tenant })
+            .then((runs) => mine === generation.current && setHistory(runs))
+            .catch(() => {});
+        } else {
+          const code = value.status === 'completed' ? 'PROVIDER_STREAM_INVALID' : value.error_code;
+          patch(key, { phase: 'failed', error: code || 'RUN_INTERRUPTED' });
+          if (code) fail(new Error(code));
+        }
+      }
+    } finally {
+      if (mine === generation.current) {
+        setReading(false);
+        setProgress(null);
+      }
+    }
+  };
+  const askConsent = (keys: string[]) =>
+    setConsent({
+      keys,
+      providerName: data.ai?.displayName || 'Google Gemini API',
+      providerConsent: data.ai?.consentId,
+    });
+  const start = () => {
+    if (!consent) return;
+    const { keys, providerConsent } = consent;
+    setConsent(null);
+    setItems((prev) => prev.map((i) => (keys.includes(i.key) && i.document ? { ...i, phase: 'queued' } : i)));
+    void readAll(keys, providerConsent);
   };
   const save = async () => {
-    if (!document || !run || !result || !confirmed) return;
-    setBusy(true);
+    if (!current?.document || !current.run || !current.result || !current.confirmed) return;
+    const key = current.key;
     try {
       await host.call('receipt.review', {
         tenant,
-        id: run.id,
-        document: document.id,
-        result,
+        id: current.run.id,
+        document: current.document.id,
+        result: current.result,
         sourceConfirmed: true,
       });
-      setSaved(true);
+      patch(key, { saved: true });
     } catch (e) {
       fail(e);
-    } finally {
-      setBusy(false);
     }
   };
   const openHistory = async (r: Run) => {
-    const token = ++current.current;
-    setRun(r);
-    setDocument(data.documents.find((d) => d.id === r.document_id) || null);
-    setResult((r.result as { receipt?: ReceiptResult })?.receipt || null);
-    setConfirmed(false);
-    setSaved(false);
-    localFile.current = null;
+    const found = itemsRef.current.find((item) => item.run?.id === r.id);
+    if (found) {
+      select(found.key);
+      return;
+    }
+    const doc = data.documents.find((d) => d.id === r.document_id) || null;
+    const key = crypto.randomUUID();
+    const mine = generation.current;
+    setItems((prev) => [
+      ...prev,
+      {
+        key,
+        name: doc?.name || 'ใบเสร็จ',
+        file: null,
+        thumb: '',
+        document: doc,
+        phase: r.status === 'completed' ? 'done' : 'failed',
+        rotation: 0,
+        warnings: [],
+        run: r,
+        result: (r.result as { receipt?: ReceiptResult })?.receipt || null,
+        confirmed: false,
+        saved: false,
+        error: r.error_code || undefined,
+      },
+    ]);
+    select(key);
     try {
       const review = await host.call<{ review: ReceiptResult; reviewed_at: string } | null>(
         'receipt.read-review',
         { tenant, id: r.id },
       );
-      if (token === current.current && review) {
-        setResult(review.review);
-        setConfirmed(true);
-        setSaved(true);
-      }
+      if (mine === generation.current && review)
+        patch(key, { result: review.review, confirmed: true, saved: true, phase: 'done' });
     } catch (e) {
-      if (token === current.current) fail(e);
+      if (mine === generation.current) fail(e);
     }
   };
-  const askConsent = () =>
-    setConsent({
-      providerName: data.ai?.displayName || 'Google Gemini API',
-      providerConsent: data.ai?.consentId,
-    });
-  const edited = () => {
-    setConfirmed(false);
-    setSaved(false);
+  const pickStored = (id: string) => {
+    const doc = receipts.find((d) => d.id === id);
+    if (!doc) return;
+    const found = itemsRef.current.find((item) => item.document?.id === id && !item.run);
+    if (found) return select(found.key);
+    const key = crypto.randomUUID();
+    setItems((prev) => [
+      ...prev,
+      {
+        key,
+        name: doc.name,
+        file: null,
+        thumb: '',
+        document: doc,
+        phase: 'ready',
+        rotation: 0,
+        warnings: [],
+        run: null,
+        result: null,
+        confirmed: false,
+        saved: false,
+      },
+    ]);
+    select(key);
   };
+  const editResult = (next: ReceiptResult) =>
+    current && patch(current.key, { result: next, confirmed: false, saved: false });
+
   const fieldValue = (needle: string) =>
     result?.checks.find((c) => c.field.includes(needle))?.value?.trim() || '';
   const mappedKind: ReviewedReceipt['kind'] =
@@ -265,7 +489,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             ? 'receipt'
             : '';
   const reviewedForPacket: ReviewedReceipt | undefined =
-    cloud && confirmed && result && document && sourceToken
+    cloud && current?.confirmed && result && document && sourceToken
       ? {
           sourceToken,
           checked: true,
@@ -281,6 +505,91 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           kind: mappedKind,
         }
       : undefined;
+
+  const cannotRead = Boolean(data.ai?.textOnly) || !ocrReady;
+  const pickFiles = () => fileInput.current?.click();
+  const takePhoto = () => cameraInput.current?.click();
+  const phaseLabel = (item: Item) =>
+    item.phase === 'uploading'
+      ? 'กำลังเตรียมภาพ'
+      : item.phase === 'queued'
+        ? 'รอคิว'
+        : item.phase === 'reading'
+          ? 'กำลังอ่าน'
+          : item.phase === 'failed'
+            ? 'อ่านไม่สำเร็จ'
+            : item.phase === 'done'
+              ? item.saved
+                ? 'บันทึกแล้ว'
+                : 'รอตรวจผล'
+              : 'ยังไม่ได้อ่าน';
+  const readingLabel =
+    current?.run?.status === 'queued'
+      ? 'กำลังรอคิวตรวจใบเสร็จ'
+      : current?.phase === 'reading'
+        ? cloud
+          ? 'กำลังตรวจใบเสร็จ'
+          : 'กำลังอ่านข้อความและจัดกลุ่มข้อมูล'
+        : current?.phase === 'queued'
+          ? 'รอคิวอ่าน'
+          : 'กำลังเตรียมภาพ';
+
+  /** The one main action of the page right now, kept in reach at the bottom of the screen. */
+  const action = (() => {
+    if (current?.phase === 'done' && result && !current.saved)
+      return (
+        <>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={current.confirmed}
+              onChange={(e) => patch(current.key, { confirmed: e.target.checked, saved: false })}
+            />
+            ตรวจข้อมูลที่แสดงกับต้นฉบับ และแก้ส่วนที่อ่านผิดแล้ว
+          </label>
+          <button className="primary" disabled={!current.confirmed} onClick={() => void save()}>
+            <Check size={16} />
+            บันทึกผลตรวจ
+          </button>
+        </>
+      );
+    if (waiting.length && !reading && !uploading)
+      return (
+        <button
+          className="primary"
+          disabled={cannotRead}
+          onClick={() => askConsent(waiting.map((item) => item.key))}
+        >
+          <ScanText size={16} />
+          {waiting.length === 1 ? 'เริ่มตรวจใบเสร็จ' : `ตรวจใบเสร็จ ${waiting.length} ใบ`}
+        </button>
+      );
+    if (reading || uploading)
+      return (
+        <Busy
+          label={
+            uploading
+              ? 'กำลังเตรียมภาพ'
+              : progress && progress.total > 1
+                ? `กำลังอ่านใบที่ ${progress.index} จาก ${progress.total}`
+                : 'กำลังอ่านใบเสร็จ'
+          }
+        />
+      );
+    if (nextUnsaved)
+      return (
+        <>
+          {current?.saved && <SavedNote />}
+          <button className="primary" onClick={() => select(nextUnsaved.key)}>
+            ใบถัดไป
+            <ChevronRight size={16} />
+          </button>
+        </>
+      );
+    if (current?.saved) return <SavedNote />;
+    return null;
+  })();
+
   return (
     <div className="receipt-app-shell">
       <div className="page-heading">
@@ -332,37 +641,77 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       <input
         aria-label="เลือกไฟล์อัปโหลด"
         className="visually-hidden"
+        tabIndex={-1}
         type="file"
-        accept=".jpg,.jpeg,.png,.webp,.pdf"
-        ref={input}
+        multiple
+        accept={FILE_ACCEPT}
+        ref={fileInput}
         onChange={(e) => {
-          if (e.target.files?.[0]) void upload(e.target.files[0]);
+          add(Array.from(e.target.files || []), false);
+          e.target.value = '';
+        }}
+      />
+      <input
+        aria-label="ภาพจากกล้อง"
+        className="visually-hidden"
+        tabIndex={-1}
+        type="file"
+        accept={CAMERA_ACCEPT}
+        capture="environment"
+        ref={cameraInput}
+        onChange={(e) => {
+          add(Array.from(e.target.files || []), true);
+          e.target.value = '';
         }}
       />
       <div className="receipt-grid" style={receiptMode === 'packet' ? { display: 'none' } : undefined}>
         <section className="receipt-source" aria-label="ใบเสร็จต้นฉบับ">
           <header>
             <ScanText size={16} />
-            <span>ใบเสร็จต้นฉบับ</span>
-            {document?.object_path && (
-              <button
-                className="icon-button"
-                aria-label="ดาวน์โหลดต้นฉบับ"
-                title="ดาวน์โหลดต้นฉบับ"
-                onClick={() =>
-                  void host
-                    .download(document.object_path!)
-                    .then((blob) => saveBlob(blob, document.name))
-                    .catch(fail)
-                }
-              >
-                <Download size={16} />
-              </button>
-            )}
+            <span>{items.length > 1 ? `ใบเสร็จ ${items.length} ใบ` : 'ใบเสร็จต้นฉบับ'}</span>
           </header>
-          {document ? (
+          {items.length > 0 && (
+            <ol className="receipt-queue" aria-label="ใบเสร็จที่เพิ่มไว้">
+              {items.map((item, i) => (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    className={'receipt-thumb ' + item.phase + (item.saved ? ' saved' : '')}
+                    aria-pressed={item.key === currentKey}
+                    aria-label={`ใบที่ ${i + 1} ${item.name} · ${phaseLabel(item)}`}
+                    title={item.name}
+                    onClick={() => select(item.key)}
+                  >
+                    {item.thumb ? (
+                      <img src={item.thumb} alt="" style={{ transform: `rotate(${item.rotation}deg)` }} />
+                    ) : (
+                      <FileImage size={20} />
+                    )}
+                    <span className="receipt-thumb-mark" aria-hidden="true">
+                      {item.saved ? <Check size={12} /> : null}
+                    </span>
+                  </button>
+                </li>
+              ))}
+              <li className="receipt-queue-add">
+                {touch && (
+                  <button type="button" aria-label="ถ่ายใบถัดไป" title="ถ่ายใบถัดไป" onClick={takePhoto}>
+                    <Camera size={20} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
+                  title={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
+                  onClick={pickFiles}
+                >
+                  {touch ? <ImageIcon size={20} /> : <Upload size={18} />}
+                </button>
+              </li>
+            </ol>
+          )}
+          {current ? (
             <>
-              <p className="receipt-filename">{document.name}</p>
               <div
                 className="receipt-preview-frame"
                 tabIndex={0}
@@ -370,56 +719,88 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 aria-label="ภาพต้นฉบับ เลื่อนดูได้"
               >
                 {preview ? (
-                  <img src={preview} alt="ต้นฉบับใบเสร็จ" style={{ transform: `rotate(${rotation}deg)` }} />
+                  <img
+                    src={preview}
+                    alt="ต้นฉบับใบเสร็จ"
+                    style={{ transform: `rotate(${current.rotation}deg)` }}
+                  />
                 ) : (
                   <div className="receipt-placeholder">
                     <FileImage size={36} />
-                    <p>เอกสาร PDF · เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ</p>
+                    <p>
+                      {current.phase === 'uploading'
+                        ? 'กำลังเตรียมภาพ'
+                        : 'เอกสาร PDF · เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'}
+                    </p>
                   </div>
                 )}
-              </div>
-              <div className="inline-actions">
-                {localFile.current?.type.startsWith('image/') && (
-                  <button disabled={busy} onClick={() => void rotate()}>
-                    <RotateCw size={15} />
-                    หมุนภาพ
+                <div className="receipt-preview-tools">
+                  {document?.object_path && (
+                    <button
+                      className="icon-button"
+                      aria-label="ดาวน์โหลดต้นฉบับ"
+                      title="ดาวน์โหลดต้นฉบับ"
+                      onClick={() =>
+                        void host
+                          .download(document.object_path!)
+                          .then((blob) => saveBlob(blob, document.name))
+                          .catch(fail)
+                      }
+                    >
+                      <Download size={16} />
+                    </button>
+                  )}
+                  {current.file?.type.startsWith('image/') && current.document && (
+                    <button
+                      className="icon-button"
+                      aria-label="หมุนภาพ"
+                      title="หมุนภาพ"
+                      disabled={['uploading', 'queued', 'reading'].includes(current.phase)}
+                      onClick={() => void rotate()}
+                    >
+                      <RotateCw size={16} />
+                    </button>
+                  )}
+                  <button
+                    className="icon-button"
+                    aria-label="เอาใบนี้ออก"
+                    title="เอาใบนี้ออก"
+                    disabled={['uploading', 'queued', 'reading'].includes(current.phase)}
+                    onClick={() => remove(current.key)}
+                  >
+                    <X size={16} />
                   </button>
-                )}
-                <button disabled={busy} onClick={() => input.current?.click()}>
-                  <Upload size={15} />
-                  เปลี่ยนไฟล์
-                </button>
+                </div>
               </div>
+              <p className="receipt-filename">{current.name}</p>
             </>
           ) : (
-            <>
-              <div className="receipt-empty">
-                <Art scene="receipt" />
-                <p>เลือกรูปหรือ PDF ของใบเสร็จ เพื่อเริ่มตรวจข้อมูล</p>
+            <div className="receipt-empty">
+              <Art scene="receipt" />
+              <p>{touch ? 'ถ่ายให้เห็นทั้งใบ ตัวอักษรชัด' : 'เลือกรูปหรือ PDF ของใบเสร็จ ได้หลายไฟล์'}</p>
+              <div className="receipt-start">
+                {touch && (
+                  <button className="primary" onClick={takePhoto}>
+                    <Camera size={18} />
+                    ถ่ายรูปใบเสร็จ
+                  </button>
+                )}
+                <button className={touch ? '' : 'primary'} onClick={pickFiles}>
+                  {touch ? <ImageIcon size={16} /> : <Upload size={16} />}
+                  {touch ? 'เลือกรูปหรือ PDF' : 'เลือกใบเสร็จ'}
+                </button>
               </div>
-              <button className="primary receipt-pick" disabled={busy} onClick={() => input.current?.click()}>
-                <Upload size={16} />
-                เลือกใบเสร็จ
-              </button>
-              <p className="receipt-support">
-                รองรับ PDF, PNG, JPG, WebP ขนาดไม่เกิน 10 MB · หนึ่งใบต่อไฟล์ ถ่ายให้เห็นทั้งใบและตัวอักษรชัด
-              </p>
-            </>
+              <p className="receipt-support">PDF, JPG, PNG, WebP · ไม่เกิน 10 MB</p>
+            </div>
           )}
           {receipts.length > 0 && (
             <label className="existing-file">
               หรือเลือกไฟล์ที่เก็บไว้
               <select
                 aria-label="เลือกใบเสร็จที่เก็บไว้"
-                value={document?.id || ''}
-                disabled={busy}
-                onChange={(e) => {
-                  setDocument(receipts.find((d) => d.id === e.target.value) || null);
-                  setResult(null);
-                  setRun(null);
-                  setRotation(0);
-                  localFile.current = null;
-                }}
+                value={!current?.run && document ? document.id : ''}
+                disabled={reading || uploading}
+                onChange={(e) => pickStored(e.target.value)}
               >
                 <option value="">เลือกเอกสาร</option>
                 {receipts.map((d) => (
@@ -430,39 +811,43 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
               </select>
             </label>
           )}
-          {warnings.map((w) => (
+          {current?.warnings.map((w) => (
             <p className="warning-note" key={w}>
               {w}
             </p>
           ))}
         </section>
         <div className="receipt-form">
-          {busy ? (
+          {current && ['uploading', 'queued', 'reading'].includes(current.phase) ? (
             <section className="receipt-review-section">
-              <Busy
-                label={
-                  run?.status === 'queued'
-                    ? 'กำลังรอคิวตรวจใบเสร็จ'
-                    : run
-                      ? cloud
-                        ? 'กำลังอ่านภาษาไทยด้วย Typhoon OCR ราว 1 นาที'
-                        : 'กำลังอ่านข้อความและจัดกลุ่มข้อมูล'
-                      : 'กำลังเตรียมภาพ'
-                }
-              />
+              <Busy label={readingLabel} />
               <p className="muted">ต้นฉบับยังเก็บไว้ ผลที่อ่านได้จะให้คุณตรวจอีกครั้ง</p>
             </section>
-          ) : result ? (
+          ) : current?.phase === 'failed' && !result ? (
+            <section className="receipt-review-section">
+              <h2>อ่านใบนี้ไม่สำเร็จ</h2>
+              <p className="muted">{errorView(current.error || 'RUN_INTERRUPTED').title}</p>
+            </section>
+          ) : result && current ? (
             <>
               <section className="receipt-review-section">
-                <h2>ใบเสร็จประเภทไหน</h2>
+                <div className="receipt-section-head">
+                  <h2>ใบเสร็จประเภทไหน</h2>
+                  <button
+                    className="text-button"
+                    disabled={cannotRead || reading || !current.document}
+                    onClick={() => askConsent([current.key])}
+                  >
+                    {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
+                  </button>
+                </div>
+                {readingInfo && <p className="muted">{receiptReadingLabel(readingInfo)}</p>}
                 <select
                   aria-label="ประเภทใบเสร็จ"
                   value={result.document_type}
-                  onChange={(e) => {
-                    setResult({ ...result, document_type: e.target.value as ReceiptResult['document_type'] });
-                    edited();
-                  }}
+                  onChange={(e) =>
+                    editResult({ ...result, document_type: e.target.value as ReceiptResult['document_type'] })
+                  }
                 >
                   {Object.entries(types).map(([key, title]) => (
                     <option key={key} value={key}>
@@ -497,16 +882,16 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                     <input
                       aria-label={'แก้ไข ' + check.field}
                       value={check.value || ''}
+                      enterKeyHint="next"
                       placeholder={check.status === 'uncertain' ? 'ตรวจจากต้นฉบับแล้วกรอก' : 'ยังไม่มีข้อมูล'}
-                      onChange={(e) => {
-                        setResult({
+                      onChange={(e) =>
+                        editResult({
                           ...result,
                           checks: result.checks.map((c, n) =>
                             n === i ? { ...c, value: e.target.value } : c,
                           ),
-                        });
-                        edited();
-                      }}
+                        })
+                      }
                     />
                     {check.evidence && <small>อ่านได้ว่า: {check.evidence}</small>}
                   </div>
@@ -524,73 +909,28 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                     {warning}
                   </p>
                 ))}
-                <div className="receipt-confirm">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={confirmed}
-                      onChange={(e) => {
-                        setConfirmed(e.target.checked);
-                        setSaved(false);
-                      }}
-                    />
-                    ตรวจข้อมูลที่แสดงกับต้นฉบับ และแก้ส่วนที่อ่านผิดแล้ว
-                  </label>
-                  <div className="inline-actions">
-                    <button
-                      className="primary"
-                      disabled={!confirmed || busy || saved}
-                      onClick={() => void save()}
-                    >
-                      {saved ? <CheckCircle2 size={16} /> : <Check size={16} />}
-                      {saved ? 'บันทึกผลตรวจแล้ว' : 'บันทึกผลตรวจ'}
-                    </button>
-                    <button disabled={data.ai?.textOnly || !ocrReady} onClick={askConsent}>
-                      {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
-                    </button>
-                  </div>
-                  <p className="small muted">
-                    ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่ายหรือรับรองลายเซ็น
-                  </p>
-                </div>
+                <p className="small muted">
+                  ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่ายหรือรับรองลายเซ็น
+                </p>
               </section>
             </>
           ) : (
-            <>
-              <section className="receipt-review-section">
-                <h2>ตรวจเฉพาะสิ่งที่ต้องรู้ก่อนเบิก</h2>
-                <p className="muted">
-                  {document
-                    ? 'ส่งใบเสร็จนี้ให้ AI อ่าน แล้วตรวจผลกับต้นฉบับทีละจุด'
-                    : 'เลือกใบเสร็จด้านซ้าย แล้วระบบจะแสดงจุดที่ต้องตรวจ'}
-                </p>
-                <ol>
-                  <li>ใบเสร็จประเภทไหน</li>
-                  <li>ข้อมูลหลักครบตามเอกสารหรือไม่</li>
-                  <li>ต้องแก้ไขหรือเตรียมอะไรเพิ่ม</li>
-                </ol>
-              </section>
-              <section className="receipt-review-section">
-                <h2>ทำอะไรต่อ</h2>
-                <button
-                  className="primary"
-                  disabled={!document || busy || data.ai?.textOnly || !ocrReady}
-                  onClick={askConsent}
-                >
-                  เริ่มตรวจใบเสร็จ
-                </button>
-                {!ocrReady && (
-                  <p className="warning-note">
-                    ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้ แจ้งผู้ดูแลระบบ
-                  </p>
-                )}
-                <p className="small muted receipt-note">
-                  ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่าย เก็บต้นฉบับและยืนยันเงื่อนไขกับ AFP
-                </p>
-              </section>
-            </>
+            <section className="receipt-review-section receipt-intro">
+              <h2>ตรวจเฉพาะสิ่งที่ต้องรู้ก่อนเบิก</h2>
+              <ol>
+                <li>ใบเสร็จประเภทไหน</li>
+                <li>ข้อมูลหลักครบตามเอกสารหรือไม่</li>
+                <li>ต้องแก้ไขหรือเตรียมอะไรเพิ่ม</li>
+              </ol>
+              <p className="small muted receipt-note">
+                ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่าย เก็บต้นฉบับและยืนยันเงื่อนไขกับ AFP
+              </p>
+            </section>
           )}
-          <section className="receipt-review-section">
+          {!ocrReady && (
+            <p className="warning-note">ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้ แจ้งผู้ดูแลระบบ</p>
+          )}
+          <section className="receipt-review-section receipt-buyer">
             <details>
               <summary>ข้อมูลผู้ซื้อที่ใช้ตรวจเทียบ</summary>
               <p className="muted">
@@ -603,12 +943,13 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             </details>
           </section>
         </div>
+        {action && <div className="receipt-actionbar">{action}</div>}
       </div>
       {history.length > 0 && receiptMode !== 'packet' && (
         <section className="receipt-history">
           <h2>ผลตรวจล่าสุด</h2>
-          {history.map((r) => (
-            <button disabled={busy} key={r.id} onClick={() => void openHistory(r)}>
+          {(historyOpen ? history : history.slice(0, HISTORY_SHOWN)).map((r) => (
+            <button disabled={uploading} key={r.id} onClick={() => void openHistory(r)}>
               <Receipt size={16} />
               <span>{data.documents.find((d) => d.id === r.document_id)?.name || 'ใบเสร็จ'}</span>
               <small>
@@ -616,41 +957,106 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
               </small>
             </button>
           ))}
+          {!historyOpen && history.length > HISTORY_SHOWN && (
+            <button className="receipt-history-more" onClick={() => setHistoryOpen(true)}>
+              ดูทั้งหมด {history.length} รายการ
+            </button>
+          )}
         </section>
       )}
-      {consent && document && (
-        <Modal title="ส่งใบเสร็จให้ AI อ่าน" onClose={() => setConsent(null)}>
-          {cloud ? (
-            <>
-              <p>
-                อ่าน “{document.name}” ด้วย Typhoon OCR บนเซิร์ฟเวอร์ขององค์กร แล้วให้ AI
-                ขององค์กรตรวจข้อความที่อ่านได้ ภาพไม่ถูกส่งให้ AI นับเป็นงานหนึ่งครั้งของวันนี้
-              </p>
-              <p className="muted">
-                AI เห็นเฉพาะข้อความ จึงตรวจลายเซ็นไม่ได้ ดูลายเซ็นจากต้นฉบับเอง
-                และตรวจผลเทียบต้นฉบับก่อนนำไปใช้
-              </p>
-            </>
-          ) : (
-            <>
-              <p>
-                ส่งภาพ “{document.name}” ให้ {consent.providerName} เพื่อตรวจข้อมูลและลายเซ็น ใช้วงเงิน AI
-                ขององค์กร
-              </p>
-              <p className="muted">
-                เก็บต้นฉบับไว้เสมอ ภาพที่ปรับก่อนอ่านเป็นสำเนา ผลที่อ่านได้ยังต้องตรวจเทียบก่อนนำไปใช้
-              </p>
-              <FreeTierNote ai={data.ai} />
-            </>
-          )}
-          <footer>
-            <button onClick={() => setConsent(null)}>ยกเลิก</button>
-            <button className="primary" onClick={() => void start()}>
-              ยืนยันและเริ่มตรวจ
-            </button>
-          </footer>
-        </Modal>
+      {consent && consent.keys.length > 0 && (
+        <ConsentDialog
+          cloud={cloud}
+          names={consent.keys.map((key) => items.find((item) => item.key === key)?.name || 'ใบเสร็จ')}
+          providerName={consent.providerName}
+          ai={data.ai}
+          onCancel={() => setConsent(null)}
+          onConfirm={start}
+        />
       )}
     </div>
+  );
+}
+
+type ReceiptReading = { source: 'ocr' | 'image'; model?: string; ocrReason?: string; elapsedMs?: number };
+
+const ocrReasons: Record<string, string> = {
+  'vision-disabled': 'ปิดการอ่านภาพจาก AI',
+  'file-too-large': 'ไฟล์เกินขนาดที่ส่งให้ AI อ่านภาพได้',
+  'model-text-only': 'โมเดลที่ใช้ยังอ่านภาพไม่ได้',
+  'model-list-unavailable': 'ตรวจความสามารถของโมเดลไม่ได้',
+  'image-service-error': 'บริการ AI อ่านภาพขัดข้อง',
+  'image-result-invalid': 'ผลอ่านภาพไม่อยู่ในรูปแบบที่ใช้ตรวจได้',
+};
+
+function receiptReadingLabel(info: ReceiptReading) {
+  const seconds = info.elapsedMs === undefined ? undefined : Math.round(info.elapsedMs / 1000);
+  return [
+    info.source === 'ocr' ? 'อ่านด้วย Typhoon OCR' : 'อ่านภาพด้วย AI ขององค์กร',
+    info.ocrReason && ocrReasons[info.ocrReason],
+    info.model && (info.source === 'ocr' ? `AI ตรวจข้อความด้วย ${info.model}` : info.model),
+    seconds !== undefined && `ใช้เวลา ${seconds} วินาที`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function SavedNote() {
+  return (
+    <span className="receipt-saved" role="status">
+      <CheckCircle2 size={16} />
+      บันทึกผลตรวจแล้ว
+    </span>
+  );
+}
+
+function ConsentDialog({
+  cloud,
+  names,
+  providerName,
+  ai,
+  onCancel,
+  onConfirm,
+}: {
+  cloud: boolean;
+  names: string[];
+  providerName: string;
+  ai: ViewProps['data']['ai'];
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const what = names.length === 1 ? `“${names[0]}”` : `ใบเสร็จ ${names.length} ใบ`;
+  const count =
+    names.length === 1 ? 'นับเป็นงานหนึ่งครั้งของวันนี้' : `นับเป็นงาน ${names.length} ครั้งของวันนี้`;
+  return (
+    <Modal title="ส่งใบเสร็จให้ AI อ่าน" onClose={onCancel}>
+      {cloud ? (
+        <>
+          <p>
+            ให้ AI ขององค์กรตรวจ {what} {count}
+          </p>
+          <p className="muted">
+            ถ้าโมเดลรองรับ ระบบจะส่งภาพให้ AI อ่านโดยตรง หากอ่านภาพไม่ได้ Typhoon OCR
+            จะอ่านบนเซิร์ฟเวอร์ขององค์กร แล้วส่งเฉพาะข้อความให้ AI ตรวจ เทียบผลและลายเซ็นกับต้นฉบับก่อนนำไปใช้
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            ส่งภาพ {what} ให้ {providerName} เพื่อตรวจข้อมูลและลายเซ็น ใช้วงเงิน AI ขององค์กร
+          </p>
+          <p className="muted">
+            เก็บต้นฉบับไว้เสมอ ภาพที่ปรับก่อนอ่านเป็นสำเนา ผลที่อ่านได้ยังต้องตรวจเทียบก่อนนำไปใช้
+          </p>
+          <FreeTierNote ai={ai} />
+        </>
+      )}
+      <footer>
+        <button onClick={onCancel}>ยกเลิก</button>
+        <button className="primary" onClick={onConfirm}>
+          ยืนยันและเริ่มตรวจ
+        </button>
+      </footer>
+    </Modal>
   );
 }

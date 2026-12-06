@@ -42,6 +42,9 @@ export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: bo
   ] as const)
     policy.features[off] = false;
   policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
+  // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
+  // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
+  policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
   return policy;
 }
 
@@ -62,7 +65,14 @@ export type EngineOptions = {
   /** Explicit per-run consent for the public-only CLI trial; absent for Workspace runtimes. */
   publicWeb?: { fetchPage?: PublicWebOptions['fetchPage'] };
   /** A Cloud Workspace's read-only tool loop over its own files folder (workspace-tools.ts). */
-  workspaceTools?: { filesDir: string };
+  workspaceTools?: {
+    filesDir: string;
+    allowWeb?: () => boolean;
+    browserUrl?: string;
+    fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
+    renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
+    onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+  };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
   /** Ask the employee a structured question with options (ask_user card). */
@@ -145,11 +155,21 @@ export async function createEngine({
         }
       : workspaceTools && policy.features.toolLoop
         ? {
-            toolInstructions: () => workspaceInstructions(workspaceTools.filesDir, scanText),
+            toolInstructions: () =>
+              workspaceInstructions(workspaceTools.filesDir, scanText, {
+                webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
+              }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
                 privacy: (text) => scanText(text),
                 filesDir: workspaceTools.filesDir,
+                history: store,
+                allowWeb: workspaceTools.allowWeb ?? (() => true),
+                proxyUrl: policy.network?.proxyUrl,
+                ...(workspaceTools.browserUrl ? { browserUrl: workspaceTools.browserUrl } : {}),
+                ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
+                ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
+                ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
               }),
           }
         : {}),

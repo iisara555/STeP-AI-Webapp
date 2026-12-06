@@ -78,10 +78,13 @@ export function Modal({
   title,
   children,
   onClose,
+  className,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  /** Extra class on the dialog, e.g. `wide` for an editor. */
+  className?: string;
 }) {
   const id = useId(),
     ref = useRef<HTMLDialogElement>(null);
@@ -93,7 +96,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={className ? `modal ${className}` : 'modal'}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();

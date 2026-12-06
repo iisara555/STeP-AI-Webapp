@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -54,7 +64,15 @@ test('backs up live SQLite and files, skips links, keeps the newest backups and 
     copy.close();
 
     const verified = JSON.parse((await node('verify', '--backup', folder)).stdout);
-    assert.deepEqual(verified, { ok: true, files: 3, missing: 0, changed: 0, sqliteBroken: 0, extra: 0 });
+    assert.deepEqual(verified, {
+      ok: true,
+      files: 3,
+      missing: 0,
+      changed: 0,
+      sqliteBroken: 0,
+      extra: 0,
+      rawAudio: 0,
+    });
 
     // A changed file is reported and the check fails.
     await appendFile(join(folder, 'data', 'invites.txt'), 'tampered\n');
@@ -71,6 +89,44 @@ test('backs up live SQLite and files, skips links, keeps the newest backups and 
     assert.equal((await readdir(out)).filter((name) => /^\d{8}T\d{6}Z$/.test(name)).length, 2);
   } finally {
     db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('excludes the temporary audio spool in both layouts and refuses to restore a legacy spool file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-backup-audio-'));
+  try {
+    const data = join(root, 'source', 'data');
+    const spool = join(data, 'meeting-audio');
+    const transcript = join(data, 'users', 'synthetic', 'files');
+    await mkdir(spool, { recursive: true });
+    await mkdir(transcript, { recursive: true });
+    await writeFile(join(spool, 'synthetic.webm'), 'synthetic raw audio');
+    await writeFile(join(transcript, 'transcript.md'), 'ข้อความทดสอบ');
+    for (const [source, prefix] of [
+      [data, ''],
+      [join(root, 'source'), 'data/'],
+    ]) {
+      const out = join(root, prefix ? 'parent-backups' : 'root-backups');
+      const result = JSON.parse((await node('backup', '--data', source, '--out', out)).stdout);
+      const folder = join(out, result.backup);
+      const manifestPath = join(folder, 'manifest.json');
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+      assert.deepEqual(
+        manifest.files.map((file: { path: string }) => file.path),
+        [prefix + 'users/synthetic/files/transcript.md'],
+      );
+      await node('verify', '--backup', folder);
+      manifest.files.push({ path: prefix + 'meeting-audio/synthetic.webm' });
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      await assert.rejects(node('verify', '--backup', folder), (error: { stdout: string }) => {
+        const result = JSON.parse(error.stdout);
+        assert.equal(result.rawAudio, 1);
+        assert.equal(result.missing, 0);
+        return true;
+      });
+    }
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -18,16 +18,43 @@ const TOKEN = 'synthetic-token-for-tests';
  * Nothing leaves the machine. `hold` keeps a request open until released, to stand for a long job.
  */
 async function syntheticProvider() {
-  const requests: { authorization?: string; prompt: string; system: string }[] = [];
+  const requests: {
+    authorization?: string;
+    model?: string;
+    maxTokens?: number;
+    prompt: string;
+    system: string;
+    /** Picture parts the request carried (OpenAI image_url). */
+    images: string[];
+  }[] = [];
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
   let script: ((system: string, prompt: string) => string | undefined) | undefined;
   const server = createServer(async (req: IncomingMessage, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    const messages = JSON.parse(body).messages as { role: string; content: string }[];
+    const parsed = JSON.parse(body);
+    // A turn with pictures has content parts; the tests read its text and count its pictures.
+    const parts = (parsed.messages as { role: string; content: unknown }[]).map((m) => ({
+      role: m.role,
+      parts: Array.isArray(m.content)
+        ? (m.content as { type: string; text?: string; image_url?: { url: string } }[])
+        : [],
+      content: Array.isArray(m.content)
+        ? (m.content as { type: string; text?: string }[])
+            .filter((p) => p.type === 'text')
+            .map((p) => p.text ?? '')
+            .join('\n')
+        : String(m.content),
+    }));
+    const messages = parts.map(({ role, content }) => ({ role, content }));
     requests.push({
+      images: parts.flatMap((m) =>
+        m.parts.filter((p) => p.type === 'image_url').map((p) => p.image_url!.url),
+      ),
       authorization: req.headers.authorization,
+      model: parsed.model,
+      maxTokens: parsed.max_tokens,
       prompt: messages.find((m) => m.role === 'user')?.content ?? '',
       system: messages.find((m) => m.role === 'system')?.content ?? '',
     });
@@ -72,6 +99,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
+  extraGrant: { documentModel?: string; maxOutputTokens?: number; contextWindow?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -84,6 +112,7 @@ async function withWorkspaces(
       baseUrl: provider.baseUrl,
       model: 'synthetic',
       token: TOKEN,
+      ...extraGrant,
       ...(local
         ? { local: { baseUrl: local.baseUrl, model: 'synthetic-local', token: 'synthetic-local-secret' } }
         : {}),
@@ -167,6 +196,58 @@ test('a conversation survives a stop and continues after resume; the token never
     const db = await readFile(join(workspacePaths(dataRoot, 'alice', w.id).dir, 'workspace.sqlite'));
     assert.equal(db.includes(TOKEN), false, 'token written to workspace.sqlite');
   });
+});
+
+test('the answer length the Gateway grants reaches the AI request instead of the 8,192 default', async () => {
+  await withWorkspaces(
+    async (manager, provider) => {
+      const w = await manager.create('alice', { name: 'A' });
+      const answer = await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย' });
+      assert.equal(answer.status, 'review', String(answer.code));
+      assert.equal(provider.requests.at(-1)!.maxTokens, 32000);
+    },
+    undefined,
+    { maxOutputTokens: 32000 },
+  );
+});
+
+test('the context window the Gateway grants keeps a long chat whole instead of shortening it at 48,000 tokens', async () => {
+  // Two synthetic attachments of about 27,000 Thai characters each: more than the 48,000-token default budget, well
+  // within a 128,000-token window. The end of the first one reaches the AI only when the conversation is not shortened.
+  const file = (marker: string) => 'ข้อมูลสังเคราะห์สำหรับทดสอบการเก็บบทสนทนายาว '.repeat(600) + marker;
+  const turns = async (contextWindow?: number) => {
+    let sent = '';
+    await withWorkspaces(
+      async (manager, provider) => {
+        const w = await manager.create('alice', { name: 'แชตยาว' });
+        const first = await manager.ask('alice', w.id, {
+          text: 'เก็บเอกสารนี้ไว้ก่อน',
+          sourceText: file('ท้ายเอกสารแรก-ก๑'),
+        });
+        assert.equal(first.status, 'review', String(first.code));
+        const second = await manager.ask('alice', w.id, {
+          text: 'นี่เอกสารที่สอง',
+          sessionId: first.sessionId,
+          sourceText: file('ท้ายเอกสารที่สอง-ข๒'),
+        });
+        assert.equal(second.status, 'review', String(second.code));
+        const third = await manager.ask('alice', w.id, {
+          text: 'สรุปทั้งสองฉบับ',
+          sessionId: first.sessionId,
+        });
+        assert.equal(third.status, 'review', String(third.code));
+        const last = provider.requests.at(-1)!;
+        sent = last.system + last.prompt;
+      },
+      undefined,
+      contextWindow ? { contextWindow, maxOutputTokens: 32000 } : { maxOutputTokens: 32000 },
+    );
+    return sent;
+  };
+  const whole = await turns(128_000);
+  assert.ok(whole.includes('ท้ายเอกสารแรก-ก๑') && whole.includes('ท้ายเอกสารที่สอง-ข๒'));
+  const shortened = await turns();
+  assert.ok(!shortened.includes('ท้ายเอกสารแรก-ก๑'), 'without a window the first attachment is shortened');
 });
 
 test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {
@@ -424,6 +505,37 @@ test('memories the Gateway chose reach the AI for that run only, as untrusted co
   });
 });
 
+test('pictures the person attached reach the AI as image parts for that turn only', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const picture = Buffer.from('synthetic jpeg bytes for a test').toString('base64');
+    const first = await manager.ask('alice', w.id, {
+      text: 'ช่วยอ่านข้อความในภาพนี้ (ข้อมูลสังเคราะห์)',
+      images: [{ mime: 'image/jpeg', data: picture }],
+    });
+    assert.equal(first.status, 'review', String(first.code));
+    assert.deepEqual(provider.requests.at(-1)!.images, [`data:image/jpeg;base64,${picture}`]);
+
+    await manager.ask('alice', w.id, { text: 'สรุปให้สั้นลง', sessionId: first.sessionId });
+    assert.deepEqual(provider.requests.at(-1)!.images, [], 'the next turn sends no picture again');
+
+    await assert.rejects(
+      manager.ask('alice', w.id, {
+        text: 'อ่านภาพ',
+        images: [{ mime: 'image/gif', data: picture }],
+      } as never),
+      /INVALID_INPUT/,
+    );
+    await assert.rejects(
+      manager.ask('alice', w.id, {
+        text: 'อ่านภาพ',
+        images: Array.from({ length: 31 }, () => ({ mime: 'image/jpeg' as const, data: picture })),
+      }),
+      /INVALID_INPUT/,
+    );
+  });
+});
+
 test('the person’s profile words the answer as Desktop’s settings do, and a cleared one stops applying', async () => {
   await withWorkspaces(async (manager, provider) => {
     const w = await manager.create('alice', { name: 'A' });
@@ -546,5 +658,117 @@ test('a natural-language meeting question reads the connected calendar through t
     assert.equal(next.answer, 'คำตอบทดสอบ');
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));
     assert.equal(calls.length, 1);
+  });
+});
+
+test('official-document work runs on the organization document model for that run only, as on Desktop', async () => {
+  await withWorkspaces(
+    async (manager, provider) => {
+      const w = await manager.create('alice', { name: 'เอกสาร' });
+      const { sessionId } = await manager.newConversation('alice', w.id);
+      const drafted = await manager.ask('alice', w.id, {
+        text: 'ช่วยร่างบันทึกข้อความขอใช้ห้องประชุม (ข้อมูลสังเคราะห์)',
+        sessionId,
+        skill: 'thai-official-documents',
+        documentTool: 'memo',
+      });
+      assert.equal(drafted.status, 'review', String(drafted.code));
+      assert.ok(provider.requests.length);
+      assert.deepEqual([...new Set(provider.requests.map((r) => r.model))], ['step-long']);
+      // The document model's full answer allowance, not the engine's 8,192-token default.
+      assert.ok(provider.requests.every((r) => r.maxTokens === 32_000));
+
+      // Plain chat stays on the chat model, also right after a drafting run.
+      const before = provider.requests.length;
+      const chat = await manager.ask('alice', w.id, { text: 'สวัสดี' });
+      assert.equal(chat.answer, 'คำตอบทดสอบ', chat.code ?? '');
+      assert.deepEqual([...new Set(provider.requests.slice(before).map((r) => r.model))], ['synthetic']);
+    },
+    undefined,
+    { documentModel: 'step-long' },
+  );
+});
+
+// Phase 4 of the long-chat plan: a plan the AI proposes is approved on the question card, kept on the conversation,
+// and carried out at once in the same request (Desktop's execute workflow with auto-continue), with the checklist's
+// progress pushed as `plan` events; "ทำต่อตามแผน" (continuePlan) picks up tasks still open later.
+test('an approved plan is carried out by itself and its checklist follows along', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Plan' });
+    const plans: any[] = [];
+    const stop = await manager.subscribe('alice', w.id, (event) => {
+      if (event.type === 'plan') plans.push(event.plan);
+      if (event.type === 'question' && event.question)
+        void manager.answerQuestion('alice', w.id, {
+          sessionId: event.sessionId,
+          questionId: event.question.id,
+          answer: 'อนุมัติแผน ทำต่อได้เลย',
+        });
+    });
+    const tool = (value: object) => '```step-tool\n' + JSON.stringify(value) + '\n```';
+    let ticked = 0;
+    provider.script((system, prompt) => {
+      if (!system.includes('plan_update')) return undefined;
+      const at = prompt.lastIndexOf('<tool_results>');
+      const last = at < 0 ? '' : prompt.slice(at);
+      // Execute rounds: each round ticks the next open task, then ends its answer.
+      if (prompt.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')) {
+        if (/remaining\\?":/.test(last)) return 'ทำขั้นนี้เสร็จแล้ว';
+        ticked = Math.min(ticked + 1, 2);
+        return tool({ tool: 'plan_update', input: String(ticked), args: { status: 'done' } });
+      }
+      if (/approved\\?":true/.test(last)) return 'อนุมัติแผนแล้ว เริ่มทำต่อ';
+      return tool({ tool: 'plan', input: '# รายงานอบรม\n1. อ่านเอกสาร\n2. ร่างรายงาน' });
+    });
+    const result = await manager.ask('alice', w.id, { text: 'ช่วยวางแผนทำรายงานอบรมแล้วลงมือเลย' });
+    stop();
+    assert.equal(result.status, 'review', String(result.code));
+    const plan = await manager.plan('alice', w.id, result.sessionId);
+    assert.ok(plan?.approvedAt, 'the approved plan is kept on the conversation');
+    assert.equal(plan!.tasks.length, 2);
+    assert.deepEqual(
+      plan!.tasks.map((t) => t.status),
+      ['done', 'done'],
+      'both tasks were carried out in the same request',
+    );
+    assert.equal(plan!.run?.status, 'completed');
+    assert.ok(plans.length >= 2, `${plans.length} plan events`);
+    assert.ok(plans.some((p) => p.tasks.some((t: any) => t.status === 'done')));
+    // The continuation adds no message of its own to the conversation.
+    const messages = await manager.messages('alice', w.id, result.sessionId);
+    assert.equal(messages.filter((m) => m.role === 'user').length, 1);
+    assert.ok(!messages.some((m) => m.text.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')));
+    // Nothing left to carry on: "ทำต่อตามแผน" is refused once every task is done.
+    await assert.rejects(
+      manager.ask('alice', w.id, { text: 'ทำต่อตามแผน', sessionId: result.sessionId, continuePlan: true }),
+      /PLAN_REQUIRED/,
+    );
+    provider.script(undefined);
+  });
+});
+
+test('the chat notebook reaches the AI with every turn of that chat', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Notebook' });
+    let seen = '';
+    provider.script((_system, prompt) => {
+      seen = prompt;
+      return 'รับทราบ';
+    });
+    const first = await manager.ask('alice', w.id, { text: 'เริ่มร่างกำหนดการอบรม' });
+    assert.equal(first.status, 'review', String(first.code));
+    const saved = await manager.chatNotesSave('alice', w.id, {
+      sessionId: first.sessionId,
+      notes: ['  งบไม่เกิน 18,450 บาท ', 'งบไม่เกิน 18,450 บาท'],
+    });
+    assert.deepEqual(
+      saved.notes.map((n) => n.text),
+      ['งบไม่เกิน 18,450 บาท'],
+    );
+    assert.deepEqual((await manager.chatNotes('alice', w.id, first.sessionId)).notes, saved.notes);
+    const second = await manager.ask('alice', w.id, { sessionId: first.sessionId, text: 'ต่อเลย' });
+    assert.equal(second.status, 'review', String(second.code));
+    assert.match(seen, /<chat_notes>[\s\S]*งบไม่เกิน 18,450 บาท[\s\S]*<\/chat_notes>/);
+    await assert.rejects(manager.chatNotes('alice', w.id, 'missing'), /CONVERSATION_NOT_FOUND/);
   });
 });

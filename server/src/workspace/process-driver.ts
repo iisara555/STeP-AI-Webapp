@@ -1,9 +1,12 @@
-// Development driver: optionally runs the synthetic trial inside Linux namespaces with restricted mounts.
-// The default is unsandboxed for CLI tests; the gateway opts into the sandbox and never falls back.
-import { fork, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+// One Workspace = one Node process. Unsandboxed by default for CLI tests. `isolated` runs the synthetic trial with no
+// network; `sandbox` runs the real runtime inside Bubblewrap (own mount, PID, IPC, user namespaces) and, with
+// 'systemd', inside its own systemd scope with memory, CPU and task limits. A sandbox that cannot start fails closed.
+import { fork, spawnSync, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   WorkspaceError,
   type HostHandler,
@@ -41,6 +44,9 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     ...(localSearchUrl(process.env.STEP_WEB_SEARCH_URL)
       ? { STEP_WEB_SEARCH_URL: localSearchUrl(process.env.STEP_WEB_SEARCH_URL)! }
       : {}),
+    ...(localSearchUrl(process.env.STEP_BROWSER_URL)
+      ? { STEP_BROWSER_URL: localSearchUrl(process.env.STEP_BROWSER_URL)! }
+      : {}),
   };
 }
 
@@ -58,14 +64,51 @@ export type RuntimeReply =
   /** A request the runtime makes of the Manager during a run (HostCalls in contract.ts). */
   | { type: 'host'; nonce: number; method: string; params: unknown };
 
-/** Namespace mounts for the synthetic-only sandbox. Missing prerequisites fail closed. */
-export function isolatedRuntimeArgs(spec: RuntimeSpec): string[] {
+const BWRAP = '/usr/bin/bwrap';
+const SYSTEMD_RUN = '/usr/bin/systemd-run';
+/** Only what systemd-run needs to reach the user's service manager; Bubblewrap removes them before the runtime. */
+const SYSTEMD_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'] as const;
+
+/** none = a plain child process (development); bwrap = namespaces only; systemd = namespaces + a limited scope. */
+export type RuntimeSandbox = 'none' | 'bwrap' | 'systemd';
+export type RuntimeLimits = {
+  /** systemd MemoryMax, e.g. 1G. The runtime is killed alone when it goes past it; swap is off. */
+  memoryMax: string;
+  /** systemd CPUQuota, e.g. 200% = two cores. */
+  cpuQuota: string;
+  tasksMax: number;
+};
+export const DEFAULT_RUNTIME_LIMITS: RuntimeLimits = { memoryMax: '1G', cpuQuota: '200%', tasksMax: 256 };
+
+/** STEP_RUNTIME_SANDBOX and STEP_RUNTIME_* as the Gateway reads them; anything malformed is refused, not guessed. */
+export function runtimeSandboxConfig(env: Record<string, string | undefined>) {
+  const sandbox = (env.STEP_RUNTIME_SANDBOX || 'none').trim();
+  if (sandbox !== 'none' && sandbox !== 'bwrap' && sandbox !== 'systemd')
+    throw new Error('STEP_RUNTIME_SANDBOX ต้องเป็น none, bwrap หรือ systemd');
+  const memoryMax = (env.STEP_RUNTIME_MEMORY_MAX || DEFAULT_RUNTIME_LIMITS.memoryMax).trim();
+  const cpuQuota = (env.STEP_RUNTIME_CPU_QUOTA || DEFAULT_RUNTIME_LIMITS.cpuQuota).trim();
+  const tasksMax = Number(env.STEP_RUNTIME_TASKS_MAX || DEFAULT_RUNTIME_LIMITS.tasksMax);
+  if (!/^[1-9][0-9]{0,5}[KMG]?$/.test(memoryMax))
+    throw new Error('STEP_RUNTIME_MEMORY_MAX เช่น 1G หรือ 768M');
+  if (!/^[1-9][0-9]{0,4}%$/.test(cpuQuota)) throw new Error('STEP_RUNTIME_CPU_QUOTA เช่น 200%');
+  if (!Number.isSafeInteger(tasksMax) || tasksMax < 32 || tasksMax > 4096)
+    throw new Error('STEP_RUNTIME_TASKS_MAX ต้องอยู่ระหว่าง 32 ถึง 4096');
+  return { sandbox: sandbox as RuntimeSandbox, limits: { memoryMax, cpuQuota, tasksMax } };
+}
+
+/**
+ * Bubblewrap mounts for one runtime: system and app code read-only, its own Workspace folder writable, nothing else
+ * of the data root, no /home. Its own PID namespace hides the Gateway, so /proc/<gateway>/environ is out of reach.
+ * `shareNet` keeps the host network, which the real runtime needs for the loopback AI gateway and search front;
+ * without it the runtime has no network at all (synthetic trial).
+ */
+export function isolatedRuntimeArgs(spec: RuntimeSpec, { shareNet = false } = {}): string[] {
   const appRoot = resolve(import.meta.dirname, '../../..');
   const nodeDir = dirname(process.execPath);
   const binds = [
     '/usr',
     '/lib',
-    '/lib64',
+    ...(existsSync('/lib64') ? ['/lib64'] : []),
     '/bin',
     nodeDir,
     resolve(appRoot, 'node_modules'),
@@ -77,8 +120,10 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec): string[] {
   ];
   return [
     '--unshare-all',
+    ...(shareNet ? ['--share-net'] : []),
     '--unshare-user',
     '--disable-userns',
+    ...SYSTEMD_ENV.flatMap((name) => ['--unsetenv', name]),
     '--die-with-parent',
     '--new-session',
     '--proc',
@@ -98,14 +143,96 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec): string[] {
   ];
 }
 
-export function processDriver({ startTimeoutMs = 30_000, isolated = false } = {}): RuntimeDriver {
+/** A transient scope per runtime, so one runaway Workspace is killed alone instead of the whole Gateway. */
+export function systemdScopeArgs(spec: Pick<RuntimeSpec, 'workspaceId'>, limits: RuntimeLimits): string[] {
+  const name = spec.workspaceId.replace(/[^A-Za-z0-9_]/g, '').slice(0, 24) || 'runtime';
+  return [
+    '--user',
+    '--scope',
+    '--quiet',
+    '--collect',
+    `--unit=step-runtime-${name}-${randomUUID().slice(0, 8)}`,
+    '-p',
+    `MemoryMax=${limits.memoryMax}`,
+    '-p',
+    'MemorySwapMax=0',
+    '-p',
+    `CPUQuota=${limits.cpuQuota}`,
+    '-p',
+    `TasksMax=${limits.tasksMax}`,
+    '--',
+    BWRAP,
+  ];
+}
+
+/** How to launch the runtime's Node: the program to run and the arguments that come before Node's own. */
+export function runtimeLauncher(
+  spec: RuntimeSpec,
+  sandbox: RuntimeSandbox,
+  limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
+): { execPath?: string; args: string[]; env: Record<string, string> } {
+  if (sandbox === 'none') return { args: [], env: {} };
+  const bwrap = isolatedRuntimeArgs(spec, { shareNet: true });
+  if (sandbox === 'bwrap') return { execPath: BWRAP, args: bwrap, env: {} };
+  const env: Record<string, string> = {};
+  for (const name of SYSTEMD_ENV) if (process.env[name]) env[name] = process.env[name]!;
+  return { execPath: SYSTEMD_RUN, args: [...systemdScopeArgs(spec, limits), ...bwrap], env };
+}
+
+/**
+ * Starts a throwaway sandbox once, before the Gateway accepts requests: a sandbox that is asked for and cannot start
+ * stops the Gateway instead of running Workspaces unprotected. Also checks the Gateway itself is out of sight.
+ */
+export function probeRuntimeSandbox(
+  sandbox: RuntimeSandbox,
+  limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
+): { ok: true } | { ok: false; detail: string } {
+  if (sandbox === 'none') return { ok: true };
+  // The probe's own folder is bound; a marker next to it stands for another user's Workspace and must stay unseen.
+  const base = mkdtempSync(join(tmpdir(), 'step-sandbox-probe-'));
+  const dir = join(base, 'ws');
+  const marker = join(base, 'other.txt');
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(marker, 'synthetic');
+  const spec: RuntimeSpec = { workspaceId: 'ws_probe', ownerId: 'probe', dir, filesDir: dir };
+  try {
+    const launch = runtimeLauncher(spec, sandbox, limits);
+    // Exit 3 = the sandbox started but leaks: another folder is visible, or so are the host's processes.
+    const script = `const fs=require('node:fs');const pids=fs.readdirSync('/proc').filter(n=>/^[0-9]+$/.test(n)).length;process.exit(fs.existsSync(${JSON.stringify(marker)})||pids>8?3:0)`;
+    const result = spawnSync(launch.execPath!, [...launch.args, '-e', script], {
+      cwd: dir,
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...launch.env },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    if (result.status === 0) return { ok: true };
+    if (result.status === 3) return { ok: false, detail: 'SANDBOX_NOT_ISOLATED' };
+    return {
+      ok: false,
+      detail: (result.error?.message || result.stderr || `exit ${result.status}`).trim().slice(0, 300),
+    };
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+export function processDriver({
+  startTimeoutMs = 30_000,
+  isolated = false,
+  sandbox = 'none' as RuntimeSandbox,
+  limits = DEFAULT_RUNTIME_LIMITS,
+} = {}): RuntimeDriver {
   return {
     async start(spec) {
+      // `isolated` (synthetic trial, no network) wins over `sandbox` (real runtime, host network).
+      const launch = isolated
+        ? { execPath: BWRAP, args: isolatedRuntimeArgs(spec), env: { STEP_SYNTHETIC_PROVIDER: '1' } }
+        : runtimeLauncher(spec, sandbox, limits);
       const child = fork(ENTRY, [], {
         cwd: spec.filesDir,
-        env: { ...runtimeEnv(spec), ...(isolated ? { STEP_SYNTHETIC_PROVIDER: '1' } : {}) },
-        ...(isolated ? { execPath: '/usr/bin/bwrap' } : {}),
-        execArgv: [...(isolated ? isolatedRuntimeArgs(spec) : []), '--import', TSX, '--import', REGISTER],
+        env: { ...runtimeEnv(spec), ...launch.env },
+        ...(launch.execPath ? { execPath: launch.execPath } : {}),
+        execArgv: [...launch.args, '--import', TSX, '--import', REGISTER],
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
         serialization: 'json',
       });

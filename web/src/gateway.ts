@@ -12,7 +12,15 @@ import type {
   SourceRef,
   Workspace,
 } from '../../packages/harness-core/src/contracts.ts';
-import { ApiError, saveBlob, type Host, type HostQuestion, type HostWorkspaceEvent } from './host.ts';
+import {
+  ApiError,
+  saveBlob,
+  type Host,
+  type HostQuestion,
+  type HostWorkspaceEvent,
+  type WorkPlanView,
+  type ChatNotebook,
+} from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { Page } from './routes.ts';
 
@@ -196,6 +204,9 @@ type GatewayReceipt = {
   status: 'running' | 'done' | 'failed';
   code?: string;
   startedAt: string;
+  finishedAt?: string;
+  ocr?: { engine: string };
+  reading?: { model?: string; ocrReason?: string };
   result?: unknown;
   review?: unknown;
   reviewedAt?: string;
@@ -366,22 +377,33 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    timeoutMs?: number,
   ): Promise<T> {
-    const response = await gatewayFetch(method, path, body === undefined ? undefined : { json: body });
+    const response = await gatewayFetch(
+      method,
+      path,
+      body === undefined ? undefined : { json: body },
+      timeoutMs,
+    );
     if (response.status === 204) return undefined as T;
     return (await response.json().catch(() => {
       throw new ApiError('SERVER_ERROR');
     })) as T;
   }
 
-  /** The home Workspace's files as the Documents page lists them; ids and paths are `<workspace>/<file name>`. */
-  function documentRecord(workspaceId: string, userId: string, file: GatewayFile): DocumentRecord {
+  /** Each file stays private to its owner. The UI uses null for the home Workspace. */
+  function documentRecord(
+    workspaceId: string,
+    userId: string,
+    file: GatewayFile,
+    selectedWorkspaceId: string | null = null,
+  ): DocumentRecord {
     const id = `${workspaceId}/${encodeURIComponent(file.name)}`;
     return {
       id,
       tenant_id: CLOUD_TENANT,
       owner_id: userId,
-      workspace_id: null,
+      workspace_id: selectedWorkspaceId,
       visibility: 'private',
       name: file.name,
       mime: file.mime.split(';')[0],
@@ -396,6 +418,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function toReceiptRun(check: GatewayReceipt): Promise<Run> {
+    const elapsedMs = Date.parse(check.finishedAt ?? '') - Date.parse(check.startedAt);
     return {
       id: check.id,
       tenant_id: CLOUD_TENANT,
@@ -406,7 +429,17 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       status: RECEIPT_STATUS[check.status],
       error_code: check.code ?? null,
       partial: '',
-      result: check.result ? { receipt: check.result } : null,
+      result: check.result
+        ? {
+            receipt: check.result,
+            receiptReading: {
+              source: check.ocr ? 'ocr' : 'image',
+              model: check.reading?.model,
+              ocrReason: check.reading?.ocrReason,
+              elapsedMs: Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : undefined,
+            },
+          }
+        : null,
       created_at: check.startedAt,
     };
   }
@@ -528,6 +561,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         ...(typeof data.count === 'number' ? { count: data.count } : {}),
         ...(typeof data.status === 'string' ? { status: data.status } : {}),
         ...(typeof data.code === 'string' ? { code: data.code } : {}),
+        ...(type === 'plan' && data.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
       }),
     );
   }
@@ -596,8 +630,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           ),
         ),
       ),
-      workspaces.then(([first]) =>
-        first ? request<GatewayFile[]>('GET', `/api/workspaces/${first.id}/files`) : [],
+      workspaces.then((rows) =>
+        Promise.all(rows.map((ws) => request<GatewayFile[]>('GET', `/api/workspaces/${ws.id}/files`))),
       ),
       request<Skill[]>('GET', '/api/skills'),
       request<Memory[]>('GET', '/api/memories'),
@@ -657,7 +691,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         })),
       sessions,
       memories,
-      documents: files.map((file) => documentRecord(home, me.userId, file)),
+      documents: files.flatMap((group, i) =>
+        group.map((file) => documentRecord(list[i].id, me.userId, file, i === 0 ? null : list[i].id)),
+      ),
       skills,
       profiles: profile ? [profile] : [],
     };
@@ -822,6 +858,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             await request('DELETE', `/api/workspaces/${workspaceId}/conversations/${sessionId}`);
             return { ok: true };
           }
+          case 'session.plan': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return (
+              await request<{ plan: WorkPlanView | null }>(
+                'GET',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan`,
+              )
+            ).plan;
+          }
+          case 'session.notes': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'GET',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+            );
+          }
+          case 'session.notesSave': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request<ChatNotebook>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/notes`,
+              {
+                notes: input.notes,
+              },
+            );
+          }
           case 'message.feedback': {
             const { workspaceId, sessionId } = splitConversation(input.id);
             return request<{ rating: 'good' | 'fix' | null }>(
@@ -933,6 +995,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/usage');
           case 'cloud.members':
             return request('GET', '/api/admin/members');
+          case 'cloud.presence':
+            return request('GET', '/api/presence');
+          case 'cloud.online':
+            return request('GET', '/api/admin/online');
+          case 'cloud.photo':
+            return request('GET', `/api/admin/photos/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'cloud.openrouter':
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
@@ -1019,8 +1087,35 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
             );
           }
+          case 'meeting.status':
+            return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
+          case 'meeting.start': {
+            // The recording goes once to the task's Workspace (the transcript is saved there), else the home one.
+            const workspaceId =
+              typeof input.workspace === 'string' && /^ws_[0-9a-f]{32}$/.test(input.workspace)
+                ? input.workspace
+                : await homeWorkspace();
+            if (!(input.file instanceof Blob)) throw new ApiError('AUDIO_FORMAT_INVALID');
+            const query = new URLSearchParams({ type: String(input.type ?? '').slice(0, 100) });
+            if (input.name) query.set('name', String(input.name).slice(0, 400));
+            const response = await gatewayFetch(
+              'POST',
+              `/api/workspaces/${workspaceId}/meeting-audio?${query}`,
+              { file: input.file },
+              10 * 60_000,
+            );
+            return response.json();
+          }
+          case 'meeting.read':
+          case 'meeting.cancel': {
+            const id = String(input.id ?? '');
+            if (!/^aud_[0-9a-f]{32}$/.test(id)) throw new ApiError('ACCESS_DENIED');
+            return action === 'meeting.read'
+              ? request('GET', `/api/meeting-audio/${id}`)
+              : request('POST', `/api/meeting-audio/${id}/cancel`);
+          }
           case 'receipt.status':
-            return request<{ available: boolean }>('GET', '/api/receipts/status');
+            return request<{ available: boolean; pictures?: boolean }>('GET', '/api/receipts/status');
           case 'receipt.history':
             return Promise.all((await request<GatewayReceipt[]>('GET', '/api/receipts')).map(toReceiptRun));
           case 'receipt.review': {
@@ -1043,6 +1138,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('POST', '/api/knowledge/refresh', {});
           case 'knowledge.reset':
             return request('POST', '/api/knowledge/reset', {});
+          case 'knowledge.history':
+            return request('GET', '/api/admin/knowledge/history');
+          case 'knowledge.source':
+            return request(
+              'GET',
+              `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          case 'knowledge.save': {
+            const body = {
+              title: input.title,
+              keywords: input.keywords,
+              ...(input.owner ? { owner: input.owner } : {}),
+              content: input.content,
+              ...(input.privacyConfirmed ? { privacyConfirmed: true } : {}),
+            };
+            return input.id
+              ? request('PUT', `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id))}`, body)
+              : request('POST', '/api/admin/knowledge/documents', body);
+          }
+          case 'knowledge.withdraw':
+            return request(
+              'DELETE',
+              `/api/admin/knowledge/documents/${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          case 'knowledge.restore':
+            return request('POST', '/api/admin/knowledge/restore', { version: input.version });
           case 'document.preview': {
             const { workspaceId, encoded } = splitDocument(input.id);
             return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
@@ -1251,15 +1372,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return toReceiptRun((await response.json()) as GatewayReceipt);
             }
             const { workspaceId, sessionId } = splitConversation(input.session);
-            const run = await request<GatewayRun>('POST', `/api/workspaces/${workspaceId}/runs`, {
-              text: String(input.message ?? ''),
-              sessionId,
-              ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
-              ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
-              useMemory: input.useMemory === true,
-              ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
-              ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
-            });
+            const pictures = Array.isArray(input.images) && input.images.length > 0;
+            const run = await request<GatewayRun>(
+              'POST',
+              `/api/workspaces/${workspaceId}/runs`,
+              {
+                text: String(input.message ?? ''),
+                sessionId,
+                ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
+                ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
+                useMemory: input.useMemory === true,
+                ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
+                ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
+                ...(pictures ? { images: input.images } : {}),
+                ...(input.continuePlan === true ? { continuePlan: true } : {}),
+              },
+              // Pictures of a scanned PDF can be several megabytes on a slow connection.
+              pictures ? 120_000 : undefined,
+            );
             runWorkspace.set(run.id, workspaceId);
             follow(workspaceId);
             return toRun(run);

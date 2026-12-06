@@ -1,6 +1,7 @@
 // Runs per user per day that survive a Gateway restart (from the Cloud Workspace migration branch, PR #66).
 // daily_usage stores only the opaque user id, the UTC day and a count. accounts keeps each signed-in person's email
-// and when they were last seen, so the administrator's member list can show usage by email. Never a prompt or answer.
+// and when they were last seen, so the administrator's member list can show usage by email, plus the Google account's
+// name and photo address from their last sign-in. Never a prompt or answer.
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -11,6 +12,9 @@ export type AccountUsage = {
   userId: string;
   email: string;
   lastSeen: string;
+  /** From the Google ID token at the person's last sign-in; absent until they sign in again after this was added. */
+  name?: string;
+  picture?: string;
   runsToday: number;
   runsRecent: number;
 };
@@ -35,6 +39,26 @@ export class QuotaStore {
         email TEXT NOT NULL,
         last_seen TEXT NOT NULL
       )`);
+    // Added after the table first shipped: older files gain the columns in place.
+    const columns = new Set(
+      this.db
+        .prepare('PRAGMA table_info(accounts)')
+        .all()
+        .map((c) => String(c.name)),
+    );
+    if (!columns.has('name')) this.db.exec('ALTER TABLE accounts ADD COLUMN name TEXT');
+    if (!columns.has('picture')) this.db.exec('ALTER TABLE accounts ADD COLUMN picture TEXT');
+  }
+
+  /** The Google account's name and photo at sign-in; also counts as being seen. */
+  profile(userId: string, email: string, at: string, google: { name?: string; picture?: string }): void {
+    this.db
+      .prepare(
+        `INSERT INTO accounts (user_id, email, last_seen, name, picture) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET email = excluded.email, last_seen = excluded.last_seen,
+          name = excluded.name, picture = excluded.picture`,
+      )
+      .run(userId, email, at, google.name ?? null, google.picture ?? null);
   }
 
   /** Records that this person used the Gateway now; the caller decides how often. */
@@ -54,7 +78,7 @@ export class QuotaStore {
       .slice(0, 10);
     return this.db
       .prepare(
-        `SELECT a.user_id, a.email, a.last_seen,
+        `SELECT a.user_id, a.email, a.last_seen, a.name, a.picture,
           COALESCE(SUM(CASE WHEN d.day = ? THEN d.runs END), 0) AS today,
           COALESCE(SUM(CASE WHEN d.day >= ? THEN d.runs END), 0) AS recent
         FROM accounts a LEFT JOIN daily_usage d ON d.user_id = a.user_id
@@ -65,6 +89,8 @@ export class QuotaStore {
         userId: String(row.user_id),
         email: String(row.email),
         lastSeen: String(row.last_seen),
+        ...(row.name ? { name: String(row.name) } : {}),
+        ...(row.picture ? { picture: String(row.picture) } : {}),
         runsToday: Number(row.today),
         runsRecent: Number(row.recent),
       }));

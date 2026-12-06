@@ -252,6 +252,24 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    KNOWLEDGE_INVALID: {
+      title: 'บันทึกเอกสารไม่ได้',
+      detail: 'ตรวจว่ามีชื่อและเนื้อหา และไฟล์ไม่เกิน 512 KB',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_NOT_EDITABLE: {
+      title: 'เอกสารนี้แก้จากหน้านี้ไม่ได้',
+      detail: 'เอกสารนี้ไม่ได้อยู่ในคลังความรู้ที่แก้บนเว็บได้',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    KNOWLEDGE_MANAGED_HERE: {
+      title: 'คลังความรู้แก้จากเว็บแล้ว',
+      detail: 'ใช้ประวัติรุ่นเพื่อย้อนกลับแทนการดึงชุดจาก GitHub',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     INVITE_REQUIRED: {
       title: 'บัญชีนี้ยังไม่ได้รับเชิญ',
       detail: 'ขอให้ผู้ดูแล STeP เพิ่มบัญชี Google นี้ในรายชื่อพนักงาน',
@@ -268,6 +286,18 @@ export function errorView(code: string): ErrorView {
       title: 'AI ขององค์กรยังไม่พร้อมใช้',
       detail: 'ผู้ดูแลต้องตั้งค่าบริการ AI และวงเงินก่อนเริ่มใช้งาน',
       action: 'ดูการตั้งค่า',
+      retry: false,
+    },
+    VISION_LOCAL_UNSUPPORTED: {
+      title: 'Local LLM อ่านภาพไม่ได้',
+      detail: 'เลือก AI ขององค์กรเพื่อให้อ่านภาพหรือ PDF สแกน แล้วส่งใหม่',
+      action: 'เลือก AI ขององค์กร',
+      retry: false,
+    },
+    ATTACH_IMAGES_LIMIT: {
+      title: 'ภาพที่แนบมากเกินไป',
+      detail: 'ส่งได้ครั้งละไม่เกิน 30 ภาพหรือหน้า PDF สแกน แบ่งส่งเป็นหลายข้อความ',
+      action: 'แบ่งไฟล์',
       retry: false,
     },
     LOCAL_AI_NOT_CONFIGURED: {
@@ -568,6 +598,12 @@ export function errorView(code: string): ErrorView {
     PROVIDER_STREAM_INVALID: {
       title: 'อ่านคำตอบจาก AI ไม่สำเร็จ',
       detail: 'บริการส่งคำตอบมาไม่ครบ โปรดลองอีกครั้ง หากยังไม่ได้ให้แจ้งผู้ดูแล',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    TOOL_REQUEST_UNREADABLE: {
+      title: 'อ่านคำสั่งเครื่องมือจาก AI ไม่สำเร็จ',
+      detail: 'ลองส่งคำขอเดิมอีกครั้ง หากเป็นตารางขนาดใหญ่ ให้ระบุเฉพาะชีตหรือคอลัมน์ที่ต้องการก่อน',
       action: 'ลองอีกครั้ง',
       retry: true,
     },

@@ -15,7 +15,7 @@ import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.t
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
 import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
-import { localSearchUrl, runWebFirst, searchingAdapter } from '../web-search/evidence.ts';
+import { localSearchUrl, runWebFirst, searchingAdapter, webEvidence } from '../web-search/evidence.ts';
 import { section } from '../../../harness/desktop/electron/prompt.ts';
 import { createEngine, serverPolicy } from '../engine.ts';
 import {
@@ -27,20 +27,28 @@ import {
   DraftImageRef,
   DraftVersionRef,
   MessageFeedback,
+  ChatNotesSave,
   ProviderGrant,
   SessionRef,
   type AskResult,
   type ConversationMessage,
   type ConversationSummary,
   type DraftState,
+  type PlanView,
   type RuntimeEvent,
 } from './contract.ts';
+import { openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus } from './ask-outcome.ts';
+import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
+import { documentModelForRun } from './document-model.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
+import { wantsInteractiveBrowser } from '../workspace-tools.ts';
+import { normalizingToolAdapter } from '../tool-format.ts';
+import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -85,6 +93,10 @@ const questions = new Questions((event) => {
   reply({ type: 'event', event: event as RuntimeEvent });
 });
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
+
+const sendPlan = (sessionId: string, plan: PlanView | null) => {
+  if (plan) reply({ type: 'event', event: { sessionId, type: 'plan', plan } });
+};
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
@@ -92,30 +104,51 @@ const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...in
 const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
 // The organization's own web search on this machine (docs/web-search.md); unset means no web search, as before.
 const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
+const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
 const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
-  ...(tools ? { workspaceTools: { filesDir: join(dir, 'files') } } : {}),
+  ...(tools
+    ? {
+        workspaceTools: {
+          filesDir: join(dir, 'files'),
+          ...(browserUrl ? { browserUrl } : {}),
+          onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
+          allowWeb: () =>
+            runSource.getStore() !== 'local' &&
+            !syntheticBaseUrl &&
+            Boolean(webSearchUrl || browserUrl || grant?.publicSearch),
+        },
+      }
+    : {}),
   ...(process.env.STEP_KNOWLEDGE_DIR ? { knowledgePackDir: process.env.STEP_KNOWLEDGE_DIR } : {}),
   ask: (sid, question, options, signal) => questions.ask(sid, question, options, signal),
   runtime: async (connection) => {
     const local = connection.id === 'local';
     return {
-      adapter: local
-        ? localAdapter
-        : webSearchUrl
-          ? searchingAdapter(new CompatibleAdapter(), {
-              url: webSearchUrl,
-              proxyUrl: engine.policy.network?.proxyUrl,
-            })
-          : new CompatibleAdapter(),
+      // An empty answer is asked once more before the run fails (empty-answer-retry.ts).
+      adapter: emptyAnswerRetryAdapter(
+        normalizingToolAdapter(
+          local
+            ? localAdapter
+            : webSearchUrl
+              ? searchingAdapter(new CompatibleAdapter(), {
+                  url: webSearchUrl,
+                  proxyUrl: engine.policy.network?.proxyUrl,
+                })
+              : new CompatibleAdapter(),
+        ),
+      ),
       context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
     };
   },
-  publicSearch: async (query, signal) =>
-    runSource.getStore() !== 'local' && grant?.publicSearch
-      ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl)
-      : '',
+  publicSearch: async (query, signal) => {
+    if (runSource.getStore() === 'local') return '';
+    if (webSearchUrl && !syntheticBaseUrl) {
+      return webEvidence(query, signal, { url: webSearchUrl, proxyUrl: engine.policy.network?.proxyUrl });
+    }
+    return grant?.publicSearch ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl) : '';
+  },
   // Only the answer as it streams and short progress lines go to the Manager, for the Workspace's owner.
   emit: (event) => {
     if (!FORWARDED.has(event.type) || !event.sessionId) return;
@@ -229,6 +262,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
         protocol: 'openai',
         baseUrl: endpoint.baseUrl,
         model: endpoint.model,
+        ...(endpoint.maxOutputTokens ? { maxOutputTokens: endpoint.maxOutputTokens } : {}),
+        ...(endpoint.contextWindow ? { contextWindow: endpoint.contextWindow } : {}),
         ready: true,
       });
     }
@@ -248,8 +283,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
       scheduled,
       google,
       aiSource = 'organization',
+      images,
+      continuePlan,
     } = AskInput.parse(params);
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
+    if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
+    if (images && scheduled) throw new Error('INVALID_INPUT');
     const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
@@ -260,6 +299,9 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
     const current = engine.store.session(id);
+    if (continuePlan && (!current.workPlan?.approvedAt || !openTasks(current) || scheduled || images))
+      throw new Error('PLAN_REQUIRED');
+    const planApprovedBefore = current.workPlan?.approvedAt;
     if (claimPacketId && !current.claimPacketId) {
       current.claimPacketId = claimPacketId;
       engine.store.put('session', id, current);
@@ -278,38 +320,74 @@ const methods: Record<string, (params: unknown) => unknown> = {
       engine.store.save(session);
     }
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
+    // Official-document work runs on the organization's document model for this run only, as on Desktop.
+    const runModel = documentModelForRun(grant, {
+      central: connectionId === 'central',
+      drafting: Boolean(documentTool || engine.store.session(id).documentTool),
+      skill,
+      chosenModel: engine.store.session(id).model,
+      scheduled: Boolean(scheduled),
+    });
+    if (runModel) {
+      const session = engine.store.session(id);
+      session.model = runModel;
+      engine.store.put('session', id, session);
+    }
     if (memories?.length) runMemories.set(id, memories);
     try {
       // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
       // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
       // anything else as an edit, as on Desktop. Every other conversation is chat.
       const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
-      const run = () =>
-        scheduled
-          ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
-            engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
-              draftOnly: true,
-              allowKnowledge: true,
-            })
-          : drafting
-            ? engine.work.run(
-                id,
-                text,
-                '',
-                true,
-                skill,
-                'draft',
-                undefined,
-                [],
-                documentTool ? { documentTool } : {},
-              )
-            : engine.work.run(id, text, sourceText, true, skill, 'chat');
+      // An approved plan is carried out as Desktop's "ลงมือทำตามแผน" with auto-continue: up to 3 rounds, 50,000
+      // tokens and 10 minutes, each round picking up the open tasks, without a new message in the conversation.
+      const carryOutPlan = () =>
+        engine.work.run(id, 'ต่อจากแผนเดิมที่ยังไม่เสร็จ', '', true, undefined, 'chat', undefined, [], {
+          workflow: 'execute',
+          autoContinue: true,
+          internalContinuation: true,
+        });
+      const afterAnswer = async () => {
+        const now = engine.store.session(id);
+        // A plan approved in this answer goes on by itself; an older plan waits for the employee's "ทำต่อ".
+        if (
+          !scheduled &&
+          now.status === 'review' &&
+          now.workPlan?.approvedAt &&
+          now.workPlan.approvedAt !== planApprovedBefore &&
+          openTasks(now)
+        )
+          await carryOutPlan();
+      };
+      const run = async () =>
+        continuePlan
+          ? carryOutPlan()
+          : scheduled
+            ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
+              engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
+                draftOnly: true,
+                allowKnowledge: true,
+              })
+            : drafting
+              ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
+                  ...(documentTool ? { documentTool } : {}),
+                  ...(images ? { images } : {}),
+                })
+              : images
+                ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
+                  engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
+                : engine.work.run(id, text, sourceText, true, skill, 'chat');
+      const answerThenPlan = async () => {
+        await run();
+        if (!continuePlan) await afterAnswer();
+      };
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
         aiSource === 'organization' &&
         webSearchUrl &&
         !syntheticBaseUrl &&
+        !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
       if (publicQuestion) await runWebFirst(run);
@@ -325,11 +403,19 @@ const methods: Record<string, (params: unknown) => unknown> = {
                     hostCall('googleWrite', { sessionId: id, operation, params, body }),
                 }),
           },
-          () => runSource.run(aiSource, run),
+          () => runSource.run(aiSource, answerThenPlan),
         );
-      else await runSource.run(aiSource, run);
+      else await runSource.run(aiSource, answerThenPlan);
     } finally {
       runMemories.delete(id);
+      sendPlan(id, planView(engine.store.session(id)));
+      if (runModel) {
+        const session = engine.store.session(id);
+        if (session.model === runModel) {
+          delete session.model;
+          engine.store.put('session', id, session);
+        }
+      }
       await writeIndex();
     }
     const done = engine.store.session(id);
@@ -424,6 +510,11 @@ const methods: Record<string, (params: unknown) => unknown> = {
         : [],
     );
   },
+  plan(params): PlanView | null {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    return planView(engine.store.session(sessionId));
+  },
   draft(params): DraftState {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
@@ -496,6 +587,22 @@ const methods: Record<string, (params: unknown) => unknown> = {
     else delete message.feedback;
     engine.store.save(session);
     return { rating };
+  },
+  // Desktop's notebook (electron/main.ts chatNotesSave, src/chat-notes.tsx): the engine sends the notes with every
+  // turn of this chat as <chat_notes>, never summarized; the documents are those its answers drew on.
+  chatNotes(params) {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    return chatNotebook(engine.store.session(sessionId));
+  },
+  chatNotesSave(params) {
+    const { sessionId, notes } = ChatNotesSave.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    // A running answer saves the conversation as it goes; a note saved meanwhile would be written over.
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const session = keepChatNotes(engine.store.session(sessionId), notes);
+    engine.store.save(session);
+    return chatNotebook(session);
   },
 };
 

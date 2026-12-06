@@ -16,7 +16,8 @@
       "label": "อ่านภาพและใบเสร็จ",
       "upstream": "google/gemini-3.8-flash",
       "price": { "input": 0.825, "output": 4.125 },
-      "maxOutputTokens": 8192
+      "maxOutputTokens": 8192,
+      "vision": true
     },
     {
       "id": "step-long",

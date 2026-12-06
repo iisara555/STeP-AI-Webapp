@@ -12,7 +12,7 @@ import { MemoryStore } from '../src/gateway/memories.ts';
 import { FeedbackService } from '../src/gateway/feedback.ts';
 import { ProfileStore } from '../src/gateway/profiles.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
-import { skillLibrary, type SkillLibrary } from '../src/gateway/skills.ts';
+import { skillLibrary, WEB_DRAFT_SKILLS, type SkillLibrary } from '../src/gateway/skills.ts';
 import { DEFAULT_QUOTAS, RunService, type Quotas } from '../src/gateway/runs.ts';
 import type {
   AskResult,
@@ -162,6 +162,31 @@ test('a local run is rejected before dispatch when the server has no local provi
     assert.deepEqual(await local.json(), { code: 'LOCAL_AI_NOT_CONFIGURED' });
     assert.equal((await call('alice', path, post({ text: 'ทดสอบ', aiSource: 'other' }))).status, 400);
     assert.deepEqual(await (await call('alice', path)).json(), []);
+  });
+});
+
+test('a turn’s pictures go with the run to the organization AI, never to the local model', async () => {
+  await withGateway(async ({ call, runtime }) => {
+    const workspace = await (await call('alice', '/api/workspaces', post({ name: 'ทดสอบ' }))).json();
+    const path = `/api/workspaces/${workspace.id}/runs`;
+    // A scanned page is a few hundred kilobytes, more than any text-only request body.
+    const page = { mime: 'image/jpeg', data: Buffer.alloc(400_000, 7).toString('base64') };
+    const started = await call(
+      'alice',
+      path,
+      post({ text: 'อ่านหน้านี้ (ข้อมูลสังเคราะห์)', images: [page] }),
+    );
+    assert.equal(started.status, 202);
+    const asked = await until(async () => runtime.asks.at(-1));
+    assert.deepEqual(asked.images, [page]);
+    const local = await call('alice', path, post({ text: 'อ่านภาพ', images: [page], aiSource: 'local' }));
+    assert.equal(local.status, 503, 'no local model here; with one it is VISION_LOCAL_UNSUPPORTED');
+    const gif = await call(
+      'alice',
+      path,
+      post({ text: 'อ่านภาพ', images: [{ ...page, mime: 'image/gif' }] }),
+    );
+    assert.equal(gif.status, 400);
   });
 });
 
@@ -405,12 +430,22 @@ test('the Skills page lists the pinned harness Skills staff may use, and a run c
   for (const skill of listed) {
     assert.equal(skill.instructions, '', 'the list leaves instructions out');
     assert.ok(!['ai-admin', 'developer'].includes(String(skill.metadata.owner)), skill.skill_key);
-    assert.notEqual(skill.metadata.stage, 'draft', skill.skill_key);
+    if (skill.metadata.stage === 'draft') assert.ok(WEB_DRAFT_SKILLS.has(skill.skill_key), skill.skill_key);
     assert.ok(!('paths' in skill.metadata), 'no harness paths reach the browser');
   }
   // A draft Skill of this pin (needs Desktop's browser anyway): neither listed nor readable.
   assert.ok(!keys.includes('browser-form-assistant'));
   assert.equal(await library.read('browser-form-assistant'), undefined);
+  // A draft Skill the owner opened to staff: listed, readable and usable, and still marked draft.
+  const sustainable = listed.find((skill) => skill.skill_key === 'sustainable-event');
+  assert.equal(sustainable?.metadata.stage, 'draft');
+  assert.equal(sustainable?.title, 'จัดงานอีเวนต์ยั่งยืนและคาร์บอนต่ำ');
+  assert.match((await library.read('sustainable-event'))?.instructions ?? '', /^---/);
+  assert.equal(await library.usable('sustainable-event'), true);
+  // Opened ahead of the harness pin that ships it: listed once the pin has the Skill, still as a draft.
+  assert.ok(WEB_DRAFT_SKILLS.has('step-calendar-scheduler'));
+  // Other drafts of this pin stay hidden.
+  assert.ok(!keys.includes('event-planner-pro'));
 
   await withGateway(
     async ({ call }) => {
@@ -933,7 +968,8 @@ test('requests are validated before they reach a runtime', async () => {
         'INVALID_JSON',
       ],
       [post({ text: '   ' }), 400, 'INVALID_INPUT'],
-      [post({ text: 'x'.repeat(70_000) }), 413, 'BODY_TOO_LARGE'],
+      // A run body may carry a turn's pictures (up to 15 MB decoded), so a long text is refused by its own limit.
+      [post({ text: 'x'.repeat(70_000) }), 400, 'INVALID_INPUT'],
     ];
     for (const [init, status, code] of cases) {
       const response = await call('alice', runs, init);
@@ -942,6 +978,8 @@ test('requests are validated before they reach a runtime', async () => {
     assert.equal((await call('alice', '/api/workspaces/../../etc/passwd')).status, 404);
     assert.equal((await call('alice', '/api/workspaces/ws_123')).status, 404);
     assert.equal((await call('alice', '/api/workspaces', post({ name: '' }))).status, 400);
+    const huge = await call('alice', '/api/workspaces', post({ name: 'x'.repeat(70_000) }));
+    assert.deepEqual([huge.status, await huge.json()], [413, { code: 'BODY_TOO_LARGE' }]);
     const badCursor = await call('alice', `/api/workspaces/${workspace.id}/events`, {
       headers: { 'last-event-id': '-1' },
     });
