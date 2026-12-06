@@ -274,6 +274,35 @@ test('the right-hand files tab previews PDF, Word, PowerPoint, images and text',
   await expect(unreadable.getByRole('button', { name: 'ดาวน์โหลด broken.docx' })).toBeVisible();
 });
 
+test('a personal Skill can be imported and selected only from the composer slash menu', async ({ page }) => {
+  await signInCloud(page);
+  await page.goto(APP + '/skills');
+  await page.getByRole('button', { name: 'เพิ่ม Skill ของฉัน' }).click();
+  await page.getByLabel('เลือกไฟล์ Skill').setInputFiles({
+    name: 'SKILL.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(
+      '---\nname: tidy-notes\ndescription: ช่วยตรวจบันทึก\n---\n# ตรวจบันทึกของฉัน\n\nให้สรุปเป็นสองข้อ',
+    ),
+  });
+  await expect(page.getByLabel('คำแนะนำ Skill')).toHaveValue(/สรุปเป็นสองข้อ/);
+  await page.getByRole('button', { name: 'บันทึก Skill' }).click();
+  await expect(page.getByRole('status')).toContainText('/personal-tidy-notes');
+  await expect(page.getByRole('button', { name: 'ใช้ Skill ตรวจบันทึกของฉัน' })).toHaveCount(0);
+  await page.goto(APP);
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await composer.fill('/personal-tidy-notes');
+  await page.getByRole('option', { name: /ตรวจบันทึกของฉัน/ }).click();
+  await composer.fill('ทดสอบ Skill ส่วนตัว');
+  const start = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/runs'),
+  );
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  expect((await start).postDataJSON().skill).toBe('personal-tidy-notes');
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
+  await expect(page.locator('.skill-chip')).toHaveCount(0);
+});
+
 test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
   await signInCloud(page);
   await page.addInitScript(() => {

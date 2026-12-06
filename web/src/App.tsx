@@ -419,6 +419,7 @@ export function App() {
   };
   const fail = useCallback((e: unknown) => setError(e), []);
   const useSkill = (selected: Skill) => {
+    if (selected.metadata.personal === true) return;
     if (selected.skill_key === 'receipt-audit') changePage('receipt');
     else {
       setSkill(selected);

@@ -11,6 +11,7 @@ import { FileStore, safeFileName, type FileLimits } from '../src/gateway/files.t
 import { MemoryStore } from '../src/gateway/memories.ts';
 import { FeedbackService } from '../src/gateway/feedback.ts';
 import { ProfileStore } from '../src/gateway/profiles.ts';
+import { PersonalSkillStore } from '../src/gateway/personal-skills.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
 import { skillLibrary, WEB_DRAFT_SKILLS, type SkillLibrary } from '../src/gateway/skills.ts';
 import { DEFAULT_QUOTAS, RunService, type Quotas } from '../src/gateway/runs.ts';
@@ -65,6 +66,7 @@ async function withGateway(
     files: fileLimits ? new FileStore(manager, fileLimits) : undefined,
     memories: new MemoryStore(dataRoot),
     profiles,
+    personalSkills: new PersonalSkillStore(dataRoot),
     ...(feedback ? { feedback: feedback(manager, profiles) } : {}),
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -879,6 +881,62 @@ test('the profile is each person’s own and goes with their runs in Desktop’s
     });
     const lines = JSON.stringify(audit.filter((entry) => entry.action === 'profile.save'));
     assert.ok(lines.includes('saved') && !lines.includes('พี่เอ'), 'the audit names no profile text');
+  });
+});
+
+test('personal Skills are private and only an explicitly selected key reaches the runtime', async () => {
+  await withGateway(async ({ call, runtime, audit }) => {
+    const instructions = '## ขั้นตอน\n\nสรุปเป็นสองข้อและใส่รายการตรวจสอบ';
+    const imported = await call(
+      'alice',
+      '/api/skills/personal',
+      post({
+        text: `---\nname: review-notes\ndescription: ตรวจสรุปงาน\nallowed-tools: Bash\n---\n${instructions}`,
+      }),
+    );
+    assert.equal(imported.status, 200);
+    const row = await imported.json();
+    assert.equal(row.skill_key, 'personal-review-notes');
+    assert.equal(row.instructions, '');
+    assert.equal((await (await call('alice', '/api/skills')).json()).length, 1);
+    assert.deepEqual(await (await call('bob', '/api/skills')).json(), []);
+    assert.equal((await call('root', '/api/skills/personal-review-notes')).status, 404);
+    assert.equal(
+      (await (await call('alice', '/api/skills/personal-review-notes')).json()).instructions,
+      instructions,
+    );
+    assert.equal(
+      (await call('alice', '/api/skills/personal', post({ text: 'password: syntheticSecret12345' }))).status,
+      400,
+    );
+    assert.ok(!JSON.stringify(audit).includes('รายการตรวจสอบ'));
+    const alice = (await (await call('alice', '/api/workspaces', post({ name: 'งานของเอ' }))).json()).id;
+    const bob = (await (await call('bob', '/api/workspaces', post({ name: 'งานของบี' }))).json()).id;
+    const aliceRuns = `/api/workspaces/${alice}/runs`;
+    assert.equal(
+      (await call('bob', `/api/workspaces/${bob}/runs`, post({ text: 'เลือก', skill: row.skill_key })))
+        .status,
+      404,
+    );
+    assert.equal(
+      (
+        await call(
+          'alice',
+          aliceRuns,
+          post({ text: 'สรุปตาม review-notes', personalSkill: { title: 'untrusted client', instructions } }),
+        )
+      ).status,
+      202,
+    );
+    await until(async () => (runtime.asks.length >= 1 ? true : undefined));
+    assert.equal(runtime.asks[0].personalSkill, undefined);
+    assert.equal(
+      (await call('alice', aliceRuns, post({ text: 'ตรวจสรุปนี้', skill: row.skill_key }))).status,
+      202,
+    );
+    await until(async () => (runtime.asks.length >= 2 ? true : undefined));
+    assert.equal(runtime.asks[1].skill, undefined);
+    assert.deepEqual(runtime.asks[1].personalSkill, { title: 'review-notes', instructions });
   });
 });
 

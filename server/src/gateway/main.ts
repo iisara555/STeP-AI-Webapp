@@ -16,6 +16,7 @@ import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { skillLibrary } from './skills.ts';
+import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
@@ -266,6 +267,7 @@ const server = createGateway({
   quotas,
   origin: env('STEP_APP_ORIGIN'),
   skills: skillLibrary(),
+  personalSkills: new PersonalSkillStore(dataRoot),
   memories: new MemoryStore(dataRoot),
   profiles,
   schedules,

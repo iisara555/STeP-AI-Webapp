@@ -419,6 +419,7 @@ export function Chat({
   }, [session?.id, tenant, host]);
   useEffect(() => {
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
+    if (!handoff && skill?.metadata.personal === true) clearSkill();
     setMessages([]);
     setRun(null);
     setBusy(Boolean(handoff?.submit));
@@ -603,6 +604,7 @@ export function Chat({
           .sort(
             (a, b) =>
               Number(!a.skill_key.startsWith(slashQuery)) - Number(!b.skill_key.startsWith(slashQuery)) ||
+              Number(b.metadata.personal === true) - Number(a.metadata.personal === true) ||
               Number(!forTeam(a)) - Number(!forTeam(b)),
           )
           .slice(0, 8);
@@ -774,7 +776,7 @@ export function Chat({
         kind: 'chat',
         requestId: crypto.randomUUID(),
         message,
-        skill: skill?.skill_key,
+        skill: continuePlan && skill?.metadata.personal === true ? undefined : skill?.skill_key,
         documentTool: turnDocumentTool(tool, message, hasAnswer),
         documentIds,
         useMemory,
@@ -785,6 +787,7 @@ export function Chat({
         ...(cloud && continuePlan ? { continuePlan: true } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
+      if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
       setGoogleConsent(false);
       if (!continuePlan) {

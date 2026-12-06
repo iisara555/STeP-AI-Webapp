@@ -150,6 +150,7 @@ export interface Run {
   /** Cloud Workspace: the run's latest short progress line, as Desktop's working line shows it. */
   activity?: string;
 }
+export const PERSONAL_SKILL_CHARS = 18_000;
 export interface Skill {
   tenant_id?: string;
   id: string;
