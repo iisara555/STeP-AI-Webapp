@@ -1672,7 +1672,13 @@ summary {
   overflow: auto;
   overscroll-behavior: contain;
 }
-.artifact-pane > :not(.draft-body) {
+.artifact-draft:not([hidden]) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.artifact-draft > :not(.draft-body) {
   flex-shrink: 0;
 }
 .artifact-header {
@@ -1690,6 +1696,42 @@ summary {
 .artifact-header strong {
   flex: 1;
   font-weight: 600;
+}
+.artifact-tabs.segmented {
+  flex: 1;
+  margin: 0;
+}
+.artifact-tabs button {
+  flex: 1;
+}
+.artifact-documents {
+  padding: var(--space-3) var(--space-5);
+}
+.artifact-documents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.artifact-documents li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.artifact-documents li strong {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.artifact-documents li small {
+  display: block;
+  color: var(--muted);
+}
+.artifact-documents button {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
 }
 .draft-title {
   display: flex;

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 
 // Cloud Workspace mode (ADR 0001 phase 3b) in the real screens: playwright.config.ts serves the app built for the
@@ -61,7 +62,7 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
-  'the phone refreshes open chat and task history when returning from another device',
+  'the phone refreshes open chat, task history, and workspace files when returning from another device',
   { tag: '@mobile' },
   async ({ page, browser }) => {
     const subject = 'e2e-cross-device';
@@ -88,6 +89,12 @@ test(
         ),
         page.getByRole('button', { name: /^งานที่เปิดไว้บนมือถือ/ }).click(),
       ]);
+      await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+      await page.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+      await expect(page.getByRole('tabpanel', { name: 'เอกสาร' })).toContainText(
+        'ยังไม่มีเอกสารใน Workspace นี้',
+      );
+      await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
       const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
       await composer.fill('ข้อความที่ยังพิมพ์บนมือถือ');
       await page.evaluate(() => {
@@ -100,15 +107,27 @@ test(
         data: { title: 'งานใหม่จากคอม' },
       });
       expect(second.ok()).toBe(true);
+      const otherFile = await pc.request.post(root + '/files?name=other-workspace.txt', {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        data: Buffer.from('another workspace'),
+      });
+      expect(otherFile.ok()).toBe(true);
       const project = await pc.request.post(workspaces, { headers, data: { name: 'โครงการทดสอบจากคอม' } });
       expect(project.ok()).toBe(true);
-      const uploaded = await pc.request.post(
-        `${workspaces}/${(await project.json()).id}/files?name=${encodeURIComponent('บันทึกจากคอม.txt')}`,
-        {
-          headers: { ...headers, 'Content-Type': 'application/octet-stream' },
-          data: Buffer.from('ข้อมูลสังเคราะห์'),
-        },
-      );
+      const projectRoot = `${workspaces}/${(await project.json()).id}`;
+      const projectTask = await pc.request.post(projectRoot + '/conversations', {
+        headers,
+        data: { title: 'งาน Excel จากคอม' },
+      });
+      expect(projectTask.ok()).toBe(true);
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet('รายการ').addRow(['001', 'ข้อมูลสังเคราะห์']);
+      const fileName = 'บันทึกจากคอม.xlsx';
+      const workbookBytes = Buffer.from(await workbook.xlsx.writeBuffer());
+      const uploaded = await pc.request.post(projectRoot + '/files?name=' + encodeURIComponent(fileName), {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        data: workbookBytes,
+      });
       expect(uploaded.ok()).toBe(true);
       const sent = await pc.request.post(root + '/runs', {
         headers,
@@ -128,13 +147,22 @@ test(
       await expect(composer).toHaveValue('ข้อความที่ยังพิมพ์บนมือถือ');
       await page.getByRole('button', { name: 'เปิดเมนู' }).click();
       await expect(page.getByRole('button', { name: /^งานใหม่จากคอม/ })).toBeVisible();
-      await page.getByRole('button', { name: 'ปิดเมนู', exact: true }).click();
-      await page
-        .getByRole('combobox', { name: 'เลือก workspace' })
-        .selectOption({ label: 'โครงการทดสอบจากคอม' });
-      await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
-      await page.getByRole('menuitem', { name: /^เอกสาร/ }).click();
-      await expect(page.getByRole('heading', { name: 'บันทึกจากคอม.txt' })).toBeVisible();
+      // The task belongs to a named workspace even when opened from the all-tasks sidebar.
+      await page.getByRole('button', { name: /^งาน Excel จากคอม/ }).click();
+      await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+      const panel = page.getByRole('complementary', { name: 'ผลงาน' });
+      const tabs = panel.getByRole('tablist', { name: 'ผลงาน' });
+      await expect(tabs.getByRole('tab', { name: 'ร่างผลงาน' })).toHaveAttribute('aria-selected', 'true');
+      await tabs.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+      const files = panel.getByRole('tabpanel', { name: 'เอกสาร' });
+      await expect(files.getByRole('listitem')).toHaveCount(1);
+      await expect(files).toContainText(fileName);
+      await expect(files).not.toContainText('other-workspace.txt');
+      const downloaded = page.waitForEvent('download');
+      await files.getByRole('button', { name: 'ดาวน์โหลด ' + fileName }).click();
+      const download = await downloaded;
+      expect(download.suggestedFilename()).toBe(fileName);
+      expect(await readFile((await download.path())!)).toEqual(workbookBytes);
     } finally {
       await pc.close();
     }
@@ -394,6 +422,11 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   const document = pane.getByRole('textbox', { name: 'ร่างเอกสาร' });
   await document.press('Control+Home');
   await pane.getByRole('combobox', { name: 'รูปแบบข้อความ' }).selectOption('h2');
+  await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
+  const tabs = pane.getByRole('tablist', { name: 'ผลงาน', exact: true });
+  await tabs.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+  await expect(pane.getByRole('tabpanel', { name: 'เอกสาร' })).toContainText('ช่องทางติดต่อ.md');
+  await tabs.getByRole('tab', { name: 'ร่างผลงาน' }).click();
   await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();

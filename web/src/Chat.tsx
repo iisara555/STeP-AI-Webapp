@@ -38,6 +38,7 @@ import type {
   AiSource,
   ChatMessage,
   Conversation,
+  DocumentRecord,
   Run,
   Skill,
   SourceRef,
@@ -63,7 +64,7 @@ import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from '.
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
-import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import { Busy, bytes, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
@@ -242,6 +243,7 @@ export function Chat({
     [googleConsent, setGoogleConsent] = useState(false),
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
+  const [workPanel, setWorkPanel] = useState<'draft' | 'documents'>('draft');
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
@@ -352,6 +354,7 @@ export function Chat({
       }
       drafts.edit(session, value.text, value.document);
       setDraftOpen(true);
+      setWorkPanel('draft');
       setDraftView('edit');
       setDraftHistory(false);
     },
@@ -433,6 +436,7 @@ export function Chat({
     setDraftHistory(false);
     setDraftReplacement(undefined);
     setDraftView('edit');
+    setWorkPanel('draft');
     setDraftOpen(Boolean(session && ((handoff && session.draft) || draftDirty(drafts.get(session)))));
     if (!session) return;
     const id = session.id;
@@ -912,6 +916,17 @@ export function Chat({
     ...new Map(messages.flatMap((m) => m.sources || []).map((s) => [s.kind + s.id, s])).values(),
   ];
   const home = !messages.length;
+  const workspaceFiles =
+    draftOpen && cloud && workPanel === 'documents' && session
+      ? data.documents.filter(
+          (doc): doc is DocumentRecord & { object_path: string } =>
+            doc.tenant_id === tenant &&
+            doc.owner_id === data.user.id &&
+            doc.workspace_id === (session.workspace_id ?? null) &&
+            Boolean(doc.object_path),
+        )
+      : [];
+
   return (
     <div className="chat-layout">
       <div
@@ -1580,166 +1595,220 @@ export function Chat({
         createPortal(
           <aside className="artifact-pane" aria-label="ผลงาน">
             <header className="artifact-header">
-              <FileText size={17} />
-              <strong>ผลงาน</strong>
+              {cloud ? (
+                <Segmented
+                  label="ผลงาน"
+                  className="segmented artifact-tabs"
+                  value={workPanel}
+                  onChange={setWorkPanel}
+                  options={[
+                    { value: 'draft', label: 'ร่างผลงาน' },
+                    { value: 'documents', label: 'เอกสาร' },
+                  ]}
+                />
+              ) : (
+                <>
+                  <FileText size={17} />
+                  <strong>ผลงาน</strong>
+                </>
+              )}
               <button className="icon-button" onClick={() => setDraftOpen(false)} aria-label="ปิดร่าง">
                 <X size={17} />
               </button>
             </header>
-            <div className="draft-title">
-              <small>
-                {draftState?.saving
-                  ? 'กำลังบันทึกร่าง'
-                  : unsavedDraft
-                    ? 'ร่าง · ยังไม่บันทึก'
-                    : !draft.trim()
-                      ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
-                      : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
-              </small>
-              {richDraft && (
-                <button
-                  className="icon-button"
-                  aria-label="ประวัติเวอร์ชัน"
-                  aria-pressed={draftHistory}
-                  title="ประวัติเวอร์ชัน"
-                  onClick={() => setDraftHistory(!draftHistory)}
-                >
-                  <History size={17} />
-                </button>
-              )}
-            </div>
-            {draftHistory && (
-              <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
-                <DraftHistory
-                  key={session.id}
-                  session={session}
-                  host={host}
-                  draft={draft}
-                  onRestore={openDraft}
-                />
-              </Suspense>
+            {workPanel === 'documents' && (
+              <section className="artifact-documents" role="tabpanel" aria-label="เอกสาร">
+                {workspaceFiles.length ? (
+                  <ul>
+                    {workspaceFiles.map((file) => (
+                      <li key={file.id}>
+                        <div>
+                          <strong>{file.name}</strong>
+                          <small>{bytes(file.bytes)}</small>
+                        </div>
+                        <button
+                          className="icon-button"
+                          type="button"
+                          aria-label={'ดาวน์โหลด ' + file.name}
+                          title="ดาวน์โหลด"
+                          onClick={() =>
+                            void host
+                              .download(file.object_path)
+                              .then((blob) => saveBlob(blob, file.name))
+                              .catch(fail)
+                          }
+                        >
+                          <Download size={17} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="small muted">ยังไม่มีเอกสารใน Workspace นี้</p>
+                )}
+              </section>
             )}
-            <Segmented
-              label="มุมมองร่าง"
-              className="segmented draft-view"
-              value={draftView}
-              onChange={setDraftView}
-              options={[
-                { value: 'edit', label: 'แก้ไข' },
-                { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
-                ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
-              ]}
-            />
-            <div className="draft-body">
-              {richDraft && (
-                <div className="rich-draft" hidden={draftView !== 'edit'}>
-                  {draftView === 'edit' || draftState?.document ? (
-                    <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
-                      <DraftEditor
-                        key={session.id}
-                        value={draftState!}
-                        onChange={(value) => setDraft(value.text, value.document)}
-                        onUnavailable={() => setDraftView('markdown')}
-                        onError={fail}
-                        loadImage={loadDraftImage}
-                        addImage={(image: Awaited<ReturnType<typeof prepareDraftImage>>) =>
-                          host.call('session.addDraftImage', { id: session.id, ...image })
-                        }
-                      />
-                    </Suspense>
-                  ) : null}
-                </div>
-              )}
-              {draftView === 'page' && draft.trim() ? (
-                <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
-                  <DraftPage
+            <div
+              className="artifact-draft"
+              role={cloud ? 'tabpanel' : undefined}
+              aria-label={cloud ? 'ร่างผลงาน' : undefined}
+              hidden={workPanel !== 'draft'}
+            >
+              <div className="draft-title">
+                <small>
+                  {draftState?.saving
+                    ? 'กำลังบันทึกร่าง'
+                    : unsavedDraft
+                      ? 'ร่าง · ยังไม่บันทึก'
+                      : !draft.trim()
+                        ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
+                        : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
+                </small>
+                {richDraft && (
+                  <button
+                    className="icon-button"
+                    aria-label="ประวัติเวอร์ชัน"
+                    aria-pressed={draftHistory}
+                    title="ประวัติเวอร์ชัน"
+                    onClick={() => setDraftHistory(!draftHistory)}
+                  >
+                    <History size={17} />
+                  </button>
+                )}
+              </div>
+              {draftHistory && (
+                <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                  <DraftHistory
+                    key={session.id}
+                    session={session}
+                    host={host}
                     draft={draft}
-                    richDocument={draftState?.document}
-                    loadImage={loadDraftImage}
-                    documentTool={documentTool}
-                    choice={exportChoice}
-                    presentation={presentation}
+                    onRestore={openDraft}
                   />
                 </Suspense>
-              ) : (
-                (draftView === 'markdown' || !richDraft) && (
-                  <>
-                    {!richDraft && (
-                      <div className="draft-tools" role="toolbar" aria-label="จัดรูปแบบร่าง">
-                        {[
-                          { label: 'หัวข้อ', text: '\n\n## หัวข้อ\n' },
-                          { label: 'รายการ', text: '\n- รายการ\n' },
-                          {
-                            label: 'ตาราง',
-                            text: '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n',
-                          },
-                        ].map(({ label, text }) => (
-                          <button key={label} className="quiet" onClick={() => setDraft(draft + text)}>
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {draftState?.document && (
-                      <p className="draft-note">
-                        การแก้ใน Markdown จะแทนที่รูปแบบเฉพาะของเอกสาร เช่น ขนาดรูปและคำบรรยาย
-                      </p>
-                    )}
-                    <textarea
-                      className="draft-editor markdown-editor"
-                      aria-label={richDraft ? 'ร่าง Markdown' : 'ร่างเอกสาร'}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
-                    />
-                  </>
-                )
               )}
-            </div>
-            <details className="draft-sources">
-              <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
-              {draftSources.length ? (
-                <ul>
-                  {draftSources.map((s) => (
-                    <li key={s.kind + s.id}>
-                      <button onClick={() => void openSource(s)}>
-                        <BookOpen size={12} />
-                        {s.title}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
-              )}
-            </details>
-            <Suspense
-              fallback={
-                <footer className="artifact-footer">
-                  <Busy label="กำลังเตรียมการส่งออก" />
-                </footer>
-              }
-            >
-              <DraftExport
-                key={session.id}
-                draft={draft}
-                richDocument={draftState?.document}
-                loadImage={loadDraftImage}
-                title={session.title}
-                documentTool={documentTool}
-                choice={exportChoice}
-                onChoice={setExportChoice}
-                presentation={presentation}
-                onPresentation={setPresentation}
-                onError={fail}
-                leading={
-                  <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
-                    <Save size={15} />
-                    บันทึก
-                  </button>
-                }
+              <Segmented
+                label="มุมมองร่าง"
+                className="segmented draft-view"
+                value={draftView}
+                onChange={setDraftView}
+                options={[
+                  { value: 'edit', label: 'แก้ไข' },
+                  { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
+                  ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
+                ]}
               />
-            </Suspense>
+              <div className="draft-body">
+                {richDraft && (
+                  <div className="rich-draft" hidden={draftView !== 'edit'}>
+                    {draftView === 'edit' || draftState?.document ? (
+                      <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                        <DraftEditor
+                          key={session.id}
+                          value={draftState!}
+                          onChange={(value) => setDraft(value.text, value.document)}
+                          onUnavailable={() => setDraftView('markdown')}
+                          onError={fail}
+                          loadImage={loadDraftImage}
+                          addImage={(image: Awaited<ReturnType<typeof prepareDraftImage>>) =>
+                            host.call('session.addDraftImage', { id: session.id, ...image })
+                          }
+                        />
+                      </Suspense>
+                    ) : null}
+                  </div>
+                )}
+                {draftView === 'page' && draft.trim() ? (
+                  <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                    <DraftPage
+                      draft={draft}
+                      richDocument={draftState?.document}
+                      loadImage={loadDraftImage}
+                      documentTool={documentTool}
+                      choice={exportChoice}
+                      presentation={presentation}
+                    />
+                  </Suspense>
+                ) : (
+                  (draftView === 'markdown' || !richDraft) && (
+                    <>
+                      {!richDraft && (
+                        <div className="draft-tools" role="toolbar" aria-label="จัดรูปแบบร่าง">
+                          {[
+                            { label: 'หัวข้อ', text: '\n\n## หัวข้อ\n' },
+                            { label: 'รายการ', text: '\n- รายการ\n' },
+                            {
+                              label: 'ตาราง',
+                              text: '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n',
+                            },
+                          ].map(({ label, text }) => (
+                            <button key={label} className="quiet" onClick={() => setDraft(draft + text)}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {draftState?.document && (
+                        <p className="draft-note">
+                          การแก้ใน Markdown จะแทนที่รูปแบบเฉพาะของเอกสาร เช่น ขนาดรูปและคำบรรยาย
+                        </p>
+                      )}
+                      <textarea
+                        className="draft-editor markdown-editor"
+                        aria-label={richDraft ? 'ร่าง Markdown' : 'ร่างเอกสาร'}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
+                      />
+                    </>
+                  )
+                )}
+              </div>
+              <details className="draft-sources">
+                <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
+                {draftSources.length ? (
+                  <ul>
+                    {draftSources.map((s) => (
+                      <li key={s.kind + s.id}>
+                        <button onClick={() => void openSource(s)}>
+                          <BookOpen size={12} />
+                          {s.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
+                )}
+              </details>
+              <Suspense
+                fallback={
+                  <footer className="artifact-footer">
+                    <Busy label="กำลังเตรียมการส่งออก" />
+                  </footer>
+                }
+              >
+                <DraftExport
+                  key={session.id}
+                  draft={draft}
+                  richDocument={draftState?.document}
+                  loadImage={loadDraftImage}
+                  title={session.title}
+                  documentTool={documentTool}
+                  choice={exportChoice}
+                  onChoice={setExportChoice}
+                  presentation={presentation}
+                  onPresentation={setPresentation}
+                  onError={fail}
+                  leading={
+                    <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
+                      <Save size={15} />
+                      บันทึก
+                    </button>
+                  }
+                />
+              </Suspense>
+            </div>
           </aside>,
           artifactSlot,
         )}
@@ -1756,6 +1825,7 @@ export function Chat({
                 setDraft(draftReplacement.text, draftReplacement.document);
                 setDraftReplacement(undefined);
                 setDraftOpen(true);
+                setWorkPanel('draft');
                 setDraftView('edit');
                 setDraftHistory(false);
               }}

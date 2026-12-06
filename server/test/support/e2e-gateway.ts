@@ -43,31 +43,33 @@ const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
 
 function scriptedDriver(): RuntimeDriver {
+  type ScriptedConversation = {
+    title: string;
+    messages: ConversationMessage[];
+    draft: string;
+    document?: DraftState['document'];
+    revision: number;
+    pinned?: boolean;
+    claimPacketId?: string;
+    updatedAt: string;
+  };
   const plans = new Map<string, unknown>();
   const notebooks = new Map<string, { text: string; at: string }[]>();
-  const conversations = new Map<
-    string,
-    {
-      title: string;
-      messages: ConversationMessage[];
-      draft: string;
-      document?: DraftState['document'];
-      revision: number;
-      pinned?: boolean;
-      claimPacketId?: string;
-      updatedAt: string;
-    }
-  >();
+  const workspaceConversations = new Map<string, Map<string, ScriptedConversation>>();
   const running = new Map<string, () => void>();
   let next = 0;
   return {
-    async start() {
+    async start({ workspaceId }) {
+      // Keep each workspace's conversations available after its runtime restarts.
+      const conversations =
+        workspaceConversations.get(workspaceId) ?? new Map<string, ScriptedConversation>();
+      workspaceConversations.set(workspaceId, conversations);
       const listeners = new Set<(event: RuntimeEvent) => void>();
       let exit: (code: number | null) => void = () => {};
       const emit = (event: RuntimeEvent) => listeners.forEach((listener) => listener(event));
       const questions = new Questions((event) => emit(event as unknown as RuntimeEvent));
       return {
-        health: async () => ({ ok: true, workspaceId: '' }),
+        health: async () => ({ ok: true, workspaceId }),
         onExit: (listener) => void (exit = listener),
         onEvent: (listener) => void listeners.add(listener),
         stop: async () => exit(0),
