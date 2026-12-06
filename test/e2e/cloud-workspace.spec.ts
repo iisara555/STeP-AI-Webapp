@@ -585,7 +585,12 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
     name: 'portrait.png',
     mimeType: 'image/png',
     buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
+      await page.evaluate(() => {
+        const canvas = globalThis.document.createElement('canvas');
+        canvas.width = canvas.height = 8;
+        canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+        return canvas.toDataURL('image/png').split(',')[1];
+      }),
       'base64',
     ),
   });
