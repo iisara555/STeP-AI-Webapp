@@ -1326,8 +1326,8 @@ test('the administrator sees who is online now, with their photo', async ({ page
   const tile = page.locator('.online-now');
   await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
   const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
-  await expect(faces.getByRole('listitem')).toHaveCount(2);
   await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(faces.getByText('ผู้ดูแล ทดสอบ')).toBeAttached();
   await expect(tile.locator('img')).toHaveCount(2);
   // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
   const members = page.locator('.cloud-members');
