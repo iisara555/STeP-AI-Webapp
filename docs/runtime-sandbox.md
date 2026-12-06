@@ -22,6 +22,8 @@
 ขีดจำกัดต่อ runtime (โหมด `systemd`): `STEP_RUNTIME_MEMORY_MAX` (ค่าเริ่ม `1G`, ปิด swap),
 `STEP_RUNTIME_CPU_QUOTA` (`200%` = 2 core), `STEP_RUNTIME_TASKS_MAX` (`256`) runtime ที่เกิน RAM ถูกปิดตัวเดียว
 คนอื่นไม่หลุด คำขอถัดไปของเจ้าของ Workspace เริ่ม runtime ใหม่จากข้อมูลเดิม
+เมื่อช่องเต็ม Gateway หยุด runtime ที่ว่างและใช้งานล่าสุดนานที่สุด แล้วจึงเริ่มตัวใหม่ เมื่อทุกช่องกำลังเริ่มหรือทำงาน
+คำขอได้ `RUNTIME_CAPACITY` และลองใหม่ได้ ข้อมูล Workspace ยังอยู่บนดิสก์
 
 ถ้าตั้งโหมดไว้แต่ sandbox เปิดไม่ได้ (หรือเปิดได้แต่ยังเห็นไฟล์นอก Workspace / process ของ host) Gateway
 ไม่ยอมเริ่ม (`exit 2`) ไม่มี fallback ไปโหมด `none`

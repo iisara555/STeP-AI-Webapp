@@ -4,6 +4,7 @@ import { request, type Server } from 'node:http';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { PassThrough, Readable } from 'node:stream';
 import { join } from 'node:path';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
@@ -165,8 +166,9 @@ async function withService(
     audit: AuditEntry[];
     pieces: number[];
     release: () => void;
+    meetingAudio: MeetingAudioService;
   }) => Promise<void>,
-  options: { minutesPerDay?: number; hold?: boolean; read?: Reader } = {},
+  options: { minutesPerDay?: number; hold?: boolean; read?: Reader; queueLimit?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-meeting-'));
   const asrWork = await mkdtemp(join(tmpdir(), 'step-asr-'));
@@ -195,6 +197,7 @@ async function withService(
     socket,
     audit: record,
     minutesPerDay: options.minutesPerDay,
+    queueLimit: options.queueLimit,
   });
   const server = createGateway({
     manager,
@@ -229,7 +232,7 @@ async function withService(
       ).json()
     ).id as string;
   try {
-    await fn({ call, send, workspace, dataRoot, audit, pieces, release: () => release() });
+    await fn({ call, send, workspace, dataRoot, audit, pieces, release: () => release(), meetingAudio });
   } finally {
     release();
     server.closeAllConnections();
@@ -380,6 +383,85 @@ test('cancelling a recording being read stops the transcriber and deletes it', a
       assert.deepEqual(await readdir(join(dataRoot, 'meeting-audio')), []);
     },
     { hold: true },
+  );
+});
+
+test('incomplete uploads reserve both their owner and a queue place, and a failed upload frees both', async () => {
+  await withService(
+    async ({ workspace, meetingAudio }) => {
+      const alice = await workspace('alice');
+      const bob = await workspace('bob');
+      const audio = { type: 'audio/wav' };
+      const upload = new PassThrough();
+      const first = meetingAudio.start('alice', alice, upload, audio);
+      try {
+        await assert.rejects(
+          meetingAudio.start('alice', alice, Readable.from([MEETING]), audio),
+          /AUDIO_BUSY/,
+        );
+        await assert.rejects(
+          meetingAudio.start('bob', bob, Readable.from([MEETING]), audio),
+          /ASR_QUEUE_FULL/,
+        );
+      } finally {
+        upload.end('short');
+        await assert.rejects(first, /AUDIO_EMPTY/);
+      }
+      const retried = await meetingAudio.start('alice', alice, Readable.from([MEETING]), audio);
+      await until(
+        async () => meetingAudio.get('alice', retried.id),
+        (j) => j.status === 'done',
+      );
+    },
+    { queueLimit: 1 },
+  );
+});
+
+test('cancelling a running recording keeps the next recording queued through ASR cleanup', async () => {
+  let release!: () => void;
+  const cleanup = new Promise<void>((resolve) => (release = resolve));
+  let entered!: () => void;
+  const firstRead = new Promise<void>((resolve) => (entered = resolve));
+  let reads = 0;
+  await withService(
+    async ({ send, call, workspace, meetingAudio }) => {
+      try {
+        const a = await (await send('alice', await workspace('alice'), MEETING)).json();
+        await firstRead;
+        const b = await (await send('bob', await workspace('bob'), MEETING)).json();
+        const c = await (await send('carol', await workspace('carol'), MEETING)).json();
+        const cancelled = await Promise.all([
+          meetingAudio.cancel('carol', c.id),
+          meetingAudio.cancel('carol', c.id),
+        ]);
+        assert.ok(cancelled.every((job) => job.status === 'cancelled'));
+        await call('alice', `/api/meeting-audio/${a.id}/cancel`, { method: 'POST' });
+        await until(
+          async () => meetingAudio.get('alice', a.id),
+          (j) => j.status === 'cancelled',
+        );
+        // ASR still owns the previous request and answers the next POST with ASR_BUSY.
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        assert.equal(meetingAudio.get('bob', b.id).status, 'running');
+        release();
+        const done = await until(
+          async () => meetingAudio.get('bob', b.id),
+          (j) => j.status === 'done' || j.status === 'failed',
+        );
+        assert.equal(done.status, 'done', done.code);
+      } finally {
+        release();
+      }
+    },
+    {
+      read: async (wavs) => {
+        if (++reads === 1) {
+          entered();
+          await cleanup;
+        }
+        return wavs.map(() => 'ถอดเสียงทดสอบ');
+      },
+    },
   );
 });
 
