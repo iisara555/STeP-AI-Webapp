@@ -469,6 +469,24 @@ export function errorView(code: string): ErrorView {
       action: 'เลือกไฟล์ใหม่',
       retry: false,
     },
+    PERSONAL_SKILL_EXISTS: {
+      title: 'มี Skill ส่วนตัวชื่อนี้แล้ว',
+      detail: 'เปลี่ยน name ในส่วนหัวของไฟล์แล้วลองใหม่',
+      action: 'แก้ชื่อ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_PRIVATE_TEXT: {
+      title: 'พบข้อมูลส่วนบุคคลหรือความลับใน Skill',
+      detail: 'นำข้อมูลดังกล่าวออกจากคำแนะนำก่อนบันทึก',
+      action: 'แก้คำแนะนำ Skill',
+      retry: false,
+    },
+    PERSONAL_SKILL_LIMIT: {
+      title: 'จำนวน Skill ส่วนตัวถึงขีดจำกัด',
+      detail: 'บัญชีหนึ่งบันทึกได้สูงสุด 50 Skill',
+      action: 'ดู Skill',
+      retry: false,
+    },
     FILE_INVALID: {
       title: 'เปิดไฟล์นี้ไม่ได้',
       detail: 'ตรวจว่าไฟล์เปิดได้ในเครื่อง และบันทึกใหม่เป็น PDF รูปภาพ หรือไฟล์ Office ที่รองรับ',
@@ -541,6 +559,12 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    CALENDAR_RANGE_TOO_LONG: {
+      title: 'ช่วงปฏิทินยาวเกิน 3 เดือนต่อครั้ง',
+      detail: 'แบ่งช่วงวันที่ให้อ่านครั้งละไม่เกิน 3 เดือน',
+      action: 'แบ่งช่วงวันที่',
+      retry: false,
+    },
     GOOGLE_OPERATION_UNSUPPORTED: {
       title: 'ยังทำสิ่งนี้กับ Google ไม่ได้',
       detail: 'บนเว็บอ่าน Google ได้อย่างเดียว ไม่แก้หรือส่งข้อมูล',
@@ -598,6 +622,12 @@ export function errorView(code: string): ErrorView {
     PROVIDER_STREAM_INVALID: {
       title: 'อ่านคำตอบจาก AI ไม่สำเร็จ',
       detail: 'บริการส่งคำตอบมาไม่ครบ โปรดลองอีกครั้ง หากยังไม่ได้ให้แจ้งผู้ดูแล',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    TOOL_REQUEST_UNREADABLE: {
+      title: 'อ่านคำสั่งเครื่องมือจาก AI ไม่สำเร็จ',
+      detail: 'ลองส่งคำขอเดิมอีกครั้ง หากเป็นตารางขนาดใหญ่ ให้ระบุเฉพาะชีตหรือคอลัมน์ที่ต้องการก่อน',
       action: 'ลองอีกครั้ง',
       retry: true,
     },

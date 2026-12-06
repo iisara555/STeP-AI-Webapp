@@ -55,6 +55,11 @@ const EndpointGrant = z.object({
   token: z.string().max(4096).optional(),
   /** The answer length to ask for; without it the engine asks for 8,192 tokens, which cuts long drafts. */
   maxOutputTokens: z.number().int().min(256).max(65_536).optional(),
+  /**
+   * The model's context window in tokens. Without it the engine knows nothing about an organization model such as
+   * step-chat and keeps a long chat within 48,000 tokens; with it the engine uses 60% of the window (at most 160,000).
+   */
+  contextWindow: z.number().int().min(16_384).max(2_000_000).optional(),
 });
 
 /** Same host as the Gateway. Inference must not follow redirects away from this address. */
@@ -112,6 +117,7 @@ export const VisionImages = z
     message: 'pictures too large',
   });
 
+export const PERSONAL_SKILL_CHARS = 18_000;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),
@@ -125,6 +131,13 @@ export const AskInput = z.object({
   skill: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,80}$/)
+    .optional(),
+  /** Resolved and authorized by the Gateway for one turn, never from the browser's request body. */
+  personalSkill: z
+    .object({
+      title: z.string().min(1).max(120),
+      instructions: z.string().min(1).max(PERSONAL_SKILL_CHARS),
+    })
     .optional(),
   /**
    * A drafting page's document (TOR, memo…): the run revises this conversation's draft with that tool's Skill and
@@ -190,8 +203,30 @@ export const AskInput = z.object({
         .max(9),
     })
     .optional(),
+  /**
+   * Carry on with this conversation's approved plan (the "ทำต่อตามแผน" button) instead of a new message: the engine
+   * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
+   */
+  continuePlan: z.boolean().optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
+
+/**
+ * A conversation's approved plan and its progress (Desktop's session.workPlan and longTask), shown as a checklist.
+ * `run` is the last automatic run through it: running, completed, blocked (a task waits on a person), budget (rounds,
+ * tokens or time ran out) or paused (stopped, failed or no progress).
+ */
+export type PlanView = {
+  goal: string;
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  approvedAt?: string;
+  run?: {
+    status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
+    rounds: number;
+    maxRounds: number;
+    reason?: string;
+  };
+};
 
 /** Longest draft kept, as in the Supabase web. */
 export const DRAFT_MAX = 200_000;
@@ -284,6 +319,15 @@ export const MessageFeedback = z.object({
 });
 export type MessageFeedback = z.infer<typeof MessageFeedback>;
 
+/** The chat's notebook (สมุดงาน, Desktop src/chat-notes.tsx): at most 20 notes of up to 500 characters. */
+export const ChatNotesSave = z.object({
+  sessionId: z.string().min(1).max(200),
+  notes: z.array(z.string().max(2000)).max(20),
+});
+export type ChatNotesSave = z.infer<typeof ChatNotesSave>;
+/** The employee's notes for one chat and the STeP documents its answers drew on, oldest first. */
+export type ChatNotebook = { notes: { text: string; at: string }[]; documents: string[] };
+
 /**
  * Progress of a run, pushed by the runtime while it works. `text` is the answer as it streams (delta) or a short
  * progress line (activity); it goes only to the Workspace's owner, never to logs or the audit trail.
@@ -297,8 +341,10 @@ export type QuestionPrompt = {
 
 export type RuntimeEvent = {
   sessionId: string;
-  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close';
+  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close' | 'plan';
   text?: string;
+  /** With `plan`: the conversation's plan as it now stands. */
+  plan?: PlanView;
   count?: number;
   question?: QuestionPrompt;
   questionId?: string;
@@ -319,6 +365,8 @@ export type RuntimeCalls = {
   /** Stops the conversation's running answer; the run then ends as `cancelled`. */
   cancel: { params: SessionRef; result: { ok: true } };
   messages: { params: SessionRef; result: ConversationMessage[] };
+  /** The conversation's approved plan and its progress, or null when it has none. */
+  plan: { params: SessionRef; result: PlanView | null };
   draft: { params: SessionRef; result: DraftState };
   saveDraft: { params: DraftEdit; result: DraftState };
   draftVersion: { params: z.infer<typeof DraftVersionRef>; result: DraftSnapshot };
@@ -331,6 +379,8 @@ export type RuntimeCalls = {
   /** Removes a conversation that is not running, with its draft. */
   deleteConversation: { params: SessionRef; result: { ok: true } };
   feedback: { params: MessageFeedback; result: { rating: 'good' | 'fix' | null } };
+  chatNotes: { params: SessionRef; result: ChatNotebook };
+  chatNotesSave: { params: ChatNotesSave; result: ChatNotebook };
 };
 
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */

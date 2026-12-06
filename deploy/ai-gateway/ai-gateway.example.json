@@ -6,6 +6,7 @@
       "upstream": "anthropic/claude-haiku-5.5",
       "price": { "input": 0.1, "output": 0.5 },
       "maxOutputTokens": 8192,
+      "contextWindow": 128000,
       "default": true
     },
     {
@@ -13,7 +14,8 @@
       "label": "เอกสารทางการ เช่น TOR หนังสือราชการ",
       "upstream": "anthropic/claude-sonnet-5.5",
       "price": { "input": 2, "output": 10 },
-      "maxOutputTokens": 32000
+      "maxOutputTokens": 32000,
+      "contextWindow": 128000
     }
   ],
   "imageModels": [],

@@ -24,6 +24,11 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ว่าโมเดลไหนรับภาพได้ Desktop จึงขึ้นว่า "ให้ AI อ่านภาพ" ใช้ได้ แทน "ยังไม่ยืนยัน"
   `fallback` ส่งต่อให้โมเดลสำรอง 1 ครั้งเมื่อผู้ให้บริการของตัวหลักล่ม หนาแน่น หรือไม่มีเจ้าที่ผ่านเงื่อนไข ZDR
   (ไม่ส่งต่อเมื่อเครดิตหรือโควตาหมด) ตัวอย่างใน `deploy/ai-gateway/ai-gateway.trial-routing.example.json`
+- **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
+  เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
+  reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
+  stream เดียวที่จบด้วยคำตอบ ทุกรอบบันทึกค่าใช้จ่ายแยกกัน หมดทางแล้วส่งท้ายเดิมออกไป (client ขึ้น `PROVIDER_STREAM_INCOMPLETE`
+  เหมือนเดิม) log `ai stream empty answer <model> <finish_reason> reasoning=<chars>` ทุกครั้ง
 - **ข้อมูล**: ทุกคำขอส่ง `provider: { zdr: true, data_collection: "deny" }` และรายชื่อผู้ให้บริการที่อนุญาต (`providers`)
   ส่งชื่อผู้ใช้ไป OpenRouter เป็นรหัสแฮชเท่านั้น ไม่มีอีเมล ไม่มีการเก็บหรือ log ข้อความคำถาม/คำตอบที่ไหนเลย
 - **เงิน**: เพดานรายเดือน (ตามเวลาไทย) ต่อคน ต่อหน่วยงาน และทั้งองค์กร ถึงเพดานแล้วได้ 429 `quota_exceeded`
@@ -90,6 +95,12 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้เท่ากับ `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` (เช่น `32000`)
 ถ้าไม่ตั้ง engine จะขอคำตอบได้ไม่เกิน 8,192 token และร่างยาวเช่น TOR จะถูกตัด Desktop อ่านค่านี้จาก `/v1/models` เอง
 
+**แชตยาว (หน้าต่าง context)**: ใส่ `contextWindow` ให้แต่ละโมเดลใน `ai-gateway.json` (เช่น `128000`, ไม่เกินหน้าต่างจริงของ
+upstream) `/v1/models` จะส่งเป็น `context_length` ให้ Desktop และตั้ง `STEP_AI_CONTEXT_WINDOW` ใน environment ของ
+`npm run gateway` เป็นค่าเดียวกัน (มีสองโมเดลให้ใช้ค่าที่น้อยกว่า) ถ้าไม่ตั้ง engine ไม่รู้ขนาดของ `step-chat` จึงย่อแชตตั้งแต่
+48,000 token ตั้งแล้ว engine ใช้ 60% ของหน้าต่าง (128k → ราว 76,800 token, เพดาน 160,000) ค่าใช้จ่ายต่อรอบของแชตยาวจะสูงขึ้น
+ตามจำนวน token ที่ส่ง ดูใน ledger ก่อนเพิ่มเกิน 128k
+
 งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
 เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`
 Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 token (ค่าเริ่มต้นของ engine คือ 8,192) โดย AI Gateway ยังตัดตามเพดานในไฟล์ตั้งค่าของตัวเอง
@@ -131,6 +142,40 @@ Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 t
 ผู้ใช้เลือก **Local LLM** หรือ **AI ขององค์กร** ที่ช่องพิมพ์แชตได้ก่อนส่งแต่ละคำขอ เริ่มต้นใช้ AI ขององค์กร
 คำขอต่อเนื่องใช้บริบทของบทสนทนาเดิมตามการทำงานของแชต การเลือก Local LLM ใช้ปลายทางบนเครื่องนั้น
 หากปลายทางขัดข้อง ระบบแสดงข้อผิดพลาดและให้ผู้ใช้เลือกแหล่ง AI ใหม่เอง งานตั้งเวลาและตรวจใบเสร็จใช้ค่าขององค์กร
+
+## โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (เช่น Ollama บน Colab)
+
+โมเดลใน `ai-gateway.json` ที่มี `endpoint` จะไม่ไป OpenRouter แต่ไปที่เซิร์ฟเวอร์ OpenAI-compatible ของเราเอง
+ที่อยู่และ key อยู่ในไฟล์บน server (อ่านใหม่ทุกคำขอ ไม่ต้อง restart) ไม่อยู่ในไฟล์ตั้งค่า แชต หรือ repo
+`allowUsers` ให้เฉพาะคนในรายการเห็นและใช้โมเดลนี้ (Desktop และเว็บ) เซิร์ฟเวอร์ของเราไม่มี ZDR แบบ OpenRouter จึงควรใช้คู่กันเสมอ
+
+```json
+{
+  "id": "step-colab",
+  "label": "Qwen 3.5 9B (ทดลอง)",
+  "upstream": "qwen3.5:9b",
+  "price": { "input": 0, "output": 0 },
+  "maxOutputTokens": 4096,
+  "endpoint": {
+    "baseUrlFile": "/home/itsara/step-ai-gateway/colab/base-url",
+    "keyFile": "/home/itsara/step-ai-gateway/colab/api-key",
+    "connectTimeoutSeconds": 90,
+    "reasoningEffort": "none"
+  },
+  "allowUsers": ["itsara@step.cmu.ac.th"],
+  "fallback": "step-chat",
+  "vision": false
+}
+```
+
+- ใส่/เปลี่ยนที่อยู่: `bash deploy/ai-gateway/set-own-server.sh` (ถาม BASE_URL ทุกครั้ง ถาม key ครั้งแรก หรือเมื่อใส่ `--key`, key พิมพ์แล้วไม่แสดง)
+  สคริปต์ตรวจ `/models` ให้ทันทีและบอกว่า 401 = key ไม่ตรง, 502/530 = Tunnel หรือ Ollama ไม่ทำงาน
+- ไม่มีไฟล์ที่อยู่, ที่อยู่ไม่ใช่ https, key ไฟล์ไม่ใช่ chmod 600, เซิร์ฟเวอร์ตอบ 5xx/404/429 หรือไม่เริ่มตอบใน `connectTimeoutSeconds`
+  คำขอไปที่ `fallback` 1 ครั้ง (เช่น `step-chat`) ผู้ใช้ไม่เห็น error
+- คำขอที่ส่งไปมีเฉพาะฟิลด์ OpenAI ปกติ ไม่มี `provider` / `user` / `usage` ของ OpenRouter บันทึกในยอดใช้เป็น $0 (ตาม `price`)
+- โมเดลที่มี `allowUsers` ตั้งเป็น `default` หรือ `routes.images` ไม่ได้ `vision: false` ส่งรูปไปโมเดลอ่านรูปขององค์กรแทน
+- Quick tunnel (`trycloudflare.com`) เปลี่ยนที่อยู่ทุกครั้งที่ Colab เริ่มใหม่ ถ้าใช้นานควรทำ named tunnel กับโดเมนขององค์กรให้ที่อยู่คงที่
+- Colab ฟรีไม่อนุญาตให้รันเป็น server ให้ผู้อื่นใช้ และเอกสารที่ส่งไปประมวลผลบนเครื่องของ Google จึงเหมาะกับการทดลองของผู้ดูแลเท่านั้น
 
 ## ประมาณค่าใช้จ่าย (ราคาจาก OpenRouter `/api/v1/models` วันที่ 18 พ.ย. 2026)
 

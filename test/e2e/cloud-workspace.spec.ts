@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import { Document, Packer, Paragraph } from 'docx';
+import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 
 // Cloud Workspace mode (ADR 0001 phase 3b) in the real screens: playwright.config.ts serves the app built for the
 // Gateway on :5175 next to a test Gateway whose runtime streams a scripted answer. No AI provider or Google service.
@@ -58,6 +61,320 @@ test.describe.configure({ mode: 'default' });
 
 test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
+);
+
+test(
+  'the phone refreshes open chat, task history, and workspace files when returning from another device',
+  { tag: '@mobile' },
+  async ({ page, browser }) => {
+    const subject = 'e2e-cross-device';
+    const pc = await browser.newPage();
+    const headers = { Origin: APP, 'X-Step-Request': '1' };
+    try {
+      await signInCloud(pc, subject);
+      await signInCloud(page, subject);
+      const workspaces = `${GATEWAY}/api/workspaces`;
+      const workspace = await pc.request.post(workspaces, { headers, data: { name: 'งานทดสอบสองอุปกรณ์' } });
+      expect(workspace.ok()).toBe(true);
+      const root = `${workspaces}/${(await workspace.json()).id}`;
+      const first = await pc.request.post(root + '/conversations', {
+        headers,
+        data: { title: 'งานที่เปิดไว้บนมือถือ' },
+      });
+      expect(first.ok()).toBe(true);
+      const { sessionId } = await first.json();
+      await page.goto(APP);
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+      await Promise.all([
+        page.waitForResponse(
+          (response) => response.url().endsWith(`/conversations/${sessionId}/messages`) && response.ok(),
+        ),
+        page.getByRole('button', { name: /^งานที่เปิดไว้บนมือถือ/ }).click(),
+      ]);
+      await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+      await page.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+      await expect(page.getByRole('tabpanel', { name: 'เอกสาร' })).toContainText(
+        'ยังไม่มีเอกสารใน Workspace นี้',
+      );
+      await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
+      const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+      await composer.fill('ข้อความที่ยังพิมพ์บนมือถือ');
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      const second = await pc.request.post(root + '/conversations', {
+        headers,
+        data: { title: 'งานใหม่จากคอม' },
+      });
+      expect(second.ok()).toBe(true);
+      const otherFile = await pc.request.post(root + '/files?name=other-workspace.txt', {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        data: Buffer.from('another workspace'),
+      });
+      expect(otherFile.ok()).toBe(true);
+      const project = await pc.request.post(workspaces, { headers, data: { name: 'โครงการทดสอบจากคอม' } });
+      expect(project.ok()).toBe(true);
+      const projectRoot = `${workspaces}/${(await project.json()).id}`;
+      const projectTask = await pc.request.post(projectRoot + '/conversations', {
+        headers,
+        data: { title: 'งาน Excel จากคอม' },
+      });
+      expect(projectTask.ok()).toBe(true);
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet('รายการ').addRow(['001', 'ข้อมูลสังเคราะห์']);
+      const fileName = 'บันทึกจากคอม.xlsx';
+      const workbookBytes = Buffer.from(await workbook.xlsx.writeBuffer());
+      const uploaded = await pc.request.post(projectRoot + '/files?name=' + encodeURIComponent(fileName), {
+        headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+        data: workbookBytes,
+      });
+      expect(uploaded.ok()).toBe(true);
+      const sent = await pc.request.post(root + '/runs', {
+        headers,
+        data: { sessionId, text: 'ข้อความใหม่ที่ส่งจากคอม', useGoogle: false },
+      });
+      expect(sent.ok()).toBe(true);
+      const { id } = await sent.json();
+      await expect
+        .poll(async () => (await (await pc.request.get(root + '/runs/' + id, { headers })).json()).status)
+        .toBe('done');
+      await expect(page.getByText('ข้อความใหม่ที่ส่งจากคอม', { exact: true })).toHaveCount(0);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(page.getByText('ข้อความใหม่ที่ส่งจากคอม', { exact: true })).toBeVisible();
+      await expect(composer).toHaveValue('ข้อความที่ยังพิมพ์บนมือถือ');
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+      await expect(page.getByRole('button', { name: /^งานใหม่จากคอม/ })).toBeVisible();
+      // The task belongs to a named workspace even when opened from the all-tasks sidebar.
+      await page.getByRole('button', { name: /^งาน Excel จากคอม/ }).click();
+      await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+      const panel = page.getByRole('complementary', { name: 'ผลงาน' });
+      const tabs = panel.getByRole('tablist', { name: 'ผลงาน' });
+      await expect(tabs.getByRole('tab', { name: 'ร่างผลงาน' })).toHaveAttribute('aria-selected', 'true');
+      await tabs.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+      const files = panel.getByRole('tabpanel', { name: 'เอกสาร' });
+      await expect(files.getByRole('listitem')).toHaveCount(1);
+      await expect(files).toContainText(fileName);
+      await expect(files).not.toContainText('other-workspace.txt');
+      await files.getByRole('button', { name: 'ดูไฟล์ ' + fileName }).click();
+      const preview = files.getByRole('region', { name: 'ดูไฟล์ ' + fileName });
+      await expect(preview.getByRole('heading', { name: 'ชีต รายการ' })).toBeVisible();
+      await expect(preview.getByRole('cell', { name: '001', exact: true })).toBeVisible();
+      const downloaded = page.waitForEvent('download');
+      await preview.getByRole('button', { name: 'ดาวน์โหลด ' + fileName }).click();
+      const download = await downloaded;
+      expect(download.suggestedFilename()).toBe(fileName);
+      expect(await readFile((await download.path())!)).toEqual(workbookBytes);
+      await preview.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+
+      const remove = files.getByRole('button', { name: 'ลบ ' + fileName });
+      const confirm = page.getByRole('dialog', { name: 'ลบเอกสาร' });
+      await remove.click();
+      await expect(confirm).toContainText(fileName);
+      await confirm.getByRole('button', { name: 'ยกเลิก' }).click();
+      await expect(remove).toBeVisible();
+      expect((await pc.request.get(projectRoot + '/files/' + encodeURIComponent(fileName))).ok()).toBe(true);
+      await remove.click();
+      await confirm.getByRole('button', { name: 'ลบเอกสาร' }).click();
+      await expect(confirm).toHaveCount(0);
+      await expect(files).toContainText('ยังไม่มีเอกสารใน Workspace นี้');
+      expect((await pc.request.get(projectRoot + '/files/' + encodeURIComponent(fileName))).status()).toBe(
+        404,
+      );
+      expect((await pc.request.get(root + '/files/other-workspace.txt')).ok()).toBe(true);
+    } finally {
+      await pc.close();
+    }
+  },
+);
+
+test('the right-hand files tab previews PDF, Word, PowerPoint, images and text', async ({ page }) => {
+  await signInCloud(page, 'e2e-cross-device');
+  const headers = { Origin: APP, 'X-Step-Request': '1' };
+  const workspace = await page.request.post(GATEWAY + '/api/workspaces', {
+    headers,
+    data: { name: 'ตัวอย่างไฟล์' },
+  });
+  expect(workspace.ok()).toBe(true);
+  const root = `${GATEWAY}/api/workspaces/${(await workspace.json()).id}`;
+  const task = await page.request.post(root + '/conversations', {
+    headers,
+    data: { title: 'ทดสอบดูตัวอย่างไฟล์' },
+  });
+  expect(task.ok()).toBe(true);
+  const docx = new Document({ sections: [{ children: [new Paragraph('ข้อความในเอกสาร Word')] }] });
+  const pdf = await PDFDocument.create();
+  pdf.addPage([220, 120]).drawText('First page');
+  pdf.addPage([220, 120]).drawText('Second page');
+  const deck = new JSZip();
+  deck.file(
+    'ppt/slides/slide1.xml',
+    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>ข้อความในสไลด์</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+  );
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
+    'base64',
+  );
+  for (const [name, data] of [
+    ['memo.docx', await Packer.toBuffer(docx)],
+    ['slides.pptx', await deck.generateAsync({ type: 'nodebuffer' })],
+    ['handout.pdf', Buffer.from(await pdf.save())],
+    ['pixel.png', png],
+    ['table.csv', Buffer.from('ชื่อ,จำนวน\nโครงการ,3')],
+    ['notes.md', Buffer.from('# หัวข้อจาก Markdown')],
+    ['broken.docx', Buffer.from('invalid office file')],
+  ] as const) {
+    const upload = await page.request.post(root + '/files?name=' + name, {
+      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+      data,
+    });
+    expect(upload.ok()).toBe(true);
+  }
+
+  await page.goto(APP);
+  await page.getByRole('button', { name: /^ทดสอบดูตัวอย่างไฟล์/ }).click();
+  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  await page.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+  const files = page.getByRole('tabpanel', { name: 'เอกสาร' });
+  const open = async (name: string) => {
+    await files.getByRole('button', { name: 'ดูไฟล์ ' + name, exact: true }).click();
+    return files.getByRole('region', { name: 'ดูไฟล์ ' + name, exact: true });
+  };
+  const close = () => files.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+  await expect(await open('memo.docx')).toContainText('ข้อความในเอกสาร Word');
+  await close();
+  await expect(await open('slides.pptx')).toContainText('ข้อความในสไลด์');
+  await close();
+  const image = (await open('pixel.png')).getByRole('img', { name: 'pixel.png' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  await close();
+  await expect(await open('table.csv')).toContainText('โครงการ,3');
+  await close();
+  await expect((await open('notes.md')).getByRole('heading', { name: 'หัวข้อจาก Markdown' })).toBeVisible();
+  await close();
+  const handout = await open('handout.pdf');
+  await expect(handout).toContainText('หน้า 1 / 2');
+  await expect
+    .poll(() =>
+      handout.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels?.some((value, index) => index % 4 === 0 && value > 0);
+      }),
+    )
+    .toBe(true);
+  await handout.getByRole('button', { name: 'หน้าถัดไป' }).click();
+  await expect(handout).toContainText('หน้า 2 / 2');
+  await close();
+  const unreadable = await open('broken.docx');
+  await expect(unreadable.getByRole('status')).toContainText('เปิดตัวอย่างไฟล์นี้ไม่สำเร็จ');
+  await expect(unreadable.getByRole('button', { name: 'ดาวน์โหลด broken.docx' })).toBeVisible();
+});
+
+test('a personal Skill can be imported and selected only from the composer slash menu', async ({ page }) => {
+  await signInCloud(page);
+  await page.goto(APP + '/skills');
+  await page.getByRole('button', { name: 'เพิ่ม Skill ของฉัน' }).click();
+  await page.getByLabel('เลือกไฟล์ Skill').setInputFiles({
+    name: 'SKILL.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(
+      '---\nname: tidy-notes\ndescription: ช่วยตรวจบันทึก\n---\n# ตรวจบันทึกของฉัน\n\nให้สรุปเป็นสองข้อ',
+    ),
+  });
+  await expect(page.getByLabel('คำแนะนำ Skill')).toHaveValue(/สรุปเป็นสองข้อ/);
+  await page.getByRole('button', { name: 'บันทึก Skill' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '/personal-tidy-notes' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ใช้ Skill ตรวจบันทึกของฉัน' })).toHaveCount(0);
+  await page.goto(APP);
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await composer.fill('/personal-tidy-notes');
+  await page.getByRole('option', { name: /ตรวจบันทึกของฉัน/ }).click();
+  await composer.fill('ทดสอบ Skill ส่วนตัว');
+  const start = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/runs'),
+  );
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  expect((await start).postDataJSON().skill).toBe('personal-tidy-notes');
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
+  await expect(page.locator('.skill-chip')).toHaveCount(0);
+});
+
+test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
+  await signInCloud(page);
+  await page.addInitScript(() => {
+    // Give the native MediaRecorder a real audio track without depending on a runner's capture device.
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const capture = audio.createMediaStreamDestination();
+      tone.connect(capture);
+      tone.start();
+      await audio.resume();
+      return capture.stream;
+    };
+  });
+  await page.goto(APP);
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await composer.fill('/meeting-summary');
+  await page.getByRole('option', { name: /สรุป.*ประชุม/ }).click();
+  await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
+  await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
+
+  const completed = page.waitForResponse(async (response) => {
+    if (!response.ok() || !/\/api\/meeting-audio\/aud_[a-f0-9]+$/.test(response.url())) return false;
+    return (await response.json()).status === 'done';
+  });
+  await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
+  const job = await (await completed).json();
+  await expect(page.getByRole('button', { name: /นำไฟล์ออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+
+  const transcript = await page.request.get(
+    `${GATEWAY}/api/workspaces/${job.workspaceId}/files/${encodeURIComponent(job.file.name)}`,
+    { headers: { Origin: APP, 'X-Step-Request': '1' } },
+  );
+  expect(transcript.ok()).toBe(true);
+  expect(await transcript.text()).toContain('ทดสอบบันทึกการประชุม');
+});
+
+test(
+  'receipt history on mobile shows the actual reader, model and elapsed time',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page);
+    const receipt = {
+      id: 'rcpt_' + '1'.repeat(32),
+      workspaceId: 'ws_' + '1'.repeat(32),
+      file: 'synthetic-receipt.jpg',
+      status: 'done',
+      startedAt: '2026-12-06T01:00:00.000Z',
+      finishedAt: '2026-12-06T01:01:12.000Z',
+      result: {
+        document_type: 'general_receipt',
+        complete: 'uncertain',
+        signature: 'uncertain',
+        checks: [],
+        next_steps: [],
+        warnings: [],
+      },
+      ocr: { engine: 'Typhoon OCR', reviewLines: 0 },
+      reading: { model: 'synthetic/text', ocrReason: 'model-list-unavailable' },
+    };
+    await page.route('**/api/receipts', (route) => route.fulfill({ json: [receipt] }));
+    await page.route(`**/api/receipts/${receipt.id}`, (route) => route.fulfill({ json: receipt }));
+    await page.goto(APP + '/receipt');
+    await page
+      .locator('.receipt-history')
+      .getByRole('button', { name: /ดูผลตรวจ/ })
+      .click();
+    const details = page.getByText(/อ่านด้วย Typhoon OCR/);
+    await expect(details).toContainText('ตรวจความสามารถของโมเดลไม่ได้');
+    await expect(details).toContainText('synthetic/text');
+    await expect(details).toContainText('ใช้เวลา 72 วินาที');
+  },
 );
 
 test('dropping files over the conversation attaches supported files without sending a request', async ({
@@ -159,7 +476,8 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   // Receipts are read by the organization's Thai OCR on the server; this test Gateway has none, and says so.
   await tools.getByRole('button', { name: /^ผู้ช่วยเบิกจ่าย/ }).click();
   await expect(page.getByText('ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'เลือกใบเสร็จ', exact: true })).toBeVisible();
+  await expect(page.locator('.receipt-actionbar')).toHaveCount(0);
 
   // The organization's Skills come from the Gateway, with their details.
   await tools.getByRole('button', { name: /^ศูนย์รวม Skill/ }).click();
@@ -239,6 +557,11 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await document.press('Control+Home');
   await pane.getByRole('combobox', { name: 'รูปแบบข้อความ' }).selectOption('h2');
   await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
+  const tabs = pane.getByRole('tablist', { name: 'ผลงาน', exact: true });
+  await tabs.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+  await expect(pane.getByRole('tabpanel', { name: 'เอกสาร' })).toContainText('ช่องทางติดต่อ.md');
+  await tabs.getByRole('tab', { name: 'ร่างผลงาน' }).click();
+  await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
   await page.reload();
@@ -286,8 +609,25 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByText(/\/ 300 ครั้ง/)).toBeVisible();
   await sections.getByRole('tab', { name: 'ทั่วไป' }).click();
   await page.getByLabel('ชื่อเรียกของคุณ').fill('พี่ทดสอบ');
+  await page.getByRole('button', { name: 'เปลี่ยนรูป' }).click();
+  await page.getByLabel('อัปโหลดรูปโปรไฟล์', { exact: false }).setInputFiles({
+    name: 'portrait.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      await page.evaluate(() => {
+        const canvas = globalThis.document.createElement('canvas');
+        canvas.width = canvas.height = 8;
+        canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+        return canvas.toDataURL('image/png').split(',')[1];
+      }),
+      'base64',
+    ),
+  });
+  await expect(page.locator('.profile-summary img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
   await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
   await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.profile-summary img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
 
   // The drafting tools are offered too; they prepare a task as on Desktop.
   await tools.getByRole('button', { name: /^เครื่องมือร่างเอกสาร/ }).click();
@@ -515,6 +855,7 @@ test(
     await expect(page.getByText('บันทึกโมเดลแล้ว')).toBeVisible();
     await page.reload();
     await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('tab', { name: 'AI และเครดิต' }).click();
     await expect(model).toHaveValue(catalogId);
   },
 );
@@ -796,6 +1137,7 @@ test('administrators view answer ratings and manage feedback without breaking an
     await feedbackSection.getByLabel('กรองตามสถานะความเห็น').selectOption('all');
     await adminPage.reload();
     await adminPage.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await adminPage.getByRole('tab', { name: 'ข้อเสนอแนะ' }).click();
     const persistedCard = adminPage
       .locator('.feedback-admin-item')
       .filter({ hasText: 'คำตอบตัวเลขงบคลาดเคลื่อน' })
@@ -935,4 +1277,111 @@ test('an administrator adds, edits and restores organization knowledge from the 
   // Staff read the published text; the edit controls are administrators' only.
   await page.getByRole('button', { name: 'เปิดอ่าน' }).first().click();
   await expect(page.getByRole('dialog')).toContainText('2 วันทำการ');
+});
+
+test('an approved plan shows as a checklist and its open tasks go on with ทำต่อตามแผน', async ({ page }) => {
+  const shots = process.env.PLAN_SHOTS;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('__E2E_PLAN__ ทำรายงานสรุปการอบรม');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  const checklist = page.locator('details.work-plan');
+  await expect(checklist).toContainText('เสร็จ 1/2', { timeout: 15000 });
+  await expect(checklist).toContainText('รายงานสรุปการอบรม');
+  await expect(checklist).toContainText('อ่านครบ 3 ไฟล์');
+  await expect(checklist.getByRole('status')).toContainText('หยุดเมื่อครบรอบหรือเวลาที่กำหนด · รอบ 3/3');
+  const carryOn = checklist.getByRole('button', { name: 'ทำต่อตามแผน' });
+  await expect(carryOn).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/plan-open.png` });
+  await carryOn.click();
+  await expect(checklist).toContainText('เสร็จ 2/2', { timeout: 15000 });
+  // A finished plan folds away; opening it shows how the run ended.
+  await expect(checklist).not.toHaveAttribute('open', '');
+  await checklist.locator('summary').click();
+  await expect(checklist.getByRole('status')).toContainText('ทำครบตามแผนแล้ว');
+  await expect(carryOn).toHaveCount(0);
+  await expect(page.locator('.message.assistant').last()).toContainText('ร่างรายงานสรุปเสร็จแล้ว', {
+    timeout: 15000,
+  });
+  // Carrying on adds no request of the employee's own.
+  await expect(page.locator('.message.user')).toHaveCount(1);
+  if (shots) await page.screenshot({ path: `${shots}/plan-done.png` });
+  // Reopening the conversation reads the plan back from the Gateway.
+  await page.reload();
+  await page.getByText('__E2E_PLAN__', { exact: false }).first().click();
+  await expect(page.locator('details.work-plan')).toContainText('เสร็จ 2/2', { timeout: 15000 });
+  expect(pageErrors).toEqual([]);
+});
+
+test('the chat notebook keeps notes for the whole chat and lists the STeP documents used', async ({
+  page,
+}) => {
+  const shots = process.env.PLAN_SHOTS;
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('__E2E_PLAN__ ทำรายงานสรุปการอบรม');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await expect(page.locator('details.work-plan')).toContainText('เสร็จ 1/2', { timeout: 15000 });
+  const toggle = page.getByRole('button', { name: 'สมุดงาน' });
+  await toggle.click();
+  const panel = page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' });
+  await expect(panel).toContainText('คู่มือการจัดอบรม (สังเคราะห์)');
+  await panel.getByRole('textbox', { name: 'บันทึกใหม่' }).fill('งบไม่เกิน 18,450 บาท');
+  await panel.getByRole('textbox', { name: 'บันทึกใหม่' }).press('Enter');
+  await expect(panel.getByRole('listitem').filter({ hasText: 'งบไม่เกิน 18,450 บาท' })).toBeVisible();
+  await expect(toggle).toContainText('1');
+  if (shots) await page.screenshot({ path: `${shots}/notebook.png` });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  // Reopening the conversation reads the notes back from the Gateway.
+  await page.reload();
+  await page.getByText('__E2E_PLAN__', { exact: false }).first().click();
+  await page.getByRole('button', { name: 'สมุดงาน' }).click();
+  await expect(page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' })).toContainText('งบไม่เกิน 18,450 บาท');
+  await page.getByRole('button', { name: 'ลบบันทึก' }).click();
+  await expect(page.getByRole('dialog', { name: 'สมุดงานของแชตนี้' }).getByRole('listitem')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the administrator sees who is online now, with their photo', async ({ page }, info) => {
+  // The employee has the app open; signing in is enough to count.
+  await signInCloud(page);
+  await page.goto(APP);
+  await signInCloud(page, 'e2e-admin');
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+  const tile = page.locator('.online-now');
+  await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
+  const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
+  await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(faces.getByText('ผู้ดูแล ทดสอบ')).toBeAttached();
+  await expect(tile.locator('img')).toHaveCount(2);
+  if (process.env.STEP_SCREENSHOTS)
+    await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
+  await page.getByRole('tab', { name: 'สมาชิก', exact: true }).click();
+  await expect(tile).toHaveCount(0);
+  // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
+  const members = page.locator('.cloud-members');
+  await expect(members.getByText('สมใจ ทดสอบ')).toBeVisible();
+  await expect(members.locator('.presence-dot')).toHaveCount(2);
+  await expect(members.getByText('new@step.example')).toBeVisible();
+  await page.getByLabel('เรียงตาม').selectOption('tokens');
+  await expect(members.locator(':scope > div').first()).toContainText('Token 444');
+  await page.getByLabel('เรียงตาม').selectOption('spentUsd');
+  await expect(members.locator(':scope > div').first()).toContainText('0.017');
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).fill('สมใจ');
+  await expect(members.locator(':scope > div')).toHaveCount(1);
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).fill('new@step.example');
+  await expect(members.locator(':scope > div').first()).toContainText('ยังไม่เคยเข้าใช้');
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).clear();
+  if (process.env.STEP_SCREENSHOTS) {
+    await members.scrollIntoViewIfNeeded();
+    await members.screenshot({
+      path: `${process.env.STEP_SCREENSHOTS}/online-members-${info.project.name}.png`,
+    });
+  }
 });

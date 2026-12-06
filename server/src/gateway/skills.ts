@@ -31,7 +31,7 @@ export const SkillKey = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const HIDDEN_STAGES = new Set(['retired', 'archived', 'draft']);
 const STAFF_HIDDEN_OWNERS = new Set(['ai-admin', 'developer']);
 /** Draft Skills the owner opened to staff on the web (as Desktop lists them); still marked draft, not approved. */
-export const WEB_DRAFT_SKILLS = new Set(['sustainable-event']);
+export const WEB_DRAFT_SKILLS = new Set(['sustainable-event', 'step-calendar-scheduler']);
 /** Same folder as engine.ts's HARNESS_ROOT; not imported, so the Gateway's type check stays out of the engine. */
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');
 /** Skills that need Desktop's browser and the person's own sign-ins. */

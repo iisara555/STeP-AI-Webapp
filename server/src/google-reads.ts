@@ -8,6 +8,7 @@ import {
   type GoogleRequest,
 } from '../../harness/desktop/electron/google-operations.ts';
 import { googleExact, googleId, googleText } from '../../harness/desktop/electron/google-validation.ts';
+import { CALENDAR_PAGE_SETTINGS } from './google-calendar.ts';
 
 /** Each Google Workspace service a Cloud Workspace user can connect (read and write remain separate choices). */
 export const CLOUD_GOOGLE_SERVICES = {
@@ -170,6 +171,21 @@ export function cloudGoogleInvocation(request: CloudGoogleRequest) {
   googleExact(request, ['operation', 'params', 'body']);
   const p = request.params || {};
   const b = request.body || {};
+
+  if (request.operation === 'calendar.events' && (p.calendarShape !== undefined || p.query !== undefined)) {
+    const { calendarShape, query, ...params } = p;
+    if (calendarShape !== undefined && calendarShape !== 'overview' && calendarShape !== 'events')
+      throw new Error('INVALID_GOOGLE_INPUT');
+    const invocation = googleInvocation({ operation: 'calendar.events', params, body: b });
+    const url = new URL(invocation.url);
+    if (calendarShape) {
+      const settings = CALENDAR_PAGE_SETTINGS[calendarShape as keyof typeof CALENDAR_PAGE_SETTINGS];
+      url.searchParams.set('maxResults', settings.size);
+      url.searchParams.set('fields', settings.fields);
+    }
+    if (query !== undefined) url.searchParams.set('q', googleText(query, 200));
+    return { ...invocation, url: url.href };
+  }
 
   if (request.operation === 'calendar.updateEvent') {
     googleExact(p, ['calendarId', 'eventId']);

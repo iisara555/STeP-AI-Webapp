@@ -21,6 +21,23 @@ import { codeOf, GatewayError } from './runs.ts';
 export type ReceiptResult = z.infer<typeof receiptSchema>;
 export type ReceiptStatus = 'running' | 'done' | 'failed';
 
+const receiptReading = z.object({
+  model: z
+    .string()
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/)
+    .optional(),
+  ocrReason: z
+    .enum([
+      'vision-disabled',
+      'file-too-large',
+      'model-text-only',
+      'model-list-unavailable',
+      'image-service-error',
+      'image-result-invalid',
+    ])
+    .optional(),
+});
+
 export type ReceiptCheck = {
   id: string;
   workspaceId: string;
@@ -33,6 +50,8 @@ export type ReceiptCheck = {
   result?: ReceiptResult;
   /** What the OCR reported about its reading; never the text itself. None when the AI read the picture. */
   ocr?: { engine: string; reviewLines: number };
+  /** Reader diagnostics only. The original receipt and the provider's raw error stay out of history metadata. */
+  reading?: z.infer<typeof receiptReading>;
   /** The person's own corrected and confirmed result. */
   review?: ReceiptResult;
   reviewedAt?: string;
@@ -155,6 +174,7 @@ const Stored = z.array(
     finishedAt: z.string().optional(),
     result: receiptSchema.optional(),
     ocr: z.object({ engine: z.string(), reviewLines: z.number() }).optional(),
+    reading: receiptReading.optional(),
     review: receiptSchema.optional(),
     reviewedAt: z.string().optional(),
   }),
@@ -180,6 +200,19 @@ export class ReceiptService {
 
   get available() {
     return Boolean(this.options.ocrUrl || this.options.vision);
+  }
+
+  /**
+   * Whether this person's checks send the receipt picture to the organization's AI (its model reads pictures), so the
+   * web can say so before asking; otherwise only the OCR's text reaches the AI.
+   */
+  async readsPicturesFor(userId: string): Promise<boolean> {
+    if (!this.options.vision) return false;
+    try {
+      return (await this.readsPictures(await this.options.ai(userId))) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** Starts a check of `bytes`, the receipt itself or the web's prepared copy of it; the reading goes on alone. */
@@ -212,7 +245,7 @@ export class ReceiptService {
     }
     // Deliberately not awaited: the check outlives the request that started it.
     void this.read(userId, bytes, extension).then(
-      ({ result, ocr }) => this.finish(userId, check.id, { status: 'done', result, ocr }),
+      (outcome) => this.finish(userId, check.id, { ...outcome, status: 'done' }),
       (error) => this.finish(userId, check.id, { status: 'failed', code: codeOf(error) }),
     );
     return { ...check };
@@ -269,13 +302,18 @@ export class ReceiptService {
 
   private async read(userId: string, bytes: Uint8Array, extension: string) {
     const grant = await this.options.ai(userId);
-    if (
-      this.options.vision &&
-      bytes.length <= RECEIPT_VISION_MAX_BYTES &&
-      (await this.readsPictures(grant))
-    ) {
+    const fits = bytes.length <= RECEIPT_VISION_MAX_BYTES;
+    const pictures = this.options.vision && fits ? await this.readsPictures(grant) : undefined;
+    let ocrReason: NonNullable<ReceiptCheck['reading']>['ocrReason'] = !this.options.vision
+      ? 'vision-disabled'
+      : !fits
+        ? 'file-too-large'
+        : pictures === undefined
+          ? 'model-list-unavailable'
+          : 'model-text-only';
+    if (pictures) {
       try {
-        const content = await this.ask(grant, {
+        const answer = await this.ask(grant, {
           model: grant.model,
           stream: false,
           temperature: 0,
@@ -288,19 +326,19 @@ export class ReceiptService {
             },
           ],
         });
-        return { result: receiptFromAnswer(content, true) };
+        return { result: receiptFromAnswer(answer.content, true), reading: { model: answer.model } };
       } catch (error) {
-        // The Thai OCR reads it instead when the AI service failed or answered out of shape; a used-up AI limit
-        // would stop the text reading too, so it ends the check here.
-        if (!this.options.ocrUrl || !['AI_SERVICE_ERROR', 'RECEIPT_AI_INVALID'].includes(codeOf(error)))
-          throw error;
+        const code = codeOf(error);
+        // A used-up AI limit applies to the text reading too.
+        if (!this.options.ocrUrl || !['AI_SERVICE_ERROR', 'RECEIPT_AI_INVALID'].includes(code)) throw error;
+        ocrReason = code === 'AI_SERVICE_ERROR' ? 'image-service-error' : 'image-result-invalid';
       }
     }
     if (!this.options.ocrUrl) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
     const ocrResult = await this.queueOcr(() => this.ocr(bytes, extension));
     const hint = receiptOcrHint(ocrResult as Parameters<typeof receiptOcrHint>[0]);
     if (!hint) throw new GatewayError('RECEIPT_UNREADABLE');
-    const content = await this.ask(grant, {
+    const answer = await this.ask(grant, {
       model: grant.model,
       stream: false,
       temperature: 0,
@@ -311,13 +349,14 @@ export class ReceiptService {
       ],
     });
     return {
-      result: receiptFromAnswer(content),
+      result: receiptFromAnswer(answer.content),
+      reading: { model: answer.model, ocrReason },
       ocr: { engine: hint.engine, reviewLines: hint.reviewLines },
     };
   }
 
   /** One answer from the organization's AI, with the owner's own token. */
-  private async ask(grant: ProviderGrant, request: object): Promise<string> {
+  private async ask(grant: ProviderGrant, request: object) {
     let response: Response;
     try {
       response = await this.http(`${grant.baseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -336,42 +375,43 @@ export class ReceiptService {
     if (response.status === 429) throw new GatewayError('AI_QUOTA');
     if (!response.ok) throw new GatewayError('AI_SERVICE_ERROR');
     const data = (await response.json().catch(() => null)) as {
+      model?: unknown;
       choices?: { message?: { content?: unknown } }[];
     } | null;
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string') throw new GatewayError('RECEIPT_AI_INVALID');
-    return content;
+    const metadata = receiptReading.safeParse({ model: data?.model });
+    return { content, model: metadata.success ? metadata.data.model : undefined };
   }
 
   /**
    * Whether the AI's model takes pictures, from its /models listing (input_modalities, as Desktop reads it). A model
-   * that lists none, or a listing that cannot be read, counts as text only, so the OCR reads the receipt.
+   * without image input uses OCR. An unavailable listing also uses OCR now, and is retried on the next check.
    */
   private async readsPictures(grant: ProviderGrant) {
     const base = grant.baseUrl.replace(/\/$/, '');
     const key = `${base} ${grant.model}`;
     const known = this.modalities.get(key);
     if (known && this.now() - known.at < MODALITIES_TTL_MS) return known.pictures;
-    let pictures = false;
     try {
       const response = await this.http(`${base}/models`, {
         headers: grant.token ? { Authorization: `Bearer ${grant.token}` } : {},
         signal: AbortSignal.timeout(15_000),
       });
-      const listing = response.ok
-        ? ((await response.json()) as {
-            data?: { id?: unknown; architecture?: { input_modalities?: unknown } }[];
-          })
-        : null;
-      const modalities = listing?.data?.find((model) => model?.id === grant.model)?.architecture
-        ?.input_modalities;
-      pictures = Array.isArray(modalities) && modalities.includes('image');
+      if (!response.ok) return undefined;
+      const listing = (await response.json()) as {
+        data?: { id?: unknown; architecture?: { input_modalities?: unknown } }[];
+      } | null;
+      if (!Array.isArray(listing?.data)) return undefined;
+      const model = listing.data.find((entry) => entry?.id === grant.model);
+      if (!model) return undefined;
+      const modalities = model.architecture?.input_modalities;
+      const pictures = Array.isArray(modalities) && modalities.includes('image');
+      this.modalities.set(key, { pictures, at: this.now() });
+      return pictures;
     } catch {
-      // Unreachable just now: the OCR reads this one, and the next check asks again.
-      return false;
+      return undefined;
     }
-    this.modalities.set(key, { pictures, at: this.now() });
-    return pictures;
   }
 
   private async ocr(bytes: Uint8Array, extension: string) {

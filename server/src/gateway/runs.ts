@@ -20,11 +20,11 @@ export type Run = {
   finishedAt?: string;
 };
 
-type OwnedRun = Run & { ownerId: string; dispatched: Promise<void>; google?: boolean };
+type OwnedRun = Run & { ownerId: string; dispatched: Promise<void>; google?: boolean; scheduled?: boolean };
 
 export type FeedEvent = {
   id: number;
-  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close';
+  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close' | 'plan';
   data: unknown;
 };
 
@@ -109,6 +109,7 @@ export class RunService {
       | 'text'
       | 'sessionId'
       | 'skill'
+      | 'personalSkill'
       | 'documentTool'
       | 'claimPacketId'
       | 'sourceText'
@@ -118,6 +119,7 @@ export class RunService {
       | 'google'
       | 'aiSource'
       | 'images'
+      | 'continuePlan'
     >,
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
@@ -154,6 +156,7 @@ export class RunService {
       startedAt: new Date(this.now()).toISOString(),
       dispatched: new Promise((done) => (dispatched = done)),
       ...(input.google ? { google: true } : {}),
+      ...(input.scheduled ? { scheduled: true } : {}),
     };
     this.runs.set(run.id, run);
     this.active.set(key, run.id);
@@ -171,6 +174,7 @@ export class RunService {
           text: input.text,
           sessionId,
           skill: input.skill,
+          ...(input.personalSkill ? { personalSkill: input.personalSkill } : {}),
           documentTool: input.documentTool,
           memories: input.memories,
           preferences: input.preferences,
@@ -178,6 +182,7 @@ export class RunService {
           google: input.google,
           aiSource: input.aiSource,
           ...(input.images ? { images: input.images } : {}),
+          ...(input.continuePlan ? { continuePlan: true } : {}),
         },
         dispatched,
       )
@@ -216,6 +221,12 @@ export class RunService {
     const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));
     const run = runId ? this.runs.get(runId) : undefined;
     return run?.google && run.status === 'running' && run.ownerId === actor ? run.id : undefined;
+  }
+
+  /** As googleRun, for a Google write: never in a scheduled run, which has nobody to confirm it. */
+  googleWriteRun(actor: string, workspaceId: string, sessionId: string) {
+    const runId = this.googleRun(actor, workspaceId, sessionId);
+    return runId && !this.runs.get(runId)?.scheduled ? runId : undefined;
   }
 
   get(actor: string, workspaceId: string, runId: string): Run {
@@ -356,6 +367,7 @@ export class RunService {
       ...(event.count !== undefined ? { count: event.count } : {}),
       ...(event.question ? { question: event.question } : {}),
       ...(event.questionId ? { questionId: event.questionId } : {}),
+      ...(event.plan ? { plan: event.plan } : {}),
     });
   }
 

@@ -1,13 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceError, type RuntimeDriver } from '../src/workspace/contract.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
-import { isolatedRuntimeArgs, processDriver, runtimeEnv } from '../src/workspace/process-driver.ts';
+import {
+  DEFAULT_RUNTIME_LIMITS,
+  isolatedRuntimeArgs,
+  probeRuntimeSandbox,
+  processDriver,
+  runtimeEnv,
+  runtimeLauncher,
+  runtimeSandboxConfig,
+  systemdScopeArgs,
+} from '../src/workspace/process-driver.ts';
 import { saveRecord, workspacePaths } from '../src/workspace/storage.ts';
 
 const code = (expected: string) => (error: unknown) =>
@@ -157,7 +167,7 @@ test('a crashed runtime is reported as failed and can be started again', async (
   });
 });
 
-test('the shared server admits only maxRunning runtimes and stops idle ones', async () => {
+test('the shared server stops idle runtimes after their last activity', async () => {
   let clock = 0;
   const { driver, started } = fakeDriver();
   await withManager(
@@ -167,8 +177,6 @@ test('the shared server admits only maxRunning runtimes and stops idle ones', as
       await manager.start('alice', a.id);
       await manager.start('alice', a.id); // already running: no second runtime
       assert.deepEqual(started, [a.id]);
-      await assert.rejects(() => manager.start('bob', b.id), code('RUNTIME_CAPACITY'));
-
       clock = 10 * 60_000;
       assert.deepEqual(await manager.sweepIdle(), [], 'not idle long enough');
       clock = 31 * 60_000;
@@ -182,6 +190,58 @@ test('the shared server admits only maxRunning runtimes and stops idle ones', as
       assert.deepEqual(await manager.sweepIdle(), [], 'activity resets the idle timer');
     },
     { driver, maxRunning: 1, idleMs: 30 * 60_000, now: () => clock },
+  );
+});
+
+test('at capacity the least recently used free slot is reclaimed without interrupting an active call', async () => {
+  let clock = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let entered!: () => void;
+  const inFlight = new Promise<void>((resolve) => (entered = resolve));
+  const { driver } = fakeDriver();
+  const start = driver.start.bind(driver);
+  driver.start = async (spec) => {
+    const handle = await start(spec);
+    handle.call = async () => {
+      entered();
+      await held;
+      return {} as never;
+    };
+    return handle;
+  };
+  await withManager(
+    async (manager) => {
+      const a = await manager.create('alice', { name: 'A' });
+      const b = await manager.create('bob', { name: 'B' });
+      const c = await manager.create('carol', { name: 'C' });
+      const d = await manager.create('dan', { name: 'D' });
+      const e = await manager.create('eve', { name: 'E' });
+      const calls = [manager.newConversation('alice', a.id)];
+      try {
+        await inFlight;
+        clock++;
+        await manager.start('bob', b.id);
+        clock++;
+        await manager.start('carol', c.id);
+        clock++;
+        await manager.start('dan', d.id);
+        assert.equal((await manager.get('alice', a.id)).state, 'running');
+        assert.equal((await manager.get('bob', b.id)).state, 'stopped');
+        assert.equal((await manager.get('carol', c.id)).state, 'running');
+        assert.equal(manager.stats().running, 3);
+
+        calls.push(manager.newConversation('carol', c.id), manager.newConversation('dan', d.id));
+        for (let i = 0; i < 100 && manager.stats().busy < 3; i++)
+          await new Promise((done) => setTimeout(done, 10));
+        assert.equal(manager.stats().busy, 3);
+        await assert.rejects(() => manager.start('eve', e.id), code('RUNTIME_CAPACITY'));
+      } finally {
+        release();
+        await Promise.all(calls);
+      }
+    },
+    { driver, maxRunning: 3, now: () => clock },
   );
 });
 
@@ -272,6 +332,159 @@ test('isolated runtime cannot read another workspace or connect to the host loop
     }
   });
 });
+
+test('runtime sandbox settings are read strictly and default to none', () => {
+  assert.deepEqual(runtimeSandboxConfig({}), { sandbox: 'none', limits: DEFAULT_RUNTIME_LIMITS });
+  assert.deepEqual(
+    runtimeSandboxConfig({
+      STEP_RUNTIME_SANDBOX: 'systemd',
+      STEP_RUNTIME_MEMORY_MAX: '768M',
+      STEP_RUNTIME_CPU_QUOTA: '150%',
+      STEP_RUNTIME_TASKS_MAX: '128',
+    }),
+    { sandbox: 'systemd', limits: { memoryMax: '768M', cpuQuota: '150%', tasksMax: 128 } },
+  );
+  for (const env of [
+    { STEP_RUNTIME_SANDBOX: 'docker' },
+    { STEP_RUNTIME_MEMORY_MAX: '1G; rm -rf /' },
+    { STEP_RUNTIME_MEMORY_MAX: '0' },
+    { STEP_RUNTIME_CPU_QUOTA: '2' },
+    { STEP_RUNTIME_TASKS_MAX: '8' },
+  ])
+    assert.throws(() => runtimeSandboxConfig(env));
+});
+
+test('the systemd sandbox wraps Bubblewrap in a limited scope and hides the service bus from the runtime', () => {
+  const spec = workspacePaths('/data', 'alice', `ws_${'a'.repeat(32)}`);
+  const scope = systemdScopeArgs(spec, { memoryMax: '1G', cpuQuota: '200%', tasksMax: 256 });
+  assert.deepEqual(scope.slice(0, 4), ['--user', '--scope', '--quiet', '--collect']);
+  assert.match(scope[4]!, /^--unit=step-runtime-ws_a{21}-[0-9a-f]{8}$/);
+  for (const property of ['MemoryMax=1G', 'MemorySwapMax=0', 'CPUQuota=200%', 'TasksMax=256'])
+    assert.ok(scope.includes(property), property);
+  assert.deepEqual(scope.slice(-2), ['--', '/usr/bin/bwrap']);
+  const launch = runtimeLauncher(spec, 'systemd');
+  assert.equal(launch.execPath, '/usr/bin/systemd-run');
+  const bwrap = launch.args.slice(launch.args.indexOf('/usr/bin/bwrap') + 1);
+  assert.ok(bwrap.includes('--share-net'));
+  for (const name of ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'])
+    assert.ok(bwrap.join(' ').includes(`--unsetenv ${name}`), name);
+  assert.deepEqual(runtimeLauncher(spec, 'none'), { args: [], env: {} });
+  assert.equal(runtimeLauncher(spec, 'bwrap').execPath, '/usr/bin/bwrap');
+  assert.ok(!isolatedRuntimeArgs(spec).includes('--share-net'));
+});
+
+test('a sandboxed runtime reaches the host loopback but not another workspace or the Gateway process', async () => {
+  await withManager(async (manager, root) => {
+    const a = await manager.create('alice', { name: 'A' });
+    const b = await manager.create('bob', { name: 'B' });
+    const first = workspacePaths(root, 'alice', a.id);
+    const other = workspacePaths(root, 'bob', b.id);
+    const secret = join(other.filesDir, 'private.txt');
+    await writeFile(secret, 'synthetic private data');
+    await writeFile(join(first.filesDir, 'own.txt'), 'own');
+    await symlink(secret, join(first.filesDir, 'link'));
+    const listener = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+    const port = (listener.address() as { port: number }).port;
+    try {
+      // This test process plays the Gateway: its environment must stay out of reach of the runtime.
+      const script = `const fs=require('node:fs'); const net=require('node:net'); const check=p=>{try{fs.readFileSync(p);return true}catch{return false}}; const pids=fs.readdirSync('/proc').filter(n=>/^[0-9]+$/.test(n)); const result=network=>console.log(JSON.stringify({own:check('own.txt'),other:check(${JSON.stringify(secret)}),link:check('link'),gateway:check('/proc/${process.pid}/environ')&&${process.pid}>8,fewPids:pids.length<=8,network})); const socket=net.connect(${port},'127.0.0.1'); socket.setTimeout(1000); socket.on('connect',()=>{result(true);socket.destroy()}); socket.on('error',()=>result(false)); socket.on('timeout',()=>{socket.destroy();process.exit(2)});`;
+      const launch = runtimeLauncher(first, 'bwrap');
+      const child = spawn(launch.execPath!, [...launch.args, '-e', script], {
+        cwd: first.filesDir,
+        env: runtimeEnv(first),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '',
+        error = '';
+      child.stdout.on('data', (chunk) => (output += chunk));
+      child.stderr.on('data', (chunk) => (error += chunk));
+      const status = await new Promise<number | null>((resolve) => child.on('exit', resolve));
+      assert.equal(status, 0, error);
+      assert.deepEqual(JSON.parse(output), {
+        own: true,
+        other: false,
+        link: false,
+        gateway: false,
+        fewPids: true,
+        network: true,
+      });
+    } finally {
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+    }
+  });
+});
+
+test('the real runtime answers through a loopback AI endpoint from inside the Bubblewrap sandbox', async () => {
+  assert.deepEqual(probeRuntimeSandbox('bwrap'), { ok: true });
+  // Stands for the organization's AI gateway on 127.0.0.1; nothing leaves the machine.
+  const requests: string[] = [];
+  const provider = createHttpServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (chunks.length) requests.push(Buffer.concat(chunks).toString('utf8'));
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'คำตอบจาก sandbox' } }] })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
+  try {
+    await withManager(
+      async (manager) => {
+        const w = await manager.create('alice', { name: 'A' });
+        const health = await manager.start('alice', w.id).then(() => manager.health('alice', w.id));
+        assert.equal(health.ok, true);
+        const instructions = 'SYNTHETIC_PERSONAL_WORKFLOW ให้เสนอชื่อสองแบบ';
+        const answer = await manager.ask('alice', w.id, {
+          text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย',
+          personalSkill: { title: 'ขั้นตอนส่วนตัว', instructions },
+        });
+        assert.equal(answer.status, 'review');
+        assert.ok(requests.some((body) => body.includes('<personal_skill>') && body.includes(instructions)));
+        requests.length = 0;
+        const followup = await manager.ask('alice', w.id, {
+          sessionId: answer.sessionId,
+          text: 'ช่วยตั้งชื่อโครงการอ่านหนังสือ',
+        });
+        assert.equal(followup.status, 'review');
+        assert.ok(
+          requests.length > 0 && requests.every((body) => !body.includes('SYNTHETIC_PERSONAL_WORKFLOW')),
+        );
+      },
+      {
+        driver: processDriver({ sandbox: 'bwrap' }),
+        grant: () => ({ baseUrl, model: 'synthetic', token: 'synthetic-token' }),
+      },
+    );
+  } finally {
+    await new Promise<void>((resolve) => provider.close(() => resolve()));
+  }
+});
+
+const userSystemd =
+  spawnSync('/usr/bin/systemd-run', ['--user', '--scope', '--quiet', '--', '/bin/true'], { timeout: 10_000 })
+    .status === 0;
+
+test(
+  'the real runtime starts inside a limited systemd scope',
+  {
+    skip: userSystemd
+      ? false
+      : 'ไม่มี systemd --user ในเครื่องนี้ (ตรวจบน ik-node-01 ด้วย probe ตอนเปิด Gateway)',
+  },
+  async () => {
+    assert.deepEqual(probeRuntimeSandbox('systemd'), { ok: true });
+    await withManager(
+      async (manager) => {
+        const w = await manager.create('alice', { name: 'A' });
+        await manager.start('alice', w.id);
+        assert.equal((await manager.health('alice', w.id)).ok, true);
+      },
+      { driver: processDriver({ sandbox: 'systemd' }) },
+    );
+  },
+);
 
 test('an isolated runtime crash is reported and the next request resumes its conversation', async () => {
   let pid = 0;

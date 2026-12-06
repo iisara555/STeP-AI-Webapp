@@ -6,7 +6,7 @@
 //
 // SQLite files are copied with SQLite's online backup, so a running Gateway or runtime is never caught mid-write;
 // other files are copied as they are. Symbolic links, sockets and SQLite side files (-wal, -shm, -journal) are
-// skipped. Every copy is listed in manifest.json with its size and SHA-256. Output is counts only: no file names,
+// skipped, as is the temporary meeting audio spool. Every copy is listed with its size and SHA-256. Output is counts only: no file names,
 // no content. Needs Node 22.16 or newer (node:sqlite backup).
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -29,6 +29,8 @@ import { backup as sqliteBackup, DatabaseSync } from 'node:sqlite';
 const SQLITE = /\.(sqlite|sqlite3|db)$/;
 const SIDE_FILE = /\.(sqlite|sqlite3|db)-(wal|shm|journal)$/;
 const STAMP = /^\d{8}T\d{6}Z$/;
+// Deployments back up either STEP_DATA_ROOT or its parent to also keep the invites file.
+const AUDIO_SPOOL = /^(?:data\/)?meeting-audio(?:\/|$)/;
 
 function fail(message) {
   console.error(`backup-workspace-data: ${message}`);
@@ -53,11 +55,16 @@ async function sha256(path) {
 }
 
 /** Every regular file under root, as paths relative to it; links and special files are counted, never followed. */
-async function walk(root, dir = root, found = { files: [], skipped: 0 }) {
+async function walk(root, exclude = () => false, dir = root, found = { files: [], skipped: 0 }) {
   for (const name of await readdir(dir)) {
     const path = join(dir, name);
+    const key = relative(root, path).split(sep).join('/');
+    if (exclude(key)) {
+      found.skipped++;
+      continue;
+    }
     const info = await lstat(path);
-    if (info.isDirectory()) await walk(root, path, found);
+    if (info.isDirectory()) await walk(root, exclude, path, found);
     else if (info.isFile() && !SIDE_FILE.test(name)) found.files.push(relative(root, path));
     else found.skipped++;
   }
@@ -90,7 +97,7 @@ async function backup({ data, out, keep = '14' }) {
   const partial = join(target, `.${stamp}.${randomUUID()}.partial`);
   const files = [];
   try {
-    const { files: names, skipped } = await walk(source);
+    const { files: names, skipped } = await walk(source, (path) => AUDIO_SPOOL.test(path));
     for (const name of names) {
       const from = join(source, name);
       const to = join(partial, 'data', name);
@@ -152,9 +159,13 @@ async function verify({ backup: folder }) {
     fail('ไม่พบ manifest.json หรืออ่านไม่ได้');
   }
   const restore = await mkdtemp(join(tmpdir(), 'step-restore-'));
-  const problems = { missing: 0, changed: 0, sqliteBroken: 0, extra: 0 };
+  const problems = { missing: 0, changed: 0, sqliteBroken: 0, extra: 0, rawAudio: 0 };
   try {
     for (const file of manifest.files) {
+      if (AUDIO_SPOOL.test(file.path)) {
+        problems.rawAudio++;
+        continue;
+      }
       const from = join(root, 'data', ...file.path.split('/'));
       const to = join(restore, ...file.path.split('/'));
       await mkdir(dirname(to), { recursive: true, mode: 0o700 });

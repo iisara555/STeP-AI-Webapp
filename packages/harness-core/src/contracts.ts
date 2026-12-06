@@ -63,6 +63,7 @@ export interface MemberProfile {
   display_name: string;
   team: string;
   avatar: string;
+  avatar_image?: string;
   assistant_name: string;
   chat_language: 'auto' | 'th' | 'en';
   personality: 'coworker' | 'professional' | 'concise' | 'custom';

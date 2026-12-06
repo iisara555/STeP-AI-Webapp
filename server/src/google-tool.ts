@@ -2,6 +2,7 @@
 // and runs operations on behalf of the connected owner; writes require explicit per-action confirmation (ADR 0002).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { googleOperationCatalog } from '../../harness/desktop/electron/google-operations.ts';
+import { threeMonthsAfter } from './google-calendar.ts';
 import {
   EXTRA_GOOGLE_CATALOG,
   GOOGLE_OPERATION_SERVICES,
@@ -30,7 +31,13 @@ export const runGoogle = () => current.getStore();
 /** All Google read and write operations this grant permits, merged from Desktop's catalog and Cloud edits. */
 export function googleOperations(grant: GoogleGrant) {
   const catalog = googleOperationCatalog
-    .map((op) => ({ ...op, write: !(op.operation in GOOGLE_READS) }))
+    .map((op) => ({
+      ...op,
+      ...(op.operation === 'calendar.events'
+        ? { params: [...op.params, 'view?: overview | events | details', 'query?'] }
+        : {}),
+      write: !(op.operation in GOOGLE_READS),
+    }))
     .concat(EXTRA_GOOGLE_CATALOG);
   return catalog.filter((op) => {
     const allowed = GOOGLE_OPERATION_SERVICES[op.operation];
@@ -131,6 +138,11 @@ export function googleInstructions(grant: GoogleGrant, now = Date.now()) {
   let out =
     instructions +
     `
+- Calendar reads use explicit start and exclusive end in Thailand (+07:00). For the next three months use ${thaiDay(0)}T00:00:00+07:00 through ${threeMonthsAfter(thaiDay(0))}T00:00:00+07:00.
+  * Calendar reads follow multiple Google pages automatically. Use params.view="overview" for three-month or other wide ranges. It returns daily event counts and coverage for the requested calendar, not event titles. Use view="events" for titles, times and locations in a narrower range. To find a particular event across a wide range choose view="events" with params.query. For full descriptions or attendees use view="details" with a narrow interval and follow any nextPageToken.
+  * If the employee wants named events across a wide range, use view="events" in consecutive date windows or apply their search term. Use counts for an overview; do not invent titles, locations or attendees from counts.
+  * Check readCoverage before answering. If nextPageToken remains, re-use the same calendarId, timeMin, timeMax, query and view and pass it as pageToken. A date absent in incomplete results is not verified empty. If an overview is still partial, split it into smaller intervals and report gaps explicitly. Counts include overlapping and all-day events and are not a free/busy check.
+  * Use primary only for the employee's own calendar. For a requested shared calendar, use its actual ID; calendar.list can identify it.
 - “วันนี้มีประชุมไหม” asks for today's events. Today is ${thaiDay(0)} in Thailand (+07:00). Example read: \`\`\`step-tool
 {"tool":"google_workspace","input":"calendar.events","args":{"params":{"calendarId":"primary","timeMin":"${thaiDay(0)}T00:00:00+07:00","timeMax":"${thaiDay(1)}T00:00:00+07:00"}}}
 \`\`\``;

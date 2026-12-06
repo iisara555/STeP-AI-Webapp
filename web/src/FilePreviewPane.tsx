@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, FileText, X } from './icons.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { Busy } from './components.tsx';
+import { ApiError, saveBlob, type Host } from './host.ts';
 
 type PreviewBlock =
   | { kind: 'heading' | 'paragraph'; text: string }
   | { kind: 'table'; rows: string[][] }
   | { kind: 'section'; title: string };
 
-export type WorkspacePreviewData =
+type WorkspacePreviewData =
   | { kind: 'document' | 'sheet' | 'slides'; blocks: PreviewBlock[]; truncated: boolean }
   | { kind: 'image'; url: string }
   | { kind: 'text'; text: string; markdown: boolean; truncated: boolean }
@@ -137,26 +138,45 @@ function PdfCanvasPreview({
 
 export function FilePreviewPane({
   name,
-  data,
-  loading,
-  loadPdfBytes,
-  onDownload,
+  path,
+  host,
   onUseInChat,
   onClose,
   fail,
 }: {
   name: string;
-  data: WorkspacePreviewData | null;
-  loading: boolean;
-  loadPdfBytes: () => Promise<Uint8Array>;
-  onDownload: () => void;
+  path: string;
+  host: Host;
   onUseInChat?: (text: string) => void;
   onClose: () => void;
   fail: (err: unknown) => void;
 }) {
   const [rawMarkdown, setRawMarkdown] = useState(false);
-  useEffect(() => setRawMarkdown(false), [name]);
-  const extracted = data ? previewBlocksText(data) : '';
+  const [preview, setPreview] = useState<WorkspacePreviewData | 'loading' | 'unsupported' | 'error'>(
+    'loading',
+  );
+  useEffect(() => {
+    let active = true;
+    void host.call<WorkspacePreviewData>('document.preview', { id: path }).then(
+      (result) => {
+        if (active) setPreview(result);
+      },
+      (error: unknown) => {
+        if (active)
+          setPreview(
+            error instanceof ApiError && error.code === 'PREVIEW_UNSUPPORTED' ? 'unsupported' : 'error',
+          );
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [host, path]);
+  const loadPdfBytes = useCallback(
+    async () => new Uint8Array(await (await host.download(path)).arrayBuffer()),
+    [host, path],
+  );
+  const data = typeof preview === 'object' ? preview : null;
 
   return (
     <section className="file-preview workspace-file-preview" aria-label={`ดูไฟล์ ${name}`}>
@@ -169,13 +189,14 @@ export function FilePreviewPane({
             <button
               type="button"
               className="quiet"
-              onClick={() =>
+              onClick={() => {
+                const extracted = previewBlocksText(data);
                 onUseInChat(
                   extracted
                     ? `ไฟล์: ${name}\n\n${extracted.slice(0, 12000)}`
                     : `ช่วยอ่านและสรุปไฟล์ ${name} ใน Workspace นี้`,
-                )
-              }
+                );
+              }}
             >
               ใช้เนื้อหาในแชต
             </button>
@@ -185,7 +206,17 @@ export function FilePreviewPane({
               {rawMarkdown ? 'ดูแบบจัดรูปแบบ' : 'ดูข้อความดิบ'}
             </button>
           )}
-          <button type="button" className="quiet" onClick={onDownload} aria-label={`ดาวน์โหลด ${name}`}>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() =>
+              void host
+                .download(path)
+                .then((blob) => saveBlob(blob, name))
+                .catch(fail)
+            }
+            aria-label={`ดาวน์โหลด ${name}`}
+          >
             <Download size={14} />
             ดาวน์โหลด
           </button>
@@ -195,11 +226,13 @@ export function FilePreviewPane({
         </div>
       </header>
 
-      {loading ? (
+      {preview === 'loading' ? (
         <Busy label="กำลังเตรียมตัวอย่างไฟล์" />
       ) : !data ? (
-        <p className="muted small">
-          ไฟล์ชนิดนี้ยังแสดงตัวอย่างในเว็บไม่ได้ กดดาวน์โหลดเพื่อเปิดด้วยโปรแกรมในเครื่อง
+        <p className="muted small" role="status">
+          {preview === 'unsupported'
+            ? 'ไฟล์ชนิดนี้ยังแสดงตัวอย่างในเว็บไม่ได้ กดดาวน์โหลดเพื่อเปิดด้วยโปรแกรมในเครื่อง'
+            : 'เปิดตัวอย่างไฟล์นี้ไม่สำเร็จ ลองดาวน์โหลดไฟล์เพื่อเปิดด้วยโปรแกรมในเครื่อง'}
         </p>
       ) : data.kind === 'image' ? (
         <img className="file-preview-image" src={data.url} alt={name} />

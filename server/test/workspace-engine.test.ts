@@ -99,7 +99,7 @@ async function withWorkspaces(
     clock: { now: number },
   ) => Promise<void>,
   local?: Awaited<ReturnType<typeof syntheticProvider>>,
-  extraGrant: { documentModel?: string; maxOutputTokens?: number } = {},
+  extraGrant: { documentModel?: string; maxOutputTokens?: number; contextWindow?: number } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-workspaces-'));
   const provider = await syntheticProvider();
@@ -209,6 +209,45 @@ test('the answer length the Gateway grants reaches the AI request instead of the
     undefined,
     { maxOutputTokens: 32000 },
   );
+});
+
+test('the context window the Gateway grants keeps a long chat whole instead of shortening it at 48,000 tokens', async () => {
+  // Two synthetic attachments of about 27,000 Thai characters each: more than the 48,000-token default budget, well
+  // within a 128,000-token window. The end of the first one reaches the AI only when the conversation is not shortened.
+  const file = (marker: string) => 'ข้อมูลสังเคราะห์สำหรับทดสอบการเก็บบทสนทนายาว '.repeat(600) + marker;
+  const turns = async (contextWindow?: number) => {
+    let sent = '';
+    await withWorkspaces(
+      async (manager, provider) => {
+        const w = await manager.create('alice', { name: 'แชตยาว' });
+        const first = await manager.ask('alice', w.id, {
+          text: 'เก็บเอกสารนี้ไว้ก่อน',
+          sourceText: file('ท้ายเอกสารแรก-ก๑'),
+        });
+        assert.equal(first.status, 'review', String(first.code));
+        const second = await manager.ask('alice', w.id, {
+          text: 'นี่เอกสารที่สอง',
+          sessionId: first.sessionId,
+          sourceText: file('ท้ายเอกสารที่สอง-ข๒'),
+        });
+        assert.equal(second.status, 'review', String(second.code));
+        const third = await manager.ask('alice', w.id, {
+          text: 'สรุปทั้งสองฉบับ',
+          sessionId: first.sessionId,
+        });
+        assert.equal(third.status, 'review', String(third.code));
+        const last = provider.requests.at(-1)!;
+        sent = last.system + last.prompt;
+      },
+      undefined,
+      contextWindow ? { contextWindow, maxOutputTokens: 32000 } : { maxOutputTokens: 32000 },
+    );
+    return sent;
+  };
+  const whole = await turns(128_000);
+  assert.ok(whole.includes('ท้ายเอกสารแรก-ก๑') && whole.includes('ท้ายเอกสารที่สอง-ข๒'));
+  const shortened = await turns();
+  assert.ok(!shortened.includes('ท้ายเอกสารแรก-ก๑'), 'without a window the first attachment is shortened');
 });
 
 test('Local LLM and organization AI can run concurrently and switch on a follow-up', async () => {
@@ -569,7 +608,9 @@ test('a natural-language meeting question reads the connected calendar through t
     const calls: { ownerId: string; workspaceId: string; method: string; params: any }[] = [];
     manager.host = async (ownerId, workspaceId, method, params) => {
       calls.push({ ownerId, workspaceId, method, params });
-      return { items: [{ summary: 'ประชุมทีม (สังเคราะห์)' }] };
+      return (params as any).params?.pageToken === 'follow'
+        ? { items: [{ summary: 'ประชุมทีม (สังเคราะห์)' }] }
+        : { items: [], nextPageToken: 'follow' };
     };
     provider.script((system, prompt) =>
       !system.includes('google_workspace')
@@ -596,12 +637,14 @@ test('a natural-language meeting question reads the connected calendar through t
     });
     assert.equal(result.status, 'review', String(result.code));
     assert.equal(result.answer, 'วันนี้มีประชุมทีม');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].ownerId, 'alice');
     assert.equal(calls[0].workspaceId, w.id);
     assert.equal(calls[0].method, 'googleRead');
     assert.equal(calls[0].params.sessionId, result.sessionId);
     assert.equal(calls[0].params.operation, 'calendar.events');
+    assert.equal(calls[1].params.params.pageToken, 'follow');
+    assert.equal(calls[1].params.params.timeMax, calls[0].params.params.timeMax);
 
     // A connected conversation can answer unrelated requests without reading Google.
     provider.script(() => 'สี่');
@@ -611,14 +654,14 @@ test('a natural-language meeting question reads the connected calendar through t
       google: { account: 'alice@step.example', services: ['calendar-read'] },
     });
     assert.equal(general.answer, 'สี่');
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     provider.script(undefined);
 
     // A subsequent run without an active connection has no Google tool.
     const next = await manager.ask('alice', w.id, { text: 'ขอบคุณ', sessionId: result.sessionId });
     assert.equal(next.answer, 'คำตอบทดสอบ');
     assert.ok(!provider.requests.at(-1)!.system.includes('google_workspace'));
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   });
 });
 
@@ -648,4 +691,88 @@ test('official-document work runs on the organization document model for that ru
     undefined,
     { documentModel: 'step-long' },
   );
+});
+
+// Phase 4 of the long-chat plan: a plan the AI proposes is approved on the question card, kept on the conversation,
+// and carried out at once in the same request (Desktop's execute workflow with auto-continue), with the checklist's
+// progress pushed as `plan` events; "ทำต่อตามแผน" (continuePlan) picks up tasks still open later.
+test('an approved plan is carried out by itself and its checklist follows along', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Plan' });
+    const plans: any[] = [];
+    const stop = await manager.subscribe('alice', w.id, (event) => {
+      if (event.type === 'plan') plans.push(event.plan);
+      if (event.type === 'question' && event.question)
+        void manager.answerQuestion('alice', w.id, {
+          sessionId: event.sessionId,
+          questionId: event.question.id,
+          answer: 'อนุมัติแผน ทำต่อได้เลย',
+        });
+    });
+    const tool = (value: object) => '```step-tool\n' + JSON.stringify(value) + '\n```';
+    let ticked = 0;
+    provider.script((system, prompt) => {
+      if (!system.includes('plan_update')) return undefined;
+      const at = prompt.lastIndexOf('<tool_results>');
+      const last = at < 0 ? '' : prompt.slice(at);
+      // Execute rounds: each round ticks the next open task, then ends its answer.
+      if (prompt.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')) {
+        if (/remaining\\?":/.test(last)) return 'ทำขั้นนี้เสร็จแล้ว';
+        ticked = Math.min(ticked + 1, 2);
+        return tool({ tool: 'plan_update', input: String(ticked), args: { status: 'done' } });
+      }
+      if (/approved\\?":true/.test(last)) return 'อนุมัติแผนแล้ว เริ่มทำต่อ';
+      return tool({ tool: 'plan', input: '# รายงานอบรม\n1. อ่านเอกสาร\n2. ร่างรายงาน' });
+    });
+    const result = await manager.ask('alice', w.id, { text: 'ช่วยวางแผนทำรายงานอบรมแล้วลงมือเลย' });
+    stop();
+    assert.equal(result.status, 'review', String(result.code));
+    const plan = await manager.plan('alice', w.id, result.sessionId);
+    assert.ok(plan?.approvedAt, 'the approved plan is kept on the conversation');
+    assert.equal(plan!.tasks.length, 2);
+    assert.deepEqual(
+      plan!.tasks.map((t) => t.status),
+      ['done', 'done'],
+      'both tasks were carried out in the same request',
+    );
+    assert.equal(plan!.run?.status, 'completed');
+    assert.ok(plans.length >= 2, `${plans.length} plan events`);
+    assert.ok(plans.some((p) => p.tasks.some((t: any) => t.status === 'done')));
+    // The continuation adds no message of its own to the conversation.
+    const messages = await manager.messages('alice', w.id, result.sessionId);
+    assert.equal(messages.filter((m) => m.role === 'user').length, 1);
+    assert.ok(!messages.some((m) => m.text.includes('ต่อจากแผนเดิมที่ยังไม่เสร็จ')));
+    // Nothing left to carry on: "ทำต่อตามแผน" is refused once every task is done.
+    await assert.rejects(
+      manager.ask('alice', w.id, { text: 'ทำต่อตามแผน', sessionId: result.sessionId, continuePlan: true }),
+      /PLAN_REQUIRED/,
+    );
+    provider.script(undefined);
+  });
+});
+
+test('the chat notebook reaches the AI with every turn of that chat', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'Notebook' });
+    let seen = '';
+    provider.script((_system, prompt) => {
+      seen = prompt;
+      return 'รับทราบ';
+    });
+    const first = await manager.ask('alice', w.id, { text: 'เริ่มร่างกำหนดการอบรม' });
+    assert.equal(first.status, 'review', String(first.code));
+    const saved = await manager.chatNotesSave('alice', w.id, {
+      sessionId: first.sessionId,
+      notes: ['  งบไม่เกิน 18,450 บาท ', 'งบไม่เกิน 18,450 บาท'],
+    });
+    assert.deepEqual(
+      saved.notes.map((n) => n.text),
+      ['งบไม่เกิน 18,450 บาท'],
+    );
+    assert.deepEqual((await manager.chatNotes('alice', w.id, first.sessionId)).notes, saved.notes);
+    const second = await manager.ask('alice', w.id, { sessionId: first.sessionId, text: 'ต่อเลย' });
+    assert.equal(second.status, 'review', String(second.code));
+    assert.match(seen, /<chat_notes>[\s\S]*งบไม่เกิน 18,450 บาท[\s\S]*<\/chat_notes>/);
+    await assert.rejects(manager.chatNotes('alice', w.id, 'missing'), /CONVERSATION_NOT_FOUND/);
+  });
 });

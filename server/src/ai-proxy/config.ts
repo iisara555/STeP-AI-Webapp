@@ -20,16 +20,47 @@ export const OpenRouterModelId = z
   .max(160)
   .regex(/^[a-z0-9~][a-z0-9._-]*\/[a-z0-9._:-]+$/i);
 
+/**
+ * A model served by the organization's own OpenAI-compatible server (e.g. Ollama behind a Cloudflare tunnel) instead of
+ * OpenRouter. The address and key live in files on this server, read again on every request, so a new tunnel address
+ * needs no restart and neither value passes through the settings file, chat or a repository. Such a server gives no
+ * Zero Data Retention promise: keep it to people listed in the model's `allowUsers`.
+ */
+const Endpoint = z
+  .object({
+    /** File holding the server's base URL, e.g. https://name.trycloudflare.com/v1 (https, or http to this machine). */
+    baseUrlFile: z.string().min(1).max(400),
+    /** File holding the server's API key, readable by its owner only (chmod 600); unset = no key sent. */
+    keyFile: z.string().min(1).max(400).optional(),
+    /** Seconds to wait for the server to start answering before the model's fallback is tried. */
+    connectTimeoutSeconds: z.number().int().min(5).max(600).default(90),
+    /** Sent as reasoning_effort (Ollama: "none" turns thinking off for a faster answer). */
+    reasoningEffort: z.enum(['none', 'low', 'medium', 'high']).optional(),
+  })
+  .strict();
+
+/** A model name on the organization's own server, e.g. qwen3.5:9b or org/model:tag. */
+const OwnModelName = z.string().regex(/^[a-z0-9][\w.:/-]{0,159}$/i);
+
 const Model = z
   .object({
     /** The name staff and Desktop see (e.g. step-chat). The upstream model can change without touching Desktop. */
     id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/),
     label: z.string().trim().min(1).max(120),
-    /** OpenRouter model id, e.g. anthropic/claude-haiku-5.5. */
-    upstream: OpenRouterModelId,
+    /** OpenRouter model id, e.g. anthropic/claude-haiku-5.5; with `endpoint`, the server's own name (qwen3.5:9b). */
+    upstream: z.string().max(160),
+    /** Serve this model from the organization's own server instead of OpenRouter. */
+    endpoint: Endpoint.optional(),
+    /** Only these people see and may use the model (e.g. a trial); unset = everyone invited. */
+    allowUsers: z.array(Email).min(1).max(500).optional(),
     /** USD per million tokens; used only when OpenRouter reports no cost for a request. */
     price: z.object({ input: Usd, output: Usd }).strict(),
     maxOutputTokens: z.number().int().min(256).max(128_000).default(8192),
+    /**
+     * The context window staff apps may fill, in tokens (at most the upstream model's own). Listed to Desktop as
+     * context_length, so a long chat keeps more of its history before it is shortened; unset = the app's 48,000 default.
+     */
+    contextWindow: z.number().int().min(16_384).max(2_000_000).optional(),
     default: z.boolean().optional(),
     /** Providers allowed for this model only (replaces the top-level list), e.g. FP8 hosts for an open model. */
     providers: ProviderSlugs.optional(),
@@ -41,6 +72,11 @@ const Model = z
       .optional(),
     /** Another model id tried once when this one's providers are down or overloaded (never for quota errors). */
     fallback: z.string().optional(),
+    /**
+     * Another model id that answers a streamed request when this one twice ends a normal stream with no answer (only
+     * reasoning, no text and no tool call): once as asked, once with reasoning off. Unset = no third try.
+     */
+    emptyAnswerFallback: z.string().optional(),
     /**
      * Whether the upstream model reads pictures (and scanned PDF pages sent as pictures) itself. false sends a request
      * carrying one to routes.images even when this model was picked on purpose; unset keeps the older rule (only the
@@ -116,9 +152,23 @@ export const AiGatewayConfig = z
       issue('model ids must be unique');
     if (config.models.filter((m) => m.default).length > 1) issue('at most one default model');
     const ids = new Set(config.models.map((m) => m.id));
+    for (const m of config.models) {
+      const pattern = m.endpoint ? OwnModelName : OpenRouterModelId;
+      if (!pattern.safeParse(m.upstream).success) issue(`model ${m.id}: upstream is not a valid model name`);
+      if (m.allowUsers && m.default) issue(`model ${m.id}: the default model must be open to everyone`);
+      if (m.allowUsers && config.routes.images === m.id) issue('routes.images must be open to everyone');
+      const stand = config.models.find((f) => f.id === m.fallback || f.id === m.emptyAnswerFallback);
+      if (stand?.allowUsers && !m.allowUsers) issue(`model ${m.id}: a fallback must be open to its users`);
+    }
     for (const m of config.models)
       if (m.fallback !== undefined && (m.fallback === m.id || !ids.has(m.fallback)))
         issue(`model ${m.id}: fallback must be another model id`);
+    for (const m of config.models)
+      if (
+        m.emptyAnswerFallback !== undefined &&
+        (m.emptyAnswerFallback === m.id || !ids.has(m.emptyAnswerFallback))
+      )
+        issue(`model ${m.id}: emptyAnswerFallback must be another model id`);
     const imageIds = new Set(config.imageModels.map((m) => m.id));
     if (imageIds.size !== config.imageModels.length) issue('image model ids must be unique');
     if ([...imageIds].some((id) => ids.has(id)))
@@ -146,6 +196,11 @@ export function departmentOf(config: AiGatewayConfig, email: string) {
 
 export function userCapUsd(config: AiGatewayConfig, email: string) {
   return departmentOf(config, email)?.userMonthlyUsd ?? config.budget.userMonthlyUsd;
+}
+
+/** Whether this person may see and use the model (a model without `allowUsers` is open to everyone invited). */
+export function openTo(model: AiModel, email: string) {
+  return !model.allowUsers || model.allowUsers.includes(email.toLowerCase());
 }
 
 export function defaultModel(config: AiGatewayConfig) {

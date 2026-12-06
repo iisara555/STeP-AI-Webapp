@@ -83,6 +83,7 @@ async function services(
     pictures?: boolean;
     /** HTTP status of each AI answer in turn; 200 once they run out. */
     aiStatus?: number[];
+    modelsStatus?: number[];
   } = {},
 ) {
   const seen = {
@@ -101,7 +102,12 @@ async function services(
   const ai = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models' && options.pictures !== undefined) {
       seen.models.push(req.headers.authorization);
-      res.writeHead(200, { 'content-type': 'application/json' });
+      const status = options.modelsStatus?.shift() ?? 200;
+      res.writeHead(status, { 'content-type': 'application/json' });
+      if (status !== 200) {
+        res.end(JSON.stringify({ error: { message: 'synthetic list failure' } }));
+        return;
+      }
       res.end(
         JSON.stringify({
           data: [
@@ -124,6 +130,9 @@ async function services(
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(
       JSON.stringify({
+        model: Array.isArray(seen.ai.at(-1)?.body.messages.at(-1).content)
+          ? 'synthetic/receipt-vision'
+          : 'synthetic/text',
         choices: [
           { message: { content: options.aiAnswer ?? '```json\n' + JSON.stringify(AI_ANSWER) + '\n```' } },
         ],
@@ -270,7 +279,10 @@ test('a receipt check reads with the OCR, then the AI, and stays its owner’s o
   try {
     await withGateway(
       async ({ call, audit, dataRoot, upload, workspace }) => {
-        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), { available: true });
+        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: false,
+        });
         const ws = await workspace('alice');
         assert.equal((await upload('alice', ws, 'ใบเสร็จร้านทดสอบ.jpg', JPEG)).status, 201);
         const start = await call(
@@ -415,7 +427,10 @@ test('without the OCR service no check starts, and a restart leaves no check run
     );
     await withGateway(
       async ({ call, upload, workspace }) => {
-        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), { available: false });
+        assert.deepEqual(await (await call('alice', '/api/receipts/status')).json(), {
+          available: false,
+          pictures: false,
+        });
         const old = await (await call('alice', `/api/receipts/${id}`)).json();
         assert.deepEqual([old.status, old.code], ['failed', 'RUN_INTERRUPTED']);
         const ws = await workspace('alice');
@@ -458,9 +473,15 @@ test('when the AI takes pictures it reads the receipt itself, without the OCR', 
   try {
     await withGateway(
       async (g) => {
+        // The web is told before it asks that the picture itself will go to the AI.
+        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: true,
+        });
         const done = await checkReceipt(g, 'ใบเสร็จร้านทดสอบ.jpg', JPEG);
         assert.equal(done.status, 'done', done.code);
         assert.equal(done.ocr, undefined);
+        assert.deepEqual(done.reading, { model: 'synthetic/receipt-vision' });
         // From the picture a signature may be seen; it still does not confirm who signed.
         assert.equal(done.result.signature, 'present');
         assert.ok(done.result.warnings.some((w: string) => w.includes('ตัวบุคคล')));
@@ -502,6 +523,7 @@ test('when the AI fails on the picture the OCR reads it, but a used-up AI limit 
         assert.equal(done.status, 'done', done.code);
         assert.deepEqual(done.ocr, { engine: OCR_RESULT.engine, reviewLines: 1 });
         assert.equal(done.result.signature, 'uncertain');
+        assert.deepEqual(done.reading, { model: 'synthetic/text', ocrReason: 'image-service-error' });
         assert.equal(fake.seen.ocr.length, 1);
         // The picture first, then the OCR text alone.
         assert.equal(fake.seen.ai[0].body.messages.at(-1).content[1].type, 'image_url');
@@ -518,12 +540,39 @@ test('when the AI fails on the picture the OCR reads it, but a used-up AI limit 
   }
 });
 
+test('a temporary model list failure falls back only for that receipt', async () => {
+  const fake = await services({ pictures: true, modelsStatus: [503, 200] });
+  try {
+    await withGateway(
+      async (g) => {
+        const first = await checkReceipt(g, 'first.jpg', JPEG);
+        assert.equal(first.status, 'done', first.code);
+        assert.equal(first.reading?.ocrReason, 'model-list-unavailable');
+        assert.equal(first.ocr?.engine, OCR_RESULT.engine);
+
+        const second = await checkReceipt(g, 'next.jpg', JPEG);
+        assert.equal(second.status, 'done', second.code);
+        assert.deepEqual(second.reading, { model: 'synthetic/receipt-vision' });
+        assert.equal(second.ocr, undefined);
+        assert.equal(fake.seen.models.length, 2);
+        assert.equal(fake.seen.ocr.length, 1);
+      },
+      { ocrUrl: fake.ocrUrl, aiUrl: fake.aiUrl, vision: true },
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
 test('a text-only AI without the OCR cannot check a receipt, and is never sent the picture', async () => {
   const fake = await services({ pictures: false });
   try {
     await withGateway(
       async (g) => {
-        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), { available: true });
+        assert.deepEqual(await (await g.call('alice', '/api/receipts/status')).json(), {
+          available: true,
+          pictures: false,
+        });
         const done = await checkReceipt(g, 'a.jpg', JPEG);
         assert.deepEqual([done.status, done.code], ['failed', 'RECEIPT_OCR_UNAVAILABLE']);
         assert.equal(fake.seen.ai.length, 0);

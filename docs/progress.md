@@ -1,5 +1,211 @@
 # Progress
 
+## 2026-12-06 · อ่าน Google Calendar ล่วงหน้า 3 เดือน
+
+- Webapp ตามหน้าถัดไปเอง และใช้ผลแบบย่อเพื่อให้วันที่ท้ายช่วงยังอยู่ในผลที่ AI อ่านได้
+- ช่วงกว้างมีจำนวนรายการรายวันตามเวลาไทย เปิดดูหัวข้อและเวลาเป็นช่วงย่อยหรือค้นชื่อรายการได้
+  ถ้า Google ยังมีหน้าเหลือ ผลจะบอกว่าครอบคลุมแค่ไหนและส่งตัวชี้หน้าถัดไปกลับมา
+- ผ่าน `check`, `check:engine-pin`, `test` (147), `test:db` (29), `test:engine` (225), `build`
+  และ Playwright บนจอคอมกับมือถือจำลอง ทดสอบหน้าถัดไปทั้งในตัวรวบรวมและ Workspace runtime
+- อัปเดต Webapp และ Gateway บน ik-node-01 เป็น `6053420` หน้าเว็บและ Gateway health ตอบ 200
+  ทดสอบ Webapp ด้วยบัญชีสังเคราะห์
+
+## 2026-12-06 · Skill ส่วนตัวใน Webapp
+
+- เพิ่มจากไฟล์ Markdown/TXT หรือวางคำแนะนำในศูนย์รวม Skill แต่ละบัญชีเก็บไฟล์ของตนเอง
+- ผู้ใช้ต้องเลือก Skill จากเมนู / ในแชต คำแนะนำไปกับคำขอที่เลือกเท่านั้น
+  ใช้การตรวจข้อมูลส่วนบุคคลและความลับของ Desktop และคงขั้นตอนขออนุมัติเครื่องมือของ Webapp
+- ผ่าน `check`, `check:engine-pin`, `test` (147), `test:db` (29), `test:engine` (220) และ `build`
+  Playwright ตรวจการบันทึกรูป โปรไฟล์และหน้าผู้ดูแล รวมถึงการนำเข้าและเลือก Skill จากแชต
+  การทดสอบ Bubblewrap ยืนยันว่าเฉพาะคำขอที่เลือก Skill ได้รับคำแนะนำ
+- อัปเดต Webapp และ Workspace Gateway เป็น `daf271a` บน ik-node-01 และอัปเดต AI Gateway เฉพาะรายงาน Token เป็น `78f2782`
+  หน้าเว็บและ health check ตอบ 200 ทดสอบขั้นตอนใช้งานด้วยบัญชีสังเคราะห์และมือถือจำลอง
+
+## 2026-12-06 · เมนูผู้ดูแลและการค้นหาสมาชิก
+
+- แยกภาพรวม สมาชิก AI และเครดิต และข้อเสนอแนะเป็นแท็บ
+- ค้นหาจากชื่อหรืออีเมล และเรียงชื่อ ใช้งานล่าสุด พื้นที่ไฟล์ Token หรือค่าใช้จ่าย
+  Token และค่าใช้จ่ายใช้ข้อมูลรายเดือนจาก AI องค์กรในสกุล USD
+
+## 2026-12-06 · รูปโปรไฟล์ของผู้ใช้ Webapp
+
+- ผู้ใช้เลือก JPG, PNG หรือ WebP จากเครื่อง ตัดภาพตรงกลางและบันทึกรูปย่อกับบัญชี
+  รูปแสดงในโปรไฟล์และแถบข้าง ใช้ภาพวาดหรือตัวอักษรแทนได้
+
+## 2026-12-06 · ดูและลบไฟล์จากแผงเอกสารในแชต
+
+- เปิดตัวอย่าง PDF, Word, Excel, PowerPoint, PNG/JPG/WebP, TXT, Markdown และ CSV ในแท็บ **เอกสาร**
+  โดยใช้ตัวแสดงเดียวกับหน้าเอกสาร ดาวน์โหลดไฟล์ต้นฉบับได้จากตัวอย่าง
+- แสดงชื่อไฟล์ที่จะลบและขอให้ยืนยัน ใช้สิทธิ์ Workspace และการลบเดิมของ Gateway
+- ผ่าน `check`, `test` (147), `test:db` (29), `build` และ Playwright บน Linux
+  ทดสอบตัวอย่าง PDF หลายหน้า, Word, PowerPoint, PNG, CSV และ Markdown บนจอคอม
+  พร้อมเปิดดู ดาวน์โหลด ยกเลิกการลบ และยืนยันการลบ Excel บนมือถือจำลอง
+- อัปเดตหน้าเว็บบน ik-node-01 ด้วย commit `c78b6a8` หน้าเว็บตรงกับบิลด์
+  PDF worker ส่งเป็น JavaScript และ Gateway health ตอบ 200 ยังไม่ได้ตรวจบนมือถือจริงของผู้แจ้ง
+
+## 2026-12-06 · เปิดไฟล์ Workspace จากแผงผลงานในแชต
+
+- เพิ่มแท็บ **เอกสาร** คู่กับ **ร่างผลงาน** ในแผงขวา แสดงไฟล์ตาม Workspace ของงานที่เปิด
+  ใช้ทางดาวน์โหลดเดิมของ Gateway และเก็บร่างที่กำลังแก้เมื่อสลับแท็บ
+- Playwright บน Linux ผ่านการสลับแท็บโดยเก็บร่างที่ยังไม่บันทึกบนจอคอม และดาวน์โหลด Excel
+  ที่มีเนื้อหาตรงกับต้นฉบับบนมือถือจำลอง โดยแสดงเฉพาะไฟล์ใน Workspace ของงาน
+- ผ่าน `check`, `check:engine-pin`, `test` (147), `test:db` (29), `test:engine` (219) และ `build`
+- อัปเดตหน้าเว็บบน ik-node-01 ด้วย commit `3d3ecf6` ตรวจ hash ของหน้าเว็บและ service worker ตรงกับบิลด์
+  ไฟล์ JavaScript และ Gateway health ตอบ 200 ยังไม่ได้ตรวจบนมือถือจริงของผู้แจ้ง
+
+## 2026-12-06 · สร้าง Excel ใน Webapp และดึงงานเมื่อกลับมาเปิดบนมือถือ
+
+- Cloud Workspace เพิ่ม `sheet_create` ด้วยตัวสร้าง .xlsx ของ Desktop เก็บไฟล์ใน Workspace ที่ทำงานอยู่
+  รักษารหัสที่มีศูนย์นำหน้า รองรับสูตรที่ตัวสร้างตรวจแล้ว และใช้ชื่อใหม่เมื่อพบไฟล์เดิม
+- หน้าเอกสารเปิดได้ทั้งไฟล์ในพื้นที่ส่วนตัวและ Workspace ที่เลือก เมื่อกลับมาเปิด Webapp จะดึงรายการงานและข้อความในแชตที่เปิดไว้
+  โดยเก็บข้อความที่กำลังพิมพ์และร่างที่ยังแก้ค้างไว้
+- PWA ตรวจหาเวอร์ชันเมื่อกลับมาเปิด และใช้ปุ่มอัปเดตเดิมเพื่อให้ผู้ใช้บันทึกร่างก่อนเปิดเวอร์ชันใหม่
+- บน ik-node-01 ทดสอบสร้าง .xlsx ผ่าน systemd + Bubblewrap ดาวน์โหลดผ่าน Gateway ได้ 200 และผู้ใช้อื่นได้ 404
+  เปิดไฟล์ด้วย ExcelJS แล้วยืนยันรหัสและสูตร Playwright บน Linux ผ่านการกลับมาเปิดมือถือหลังสร้างข้อความ งาน และไฟล์จากอีกเซสชัน
+- ผ่าน `check`, `check:engine-pin`, `test` (147), `test:db` (29), `test:engine` (219) และ `build`
+- Deploy โค้ด `7977d28` บน ik-node-01 แล้ว หน้าเว็บ ไฟล์ service worker และ health check บน `:10000` ตรวจผ่าน
+  การตรวจบนมือถือจริงของผู้แจ้งยังเหลือ
+
+## 2026-12-06 · ย้าย Gateway ไป systemd และทดสอบกู้คืนบน ik-node-01
+
+- ย้าย Gateway จาก Docker ไปเป็น `step-gateway.service` แบบ systemd user และเปิด Bubblewrap ต่อ Workspace
+  Gateway และ ASR ใช้ commit `364a360` จาก PR แก้ไข เว็บใช้บิลด์ main `3c4d2a5` หน้าเว็บและ `:10000/gateway/healthz`
+  ตอบ 200 ผ่าน Tailscale
+- กู้สำเนาก่อนสลับลงโฟลเดอร์ชั่วคราว ตรวจ SHA-256 ผ่าน 166 ไฟล์ รวม SQLite 10 ฐาน ตรวจ manifest เดิม 18 ชุด
+  ไม่พบไฟล์จากโฟลเดอร์พักเสียง อัปเดตสคริปต์ในงานสำรองรายวันให้ข้ามโฟลเดอร์ดังกล่าว
+- คิวถอดเสียงจองช่องตั้งแต่เริ่มอัปโหลดและรอให้ ASR รับงานก่อนส่งเสียง เมื่อช่อง runtime เต็ม Gateway คืนช่องจากตัวที่ว่าง
+  Typhoon ASR บนเครื่องจริงถอดเสียงภาษาไทยที่สังเคราะห์ด้วย eSpeak NG ความยาว 10 วินาทีได้
+- โหลดสังเคราะห์ในโฟลเดอร์แยก 181 วินาที ผู้ใช้ 6 บัญชี สลับผ่าน 3 runtime สูงสุด
+  สำเร็จ 405 งานแชตและ 405 บทถอดเสียงโดยใช้ AI และ ASR จำลอง RSS ของโปรเซสทดสอบ 140.6 MiB ตอนเริ่ม
+  สูงสุด 155.7 MiB ระหว่างโหลด และ 156.1 MiB หลังปิด runtime หน่วยความจำรวมของ runtime สูงสุด 658.6 MiB
+  ส่ง SIGKILL ให้ runtime หนึ่งตัวแล้วต่อแชตเดิมได้ กู้สำเนาไปยังโฟลเดอร์แยกแล้วเปิดประวัติแชตและบทถอดเสียงได้
+- ผ่าน `check`, `check:engine-pin`, `test` (147), `test:db` (29), `test:engine` (218), `build` และ Playwright
+  บน Linux สองกรณี คืออัดเสียงแล้วเปิดบทถอดเสียง และเปิดแชตเดิมหลังรีโหลด
+- ยังต้องตรวจด้วยบัญชีและไมค์ของพนักงานจริง
+
+## 2026-12-06 · ตรวจเส้นทางอ่านใบเสร็จและอัดเสียงหลังรวม Gateway sandbox
+
+- PR #135 รวมเข้า main ที่ `5a33e07` รายละเอียดการสลับจาก Docker ไปใช้ systemd + Bubblewrap อยู่ในบันทึกด้านบน
+- ใบเสร็จกลับไปตรวจความสามารถของโมเดลในงานถัดไปเมื่อ `/models` ขัดข้อง แทนการจำว่าอ่านภาพไม่ได้ 10 นาที
+  ผลตรวจและประวัติแสดง AI อ่านภาพหรือ Typhoon OCR ชื่อโมเดลที่ได้รับ เหตุผลที่ใช้ OCR และเวลารวม โดยไม่เพิ่มเนื้อหาใบเสร็จลงข้อมูลวินิจฉัย
+- เพิ่ม Playwright ส่งเสียงสังเคราะห์จาก Web Audio เข้า MediaRecorder ด้วยบัญชีทดสอบ แล้วเปิดไฟล์บทถอดเสียงจาก Workspace
+  การยืนยันไมค์และ Typhoon จริงผ่าน `:10000` ต้องเข้าเครื่ององค์กร
+
+## 2026-12-05 · หน้าตรวจใบเสร็จใช้บนมือถือได้ง่าย: ปุ่มถ่ายรูป ถ่ายต่อกันหลายใบ ปุ่มหลักติดล่างจอ
+
+- เจ้าของขอ: หน้าตรวจใบเสร็จใช้ผ่านมือถือแล้ว ออกแบบ UI/UX ให้ใช้ง่าย มีปุ่มถ่ายรูป และ layout สำหรับมือถือ
+- `web/src/ReceiptView.tsx` เปลี่ยนจากใบเดียวต่อครั้งเป็นรายการใบเสร็จของหน้า: จอสัมผัสมีปุ่มหลัก "ถ่ายรูปใบเสร็จ" (`capture="environment"` เปิดกล้องหลังตรง) และ "เลือกรูปหรือ PDF" (เลือกได้หลายไฟล์) จอเมาส์ยังเป็น "เลือกใบเสร็จ"
+- แถบรูปย่อแสดงใบที่เพิ่มไว้ สถานะเป็นจุดที่มุม (กำลังอ่าน/รอตรวจผล/บันทึกแล้ว/อ่านไม่สำเร็จ) ไม่มีข้อความ ปุ่มกล้องและคลังรูปอยู่ท้ายแถบเพื่อถ่ายใบถัดไป
+- กด "ตรวจใบเสร็จ N ใบ" ขออนุญาตครั้งเดียว (บอกจำนวนงานที่นับ) แล้วอ่านทีละใบตามคิว เพราะ Gateway อ่านได้ทีละใบต่อคน; ผลใบแรกเปิดให้ตรวจทันทีขณะใบอื่นยังอ่าน; หยุดทั้งชุดเมื่อเริ่มงานไม่ได้หรือถูกปฏิเสธสิทธิ์ ใบที่เหลือรอให้กดใหม่ ไม่ส่งซ้ำเอง
+- ปุ่มหลักหนึ่งปุ่มติดล่างจอ (`.receipt-actionbar`, sticky): ตรวจ N ใบ → กำลังอ่านใบที่ x จาก y → ช่องยืนยัน + บันทึกผลตรวจ → ใบถัดไป; ซ่อนเมื่อแป้นพิมพ์เปิด; ดาวน์โหลด หมุน เอาออก เป็นไอคอนบนภาพ
+- มือถือ (≤720px): ซ่อนคำอธิบายใต้หัวหน้า รายการ 3 ข้อ และชื่อไฟล์; ช่องกรอก 16px (iOS ไม่ซูม) ปุ่มสูง 44–48px; ประวัติแสดง 8 รายการแรก
+- iOS: `accept` ระบุ jpeg/png/webp (ไม่ใช้ image/*) ให้ Safari แปลง HEIC เป็น JPEG; กล้อง iPhone ตั้งชื่อทุกรูป `image.jpg` จึงตั้งชื่อใหม่ `ใบเสร็จ-YYYYMMDD-HHMMSS.jpg`; ภาพตัวอย่างและลายนิ้วมือ (sha256) อ่านจากไฟล์ในเครื่อง ไม่ดาวน์โหลดซ้ำผ่านเน็ตมือถือ
+- ข้อความขออนุญาตเดิมบอกว่า "ภาพไม่ถูกส่งให้ AI" แต่ Gateway ส่งภาพให้ AI อ่านเมื่อโมเดลรับภาพ (`STEP_RECEIPT_VISION`): `GET /api/receipts/status` เพิ่ม `pictures` (`ReceiptService.readsPicturesFor`) และหน้าเว็บบอกตามจริง ("ส่งภาพ … ให้ AI ขององค์กรอ่าน")
+- ทดสอบ: `server/test/gateway-receipts.test.ts` (status บอก pictures), e2e `test/e2e/employee.spec.ts` "on a phone, receipts are photographed one after another…" (mobile), ปรับ e2e เดิมให้ตรงปุ่มใหม่
+- ข้อจำกัด: ยังไม่ได้ลองบน iPhone/Android จริงและในเบราว์เซอร์ของ LINE (ลองใน Chromium จำลอง iPhone 13 เท่านั้น); LINE ในแอปล็อกอิน Google ไม่ได้ (Google บล็อก webview) ต้องเปิดใน Safari/Chrome
+- ยังไม่ deploy
+
+## 2026-12-05 · ถอดเสียงประชุมบนเว็บแบบ Desktop (Typhoon ASR บน ik-node-01)
+
+- เจ้าของถาม "Typhoon ASR Real time ใน Desktop นำมาใช้ถอดประชุมได้ไหม แบบ Desktop" แล้วเลือก "แบบ Desktop" (อัดแล้วถอดหลังจบ ไม่ใช่ข้อความสด)
+- ตัวถอดเสียง `server/src/meeting-asr` + `deploy/thai-asr`: container ไม่มีเครือข่าย รับงานผ่าน unix socket, ffmpeg → 16 kHz, ตัดตามช่วงเงียบ ≤ 25 วิ, Typhoon ASR ผ่าน sherpa-onnx ด้วยไฟล์/pin/ตัวติดตั้งของ Desktop รายละเอียดใน `docs/meeting-audio.md`
+- Gateway `server/src/gateway/meeting-audio.ts`: รับเสียง คิวทีละไฟล์ บันทึกบทถอดความเป็น `.md` ใน Workspace ลบเสียงทันที โควตา 240 นาที/คน/วัน
+- เว็บใช้ตัวอัดเสียงและแถบอัดเสียงของ Desktop (`harness/desktop/src/meeting-recorder.tsx`) ผ่าน `web/src/meeting-audio.ts`; สไตล์แถบซิงก์จาก Desktop (`scripts/sync-chat-styles.mjs`); ปุ่มไมค์ขึ้นเมื่อเลือก Skill สรุปประชุม/รายงานการประชุม และแนบไฟล์เสียงได้; มีปุ่มด่วน "สรุปมติและ Action Items" / "ร่างรายงานการประชุม" แบบ Desktop
+- วัดบน ik-node-01 (FLEURS ไทย, `~/asr-bench`): ป้อนรวด 230 วิ CER 13.6% จึงตัดตามช่วงเงียบ; ผ่าน container จริงของ PR นี้ CER 8.04% (WAV) / 8.28% (WebM) เร็วราว 26 เท่าของเวลาจริง RAM 1.64 GiB
+- sherpa-onnx-offline พิมพ์ path ไฟล์ทาง stderr และผล JSON ทาง stdout: อ่านผลจาก stdout ตามลำดับไฟล์เท่านั้น
+- ทดสอบ: `server/test/meeting-audio.test.ts` (ตัดท่อน, WAV, รูปแบบบทถอดความ, เจ้าของเท่านั้น, คิว, ยกเลิก, โควตา, ไฟล์ไม่ใช่เสียง/เงียบ, ไม่ทิ้งไฟล์เสียง), `test/meeting-audio-web.test.ts`
+- ยังไม่ deploy: ต้องติดตั้ง container, mount socket เข้า Gateway, ตั้ง `STEP_ASR_SOCKET`, nginx `client_max_body_size` (ตอนนี้ 30m) และ `Permissions-Policy` ต้องเป็น `microphone=(self)` (เจ้าของต้องพิมพ์อนุมัติ)
+
+## 2026-12-05 · AI gateway: โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (Qwen 3.5 9B บน Colab) เฉพาะบางคน
+
+- เจ้าของรัน Qwen 3.5 9B ด้วย Ollama บน Colab ผ่าน Cloudflare Tunnel + API key ทดสอบผ่านแล้ว อยากลองใช้ผ่าน "AI ขององค์กร" โดยไม่ใส่ key ลง Desktop หรือเว็บ
+- `server/src/ai-proxy/config.ts`: โมเดลมี `endpoint` (`baseUrlFile`, `keyFile`, `connectTimeoutSeconds`, `reasoningEffort`) และ `allowUsers`; โมเดลที่จำกัดคนเป็น default หรือ `routes.images` ไม่ได้
+- `server/src/ai-proxy/proxy.ts`: อ่านที่อยู่และ key จากไฟล์ทุกคำขอ (https เท่านั้น ยกเว้น loopback, key ต้อง chmod 600) ส่งเฉพาะฟิลด์ OpenAI ไม่ถาม OpenRouter เรื่องค่าใช้จ่าย เซิร์ฟเวอร์ไม่พร้อม/ไม่ตอบ/ไม่มีที่อยู่ → `fallback` 1 ครั้ง; `/v1/models` และ chat ซ่อนโมเดลจากคนที่ไม่อยู่ใน `allowUsers` (รวมโมเดล Workspace ที่ผู้ดูแลเลือก)
+- `deploy/ai-gateway/set-own-server.sh`: เจ้าของวาง BASE_URL / พิมพ์ key บน server เอง แล้วตรวจ `/models` ให้
+- ทดสอบ: `server/test/ai-proxy-own-server.test.ts` (8 เคส)
+- ยังไม่ deploy: ต้อง checkout ใน `~/step-ai-gateway/app` + restart `step-ai-gateway` และเพิ่ม `step-colab` ใน `ai-gateway.json` (เจ้าของอนุมัติ)
+
+## 2026-12-05 · แชตยาวบนเว็บ: สมุดงานของแชต + อ่านข้อความเก่าตรงตัว (เฟส 3 ของแผนแชตยาว)
+
+- `harness` → `desktop-v0.6.55`: engine ส่ง `<chat_notes>` ทุกรอบของแชต (ไม่ถูกย่อ) และเมื่อแชตถูกย่อจะบอก AI ว่ารอบ 1–N ถูกสรุปไว้ ให้เปิดอ่านตรงตัวด้วย `session_search` `chat_read` แทนการเดา
+- `server/src/workspace-tools.ts`: `session_search` รับ `args.action=chat` (ค้นรอบของแชตนี้) และ `chat_read` (อ่านรอบเดียวตรงตัว, `args.offset`) จาก `session-history.ts` ของ Desktop
+- สมุดงาน: `server/src/workspace/chat-notebook.ts` (สูงสุด 20 บันทึก × 500 ตัวอักษร ไม่ซ้ำ บันทึกเดิมคงเวลาเดิม, รายการเอกสาร STeP ที่คำตอบใช้), runtime `chatNotes` / `chatNotesSave` (ปฏิเสธระหว่างงานกำลังรัน), Gateway `GET`/`PUT .../conversations/:id/notes`
+- เว็บ: ปุ่ม "สมุดงาน" ข้างตัวเลือก AI ใต้ช่องพิมพ์ (`web/src/ChatNotes.tsx`) สไตล์คัดจาก Desktop `chat.css` (`.chat-notes`)
+- ทดสอบ: `server/test/web-chat-notebook.test.ts`, `server/test/workspace-engine.test.ts` (บันทึกถึง AI ในรอบถัดไป), e2e "the chat notebook keeps notes…"
+
+## 2026-12-05 · หน้าผู้ดูแลเห็นว่าใครออนไลน์อยู่ พร้อมรูปโปรไฟล์ Google
+
+- เจ้าของขอ "ทำให้เห็นสถานะว่าใครออนไลน์อยู่พร้อมรูปโปรไฟล์ของเขา" รอบนี้ทำในแท็บผู้ดูแลระบบก่อน (พนักงานทั่วไปยังไม่เห็น)
+- ออนไลน์ = มีคำขอที่ลงชื่อแล้วภายใน 3 นาที (`server/src/gateway/presence.ts` เก็บในหน่วยความจำเท่านั้น รีสตาร์ตแล้วเริ่มว่าง) เว็บเรียก `GET /api/presence` ทุก 1 นาทีขณะเปิดแอป และทันทีเมื่อกลับมาที่แท็บ ไม่ส่งว่ากำลังทำอะไร
+- ชื่อและรูป: ID token ของ Google มี `name` / `picture` ตอนล็อกอิน Gateway เก็บลง `accounts` ใน `gateway-quotas.sqlite` (เพิ่มคอลัมน์ `name`, `picture` ให้ไฟล์เดิมเอง) รับเฉพาะ URL `https://lh3-6.googleusercontent.com/...`
+- รูปส่งให้หน้าเว็บผ่าน `GET /api/admin/photos/:id` เป็น data: URL ขนาด 96px (`server/src/gateway/photos.ts`, cache 6 ชม., ไม่เกิน 256 KB, เฉพาะ jpeg/png/webp/gif) จึงไม่ต้องแก้ CSP ของ nginx และ browser ของพนักงานไม่ติดต่อ Google เอง
+- `GET /api/admin/online` (ผู้ดูแลเท่านั้น) ตอบ id, อีเมล, ชื่อ, มีรูปไหม หรือรูปวาดที่พนักงานเลือกในโปรไฟล์ ไม่มีชื่องาน/แชต; `GET /api/admin/members` เพิ่มฟิลด์เดียวกัน
+- เว็บ (`web/src/CloudUsage.tsx`): ช่องแรกของ "วันนี้" เป็น "ออนไลน์ตอนนี้" รูปซ้อนกัน (เกิน 6 คนเป็น +N) + จำนวน และ "เข้าใช้วันนี้ x / y คน" อัปเดตทุก 30 วินาที; รายชื่อสมาชิกมีรูปและจุดเขียวสำหรับคนที่ออนไลน์ แสดงชื่อ Google แทนอีเมลเมื่อมี
+- ข้อจำกัด: คนที่ล็อกอินค้างไว้ก่อน deploy (cookie 15 วัน) จะยังไม่มีรูป Google จนกว่าจะล็อกอินใหม่ ระหว่างนั้นแสดงรูปวาดในโปรไฟล์หรืออักษรแรกของชื่อ
+- ทดสอบ: `server/test/gateway-members.test.ts` (ออนไลน์/หมดเวลา 3 นาที, เฉพาะผู้ดูแล, URL รูปไม่หลุดถึงหน้าเว็บ, cache รูป, ปฏิเสธ host อื่น), `server/test/gateway-auth.test.ts` (ชื่อ/รูปจาก token), e2e `test/e2e/cloud-workspace.spec.ts` "the administrator sees who is online now"
+- ยังไม่ deploy
+
+## 2026-12-05 · Sandbox แยก runtime ของแต่ละ Workspace (systemd scope + Bubblewrap)
+
+- ก่อนหน้า: Gateway บน ik-node-01 เปิด runtime เป็น process ลูกธรรมดา (uid เดียวกัน) runtime เห็นข้อมูลทุกคนใน `/data` และ `/proc/<gateway>/environ` ที่มี secret ส่วน `isolated` เดิมใช้ได้เฉพาะ provider จำลอง
+- `STEP_RUNTIME_SANDBOX=bwrap|systemd` (`process-driver.ts`): runtime จริงรันใน Bubblewrap ที่ใช้ network ของ host, เห็นเฉพาะโฟลเดอร์ Workspace ของตัวเอง, PID namespace ของตัวเอง; `systemd` ครอบด้วย `systemd-run --user --scope` จำกัด RAM (`1G`, ปิด swap), CPU (`200%`), task (`256`) ต่อ runtime
+- Gateway probe sandbox ตอนเริ่ม ถ้าเปิดไม่ได้หรือยังเห็นไฟล์นอก Workspace/process ของ host จะไม่เริ่ม ไม่มี fallback
+- Docker บล็อก user namespace จึงต้องรัน Gateway เป็น `systemd --user` บน host: `deploy/gateway-host/step-gateway.service` และขั้นตอนย้าย/ย้อนกลับใน [runtime-sandbox.md](runtime-sandbox.md)
+- ทดสอบ: `server/test/workspace-runtime.test.ts` (ค่าตั้งผิดถูกปฏิเสธ, argument ของ scope, sandbox ต่อ loopback ได้แต่อ่าน Workspace อื่น/symlink/environ ของ Gateway ไม่ได้, runtime จริงตอบผ่าน AI จำลองบน loopback ใน sandbox) โหมด systemd ข้ามบนเครื่องที่ไม่มี systemd --user
+- ยังไม่ได้ deploy: ต้องย้าย Gateway ของ ik-node-01 ออกจาก Docker ตาม runtime-sandbox.md หลังเจ้าของอนุมัติ network ของ runtime ยังเป็นของ host (ขั้นต่อไป)
+
+## 2026-12-05 · ย้าย engine ไป Desktop 0.6.54
+
+- `harness` → `desktop-v0.6.54` (830abb6): คำขอ "นัดประชุม…" ทั่วไปเลือก Skill `step-calendar-scheduler` (ลงปฏิทินองค์กร calendar@) ให้เอง ยกเว้นบอก "ปฏิทินส่วนตัว" / ดูนัด / สรุปประชุม (Harness #483, เจ้าของเลือก 2026-12-05) ไม่มีไฟล์ web หรือ CSS ต้องซิงก์
+
+## 2026-12-05 · ย้าย engine ไป Desktop 0.6.53
+
+- `harness` → `desktop-v0.6.53` (52a0c00): แชตยาวย่อเฉพาะเมื่อจำเป็นและใช้สรุปเดิมซ้ำ, เก็บคำขอของพนักงานตรงตัวได้ถึง 40 ข้อ, สรุปยาวขึ้น (4,000 token), เรียง prompt ให้ส่วนที่ไม่เปลี่ยนอยู่หน้าเพื่อให้ cache ได้ (เฟส 2 ของแผนแชตยาว) และ Skill ฉบับร่าง `step-calendar-scheduler` (เปิดบนเว็บผ่าน `WEB_DRAFT_SKILLS` แล้ว)
+
+## 2026-12-05 · เว็บลง Google Calendar ไม่ได้: Gateway ไม่รับคำขอเขียน Google จาก runtime
+
+- อาการ (เจ้าของ, :10000, 2026-12-05): สร้างนัดได้ `INVALID_GOOGLE_INPUT` ครั้งแรก แล้ว `TOOL_UNAVAILABLE` ทุกครั้งต่อมา
+- สาเหตุหลัก: runtime ส่ง `googleWrite` หลังพนักงานกดยืนยันในแชต แต่ `manager.host` ใน `server/src/gateway/http.ts` รับแค่ `googleRead` จึงตอบ `TOOL_UNAVAILABLE` การเขียน Google จากแชตบนเว็บ (นัด งาน Gmail Docs/Sheets) ใช้ไม่ได้เลยตั้งแต่เพิ่มการเขียนใน ADR 0002
+- แก้: Gateway รับ `googleWrite` เฉพาะ run ที่กำลังทำงานของเจ้าของที่อนุญาต Google และไม่ใช่งานตั้งเวลา (`RunService.googleWriteRun`) เขียนด้วย token ของเจ้าของผ่าน `GoogleService.write` และบันทึก audit `google.write` โดยไม่เก็บรายละเอียดนัด
+- ครั้งแรกล้มเพราะโมเดลส่ง `description` แต่เครื่องมือรับ `text`: `calendarBodyAlias` ใน `server/src/workspace-tools.ts` เปลี่ยนชื่อให้สำหรับ `calendar.createEvent` / `calendar.updateEvent`
+- ทดสอบ: `server/test/gateway-google.test.ts` (เขียนสำเร็จ, operation อ่านถูกปฏิเสธ, run จบแล้ว/งานตั้งเวลาเขียนไม่ได้), `server/test/org-email-and-google-writes.test.ts`
+- บัญชีต้องเชื่อมบริการ Calendar แบบเขียน (`calendar`) ไม่ใช่แค่ `calendar-read` ไม่อย่างนั้นจะได้ `GOOGLE_SCOPE_MISSING`
+
+## 2026-12-05 · งานยาวบนเว็บ: อนุมัติแผนแล้ว AI ทำต่อเอง พร้อม checklist (เฟส 4 ของแผนแชตยาว)
+
+- ก่อนหน้า: เครื่องมือ `plan` บนเว็บไม่ถามพนักงานก่อน และไม่มีอะไรทำต่อหลังคำตอบจบ งานหลายขั้นจึงค้างครึ่งทางจนพนักงานพิมพ์สั่งต่อเอง
+- `server/src/workspace-tools.ts`: `plan` ถามอนุมัติผ่านการ์ดคำถาม (`อนุมัติแผน ทำต่อได้เลย` / `ขอแก้แผนก่อน`) แผนที่อนุมัติเก็บใน `session.workPlan` เหมือน Desktop และ `plan_update` ติ๊กขั้นในแผนเดียวกัน
+- `server/src/workspace/runtime-main.ts`: เมื่อแผนเพิ่งได้รับอนุมัติใน run นี้และยังมีขั้นค้าง runtime ทำต่อเองด้วย workflow `execute` ของ engine (ไม่เกิน 3 รอบ / 50k token / 10 นาที, ไม่เพิ่มข้อความผู้ใช้) งานเดินต่อบน server แม้ปิดเบราว์เซอร์ ส่ง event `plan` ทุกครั้งที่แผนเปลี่ยน
+- Gateway: `GET .../conversations/:id/plan` และ `continuePlan` ใน `POST .../runs` (ปฏิเสธ `PLAN_REQUIRED` ถ้าไม่มีแผนที่อนุมัติหรือไม่มีขั้นค้าง)
+- เว็บ: `web/src/WorkPlanChecklist.tsx` แสดง "แผนงาน เสร็จ x/y" เหนือช่องพิมพ์ อัปเดตสด พับเมื่อเสร็จครบ ปุ่ม "ทำต่อตามแผน" เมื่อหยุดเพราะครบรอบ สไตล์คัดจาก Desktop `draft.css` (`.work-plan`) ผ่าน `scripts/sync-chat-styles.mjs`
+- ทดสอบ: `server/test/web-plan.test.ts`, `server/test/workspace-engine.test.ts` (AI จำลองวางแผน → อนุมัติ → ทำ 2 รอบเอง → completed, ข้อความผู้ใช้ 1 ข้อความ), e2e `test/e2e/cloud-workspace.spec.ts` "an approved plan shows as a checklist…"
+- ความจำข้ามแชต: เว็บมีความจำของ Gateway + `session_search` อยู่แล้ว ยังไม่เพิ่มในรอบนี้
+- ยังไม่ deploy
+
+## 2026-12-05 · แชตยาวบนเว็บ: บอกขนาดหน้าต่าง context ของโมเดลองค์กร (เฟส 1 ของแผนแชตยาว)
+
+- ปัญหา: engine ไม่รู้ขนาดหน้าต่างของ `step-chat` (AI gateway ไม่ส่ง `context_length`, runtime ไม่มี `contextWindow`) จึงย่อแชตตั้งแต่ 48,000 token ทั้งที่ DeepSeek V4.1 Flash รับได้ 1M ย่อแล้วเหลือสรุปสั้นและข้อความล่าสุดไม่กี่รอบ
+- `server/src/ai-proxy/config.ts` + `proxy.ts`: โมเดลมี `contextWindow` (ไม่บังคับ) และ `/v1/models` ส่งเป็น `context_length` / `top_provider.context_length` ให้ Desktop
+- `server/src/gateway/main.ts` + `workspace/contract.ts` + `runtime-main.ts`: `STEP_AI_CONTEXT_WINDOW` ส่งไปกับสิทธิ์ใช้ AI ของ runtime เป็น `contextWindow` ของ connection (engine ใช้ 60% ของหน้าต่าง, 128k → ราว 76,800 token)
+- ทดสอบ: `server/test/ai-proxy.test.ts` (context_length), `server/test/workspace-engine.test.ts` (ไฟล์แนบสองฉบับรวม ~54k ตัวอักษรไทยถึง AI ครบเมื่อมีหน้าต่าง 128k และถูกย่อเมื่อไม่มี)
+- deploy (รอเจ้าของอนุมัติ): ใส่ `"contextWindow": 128000` ที่ step-chat และ step-long ใน `~/step-ai-gateway/ai-gateway.json` และ `STEP_AI_CONTEXT_WINDOW=128000` ใน gateway.env แล้ว restart ทั้งสอง ไม่ตั้ง = พฤติกรรมเดิม
+- เฟส 2 (Harness): ย่อแชตไม่ทุกรอบ, สรุปยาวขึ้น, เก็บข้อความผู้ใช้ตรงตัว, เรียง prompt ให้ cache ได้ — เว็บได้ผลเมื่อเลื่อน pin ไป Desktop release ถัดไป
+
+## 2026-12-05 · AI gateway ถามซ้ำแบบปิด reasoning เมื่อคำตอบว่าง แล้วส่งต่อโมเดลสำรอง
+
+- หลัง deploy #127 แชตเดิมยังพัง: log ใหม่แสดง `ai stream empty answer step-chat stop reasoning=3863` และรอบถามซ้ำของเว็บก็ว่างเหมือนกัน (คำขอเดิมเป๊ะจึงได้ผลเดิม) 4 ครั้งติดใน 2 run
+- `server/src/ai-proxy/proxy.ts`: stream ส่งต่อทีละ event เมื่อเห็นว่าจบปกติแต่ไม่มีคำตอบและไม่มี tool call จะเก็บท้าย (finish + `[DONE]`) ไว้ แล้วถามโมเดลเดิมซ้ำแบบ `reasoning: { enabled: false }` ถ้ายังว่างส่งให้ `emptyAnswerFallback` (ค่าใหม่ใน `config.ts` ต่อโมเดล) ช่วยทั้งเว็บและ Desktop ที่ใช้ "AI ขององค์กร"
+- ทดสอบ: 5 เคสใหม่ใน `server/test/ai-proxy.test.ts` รวมเคสที่ engine (`compatibleRun`) อ่าน stream ที่กู้แล้วได้คำตอบเดียว
+- deploy: ต้องตั้ง `"emptyAnswerFallback": "step-read"` ที่ step-chat และ step-long ใน `~/step-ai-gateway/ai-gateway.json` (ต้องให้เจ้าของอนุมัติ) ไม่ตั้งก็ยังได้รอบปิด reasoning
+
+## 2026-12-05 · AI ตอบกลับมาว่าง ถามซ้ำ 1 ครั้งก่อนขึ้น PROVIDER_STREAM_INCOMPLETE
+
+- อาการ (2026-12-04 17:26 UTC, :10000): แชตเบิกค่าเดินทางถามต่อ "จาก step ไปหอประชุม มช" แล้วขึ้น "ทำรายการไม่สำเร็จ" `PROVIDER_STREAM_INCOMPLETE` หลังเครื่องมือ 4 ครั้ง ledger ของ AI gateway บันทึกรอบสุดท้ายว่า `ok` (out 422 token) แต่ไม่มีข้อความคำตอบเลย คือ DeepSeek (step-chat) ส่งความคิด (reasoning) อย่างเดียวแล้วปิด stream ปกติ engine (`compatible.js`) จึงโยน error ทันที แชตเดียวกันเคยเป็นแบบเดียวกันตอน 16:06 UTC และกดลองใหม่แล้วผ่าน
+- `server/src/empty-answer-retry.ts` (`emptyAnswerRetryAdapter`) ครอบ adapter ใน `server/src/workspace/runtime-main.ts`: ถ้าได้ `PROVIDER_STREAM_INCOMPLETE` ถามคำขอเดิมซ้ำ 1 ครั้ง ข้อความที่แสดงไปแล้ว (stream ขาดกลางทาง) ถูกถอนก่อน ถ้าถอนไม่ได้จะไม่ถามซ้ำ token ของรอบที่ล้มยังนับรวม ยกเลิกแล้วไม่ถามซ้ำ ล้มซ้ำ 2 ครั้งยังขึ้น error เดิม
+- AI gateway (`server/src/ai-proxy/proxy.ts`) log บรรทัด `ai stream empty answer <model> <finish_reason> reasoning=<chars>` เมื่อ stream จบปกติแต่ไม่มีคำตอบและไม่มี tool call (นับขนาดอย่างเดียว ไม่เก็บข้อความ)
+- ทดสอบ: `server/test/empty-answer-retry.test.ts`
+- ยังไม่ทำ: Desktop ใช้ engine เดียวกันและอาจเจอแบบเดียวกันบน "AI ขององค์กร" ถ้าจะแก้ต้องเป็น Harness PR
+
 ## 2026-12-04 · แก้จุดที่พบจากการตรวจ #124/#125
 
 - เปิดเว็บ: เจ้าของเลือก (2026-12-04) ให้บล็อกเว็บภายใน มช. `server/src/web-scope.ts` บล็อกโดเมน `cmu.ac.th` และช่วง IP ของ AS17479 ยกเว้น `www.step.cmu.ac.th` ทั้งเครื่องมือ `web_fetch`/`browser`/`web_extract` (ตรวจชื่อ, redirect และที่อยู่ที่ต่อจริงผ่าน resolver ของ `fetchPublic`) และการอ่านหน้าผลค้นแบบ web-first ปรับได้ด้วย `STEP_WEB_BLOCK_DOMAINS`, `STEP_WEB_BLOCK_RANGES`, `STEP_WEB_ALLOW_HOSTS` (ค่าว่าง = ปิดรายการนั้น)
@@ -8,6 +214,12 @@
 - แท็กเครื่องมือ: รับ `{"name","arguments"}` (Qwen/OpenAI) และ `{"name","input"}` ด้วย แท็กที่อ่านไม่ได้กลายเป็น step-tool ที่ ToolLoop ขอให้ส่งใหม่ แท็กดิบจึงไม่ค้างในคำตอบ
 - ข้อความสถานะสั้นลง: "กำลังอ่านเว็บ", "กำลังค้นไฟล์", "กำลังอ่านตาราง", "กำลังค้นงานเก่า", "กำลังวางแผน", "กำลังบันทึกไฟล์"
 - ยังไม่ได้ deploy และยังไม่ได้ลองเปิดเว็บจริงผ่าน sidecar (container ทดสอบไม่มี DNS ภายนอก)
+
+## 2026-12-04 · เปิด Skill ฉบับร่าง "นัดประชุมลงปฏิทินองค์กร" บนเว็บ
+
+- เพิ่ม `step-calendar-scheduler` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และชื่อไทยใน `packages/harness-core/src/skill-labels.ts` ตามที่เจ้าของขอเพิ่ม Skill นัดหมายลง Google Calendar ยังคงสถานะ draft ไม่ได้อนุมัติแทนผู้มีอำนาจ
+- Skill อยู่ใน Harness PR #478 (merge แล้ว 2026-12-05) จะขึ้นบนหน้า Skills ของเว็บเมื่อเลื่อน harness pin ไป Desktop release ที่มี Skill นี้ ก่อนหน้านั้นรายการนี้ไม่มีผล
+- ทดสอบ: `server/test/gateway.test.ts`
 
 ## 2026-12-04 · แปลงคำสั่งเครื่องมือ <tool_use> / <tool_call> เป็น step-tool ก่อนเข้า ToolLoop
 
