@@ -580,8 +580,20 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await expect(page.getByText(/\/ 300 ครั้ง/)).toBeVisible();
   await sections.getByRole('tab', { name: 'ทั่วไป' }).click();
   await page.getByLabel('ชื่อเรียกของคุณ').fill('พี่ทดสอบ');
+  await page.getByRole('button', { name: 'เปลี่ยนรูป' }).click();
+  await page.getByLabel('อัปโหลดรูปโปรไฟล์', { exact: false }).setInputFiles({
+    name: 'portrait.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
+      'base64',
+    ),
+  });
+  await expect(page.locator('.profile-summary img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
   await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
   await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.profile-summary img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
 
   // The drafting tools are offered too; they prepare a task as on Desktop.
   await tools.getByRole('button', { name: /^เครื่องมือร่างเอกสาร/ }).click();

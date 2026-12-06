@@ -164,7 +164,7 @@ export function Sidebar({
   /** The employee's team, which Desktop shows before each task's status. */
   team?: string;
   skillCount: number;
-  profile: { initial: string; avatar: string; name: string; detail: string };
+  profile: { initial: string; avatar: string; picture?: string; name: string; detail: string };
   update: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -427,7 +427,7 @@ export function Sidebar({
       )}
       {/* Settings is a quiet gear beside the profile, as in STeP Desktop. */}
       <div className="profile">
-        <Avatar id={profile.avatar} fallback={profile.initial} />
+        <Avatar id={profile.avatar} picture={profile.picture} fallback={profile.initial} />
         <div>
           <strong>{profile.name}</strong>
           <small>{profile.detail}</small>
@@ -497,7 +497,7 @@ export function SidebarRail({
   onExpand,
 }: {
   page: Page;
-  profile: { initial: string; avatar: string; name: string };
+  profile: { initial: string; avatar: string; picture?: string; name: string };
   onPage: (page: Page) => void;
   onNew: () => void;
   onPalette: () => void;
@@ -550,7 +550,7 @@ export function SidebarRail({
           title={profile.name}
           onClick={() => onPage('settings')}
         >
-          <Avatar id={profile.avatar} fallback={profile.initial} />
+          <Avatar id={profile.avatar} picture={profile.picture} fallback={profile.initial} />
         </button>
       </aside>
     </MotionConfig>

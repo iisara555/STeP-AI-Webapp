@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { normalizeProfile } from '../../../packages/harness-core/src/assistant-profile.ts';
 import { assertSafeText, type MemberProfile } from '../../../packages/harness-core/src/index.ts';
+import { isProfilePhoto } from '../../../packages/harness-core/src/profile-photo.ts';
 import { parse, UserId, type AskInput } from '../workspace/contract.ts';
 
 export type StoredProfile = MemberProfile;
@@ -30,12 +31,17 @@ export class ProfileStore {
       tenant_id: 'cloud',
       user_id: userId,
       ...normalizeProfile(stored),
+      ...(isProfilePhoto(stored.avatar_image) ? { avatar_image: stored.avatar_image } : {}),
       updated_at: stored.updated_at,
     };
   }
 
   async save(userId: string, input: Partial<MemberProfile>): Promise<StoredProfile> {
-    const profile = normalizeProfile(input);
+    const picture = input.avatar_image ?? (await this.get(userId))?.avatar_image;
+    const profile = {
+      ...normalizeProfile(input),
+      ...(isProfilePhoto(picture) ? { avatar_image: picture } : {}),
+    };
     // Names and the custom tone reach the AI prompt, so they follow the same credential checks as messages.
     assertSafeText([profile.display_name, profile.assistant_name, profile.assistant_tone].join('\n'));
     const updated_at = new Date(this.now()).toISOString();
