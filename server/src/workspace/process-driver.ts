@@ -47,6 +47,12 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     ...(localSearchUrl(process.env.STEP_BROWSER_URL)
       ? { STEP_BROWSER_URL: localSearchUrl(process.env.STEP_BROWSER_URL)! }
       : {}),
+    // Which web hosts the AI may open (web-scope.ts); unset keeps the built-in organization defaults.
+    ...Object.fromEntries(
+      (['STEP_WEB_BLOCK_DOMAINS', 'STEP_WEB_BLOCK_RANGES', 'STEP_WEB_ALLOW_HOSTS'] as const)
+        .filter((key) => process.env[key] !== undefined)
+        .map((key) => [key, process.env[key]!]),
+    ),
   };
 }
 

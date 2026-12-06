@@ -1,6 +1,8 @@
-# Isolated headless Chromium rendering sidecar for Cloud Workspace public web browsing.
-# Listens ONLY on 127.0.0.1:8895 over an isolated Docker bridge network; outbound traffic to
-# private/loopback/link-local hosts is blocked at both DNS resolution and Chromium request routing.
+# Headless Chromium rendering sidecar for Cloud Workspace public web browsing.
+# Published ONLY on the host's 127.0.0.1:8895. The container uses Docker's default bridge, so the host and the
+# organization's network are reachable at the network level: every Chromium connection therefore goes through the
+# sidecar's own egress proxy (server/src/browser/egress-proxy.ts), which resolves each host once and refuses
+# private/loopback/link-local addresses and the organization's intranet (STEP_WEB_* lists, server/src/web-scope.ts).
 name: step-browser
 services:
   browser:
@@ -17,6 +19,10 @@ services:
       CHROMIUM_PATH: /usr/bin/chromium-browser
       STEP_BROWSER_HOST: 0.0.0.0
       STEP_BROWSER_PORT: '8895'
+      # Passed only when set on the host; unset keeps the built-in defaults (cmu.ac.th blocked, STeP site allowed).
+      STEP_WEB_BLOCK_DOMAINS:
+      STEP_WEB_BLOCK_RANGES:
+      STEP_WEB_ALLOW_HOSTS:
     volumes:
       - ${STEP_REPO:-/home/itsara/step-gateway-tools}:/app:ro
     command: ['node_modules/.bin/tsx', '--import', './server/src/register.mjs', 'server/src/browser/main.ts']
