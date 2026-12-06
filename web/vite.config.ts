@@ -116,6 +116,12 @@ export default defineConfig({
     assetsInlineLimit: (file) => (/\.(?:woff2?|ttf)$/.test(file) ? false : undefined),
     rollupOptions: {
       output: {
+        assetFileNames(asset) {
+          // The Workspace nginx serves .js as JavaScript, which module workers require.
+          return asset.names.includes('pdf.worker.min.mjs')
+            ? 'assets/pdf.worker.min-[hash].js'
+            : 'assets/[name]-[hash][extname]';
+        },
         manualChunks(id) {
           if (id.includes('pdfjs-dist')) return 'pdf-tools';
           if (id.includes('node_modules/docx/')) return 'word-export';
