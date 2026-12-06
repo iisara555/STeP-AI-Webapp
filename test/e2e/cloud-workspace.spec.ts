@@ -60,18 +60,26 @@ test.beforeEach(({ isMobile }, info) =>
   test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow'),
 );
 
-test('records through the browser and saves the transcript to the signed-in workspace', async ({
-  page,
-  context,
-}) => {
+test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
   await signInCloud(page);
-  await context.grantPermissions(['microphone'], { origin: APP });
+  await page.addInitScript(() => {
+    // Give the native MediaRecorder a real audio track without depending on a runner's capture device.
+    navigator.mediaDevices.getUserMedia = async () => {
+      const audio = new AudioContext();
+      const tone = audio.createOscillator();
+      const capture = audio.createMediaStreamDestination();
+      tone.connect(capture);
+      tone.start();
+      await audio.resume();
+      return capture.stream;
+    };
+  });
   await page.goto(APP);
   const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
   await composer.fill('/meeting-summary');
   await page.getByRole('option', { name: /สรุป.*ประชุม/ }).click();
   await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
-  await expect(page.locator('.recorder-timer')).not.toHaveText('00:00');
+  await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
 
   const completed = page.waitForResponse(async (response) => {
     if (!response.ok() || !/\/api\/meeting-audio\/aud_[a-f0-9]+$/.test(response.url())) return false;

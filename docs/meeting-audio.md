@@ -53,7 +53,7 @@
   ว่า `/gateway/api/meeting-audio/status` ตอบ `available: true`
 - ตรวจ response header ของหน้าเว็บ `:10000` ว่าอนุญาต `microphone=(self)` แล้วเลือก Skill สรุปประชุม อัดเสียงตัวอย่างสั้น ๆ
   กดหยุด และเปิดไฟล์ `.md` ที่แนบเข้าช่องแชต ทดสอบแยกอีกครั้งด้วยการเลือกไฟล์เสียง
-- Browser test ใช้บัญชีสังเคราะห์และไมโครโฟนจำลองผ่าน `MediaRecorder` ทดสอบจนอ่านไฟล์ `.md` จาก Gateway ได้
+- Browser test ใช้บัญชีสังเคราะห์และเสียงจาก Web Audio ผ่าน `MediaRecorder` จริงของเบราว์เซอร์ จนอ่านไฟล์ `.md` จาก Gateway ได้
 
 ## ปิด
 
