@@ -38,7 +38,6 @@ import type {
   AiSource,
   ChatMessage,
   Conversation,
-  DocumentRecord,
   Run,
   Skill,
   SourceRef,
@@ -64,7 +63,8 @@ import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from '.
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
-import { Busy, bytes, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
@@ -916,16 +916,6 @@ export function Chat({
     ...new Map(messages.flatMap((m) => m.sources || []).map((s) => [s.kind + s.id, s])).values(),
   ];
   const home = !messages.length;
-  const workspaceFiles =
-    draftOpen && cloud && workPanel === 'documents' && session
-      ? data.documents.filter(
-          (doc): doc is DocumentRecord & { object_path: string } =>
-            doc.tenant_id === tenant &&
-            doc.owner_id === data.user.id &&
-            doc.workspace_id === (session.workspace_id ?? null) &&
-            Boolean(doc.object_path),
-        )
-      : [];
 
   return (
     <div className="chat-layout">
@@ -1617,36 +1607,15 @@ export function Chat({
               </button>
             </header>
             {workPanel === 'documents' && (
-              <section className="artifact-documents" role="tabpanel" aria-label="เอกสาร">
-                {workspaceFiles.length ? (
-                  <ul>
-                    {workspaceFiles.map((file) => (
-                      <li key={file.id}>
-                        <div>
-                          <strong>{file.name}</strong>
-                          <small>{bytes(file.bytes)}</small>
-                        </div>
-                        <button
-                          className="icon-button"
-                          type="button"
-                          aria-label={'ดาวน์โหลด ' + file.name}
-                          title="ดาวน์โหลด"
-                          onClick={() =>
-                            void host
-                              .download(file.object_path)
-                              .then((blob) => saveBlob(blob, file.name))
-                              .catch(fail)
-                          }
-                        >
-                          <Download size={17} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="small muted">ยังไม่มีเอกสารใน Workspace นี้</p>
-                )}
-              </section>
+              <WorkspaceFiles
+                key={session.id}
+                host={host}
+                data={data}
+                tenant={tenant}
+                workspaceId={session.workspace_id ?? null}
+                refresh={refresh}
+                fail={fail}
+              />
             )}
             <div
               className="artifact-draft"

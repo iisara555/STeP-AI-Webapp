@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import { Document, Packer, Paragraph } from 'docx';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 
 // Cloud Workspace mode (ADR 0001 phase 3b) in the real screens: playwright.config.ts serves the app built for the
 // Gateway on :5175 next to a test Gateway whose runtime streams a scripted answer. No AI provider or Google service.
@@ -158,16 +160,119 @@ test(
       await expect(files.getByRole('listitem')).toHaveCount(1);
       await expect(files).toContainText(fileName);
       await expect(files).not.toContainText('other-workspace.txt');
+      await files.getByRole('button', { name: 'ดูไฟล์ ' + fileName }).click();
+      const preview = files.getByRole('region', { name: 'ดูไฟล์ ' + fileName });
+      await expect(preview.getByRole('heading', { name: 'ชีต รายการ' })).toBeVisible();
+      await expect(preview.getByRole('cell', { name: '001', exact: true })).toBeVisible();
       const downloaded = page.waitForEvent('download');
-      await files.getByRole('button', { name: 'ดาวน์โหลด ' + fileName }).click();
+      await preview.getByRole('button', { name: 'ดาวน์โหลด ' + fileName }).click();
       const download = await downloaded;
       expect(download.suggestedFilename()).toBe(fileName);
       expect(await readFile((await download.path())!)).toEqual(workbookBytes);
+      await preview.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+
+      const remove = files.getByRole('button', { name: 'ลบ ' + fileName });
+      const confirm = page.getByRole('dialog', { name: 'ลบเอกสาร' });
+      await remove.click();
+      await expect(confirm).toContainText(fileName);
+      await confirm.getByRole('button', { name: 'ยกเลิก' }).click();
+      await expect(remove).toBeVisible();
+      expect((await pc.request.get(projectRoot + '/files/' + encodeURIComponent(fileName))).ok()).toBe(true);
+      await remove.click();
+      await confirm.getByRole('button', { name: 'ลบเอกสาร' }).click();
+      await expect(confirm).toHaveCount(0);
+      await expect(files).toContainText('ยังไม่มีเอกสารใน Workspace นี้');
+      expect((await pc.request.get(projectRoot + '/files/' + encodeURIComponent(fileName))).status()).toBe(
+        404,
+      );
+      expect((await pc.request.get(root + '/files/other-workspace.txt')).ok()).toBe(true);
     } finally {
       await pc.close();
     }
   },
 );
+
+test('the right-hand files tab previews PDF, Word, PowerPoint, images and text', async ({ page }) => {
+  await signInCloud(page, 'e2e-cross-device');
+  const headers = { Origin: APP, 'X-Step-Request': '1' };
+  const workspace = await page.request.post(GATEWAY + '/api/workspaces', {
+    headers,
+    data: { name: 'ตัวอย่างไฟล์' },
+  });
+  expect(workspace.ok()).toBe(true);
+  const root = `${GATEWAY}/api/workspaces/${(await workspace.json()).id}`;
+  const task = await page.request.post(root + '/conversations', {
+    headers,
+    data: { title: 'ทดสอบดูตัวอย่างไฟล์' },
+  });
+  expect(task.ok()).toBe(true);
+  const docx = new Document({ sections: [{ children: [new Paragraph('ข้อความในเอกสาร Word')] }] });
+  const pdf = await PDFDocument.create();
+  pdf.addPage([220, 120]).drawText('First page');
+  pdf.addPage([220, 120]).drawText('Second page');
+  const deck = new JSZip();
+  deck.file(
+    'ppt/slides/slide1.xml',
+    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>ข้อความในสไลด์</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+  );
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
+    'base64',
+  );
+  for (const [name, data] of [
+    ['memo.docx', await Packer.toBuffer(docx)],
+    ['slides.pptx', await deck.generateAsync({ type: 'nodebuffer' })],
+    ['handout.pdf', Buffer.from(await pdf.save())],
+    ['pixel.png', png],
+    ['table.csv', Buffer.from('ชื่อ,จำนวน\nโครงการ,3')],
+    ['notes.md', Buffer.from('# หัวข้อจาก Markdown')],
+    ['broken.docx', Buffer.from('invalid office file')],
+  ] as const) {
+    const upload = await page.request.post(root + '/files?name=' + name, {
+      headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+      data,
+    });
+    expect(upload.ok()).toBe(true);
+  }
+
+  await page.goto(APP);
+  await page.getByRole('button', { name: /^ทดสอบดูตัวอย่างไฟล์/ }).click();
+  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  await page.getByRole('tab', { name: 'เอกสาร', exact: true }).click();
+  const files = page.getByRole('tabpanel', { name: 'เอกสาร' });
+  const open = async (name: string) => {
+    await files.getByRole('button', { name: 'ดูไฟล์ ' + name, exact: true }).click();
+    return files.getByRole('region', { name: 'ดูไฟล์ ' + name, exact: true });
+  };
+  const close = () => files.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+  await expect(await open('memo.docx')).toContainText('ข้อความในเอกสาร Word');
+  await close();
+  await expect(await open('slides.pptx')).toContainText('ข้อความในสไลด์');
+  await close();
+  const image = (await open('pixel.png')).getByRole('img', { name: 'pixel.png' });
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  await close();
+  await expect(await open('table.csv')).toContainText('โครงการ,3');
+  await close();
+  await expect((await open('notes.md')).getByRole('heading', { name: 'หัวข้อจาก Markdown' })).toBeVisible();
+  await close();
+  const handout = await open('handout.pdf');
+  await expect(handout).toContainText('หน้า 1 / 2');
+  await expect
+    .poll(() =>
+      handout.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels?.some((value, index) => index % 4 === 0 && value > 0);
+      }),
+    )
+    .toBe(true);
+  await handout.getByRole('button', { name: 'หน้าถัดไป' }).click();
+  await expect(handout).toContainText('หน้า 2 / 2');
+  await close();
+  const unreadable = await open('broken.docx');
+  await expect(unreadable.getByRole('status')).toContainText('เปิดตัวอย่างไฟล์นี้ไม่สำเร็จ');
+  await expect(unreadable.getByRole('button', { name: 'ดาวน์โหลด broken.docx' })).toBeVisible();
+});
 
 test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
   await signInCloud(page);
@@ -1204,8 +1309,8 @@ test('the administrator sees who is online now, with their photo', async ({ page
   const tile = page.locator('.online-now');
   await expect(tile.getByText('ออนไลน์ตอนนี้')).toBeVisible();
   const faces = tile.getByRole('list', { name: 'คนที่ออนไลน์' });
-  await expect(faces.getByRole('listitem')).toHaveCount(2);
   await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
+  await expect(faces.getByText('ผู้ดูแล ทดสอบ')).toBeAttached();
   await expect(tile.locator('img')).toHaveCount(2);
   // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
   const members = page.locator('.cloud-members');

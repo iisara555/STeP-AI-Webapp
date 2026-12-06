@@ -1705,14 +1705,15 @@ summary {
   flex: 1;
 }
 .artifact-documents {
+  min-width: 0;
   padding: var(--space-3) var(--space-5);
 }
-.artifact-documents ul {
+.artifact-file-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.artifact-documents li {
+.artifact-file-list > li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1720,18 +1721,38 @@ summary {
   padding-block: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
-.artifact-documents li strong {
+.artifact-file-list strong {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.artifact-documents li small {
+.artifact-file-list small {
   display: block;
   color: var(--muted);
 }
-.artifact-documents button {
+.artifact-file-actions {
+  display: flex;
   flex-shrink: 0;
+}
+.artifact-file-actions button {
   width: 44px;
   height: 44px;
+}
+.artifact-documents .workspace-file-preview {
+  max-height: none;
+  overflow: visible;
+}
+.artifact-documents .workspace-file-preview > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: var(--space-2);
+  background: var(--paper);
+}
+.artifact-documents .workspace-file-preview .tool-actions {
+  flex-wrap: wrap;
+}
+.artifact-documents .workspace-file-preview .tool-actions button {
+  min-height: 44px;
 }
 .draft-title {
   display: flex;
