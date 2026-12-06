@@ -1,0 +1,166 @@
+import { lazy, memo, Suspense, useState } from 'react';
+import type { ChatMessage, SourceRef } from '../../packages/harness-core/src/contracts.ts';
+import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
+import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import { ChatAnswer } from './ChatAnswer.tsx';
+import { BookOpen, Bookmark, Check, Copy, FileText, ThumbsDown, ThumbsUp } from './icons.tsx';
+import { formatElapsed } from './run-clock.ts';
+
+// Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
+const SavedThinking = lazy(() =>
+  import('../../harness/desktop/src/thinking-panel.tsx').then((m) => ({ default: m.SavedThinking })),
+);
+/** A document answer's two blocks, as Desktop separates them; null when the answer is ordinary chat. */
+export const documentParts = (body: string, tool?: DocumentToolId) => {
+  if (!body.includes('<document_draft>')) return null;
+  try {
+    return parseDocumentOutput(body, tool || 'tor');
+  } catch {
+    return null;
+  }
+};
+
+type Props = {
+  messages: ChatMessage[];
+  assistant: string;
+  latest: number;
+  documentTool?: DocumentToolId;
+  onError: (error: unknown) => void;
+  onSource: (source: SourceRef) => Promise<void>;
+  onOpenDraft: (draft: { text: string }) => void;
+  onRate: (message: ChatMessage, rating: 'good' | 'fix' | null) => Promise<boolean>;
+  onFix: (message: ChatMessage) => void;
+  onRemember: (message: ChatMessage) => void;
+};
+
+/** Composer and editor changes leave the saved transcript out of their render path. */
+export const ChatTranscript = memo(function ChatTranscript({
+  messages,
+  assistant,
+  latest,
+  documentTool,
+  onError,
+  onSource,
+  onOpenDraft,
+  onRate,
+  onFix,
+  onRemember,
+}: Props) {
+  const [copied, setCopied] = useState('');
+  let asked = NaN;
+  return messages.map((m, index) => {
+    if (m.role === 'user') asked = Date.parse(m.created_at);
+    const document = m.role === 'assistant' ? documentParts(m.body, documentTool) : null;
+    const duration = m.ms ?? Date.parse(m.created_at) - asked;
+    const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
+    return (
+      <article
+        key={m.id}
+        className={
+          'message ' + (m.role === 'user' ? 'user' : 'assistant') + (index === latest ? ' latest' : '')
+        }
+        aria-label={m.role === 'user' ? 'คุณ' : assistant}
+      >
+        {document ? (
+          <>
+            <p className="draft-staged">
+              <FileText size={14} />
+              ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
+            </p>
+            <ChatAnswer text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'} />
+          </>
+        ) : m.role === 'assistant' ? (
+          <>
+            {Boolean(m.thinking) && (
+              <Suspense fallback={null}>
+                <SavedThinking value={m.thinking} />
+              </Suspense>
+            )}
+            <ChatAnswer text={m.body} />
+          </>
+        ) : (
+          <div className="message-body">{m.body}</div>
+        )}
+        {m.sources?.length > 0 && (
+          <div className="sources">
+            {m.sources.map((s) => (
+              <button key={s.id} onClick={() => void onSource(s)}>
+                <BookOpen size={13} />
+                {s.title}
+              </button>
+            ))}
+          </div>
+        )}
+        {m.role === 'assistant' && (
+          // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
+          <div className="message-actions">
+            <button
+              className="icon-button"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(m.body)
+                  .then(() => {
+                    setCopied(m.id);
+                    setTimeout(() => setCopied((id) => (id === m.id ? '' : id)), 1500);
+                  })
+                  .catch(onError)
+              }
+              aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
+              title="คัดลอก"
+            >
+              {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
+            </button>
+            <button
+              className="message-open"
+              title="เปิดในผลงาน"
+              onClick={() => onOpenDraft({ text: document?.draft ?? m.body })}
+            >
+              <FileText size={15} />
+              เปิดในผลงาน
+            </button>
+            <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
+              {typeof m.index === 'number' && (
+                <>
+                  <button
+                    className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}
+                    aria-label="ดี"
+                    aria-pressed={m.feedback === 'good'}
+                    title="คำตอบนี้ดี"
+                    onClick={() => void onRate(m, m.feedback === 'good' ? null : 'good')}
+                  >
+                    <ThumbsUp size={15} />
+                  </button>
+                  <button
+                    className={'icon-button' + (m.feedback === 'fix' ? ' active' : '')}
+                    aria-label="ต้องแก้"
+                    aria-pressed={m.feedback === 'fix'}
+                    title="คำตอบนี้ต้องแก้"
+                    onClick={() => {
+                      if (m.feedback === 'fix') return void onRate(m, null);
+                      onFix(m);
+                    }}
+                  >
+                    <ThumbsDown size={15} />
+                  </button>
+                </>
+              )}
+              <button
+                className="icon-button"
+                onClick={() => onRemember(m)}
+                aria-label="จำสิ่งนี้"
+                title="จำสิ่งนี้ไว้ใช้กับงานถัดไป"
+              >
+                <Bookmark size={15} />
+              </button>
+            </span>
+            {elapsed && (
+              <span className="answer-time" title="เวลาตั้งแต่ส่งคำถามจนได้คำตอบ">
+                ใช้เวลา {elapsed}
+              </span>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  });
+});

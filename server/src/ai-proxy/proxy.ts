@@ -3,8 +3,12 @@
 // Google account (or a runtime token issued for one); the gateway picks the real model from the settings file, forces
 // Zero Data Retention, and stops a person, department or the whole organization at its monthly cap.
 // Prompts and answers pass through in memory only: nothing here logs or stores their text.
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
+import { z } from 'zod';
+import type { KnowledgeFeedFile } from './knowledge-feed.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { assertSafeText } from '../../../packages/harness-core/src/index.ts';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
   departmentOf,
@@ -12,6 +16,10 @@ import {
   userCapUsd,
   defaultModel,
   defaultImageModel,
+  inputModalities,
+  readerFor,
+  openTo,
+  OpenRouterModelId,
   type AiGatewayConfig,
   type AiImageModel,
   type AiModel,
@@ -23,6 +31,34 @@ export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 /** Desktop sends whole conversations plus page images of scanned PDFs. */
 const BODY_LIMIT = 24 * 1024 * 1024;
 const RESPONSE_LIMIT = 8 * 1024 * 1024;
+const CATALOG_TTL_MS = 5 * 60_000;
+/** One upstream chat call; longer than Desktop's 20-minute model step so the step decides when to stop. */
+export const UPSTREAM_TIMEOUT_MS = 30 * 60_000;
+const pricePerMillion = z
+  .string()
+  .trim()
+  .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
+  .transform((price) => Number(price) * 1_000_000)
+  .pipe(z.number().min(0).max(100_000));
+const CatalogModel = z.object({
+  id: OpenRouterModelId,
+  name: z.string().trim().min(1).max(200),
+  architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
+  pricing: z.object({ prompt: pricePerMillion, completion: pricePerMillion }),
+  top_provider: z.object({ max_completion_tokens: z.number().int().positive().nullish() }).nullish(),
+});
+const TrialRequest = z.object({ consent: z.literal(true) }).strict();
+const TrialCatalogModel = CatalogModel.extend({
+  pricing: z.record(z.string(), pricePerMillion),
+});
+const TrialResponse = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string().trim().min(1).max(12000) }) })).min(1),
+  usage: z.object({
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+    cost: z.number().nonnegative().optional(),
+  }),
+});
 /** One picture as base64 (a 4K PNG can pass 20 MB). */
 const IMAGE_RESPONSE_LIMIT = 48 * 1024 * 1024;
 /** Picture options a client may set on POST /v1/images; the count, format, routing and model are ours. */
@@ -62,14 +98,20 @@ export type AiProxyOptions = {
    * gateway can be installed before the key exists and starts answering once the key file is in place.
    */
   key: string | (() => Promise<string | undefined>);
+  managementKey?: () => Promise<string | undefined>;
+  freeTrialKey?: () => Promise<string | undefined>;
+  cloudModelFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
   /** Delays before asking OpenRouter for the cost of a request whose stream ended early (tests shorten them). */
+  admins?: Set<string>;
   settleDelaysMs?: number[];
+  /** Web-edited organization knowledge for Desktop (knowledge-feed.ts); unset = no knowledge feed here. */
+  knowledge?: (path: string) => Promise<KnowledgeFeedFile | undefined>;
 };
 
-type Who = Identity;
+type Who = Identity & { cloud?: boolean; adminOnly?: boolean };
 
 class ProxyError extends Error {
   constructor(
@@ -104,6 +146,7 @@ export function createAiProxy(options: AiProxyOptions) {
   const now = options.now ?? Date.now;
   const settleDelays = options.settleDelaysMs ?? [3_000, 10_000, 30_000];
   const active = new Map<string, number>();
+  let trialInFlight = false;
   const keyOf = typeof options.key === 'string' ? async () => options.key as string : options.key;
   async function openRouterKey() {
     const key = await keyOf().catch(() => undefined);
@@ -116,7 +159,13 @@ export function createAiProxy(options: AiProxyOptions) {
     const bearer = /^Bearer (\S{1,20000})$/.exec(header ?? '')?.[1];
     if (bearer && options.internal && bearer.startsWith('stepint.')) {
       const who = options.internal.verify(bearer);
-      if (who && (await options.invited()).has(who.email)) return { ...who, admin: false };
+      if (who && (await options.invited()).has(who.email)) {
+        if (who.scope === 'admin') {
+          if (!options.admins?.has(who.email)) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+          return { userId: who.userId, email: who.email, admin: true, adminOnly: true };
+        }
+        return { userId: who.userId, email: who.email, admin: false, cloud: true };
+      }
       throw new ProxyError(401, 'unauthenticated', 'ลงชื่อเข้าใช้ใหม่');
     }
     let who: Identity | null = null;
@@ -137,16 +186,118 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
+  async function selectedCloudModelId() {
+    if (!options.cloudModelFile) return null;
+    try {
+      return (await readFile(options.cloudModelFile, 'utf8')).trim() || null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async function providerData(path: 'key' | 'credits' | 'models', key: string | undefined) {
+    if (!key) return undefined;
+    try {
+      const response = await request(`${upstream}/${path}`, {
+        headers: { authorization: `Bearer ${key}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok)
+        return JSON.parse(await readLimited(response, path === 'models' ? RESPONSE_LIMIT : 65536))?.data;
+      await response.body?.cancel();
+    } catch {
+      // Each panel section can load independently of the others.
+    }
+    return undefined;
+  }
+
+  let catalog: { key: string; expires: number; models: Map<string, AiModel> } | undefined;
+  let catalogRequest: { key: string; load: Promise<Map<string, AiModel> | null> } | undefined;
+  function openRouterCatalog(key: string | undefined) {
+    if (!key) return Promise.resolve(null);
+    if (catalog?.key === key && catalog.expires > now()) return Promise.resolve(catalog.models);
+    if (catalogRequest?.key === key) return catalogRequest.load;
+    const load = providerData('models', key)
+      .then((data: unknown) => {
+        if (!Array.isArray(data)) return null;
+        const models = new Map<string, AiModel>();
+        for (const row of data) {
+          const parsed = CatalogModel.safeParse(row);
+          if (!parsed.success) continue;
+          const { id, name, architecture, pricing, top_provider } = parsed.data;
+          if (
+            !architecture.input_modalities.includes('text') ||
+            !architecture.output_modalities.includes('text')
+          )
+            continue;
+          models.set(id, {
+            id,
+            label: name,
+            upstream: id,
+            price: { input: pricing.prompt, output: pricing.completion },
+            maxOutputTokens: Math.min(8192, top_provider?.max_completion_tokens ?? 8192),
+          });
+        }
+        if (!models.size) return null;
+        if (catalogRequest?.load === load) catalog = { key, expires: now() + CATALOG_TTL_MS, models };
+        return models;
+      })
+      .finally(() => {
+        if (catalogRequest?.load === load) catalogRequest = undefined;
+      });
+    catalogRequest = { key, load };
+    return load;
+  }
+
+  async function cloudModel(config: AiGatewayConfig, id: string, key: string | undefined) {
+    const configured = config.models.find((m) => m.id === id || m.upstream === id);
+    if (configured) return configured;
+    if (!OpenRouterModelId.safeParse(id).success) return undefined;
+    const live = await openRouterCatalog(key);
+    if (!live) throw new ProxyError(503, 'catalog_unavailable', 'โหลดรายการโมเดลจาก OpenRouter ไม่สำเร็จ');
+    return live.get(id);
+  }
+
+  async function cloudSettings(config: AiGatewayConfig) {
+    const [management, runtimeKey] = await Promise.all([
+      options.managementKey?.().catch(() => undefined),
+      keyOf().catch(() => undefined),
+    ]);
+    const [model, keyData, creditsData, live] = await Promise.all([
+      selectedCloudModelId(),
+      providerData('key', runtimeKey),
+      providerData('credits', management),
+      openRouterCatalog(runtimeKey),
+    ]);
+    const key = z
+      .object({ usage: z.number(), limit: z.number().nullable(), limit_remaining: z.number().nullable() })
+      .safeParse(keyData);
+    const account = z.object({ total_credits: z.number(), total_usage: z.number() }).safeParse(creditsData);
+    return {
+      models: config.models.map(({ id, label, upstream }) => ({ id, label, upstream })),
+      catalog: live
+        ? [...live.values()].map(({ id, label, upstream, price }) => ({ id, label, upstream, price }))
+        : null,
+      model,
+      key: key.success
+        ? { used: key.data.usage, limit: key.data.limit, remaining: key.data.limit_remaining }
+        : null,
+      account: account.success
+        ? {
+            used: account.data.total_usage,
+            remaining: usd(account.data.total_credits - account.data.total_usage),
+          }
+        : null,
+      managementConfigured: Boolean(management),
+    };
+  }
+
   /** Refuses before calling OpenRouter when the person, their department or the organization is at its cap. */
-  async function admit(config: AiGatewayConfig, who: Who, free = false) {
+  async function admit(config: AiGatewayConfig, who: Who) {
     const totals = await options.ledger.totals(monthOf(now()));
     const department = departmentOf(config, who.email);
-    // A free model costs nothing, so only the in-flight limit applies (the money caps can stay at 0 meanwhile).
-    if (free) {
-      if ((active.get(who.userId) ?? 0) >= config.budget.userConcurrency)
-        throw new ProxyError(429, 'too_many_requests', 'มีงานที่กำลังทำอยู่หลายงาน รอสักครู่', 5);
-      return department?.id ?? UNASSIGNED.id;
-    }
     if (totals.org.usd >= config.budget.orgMonthlyUsd)
       throw new ProxyError(429, 'quota_exceeded', 'งบ AI ขององค์กรเดือนนี้หมดแล้ว แจ้งผู้ดูแล');
     if (department && (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd)
@@ -166,14 +317,18 @@ export function createAiProxy(options: AiProxyOptions) {
     body.model = model.upstream;
     body.max_tokens = Math.max(1, Math.min(asked ?? model.maxOutputTokens, model.maxOutputTokens));
     if (body.stream === true) body.stream_options = { include_usage: true };
+    if (model.endpoint) {
+      // The organization's own server: plain OpenAI fields only, nothing OpenRouter-specific and no pseudonym.
+      delete body.reasoning;
+      if (model.endpoint.reasoningEffort) body.reasoning_effort = model.endpoint.reasoningEffort;
+      return body;
+    }
     body.usage = { include: true };
-    // Zero Data Retention and no training on our prompts, on every request, whatever the account settings are; the
-    // one exception is a free model the administrator marked free-may-train (no free model has a ZDR provider).
+    // Zero Data Retention and no training on our prompts, on every request, whatever the account settings are.
     const providers = model.providers ?? config.providers;
     body.provider = {
-      ...(model.dataPolicy === 'free-may-train'
-        ? { data_collection: 'allow' }
-        : { zdr: true, data_collection: 'deny' }),
+      zdr: true,
+      data_collection: 'deny',
       ...(providers?.length ? { only: providers } : {}),
       ...(model.quantizations ? { quantizations: model.quantizations } : {}),
     };
@@ -188,7 +343,7 @@ export function createAiProxy(options: AiProxyOptions) {
     model: AiModel,
     estimateTokens: number,
   ): Promise<Cost> {
-    if (generationId && /^[\w-]{1,120}$/.test(generationId)) {
+    if (!model.endpoint && generationId && /^[\w-]{1,120}$/.test(generationId)) {
       for (const delay of settleDelays) {
         await new Promise((resolve) => setTimeout(resolve, delay));
         try {
@@ -217,19 +372,114 @@ export function createAiProxy(options: AiProxyOptions) {
     return costOf(model, { prompt_tokens: estimateTokens, completion_tokens: 0 });
   }
 
+  async function freeTrial(req: IncomingMessage, res: ServerResponse, who: Who) {
+    if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+    const config = await settings();
+    const trial = config.freeTrial;
+    if (!trial?.approved)
+      throw new ProxyError(403, 'free_trial_disabled', 'ผู้ดูแลระบบยังไม่อนุมัติให้ทดลองโมเดลฟรี');
+    if (!TrialRequest.safeParse(await readJson(req, 1024)).success)
+      throw new ProxyError(400, 'free_trial_consent_required', 'ยืนยันว่าผู้ให้บริการอาจเก็บข้อความทดลอง');
+    try {
+      assertSafeText(trial.syntheticPrompt);
+    } catch {
+      throw new ProxyError(400, 'free_trial_prompt_blocked', 'ข้อความทดลองมีรูปแบบข้อมูลที่ไม่อนุญาต');
+    }
+    if (trialInFlight) throw new ProxyError(429, 'too_many_requests', 'มีการทดลองอยู่ รอสักครู่', 5);
+    trialInFlight = true;
+    try {
+      const key = await options.freeTrialKey?.().catch(() => undefined);
+      if (!key) throw new ProxyError(503, 'free_trial_not_ready', 'ยังไม่ได้ตั้งค่า key สำหรับทดลอง');
+      const catalog: unknown = await providerData('models', key);
+      if (!Array.isArray(catalog))
+        throw new ProxyError(503, 'catalog_unavailable', 'โหลดรายการโมเดลจาก OpenRouter ไม่สำเร็จ');
+      const eligible = catalog.some((entry: unknown) => {
+        const model = TrialCatalogModel.safeParse(entry);
+        if (!model.success) return false;
+        const { id, pricing, architecture } = model.data;
+        return (
+          id === trial.upstream &&
+          pricing.prompt === 0 &&
+          pricing.completion === 0 &&
+          Object.values(pricing).every((price) => price === 0) &&
+          architecture.input_modalities.includes('text') &&
+          architecture.output_modalities.includes('text')
+        );
+      });
+      if (!eligible)
+        throw new ProxyError(
+          400,
+          'free_trial_model_unavailable',
+          'โมเดลทดลองต้องรองรับข้อความและมีราคาศูนย์',
+        );
+      const response = await request(`${upstream}/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: trial.upstream,
+          messages: [{ role: 'user', content: trial.syntheticPrompt }],
+          max_tokens: 1024,
+          stream: false,
+          provider: {
+            data_collection: 'allow',
+            allow_fallbacks: false,
+            max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
+          },
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      }).catch(() => {
+        throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+      });
+      if (!response.ok) {
+        const reason = await upstreamError(response);
+        throw mapUpstream(response, reason.contextTooLong);
+      }
+      const result = TrialResponse.safeParse(
+        await readLimited(response, 65536)
+          .then(JSON.parse)
+          .catch(() => undefined),
+      );
+      if (!result.success) throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
+      const { choices, usage } = result.data;
+      const model = { id: 'openrouter-free-trial', upstream: trial.upstream, price: { input: 0, output: 0 } };
+      const charged = usage.cost !== undefined && usage.cost !== 0;
+      await recorder(
+        who,
+        departmentOf(config, who.email)?.id ?? UNASSIGNED.id,
+        model,
+      )(charged ? 'error' : 'ok', costOf(model, usage));
+      if (charged)
+        throw new ProxyError(502, 'free_trial_unexpected_cost', 'ผู้ให้บริการรายงานค่าใช้จ่ายสำหรับการทดลอง');
+      return send(res, 200, { text: choices[0].message.content, usage, data_policy: 'free-may-train' });
+    } finally {
+      trialInFlight = false;
+    }
+  }
+
   async function chat(req: IncomingMessage, res: ServerResponse, who: Who) {
     const config = await settings();
     const input = await readJson(req);
-    const asked = config.models.find((m) => m.id === input.model);
+    const asked = config.models.find((m) => m.id === input.model && openTo(m, who.email));
     if (!asked) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
-    await openRouterKey();
-    // Task-based routing: a picture or PDF sent to the default model goes to the model set for reading them.
-    const imageModel = config.models.find((m) => m.id === config.routes.images);
-    const first =
-      imageModel && asked === defaultModel(config) && carriesAttachment(input.messages) ? imageModel : asked;
-    const department = await admit(config, who, first.dataPolicy === 'free-may-train');
+    const key = await openRouterKey();
+    // Task-based routing: a picture or PDF sent to the default model, or to a model that cannot read pictures, uses
+    // the configured reader first.
+    const imageModel = carriesAttachment(input.messages) ? readerFor(config, asked) : undefined;
+    const attachmentRoute = Boolean(imageModel);
+    // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
+    // model for official documents) is kept.
+    const selected =
+      who.cloud && !attachmentRoute && asked === defaultModel(config) ? await selectedCloudModelId() : null;
+    const pickedForChat = selected ? await cloudModel(config, selected, key) : undefined;
+    // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
+    const modelForChat = pickedForChat && openTo(pickedForChat, who.email) ? pickedForChat : undefined;
+    if (selected?.includes('/') && !pickedForChat)
+      throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
+    const first = imageModel ?? modelForChat ?? asked;
+    const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
     const onClose = () => {
@@ -246,7 +496,7 @@ export function createAiProxy(options: AiProxyOptions) {
           const reason = await upstreamError(response);
           console.error('ai upstream', response.status, reason.code, model.id);
           await record('error', costOf(model, {}));
-          const fallback = config.models.find((m) => m.id === model.fallback);
+          const fallback = config.models.find((m) => m.id === model.fallback && openTo(m, who.email));
           // Providers down, overloaded or none left under our data rules: try the stand-in once.
           if (fallback && attempt === 0 && retryable(response.status) && !abort.signal.aborted) {
             model = fallback;
@@ -257,9 +507,48 @@ export function createAiProxy(options: AiProxyOptions) {
         const body = upstreamBody(input, model, config, who);
         // Rough size of the prompt in tokens, only for estimating a request OpenRouter never reported on.
         const estimateTokens = Math.ceil(JSON.stringify(body).length / 3);
-        if (input.stream === true)
-          await stream(response, res, abort.signal, model, record, estimateTokens, settle);
-        else {
+        if (input.stream === true) {
+          let result = await stream(
+            response,
+            res,
+            abort.signal,
+            model,
+            record,
+            estimateTokens,
+            settle,
+            false,
+          );
+          // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
+          // reasoning off, then on the model's emptyAnswerFallback. The client sees one stream that ends in an answer.
+          for (const next of emptyAnswerPlan(input, model, config)) {
+            if (!result.empty || abort.signal.aborted) break;
+            const again = await callUpstream(next.input, next.model, config, who, abort.signal);
+            if (!again) break;
+            const recordAgain = recorder(who, department, next.model);
+            if (!again.ok) {
+              const reason = await upstreamError(again);
+              console.error('ai upstream', again.status, reason.code, next.model.id, 'empty-answer retry');
+              await recordAgain('error', costOf(next.model, {}));
+              continue;
+            }
+            const estimateAgain = Math.ceil(
+              JSON.stringify(upstreamBody(next.input, next.model, config, who)).length / 3,
+            );
+            result = await stream(
+              again,
+              res,
+              abort.signal,
+              next.model,
+              recordAgain,
+              estimateAgain,
+              settle,
+              true,
+            );
+          }
+          // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
+          if (result.empty) for (const event of result.tail) res.write(event);
+          res.end();
+        } else {
           const text = await readLimited(response, RESPONSE_LIMIT);
           let data: any;
           try {
@@ -389,7 +678,7 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
-  function recorder(who: Who, department: string, model: AiModel | AiImageModel) {
+  function recorder(who: Who, department: string, model: Pick<AiModel, 'id' | 'upstream'>) {
     const base = {
       userId: who.userId,
       email: who.email,
@@ -409,6 +698,7 @@ export function createAiProxy(options: AiProxyOptions) {
     who: Who,
     signal: AbortSignal,
   ): Promise<Response | undefined> {
+    if (model.endpoint) return ownServer(input, model, config, who, signal);
     const key = await openRouterKey();
     try {
       return await request(`${upstream}/chat/completions`, {
@@ -420,11 +710,56 @@ export function createAiProxy(options: AiProxyOptions) {
         },
         body: JSON.stringify(upstreamBody(input, model, config, who)),
         redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(900_000)]),
+        // A long draft (a TOR past 30,000 tokens) can stream for many minutes on a slow provider.
+        signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
       });
     } catch {
       if (signal.aborted) return undefined;
       throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+    }
+  }
+
+  /**
+   * One call to the organization's own server. A missing address, a server that does not start answering in time or
+   * cannot be reached comes back as a 503 response, so the model's fallback answers instead of the person seeing an
+   * error. Undefined when the employee went away.
+   */
+  async function ownServer(
+    input: Record<string, unknown>,
+    model: AiModel,
+    config: AiGatewayConfig,
+    who: Who,
+    signal: AbortSignal,
+  ): Promise<Response | undefined> {
+    const endpoint = model.endpoint!;
+    const down = (code: string) =>
+      new Response(JSON.stringify({ error: { code, message: code } }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      });
+    const base = await ownServerUrl(endpoint.baseUrlFile);
+    if (!base) return down('endpoint_not_set');
+    const key = endpoint.keyFile ? await ownServerKey(endpoint.keyFile) : undefined;
+    if (endpoint.keyFile && !key) return down('endpoint_key_missing');
+    const connect = new AbortController();
+    const timer = setTimeout(() => connect.abort(), endpoint.connectTimeoutSeconds * 1000);
+    try {
+      return await request(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(upstreamBody(input, model, config, who)),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, connect.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      });
+    } catch {
+      if (signal.aborted) return undefined;
+      return down(connect.signal.aborted ? 'endpoint_timeout' : 'endpoint_unreachable');
+    } finally {
+      // Only the wait for the first answer is limited; a long answer may stream on.
+      clearTimeout(timer);
     }
   }
 
@@ -482,6 +817,8 @@ export function createAiProxy(options: AiProxyOptions) {
           spentThb: thb(u.usd),
           capUsd: userCapUsd(config, u.email),
           requests: u.requests,
+          inputTokens: u.inputTokens,
+          outputTokens: u.outputTokens,
           images: u.images,
         })),
     };
@@ -497,23 +834,49 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'GET' && path === '/healthz')
         return send(res, 200, { ok: true, ready: Boolean(await keyOf().catch(() => undefined)) });
       const who = await identify(req);
+      if (who.adminOnly && !path.startsWith('/v1/admin/'))
+        throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
       if (req.method === 'GET' && path === '/v1/models') {
         const config = await settings();
         const first = defaultModel(config);
-        const models = [first, ...config.models.filter((m) => m !== first)];
+        const models = [first, ...config.models.filter((m) => m !== first && openTo(m, who.email))];
         return send(res, 200, {
           object: 'list',
-          data: models.map((m) => ({
-            id: m.id,
-            name: m.label,
-            object: 'model',
-            owned_by: 'step',
-            // Lets a client warn that this model's provider may keep prompts.
-            data_policy: m.dataPolicy,
-          })),
+          // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
+          data: models.map((m) => {
+            const inputs = inputModalities(config, m);
+            return {
+              id: m.id,
+              name: m.label,
+              object: 'model',
+              owned_by: 'step',
+              max_completion_tokens: m.maxOutputTokens,
+              // The window staff apps may fill, so Desktop keeps long chats within it instead of its 48,000 default.
+              ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              top_provider: {
+                max_completion_tokens: m.maxOutputTokens,
+                ...(m.contextWindow ? { context_length: m.contextWindow } : {}),
+              },
+              // Desktop offers reading a picture or a scanned PDF only on a model listed with "image".
+              ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
+            };
+          }),
         });
       }
       if (req.method === 'POST' && path === '/v1/chat/completions') return await chat(req, res, who);
+      if (req.method === 'GET' && path.startsWith('/v1/knowledge/')) {
+        // 404 tells Desktop this server does not manage knowledge, so it keeps its usual Knowledge Pack source.
+        const file = await options.knowledge?.(path.slice('/v1/knowledge/'.length));
+        if (!file)
+          throw new ProxyError(404, 'knowledge_not_managed', 'ไม่มีคลังความรู้ขององค์กรบนเครื่องนี้');
+        res.writeHead(200, {
+          'content-type': file.type,
+          'content-length': String(file.body.length),
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        return void res.end(file.body);
+      }
       if (req.method === 'GET' && path === '/v1/images/models') {
         const config = await settings();
         const first = defaultImageModel(config);
@@ -526,6 +889,31 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'POST' && path === '/v1/images') return await image(req, res, who);
       if (req.method === 'GET' && path === '/v1/usage')
         return send(res, 200, await usageOf(await settings(), who));
+      if (req.method === 'POST' && path === '/v1/admin/openrouter/free-trial')
+        return await freeTrial(req, res, who);
+      if (path === '/v1/admin/openrouter' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const config = await settings();
+        if (req.method === 'GET') return send(res, 200, await cloudSettings(config));
+        const file = options.cloudModelFile;
+        if (!file) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งค่าโมเดล');
+        const { model: requested } = await readJson(req);
+        const selected =
+          typeof requested === 'string'
+            ? await cloudModel(config, requested, await keyOf().catch(() => undefined))
+            : undefined;
+        if (requested !== null && !selected)
+          throw new ProxyError(400, 'model_not_allowed', 'ไม่พบโมเดลสำหรับแชตใน OpenRouter');
+        const model = selected?.id ?? null;
+        const temp = file + '.' + randomUUID();
+        try {
+          await writeFile(temp, (model ?? '') + '\n', { mode: 0o600, flag: 'wx' });
+          await rename(temp, file);
+        } finally {
+          await rm(temp, { force: true });
+        }
+        return send(res, 200, { model });
+      }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         const month = url.searchParams.get('month') ?? monthOf(now());
@@ -551,6 +939,11 @@ export function createAiProxy(options: AiProxyOptions) {
   });
 }
 
+/**
+ * Pass one upstream stream to the client, event by event, watching for the final usage figure and for an empty answer.
+ * When the stream ends normally with no answer text and no tool call, its end (the finish event and [DONE]) is held
+ * back and returned, so the caller can ask again behind the same response. The caller ends the response.
+ */
 async function stream(
   response: Response,
   res: ServerResponse,
@@ -559,57 +952,145 @@ async function stream(
   record: (outcome: UsageEntry['outcome'], cost: Cost) => Promise<void>,
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
-) {
-  res.writeHead(200, {
-    'content-type': 'text/event-stream; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-accel-buffering': 'no',
-  });
+  started: boolean,
+): Promise<{ empty: boolean; tail: string[] }> {
+  if (!started)
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    });
   let usage: unknown;
   let generationId: string | undefined;
+  // Sizes only, never the text: enough to tell an empty answer (reasoning and no reply) from a cut stream in the log.
+  let answerChars = 0;
+  let reasoningChars = 0;
+  let toolCalls = false;
+  let finishReason = '';
+  let ended = false;
+  let holding = false;
+  const tail: string[] = [];
   let pending = '';
   const decoder = new TextDecoder();
   const reader = response.body!.getReader();
-  // Watch the events go by for the final usage figure; the bytes reach the client unchanged.
-  const watch = (text: string) => {
-    pending += text;
-    let end: number;
-    while ((end = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, end).trim();
-      pending = pending.slice(end + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]' || !data.startsWith('{')) continue;
+  const write = async (event: string) => {
+    if (holding) {
+      tail.push(event);
+      return;
+    }
+    if (!res.write(event)) await new Promise((resolve) => res.once('drain', resolve));
+  };
+  // Events reach the client unchanged; only an empty answer's end is held back.
+  const take = async (event: string) => {
+    for (const line of event.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const data = trimmed.slice(5).trim();
+      if (data === '[DONE]') {
+        ended = true;
+        continue;
+      }
+      if (!data.startsWith('{')) continue;
       try {
-        const event = JSON.parse(data);
-        if (typeof event.id === 'string') generationId ??= event.id;
-        if (event.usage) usage = event.usage;
+        const parsed = JSON.parse(data);
+        if (typeof parsed.id === 'string') generationId ??= parsed.id;
+        if (parsed.usage) usage = parsed.usage;
+        for (const choice of Array.isArray(parsed.choices) ? parsed.choices : []) {
+          const delta = choice?.delta;
+          if (typeof delta?.content === 'string') answerChars += delta.content.length;
+          if (typeof delta?.reasoning === 'string') reasoningChars += delta.reasoning.length;
+          else if (typeof delta?.reasoning_content === 'string')
+            reasoningChars += delta.reasoning_content.length;
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) toolCalls = true;
+          if (delta?.function_call) toolCalls = true;
+          if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
+        }
       } catch {
         // not ours to judge; the client parses the stream
       }
     }
-    if (pending.length > 1_000_000) pending = '';
+    if (!holding && (finishReason === 'stop' || ended) && !answerChars && !toolCalls) holding = true;
+    await write(event);
   };
   let finished = false;
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      watch(decoder.decode(chunk.value, { stream: true }));
-      if (!res.write(chunk.value)) await new Promise((resolve) => res.once('drain', resolve));
+      pending += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+      let boundary: number;
+      while ((boundary = pending.indexOf('\n\n')) >= 0) {
+        await take(pending.slice(0, boundary + 2));
+        pending = pending.slice(boundary + 2);
+      }
+      // A single event this large is not a chat delta; pass it on rather than hold it in memory.
+      if (pending.length > 1_000_000) {
+        await write(pending);
+        pending = '';
+      }
     }
+    pending += decoder.decode();
+    if (pending) await take(pending);
     finished = true;
   } catch {
     // the client went away or the upstream stream broke
   } finally {
     await reader.cancel().catch(() => {});
-    res.end();
   }
-  // Recording happens after the response has ended so a slow cost lookup never holds the client.
+  // Recording happens after the stream has ended so a slow cost lookup never holds the client.
   const outcome = signal.aborted ? 'cancelled' : finished ? 'ok' : 'error';
+  const empty = outcome === 'ok' && holding;
+  if (empty)
+    console.error(
+      'ai stream empty answer',
+      model.id,
+      finishReason || 'no-finish',
+      `reasoning=${reasoningChars}`,
+    );
+  else if (holding) for (const event of tail.splice(0)) if (!res.writableEnded) res.write(event);
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
     (cost) => record(outcome, cost),
   );
+  return { empty, tail };
+}
+
+/**
+ * The base URL of the organization's own server, from a file an administrator updates when the tunnel address changes.
+ * Only https, or http to this machine, so a typo cannot send prompts in the clear across the network.
+ */
+async function ownServerUrl(path: string) {
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim().replace(/\/+$/, '');
+  if (!text || text.length > 400) return undefined;
+  try {
+    const url = new URL(text);
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash) return undefined;
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && local)) return text;
+  } catch {
+    // not a URL
+  }
+  return undefined;
+}
+
+/** The own server's key: one line, from a file only its owner can read (like the OpenRouter key file). */
+async function ownServerKey(path: string) {
+  const info = await stat(path).catch(() => null);
+  if (!info || info.mode & 0o077) {
+    if (info) console.error('ไฟล์ key ของเซิร์ฟเวอร์ AI ต้อง chmod 600 จึงยังไม่ใช้');
+    return undefined;
+  }
+  const text = (await readFile(path, 'utf8').catch(() => '')).trim();
+  return /^[\x21-\x7e]{8,500}$/.test(text) ? text : undefined;
+}
+
+/** The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. */
+function emptyAnswerPlan(input: Record<string, unknown>, model: AiModel, config: AiGatewayConfig) {
+  const plan: { input: Record<string, unknown>; model: AiModel }[] = [
+    { input: { ...input, reasoning: { enabled: false } }, model },
+  ];
+  const fallback = config.models.find((m) => m.id === model.emptyAnswerFallback);
+  if (fallback) plan.push({ input, model: fallback });
+  return plan;
 }
 
 type Cost = Pick<
@@ -624,7 +1105,7 @@ const NO_COST: Cost = {
   costSource: 'provider',
 };
 
-function costOf(model: AiModel, usage: any): Cost {
+function costOf(model: Pick<AiModel, 'price'>, usage: any): Cost {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
   const inputTokens = n(usage?.prompt_tokens);
   const outputTokens = n(usage?.completion_tokens);
@@ -705,13 +1186,13 @@ async function readLimited(response: Response, limit: number) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  if (Number(req.headers['content-length'] ?? 0) > BODY_LIMIT) throw new Error('BODY_TOO_LARGE');
+async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
+  if (Number(req.headers['content-length'] ?? 0) > limit) throw new Error('BODY_TOO_LARGE');
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > BODY_LIMIT) throw new Error('BODY_TOO_LARGE');
+    if (size > limit) throw new Error('BODY_TOO_LARGE');
     chunks.push(chunk as Buffer);
   }
   try {

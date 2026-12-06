@@ -1,25 +1,41 @@
-import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
+import type { ReportAsk } from './ReportDialog.tsx';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
+  Blocks,
   BookOpen,
   Brain,
+  CalendarClock,
   ChevronDown,
   ChevronRight,
   Copy,
   Download,
+  FileAudio,
   FileText,
-  Heading2,
-  List,
+  LoaderCircle,
+  Mic,
+  Paperclip,
   Plus,
   Save,
   Sparkles,
   Square,
-  Table,
   Trash2,
   X,
 } from './icons.tsx';
 import type {
+  AiSource,
   ChatMessage,
   Conversation,
   Run,
@@ -27,54 +43,135 @@ import type {
   SourceRef,
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
-import { ApiError, saveBlob } from './host.ts';
+import { ChatAnswer } from './ChatAnswer.tsx';
+import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { ChatNotes } from './ChatNotes.tsx';
+import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
+import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { onForeground } from './foreground.ts';
+import {
+  ApiError,
+  saveBlob,
+  type ChatNotebook,
+  type Host,
+  type HostQuestion,
+  type WorkPlanView,
+} from './host.ts';
+import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
+import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
+import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
+import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
+import { runClock, useElapsed } from './run-clock.ts';
+import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
 import { teamLabel } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
-import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
-import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import {
+  documentTool as findDocumentTool,
+  type DocumentToolId,
+} from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
-import type { DraftBook } from './drafts.ts';
-import { cloudMode } from './gateway.ts';
+import { draftDirty, type DraftBook } from './drafts.ts';
+import type { DraftImage, prepareDraftImage } from './draft-images.ts';
+import { History } from 'lucide-react';
+import { cloudMode, pageAvailable } from './gateway.ts';
+import type { Page } from './routes.ts';
+import { MorningBriefCard } from './MorningBrief.tsx';
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
+/** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
+const QUICK_STARTS = [
+  {
+    label: 'สรุปเอกสาร',
+    request: 'ช่วยสรุปเอกสารที่แนบเป็นประเด็นสำคัญ พร้อมสิ่งที่ต้องทำต่อ',
+    Icon: BookOpen,
+  },
+  { label: 'ร่างเอกสาร', request: 'ช่วยร่างเอกสารให้หน่อย ถามข้อมูลที่จำเป็นก่อนเริ่มร่าง', Icon: FileText },
+  {
+    label: 'ช่วยคิดไอเดีย',
+    request: 'ช่วยคิดไอเดียสำหรับงานนี้ ถามเป้าหมายและข้อจำกัดก่อนเสนอแนวทาง',
+    Icon: Sparkles,
+  },
+];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
-const DraftPage = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftPage })));
+/** Desktop's request to answer again (desktop/electron/memory.ts REVISE_REQUEST, app-dialogs.tsx). */
+const reviseRequest = (note: string, answer: string, latest: boolean) => {
+  const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
+  return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
+};
+const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
+const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
+const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
   provider: string;
   providerConsent: string;
   documents: { id: string; name: string }[];
   memories: { id: string; title: string }[];
   google: boolean;
+  /** Cloud Workspace: reading Google is offered for this request but not needed to start. */
+  googleOptional?: boolean;
+  /** The Google services the person connected, as the dialog names them. */
+  googleLabel?: string;
   /** True when the employee's own name and answer style travel with the request. */
   profile?: boolean;
 };
-/** Text handed to a newly created task; `submit` opens the consent preview right away. */
+/** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
   text: string;
   submit?: boolean;
+  aiSource?: AiSource;
   documents?: string[];
   documentTool?: string;
+  /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
+  images?: VisionImage[];
 };
-/** A document answer's two blocks, as Desktop separates them; null when the answer is ordinary chat. */
-const documentParts = (body: string, tool?: DocumentToolId) => {
-  if (!body.includes('<document_draft>')) return null;
-  try {
-    return parseDocumentOutput(body, tool || 'tor');
-  } catch {
-    return null;
-  }
+/** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
+const trailingSkillToken = (value: string) => {
+  const match = /(?:^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u.exec(value);
+  return match ? { query: match[1], start: match.index + match[0].indexOf('/') } : undefined;
 };
+const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
 const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
 };
+/** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
+function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
+  const [streamed, setStreamed] = useState<string>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let latest = '';
+    const detach = host.watchRunText?.(run.id, (text) => {
+      latest = text;
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        setStreamed(latest);
+      }, 80);
+    });
+    return () => {
+      detach?.();
+      clearTimeout(timer);
+    };
+  }, [host, run.id]);
+  const text = streamed ?? run.partial;
+  return text && !text.includes('<document_draft>') ? <ChatAnswer text={text} /> : null;
+}
+
+function ActivityTimer({ since }: { since: number }) {
+  const elapsed = useElapsed(since);
+  return <span className="activity-detail">{elapsed || '0:00'}</span>;
+}
+
+const carriesFiles = (transfer: DataTransfer) =>
+  transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
+
 export function Chat({
   host,
   data,
@@ -86,8 +183,13 @@ export function Chat({
   setSession,
   skill,
   clearSkill,
+  onSkill,
+  onOpenPage,
+  onReport,
   newSession,
   prepared,
+  aiSource,
+  onAiSourceChange,
   consumePrepared,
   onPrepare,
   artifactSlot,
@@ -97,10 +199,20 @@ export function Chat({
   setSession: Dispatch<SetStateAction<Conversation | null>>;
   skill: Skill | null;
   clearSkill: () => void;
+  /** Picks a Skill for this task from the composer's / menu, keeping the open conversation. */
+  onSkill: (skill: Skill) => void;
+  onOpenPage: (page: Page) => void;
+  /** Desktop's "แจ้งปัญหา / เสนอแนะ", when the Gateway has the administrators' intake. */
+  onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
   prepared: PreparedText | null;
+  aiSource: AiSource;
+  onAiSourceChange: (source: AiSource) => void;
   consumePrepared: () => void;
-  onPrepare: (work: PreparedWork, options?: { submit?: boolean; documents?: string[] }) => Promise<void>;
+  onPrepare: (
+    work: PreparedWork,
+    options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
+  ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
 }) {
@@ -108,16 +220,100 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
-  const [useMemory, setUseMemory] = useState(true),
-    [documents, setDocuments] = useState<string[]>([]),
+  const [localModel, setLocalModel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    void host.call<{ localModel: string | null }>('cloud.aiSources').then(
+      (sources) => {
+        if (active) setLocalModel(sources.localModel);
+      },
+      () => {
+        if (active) setLocalModel(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [host]);
+  const useMemory = true;
+  const [documents, setDocuments] = useState<string[]>([]),
     [showFiles, setShowFiles] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null),
     [googleConsent, setGoogleConsent] = useState(false),
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
+  const [workPanel, setWorkPanel] = useState<'draft' | 'documents'>('draft');
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
-    [remember, setRemember] = useState<ChatMessage | null>(null);
+    [remember, setRemember] = useState<ChatMessage | null>(null),
+    [fixing, setFixing] = useState<ChatMessage | null>(null),
+    [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
+  const [questions, setQuestions] = useState<HostQuestion[]>([]);
+  // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
+  const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
+  // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
+  const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0),
+    [slashAtCaret, setSlashAtCaret] = useState(false),
+    // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
+    [attached, setAttached] = useState<{ id: string; name: string; file?: File; audio?: boolean }[]>([]),
+    [attaching, setAttaching] = useState(false),
+    [draggingFiles, setDraggingFiles] = useState(false);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const uploadGeneration = useRef<number | null>(null);
+  // Meeting transcription with the organization's Typhoon ASR (docs/meeting-audio.md), Desktop's recorder and bar.
+  const [meeting, setMeeting] = useState<{ available: boolean; minutesLeft: number } | null>(null);
+  const [transcribing, setTranscribing] = useState<{ name: string; percent?: number; ahead?: number } | null>(
+    null,
+  );
+  const transcribeStop = useRef<AbortController | null>(null);
+  const meetingWorkspace = useRef<string | null>(null);
+  meetingWorkspace.current = (session ? session.workspace_id : workspace?.id) ?? null;
+  const refreshMeeting = useCallback(() => {
+    if (!cloud) return;
+    void host
+      .call<{ available: boolean; minutesLeft: number }>('meeting.status')
+      .then(setMeeting, () => setMeeting(null));
+  }, [host]);
+  useEffect(refreshMeeting, [refreshMeeting]);
+  const meetingApi = useMemo(() => meetingRecorderApi(host, () => meetingWorkspace.current), [host]);
+  const recorder = useMeetingRecorder({
+    api: cloud && meeting?.available ? meetingApi : undefined,
+    audioEngine: 'ai',
+    ensureSession: async () => 'web',
+    onAttached: (_id, attachment) => {
+      setAttached((list) => [...list, { id: attachment.id, name: attachment.name, audio: true }]);
+      refreshMeeting();
+    },
+  });
+  const recordingBusy = recorder.state !== 'idle' || Boolean(transcribing);
+  useEffect(() => {
+    const off = host.watchQuestions?.(setQuestions);
+    return () => off?.();
+  }, [host]);
+  useEffect(() => {
+    if (!cloud || !session?.id) return;
+    void host.call('question.list', { sessionId: session.id }).catch(() => {});
+  }, [cloud, host, session?.id]);
+  useEffect(() => {
+    setWorkPlan(null);
+    if (!cloud || !session?.id) return;
+    const id = session.id;
+    let current = true;
+    void host.call<WorkPlanView | null>('session.plan', { tenant, id }).then(
+      (plan) => current && setWorkPlan(plan),
+      () => {},
+    );
+    const off = host.watchEvents?.((event) => {
+      if (event.type === 'plan' && event.sessionId === id && event.plan) setWorkPlan(event.plan);
+    });
+    return () => {
+      current = false;
+      off?.();
+    };
+  }, [cloud, host, session?.id, tenant]);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
   const [starterTeam, setStarterTeam] = useState(
@@ -126,21 +322,61 @@ export function Chat({
   // Export layout follows the document tool, as on Desktop: official drafts start on the สารบรรณ page with page numbers.
   const [presentation, setPresentation] = useState(() => resolvePresentation()),
     [exportChoice, setExportChoice] = useState<ExportChoice>({ font: 'auto', garuda: 'auto' }),
-    [draftView, setDraftView] = useState<'edit' | 'page'>('edit');
+    [draftView, setDraftView] = useState<'edit' | 'page' | 'markdown'>('edit');
+  const [draftHistory, setDraftHistory] = useState(false);
+  const [draftReplacement, setDraftReplacement] = useState<{
+    text: string;
+    document?: Conversation['draft_document'];
+  }>();
+  const richDraft = cloud || host.demo;
   useEffect(() => {
     setPresentation(resolvePresentation({}, documentTool || false));
     setExportChoice({ font: 'auto', garuda: 'auto' });
   }, [session?.id, documentTool]);
-  const composer = useRef<HTMLTextAreaElement>(null),
-    autoPreview = useRef(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
+  useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';
-  const setDraft = (value: string | ((text: string) => string)) => {
-    if (session) drafts.edit(session, value);
+  const unsavedDraft = draftState && draftDirty(draftState);
+  const setDraft = (value: string, document?: Conversation['draft_document']) => {
+    if (session) drafts.edit(session, value, document);
   };
+  const openDraft = useCallback(
+    (value: { text: string; document?: Conversation['draft_document'] }) => {
+      if (!session) return;
+      const current = drafts.get(session);
+      if (draftDirty(current) && (value.text !== current.text || value.document !== current.document)) {
+        setDraftReplacement(value);
+        return;
+      }
+      drafts.edit(session, value.text, value.document);
+      setDraftOpen(true);
+      setWorkPanel('draft');
+      setDraftView('edit');
+      setDraftHistory(false);
+    },
+    [drafts, session],
+  );
+  const draftSessionId = session?.id;
+  const imageCache = useMemo(() => new Map<string, Promise<DraftImage>>(), [host, draftSessionId]);
+  const loadDraftImage = useCallback(
+    (assetId: string) => {
+      const existing = imageCache.get(assetId);
+      if (existing) return existing;
+      const pending = host
+        .call<DraftImage>('session.draftImage', { id: draftSessionId, assetId })
+        .catch((error) => {
+          imageCache.delete(assetId);
+          throw error;
+        });
+      imageCache.set(assetId, pending);
+      return pending;
+    },
+    [host, draftSessionId, imageCache],
+  );
   const denyRead = (error: unknown, id: string) => {
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
@@ -149,6 +385,31 @@ export function Chat({
     setDraftOpen(false);
     setSession((current) => (current?.id === id ? null : current));
   };
+  type SessionRead = { session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string };
+  const receiveConversation = useCallback(
+    (result: SessionRead, preparedTool?: string) => {
+      setMessages(result.messages);
+      drafts.receive(result.session);
+      setSession((current) =>
+        current?.id === result.session.id && current.version <= result.session.version
+          ? result.session
+          : current,
+      );
+      const tool =
+        preparedTool ||
+        result.documentTool ||
+        result.runs.find((entry) => entry.document_tool)?.document_tool;
+      const selected = isDocumentTool(tool) ? tool : undefined;
+      setDocumentTool(selected);
+      setRun(
+        result.runs.find((entry) => ['queued', 'running', 'waiting_approval'].includes(entry.status)) ||
+          result.runs[0] ||
+          null,
+      );
+      return selected;
+    },
+    [drafts, setSession],
+  );
   const navigation = useRef(0);
   useEffect(() => {
     const generation = ++navigation.current;
@@ -158,48 +419,51 @@ export function Chat({
   }, [session?.id, tenant, host]);
   useEffect(() => {
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
+    if (!handoff && skill?.metadata.personal === true) clearSkill();
     setMessages([]);
     setRun(null);
-    setBusy(false);
+    setBusy(Boolean(handoff?.submit));
     setText(handoff ? handoff.text : '');
     if (handoff) consumePrepared();
-    autoPreview.current = Boolean(handoff?.submit);
     setDocuments(handoff?.documents || []);
     setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     setPlan(null);
     setMenu(false);
-    setDraftOpen(
-      Boolean(
-        session && ((handoff && session.draft) || drafts.get(session).text !== drafts.get(session).savedText),
-      ),
-    );
+    setGoogleConsent(false);
+    setAttached([]);
+    setAttaching(false);
+    dragDepth.current = 0;
+    setDraggingFiles(false);
+    setDraftHistory(false);
+    setDraftReplacement(undefined);
+    setDraftView('edit');
+    setWorkPanel('draft');
+    setDraftOpen(Boolean(session && ((handoff && session.draft) || draftDirty(drafts.get(session)))));
     if (!session) return;
     const id = session.id;
     let active = true;
     void host
-      .call<{ session: Conversation; messages: ChatMessage[]; runs: Run[] }>('session.read', { tenant, id })
+      .call<SessionRead>('session.read', { tenant, id })
       .then((result) => {
         if (!active) return;
-        setMessages(result.messages);
-        drafts.receive(result.session);
-        setSession((current) =>
-          current?.id === id && current.version <= result.session.version ? result.session : current,
-        );
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
-        const tool = handoff?.documentTool || result.runs.find((r) => r.document_tool)?.document_tool;
-        setDocumentTool(isDocumentTool(tool) ? tool : undefined);
-        setRun(
-          result.runs.find((r) => ['queued', 'running', 'waiting_approval'].includes(r.status)) ||
-            result.runs[0] ||
-            null,
-        );
-        if (autoPreview.current && handoff) {
-          autoPreview.current = false;
-          void preview(id, handoff.text, handoff.documents || []);
+        const tool = receiveConversation(result, handoff?.documentTool);
+        if (handoff?.submit) {
+          if (cloud) {
+            void submit(handoff.text, {
+              id,
+              documentIds: handoff.documents ?? [],
+              tool,
+              hasAnswer: false,
+              source: handoff.aiSource,
+              images: handoff.images,
+            });
+          } else void preview(id, handoff.text, handoff.documents || []);
         }
       })
       .catch((e) => {
         if (active) {
+          setBusy(false);
           denyRead(e, id);
           fail(e);
         }
@@ -242,7 +506,7 @@ export function Chat({
             // As on Desktop, a fresh document answer is staged in the draft pane for review; saving stays manual.
             const answer = [...result.messages].reverse().find((m) => m.role === 'assistant');
             const staged = documentTool && answer ? documentParts(answer.body, documentTool) : null;
-            if (staged?.draft) {
+            if (staged?.draft && !draftDirty(drafts.get(result.session))) {
               setDraft(staged.draft);
               setDraftOpen(true);
             }
@@ -267,6 +531,155 @@ export function Chat({
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
+  useEffect(() => {
+    const id = session?.id;
+    if (!cloud || !id || busy || active) return;
+    let closed = false;
+    let pending = false;
+    const stop = onForeground(() => {
+      if (pending) return;
+      pending = true;
+      void host
+        .call<SessionRead>('session.read', { tenant, id })
+        .then((result) => {
+          if (closed || currentSession.current !== id) return;
+          receiveConversation(result);
+        })
+        .catch((error) => {
+          if (!closed && currentSession.current === id) denyRead(error, id);
+        })
+        .finally(() => (pending = false));
+    });
+    return () => {
+      closed = true;
+      stop();
+    };
+  }, [session?.id, tenant, host, receiveConversation, active, busy]);
+  useEffect(() => setNotebook(null), [session?.id]);
+  useEffect(() => {
+    if (!cloud || !session?.id || active) return;
+    let current = true;
+    void host.call<ChatNotebook>('session.notes', { tenant, id: session.id }).then(
+      (next) => current && setNotebook(next),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [active, cloud, host, session?.id, tenant]);
+  // The status bar shows how long the open task's run has taken, as on Desktop.
+  const startedAt = active && run ? Date.parse(run.created_at) || 0 : 0;
+  useEffect(() => {
+    runClock.set(startedAt);
+    return () => runClock.set(0);
+  }, [startedAt]);
+  // Desktop's one working line: the run's latest step, else what it is waiting on; each replaces the last.
+  const working =
+    run?.status === 'queued'
+      ? 'กำลังรอคิว AI'
+      : run?.activity || (run?.partial ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
+  const lastAnswer = messages.findLastIndex((m) => m.role === 'assistant');
+  const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
+  // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.
+  const slash = trailingSkillToken(text);
+  const myTeam = memberProfile?.team || '';
+  const forTeam = (s: Skill) =>
+    Boolean(myTeam) && (s.metadata.owner === myTeam || strings(s.metadata.teams).includes(myTeam));
+  const slashQuery = slash?.query.toLowerCase();
+  const slashMatches =
+    slashQuery === undefined
+      ? []
+      : data.skills
+          .filter(
+            (s) =>
+              (!s.tenant_id || s.tenant_id === tenant) &&
+              !s.metadata.developerOnly &&
+              !s.metadata.webUnsupported &&
+              s.skill_key !== 'receipt-audit' &&
+              (!slashQuery ||
+                [s.skill_key, s.title, s.description, ...strings(s.metadata.triggers)].some((v) =>
+                  v.toLowerCase().includes(slashQuery),
+                )),
+          )
+          .sort(
+            (a, b) =>
+              Number(!a.skill_key.startsWith(slashQuery)) - Number(!b.skill_key.startsWith(slashQuery)) ||
+              Number(b.metadata.personal === true) - Number(a.metadata.personal === true) ||
+              Number(!forTeam(a)) - Number(!forTeam(b)),
+          )
+          .slice(0, 8);
+  const activeSlash = slashAtCaret ? slashMatches[slashIndex] || slashMatches[0] : undefined;
+  const activeSlashOption = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (activeSlash) activeSlashOption.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeSlash?.id]);
+  const caretAtEnd = (input: HTMLTextAreaElement) =>
+    input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+  const pickSkill = (picked: Skill) => {
+    onSkill(picked);
+    setText((current) => {
+      const token = trailingSkillToken(current);
+      return token ? current.slice(0, token.start).trimEnd() : current;
+    });
+    setSlashIndex(0);
+    setTimeout(() => composer.current?.focus(), 0);
+  };
+  const canAttach = cloud && !active && !attaching && !busy && !recordingBusy;
+  // The picker, drop and paste all attach to the same private Workspace and never start a run.
+  const attach = async (files: File[]) => {
+    const generation = navigation.current;
+    if (!canAttach || !files.length || uploadGeneration.current === generation) return;
+    const id = session?.id;
+    const workspaceId = (session ? session.workspace_id : workspace?.id) ?? null;
+    const current = () => navigation.current === generation && currentSession.current === id;
+    uploadGeneration.current = generation;
+    setAttaching(true);
+    try {
+      let error: unknown;
+      for (const file of files) {
+        if (!current()) break;
+        try {
+          if (meeting?.available && isAudioFile(file)) {
+            // A meeting recording becomes its transcript; the audio itself is not kept (docs/meeting-audio.md).
+            const stop = new AbortController();
+            transcribeStop.current = stop;
+            setTranscribing({ name: file.name });
+            try {
+              const saved = await transcribeAudio(host, {
+                workspace: workspaceId,
+                file,
+                type: file.type,
+                name: file.name,
+                signal: stop.signal,
+                onUpdate: (job) =>
+                  setTranscribing({ name: file.name, percent: job.progress?.percent, ahead: job.ahead }),
+              });
+              if (current()) setAttached((list) => [...list, { ...saved, audio: true }]);
+            } finally {
+              transcribeStop.current = null;
+              setTranscribing(null);
+              refreshMeeting();
+            }
+            continue;
+          }
+          const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
+          if (current())
+            setAttached((list) => [
+              ...list,
+              { id: doc.id, name: doc.name || file.name, ...(mayCarryPictures(file.name) ? { file } : {}) },
+            ]);
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'CANCELLED')) error ??= e;
+        }
+      }
+      if (error && current()) fail(error);
+    } finally {
+      if (uploadGeneration.current === generation) uploadGeneration.current = null;
+      if (current()) setAttaching(false);
+    }
+  };
+  const request = () =>
+    attached.length ? `${text.trim()}\n\nไฟล์แนบ: ${attached.map((f) => f.name).join(', ')}` : text;
   const visibleDocs = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
@@ -274,9 +687,10 @@ export function Chat({
       (session?.visibility !== 'workspace' ||
         (d.visibility === 'workspace' && d.workspace_id === workspace?.id)),
   );
-  // Text typed on the home screen starts a private task; the consent preview opens before any AI call.
+  // Cloud sends directly. The Supabase pilot binds its review to the provider returned by context.plan.
   const preview = async (id = session?.id, message = text, documentIds = documents) => {
     if (!id || !message.trim() || active) return;
+    if (cloud) return submit(message, { id, documentIds });
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -298,13 +712,30 @@ export function Chat({
     }
   };
   const send = async () => {
-    if (!text.trim() || busy) return;
-    if (session) return preview();
+    if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
+      return;
+    // Photos and scanned PDF pages go to the AI as pictures, as on Desktop (the organization's reader reads them).
+    const pictureFiles = cloud ? attached.flatMap((f) => (f.file ? [f.file] : [])) : [];
+    let images: VisionImage[] = [];
+    if (pictureFiles.length) {
+      setBusy(true);
+      try {
+        images = await visionImages(pictureFiles);
+      } catch (e) {
+        setBusy(false);
+        return fail(e);
+      }
+      setBusy(false);
+    }
+    if (session)
+      return images.length
+        ? submit(request(), { id: session.id, documentIds: documents, images })
+        : preview(session.id, request(), documents);
     setBusy(true);
     try {
       await onPrepare(
-        { title: titleFrom(text), draft: '', message: text, skillKey: skill?.skill_key },
-        { submit: true, documents },
+        { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
+        { submit: true, documents, aiSource, ...(images.length ? { images } : {}) },
       );
     } catch (e) {
       fail(e);
@@ -312,9 +743,30 @@ export function Chat({
       setBusy(false);
     }
   };
-  const submit = async () => {
-    if (!session || !plan) return;
-    const id = session.id;
+  const submit = async (
+    message: string,
+    {
+      id = session?.id,
+      documentIds = documents,
+      providerConsent,
+      source = aiSource,
+      tool = documentTool,
+      hasAnswer = messages.some((m) => m.role === 'assistant'),
+      images,
+      continuePlan,
+    }: {
+      id?: string;
+      documentIds?: string[];
+      providerConsent?: string;
+      source?: AiSource;
+      tool?: DocumentToolId;
+      hasAnswer?: boolean;
+      images?: VisionImage[];
+      /** Carry on with the approved plan's open tasks instead of a new request. */
+      continuePlan?: boolean;
+    } = {},
+  ) => {
+    if (!id) return;
     const generation = navigation.current;
     setBusy(true);
     try {
@@ -323,22 +775,25 @@ export function Chat({
         session: id,
         kind: 'chat',
         requestId: crypto.randomUUID(),
-        message: text,
-        skill: skill?.skill_key,
-        documentTool: turnDocumentTool(
-          documentTool,
-          text,
-          messages.some((m) => m.role === 'assistant'),
-        ),
-        documentIds: documents,
+        message,
+        skill: continuePlan && skill?.metadata.personal === true ? undefined : skill?.skill_key,
+        documentTool: turnDocumentTool(tool, message, hasAnswer),
+        documentIds,
         useMemory,
         consent: true,
-        providerConsent: plan.providerConsent,
-        googleConsent,
+        providerConsent,
+        ...(cloud ? { aiSource: source } : { googleConsent }),
+        ...(cloud && images?.length ? { images } : {}),
+        ...(cloud && continuePlan ? { continuePlan: true } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
+      if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
-      setText('');
+      setGoogleConsent(false);
+      if (!continuePlan) {
+        setText('');
+        setAttached([]);
+      }
       setRun(result);
       const state = await host
         .call<{ session: Conversation; messages: ChatMessage[] }>('session.read', {
@@ -361,26 +816,56 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
-  const openSource = async (ref: SourceRef) => {
-    try {
-      if (ref.kind === 'organization') {
-        const value = await host.call<{ title: string; body: string }>('knowledge.read', {
-          tenant,
-          key: ref.id,
-        });
-        setSource(value);
-      } else if (ref.kind === 'document') {
-        const doc = data.documents.find((d) => d.id === ref.id);
-        if (doc?.object_path) saveBlob(await host.download(doc.object_path), doc.name);
-      } else
-        setSource({
-          title: ref.title,
-          body: 'อ่านจาก Google Calendar ของบัญชีที่คุณเชื่อมต่อ ภายในช่วงเวลาที่ระบุในแหล่งอ้างอิง',
-        });
-    } catch (e) {
-      fail(e);
-    }
-  };
+  const openSource = useCallback(
+    async (ref: SourceRef) => {
+      try {
+        if (ref.kind === 'organization') {
+          const value = await host.call<{ title: string; body: string }>('knowledge.read', {
+            tenant,
+            key: ref.id,
+          });
+          setSource(value);
+        } else if (ref.kind === 'document') {
+          const doc = data.documents.find((d) => d.id === ref.id);
+          if (doc?.object_path) saveBlob(await host.download(doc.object_path), doc.name);
+        } else
+          setSource({
+            title: ref.title,
+            body: 'อ่านจาก Google Calendar ของบัญชีที่คุณเชื่อมต่อ ภายในช่วงเวลาที่ระบุในแหล่งอ้างอิง',
+          });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [data.documents, fail, host, tenant],
+  );
+  // Desktop's 👍/👎: saved on the answer in the Workspace; the list shows it at once.
+  const rate = useCallback(
+    async (message: ChatMessage, rating: 'good' | 'fix' | null) => {
+      const id = draftSessionId;
+      if (!id || typeof message.index !== 'number') return false;
+      try {
+        await host.call('message.feedback', { tenant, id, index: message.index, rating });
+        if (currentSession.current === id)
+          setMessages((list) =>
+            list.map((m) => {
+              if (m.id !== message.id) return m;
+              const { feedback: _old, ...rest } = m;
+              return rating ? { ...rest, feedback: rating } : rest;
+            }),
+          );
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      }
+    },
+    [draftSessionId, fail, host, tenant],
+  );
+  const fixAnswer = useCallback((message: ChatMessage) => {
+    setFixNote('');
+    setFixing(message);
+  }, []);
   const removeSession = async () => {
     if (!session) return;
     const id = session.id;
@@ -391,6 +876,24 @@ export function Chat({
       await refresh();
     } catch (e) {
       fail(e);
+    }
+  };
+  const forkSession = async () => {
+    if (!session || active || busy || draftState?.saving) return;
+    const generation = navigation.current;
+    setMenu(false);
+    setBusy(true);
+    try {
+      const saved = await drafts.save(session, (input) => host.call<Conversation>('session.draft', input));
+      if (!saved || navigation.current !== generation) return;
+      const { id } = await host.call<{ id: string }>('session.fork', { tenant, id: session.id });
+      await refresh();
+      if (navigation.current === generation)
+        setSession({ ...saved, id, title: saved.title + ' (fork)', status: 'idle' });
+    } catch (error) {
+      if (navigation.current === generation) fail(error);
+    } finally {
+      if (navigation.current === generation) setBusy(false);
     }
   };
   const saveDraft = async () => {
@@ -416,11 +919,35 @@ export function Chat({
     ...new Map(messages.flatMap((m) => m.sources || []).map((s) => [s.kind + s.id, s])).values(),
   ];
   const home = !messages.length;
+
   return (
     <div className="chat-layout">
-      <div className="conversation-col">
-        {/* The home screen has its own greeting; the bar appears with the task it names. */}
-        {session && (
+      <div
+        className="conversation-col"
+        onDragEnter={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current++;
+          setDraggingFiles(true);
+        }}
+        onDragOver={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none';
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current && --dragDepth.current === 0) setDraggingFiles(false);
+        }}
+        onDrop={(event) => {
+          if (!cloud || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          dragDepth.current = 0;
+          setDraggingFiles(false);
+          void attach(transferredFiles(event.dataTransfer));
+        }}
+      >
+        {/* As on Desktop, the bar is there on the home screen too, naming the task once there is one. */}
+        {
           <header className="topbar">
             <div className="topbar-title">
               <span className="topbar-heading">
@@ -461,9 +988,20 @@ export function Chat({
                       if (e.key === 'Escape') setMenu(false);
                     }}
                   >
+                    {cloud && (
+                      <button
+                        role="menuitem"
+                        autoFocus
+                        disabled={active || busy || draftState?.saving}
+                        onClick={() => void forkSession()}
+                      >
+                        <Copy size={15} />
+                        ทำสำเนาเป็นงานใหม่
+                      </button>
+                    )}
                     <button
                       role="menuitem"
-                      autoFocus
+                      autoFocus={!cloud}
                       onClick={() => {
                         setMenu(false);
                         saveBlob(
@@ -482,6 +1020,62 @@ export function Chat({
                       <Download size={15} />
                       ส่งออก Markdown
                     </button>
+                    <button
+                      role="menuitem"
+                      onClick={() => {
+                        setMenu(false);
+                        saveBlob(
+                          new Blob(
+                            [
+                              JSON.stringify(
+                                {
+                                  title: session.title,
+                                  messages: messages.map((m) => ({
+                                    role: m.role,
+                                    text: m.body,
+                                    ...(m.created_at ? { at: m.created_at } : {}),
+                                  })),
+                                  draft,
+                                },
+                                null,
+                                2,
+                              ),
+                            ],
+                            { type: 'application/json;charset=utf-8' },
+                          ),
+                          'บทสนทนา.json',
+                        );
+                      }}
+                    >
+                      <Download size={15} />
+                      บันทึกบทสนทนาเป็นไฟล์
+                    </button>
+                    <hr />
+                    {pageAvailable('memory') && (
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenu(false);
+                          onOpenPage('memory');
+                        }}
+                      >
+                        <Brain size={15} />
+                        ความจำ
+                      </button>
+                    )}
+                    {pageAvailable('schedules') && (
+                      <button
+                        role="menuitem"
+                        title="ตั้งให้ผู้ช่วยทำงานซ้ำตามเวลา เช่น ทุกเช้าวันทำงาน"
+                        onClick={() => {
+                          setMenu(false);
+                          onOpenPage('schedules');
+                        }}
+                      >
+                        <CalendarClock size={15} />
+                        งานตั้งเวลา
+                      </button>
+                    )}
                     <hr />
                     <button
                       role="menuitem"
@@ -497,97 +1091,49 @@ export function Chat({
                   </div>
                 </>
               )}
-              <small>{session && <Visibility shared={session.visibility === 'workspace'} />}</small>
+              {session && (
+                // As on Desktop: one plain line under the title, the same words as the task list.
+                <small>
+                  {session.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว'}
+                  {session.draft.trim() ? ' · มีร่าง' : ''}
+                </small>
+              )}
             </div>
-            {session && !cloud && (
+            {session && (
               <div className="topbar-actions">
-                <button onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
+                <button className="quiet" onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
                   <FileText size={16} />
                   {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
                 </button>
               </div>
             )}
           </header>
-        )}
+        }
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
-            {home && (
-              <div className="welcome">
-                {/* Same opening as STeP Desktop: a centred greeting and one question, no side art. */}
-                <div className="welcome-intro">
-                  <p className="greet">{greeting}</p>
-                  <h1>เริ่มจากเรื่องไหนดี</h1>
-                </div>
-              </div>
-            )}
-            {messages.map((m) => (
-              <article
-                key={m.id}
-                className={'message ' + (m.role === 'user' ? 'user' : 'assistant')}
-                aria-label={m.role === 'user' ? 'คุณ' : assistant}
-              >
-                {m.role === 'assistant' && documentParts(m.body, documentTool) ? (
-                  <>
-                    <p className="draft-staged">
-                      <FileText size={14} />
-                      ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
-                    </p>
-                    <div className="message-body">
-                      {documentParts(m.body, documentTool)!.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
-                    </div>
-                  </>
-                ) : (
-                  <div className="message-body">{m.body}</div>
-                )}
-                {m.sources?.length > 0 && (
-                  <div className="sources">
-                    {m.sources.map((s) => (
-                      <button key={s.id} onClick={() => void openSource(s)}>
-                        <BookOpen size={13} />
-                        {s.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {m.role === 'assistant' && (
-                  <div className="message-actions">
-                    <button
-                      onClick={() => void navigator.clipboard.writeText(m.body).catch(fail)}
-                      aria-label="คัดลอกคำตอบ"
-                    >
-                      <Copy size={14} />
-                    </button>
-                    {!cloud && (
-                      <>
-                        <button onClick={() => setRemember(m)}>
-                          <Brain size={14} />
-                          บันทึกความจำ
-                        </button>
-                        <button
-                          onClick={() => {
-                            setDraft(documentParts(m.body, documentTool)?.draft ?? m.body);
-                            setDraftOpen(true);
-                          }}
-                        >
-                          <FileText size={14} />
-                          ใช้เป็นร่าง
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
+            <ChatTranscript
+              messages={messages}
+              assistant={assistant}
+              latest={active ? -1 : lastAnswer}
+              documentTool={documentTool}
+              onError={fail}
+              onSource={openSource}
+              onOpenDraft={openDraft}
+              onRate={rate}
+              onFix={fixAnswer}
+              onRemember={setRemember}
+            />
             {active && (
-              <div className="activity">
-                <Busy
-                  label={
-                    run?.status === 'queued' ? 'กำลังรอคิว AI' : assistant + ' กำลังอ่านข้อมูลที่คุณเลือก'
-                  }
-                />
-                <p>คุณกลับมาดูงานนี้ภายหลังได้</p>
-              </div>
+              // As on Desktop: the answer streams in place, with one quiet working line under it.
+              <article className="message assistant" aria-label={assistant}>
+                {run && <StreamingAnswer key={run.id} host={host} run={run} />}
+                <div className="activity" role="status" aria-live="polite">
+                  <ThinkingScribble kind={waitingKind(working)} />
+                  <span>{working}</span>
+                  <ActivityTimer since={startedAt} />
+                </div>
+              </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
               <div className={'run-status ' + (run.status === 'cancelled' ? 'neutral' : '')} role="status">
@@ -604,33 +1150,237 @@ export function Chat({
                 <small>รหัสปัญหา: {run.error_code || run.status}</small>
               </div>
             )}
+            {run && ['failed', 'interrupted'].includes(run.status) && lastRequest && (
+              // As on Desktop: try the same request again, or put it back in the box to edit.
+              <div className="retry-row">
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setText(lastRequest);
+                    void preview(session?.id, lastRequest);
+                  }}
+                >
+                  ลองอีกครั้ง
+                </button>
+                <button
+                  className="quiet"
+                  onClick={() => {
+                    setText(lastRequest);
+                    setTimeout(() => composer.current?.focus(), 0);
+                  }}
+                >
+                  แก้คำขอ
+                </button>
+              </div>
+            )}
             <div ref={bottom} />
           </div>
           <div className="composer-area">
+            {home && (
+              <div className="welcome">
+                {/* Same opening as STeP Desktop: a centred greeting and one question, no side art. */}
+                <p className="welcome-greeting">{greeting}</p>
+                <h1>เริ่มจากเรื่องไหนดี</h1>
+              </div>
+            )}
+            {session?.id &&
+              questions
+                .filter((q) => q.sessionId === session.id)
+                .map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    onAnswer={async (answer) => {
+                      await host.call('question.respond', {
+                        sessionId: session.id,
+                        questionId: q.id,
+                        answer,
+                      });
+                    }}
+                  />
+                ))}
+            {session?.id && workPlan && (
+              <WorkPlanChecklist
+                plan={workPlan}
+                running={active || busy}
+                onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
+              />
+            )}
             <form
-              className="composer"
+              className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
               }}
             >
+              {draggingFiles && canAttach && (
+                <div className="composer-drop-hint" role="status">
+                  <Paperclip size={18} aria-hidden="true" />
+                  วางไฟล์เพื่อแนบ
+                </div>
+              )}
               {skill && (
-                <span className="skill-chip">
-                  Skill · {skill.title}
-                  <button type="button" aria-label="นำ Skill ออก" onClick={clearSkill}>
+                // As on Desktop: the chosen Skill, then its / command.
+                <div className="skill-chip">
+                  <Blocks size={13} />
+                  ใช้ Skill: <strong>{skill.title}</strong>
+                  <code>/{skill.skill_key}</code>
+                  <button
+                    type="button"
+                    aria-label="นำ Skill ออก"
+                    title="เลิกใช้ Skill นี้"
+                    onClick={clearSkill}
+                  >
                     <X size={13} />
                   </button>
-                </span>
+                </div>
+              )}
+              {activeSlash && (
+                <div id="composer-skills" className="slash-menu" role="listbox" aria-label="เลือก Skill">
+                  {slashMatches.map((s) => {
+                    const current = s.id === activeSlash.id;
+                    return (
+                      <button
+                        key={s.id}
+                        id={`composer-skill-${s.skill_key}`}
+                        ref={current ? activeSlashOption : undefined}
+                        type="button"
+                        tabIndex={-1}
+                        role="option"
+                        aria-selected={current}
+                        className={current ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickSkill(s)}
+                      >
+                        <span className="slash-title">
+                          {s.title}
+                          {forTeam(s) && <small className="team-mark">ทีมคุณ</small>}
+                        </span>
+                        <small className="slash-desc">{s.description}</small>
+                        <code>/{s.skill_key}</code>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {attached.length > 0 && (
+                <div className="composer-files" aria-label="ไฟล์ที่แนบกับคำขอนี้">
+                  {attached.map((f) => (
+                    <span key={f.id}>
+                      <Paperclip size={12} aria-hidden="true" />
+                      <span>{f.name}</span>
+                      <button
+                        type="button"
+                        aria-label={'นำไฟล์ออก ' + f.name}
+                        title="นำไฟล์ออก"
+                        onClick={() => setAttached((list) => list.filter((x) => x.id !== f.id))}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {transcribing && (
+                <div className="meeting-recorder-bar transcribing" role="status">
+                  <LoaderCircle size={15} className="spin" />
+                  <span className="recorder-status-text">
+                    {transcribing.ahead
+                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) · ${transcribing.name}`
+                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} · ${transcribing.name}`}
+                  </span>
+                  <div className="recorder-actions">
+                    <button type="button" className="quiet" onClick={() => transcribeStop.current?.abort()}>
+                      ยกเลิก
+                    </button>
+                  </div>
+                </div>
+              )}
+              <MeetingRecorderBar recorder={recorder} />
+              {attached.some((f) => f.audio) && !text.trim() && !active && (
+                // As on Desktop: two ready requests for a meeting transcript.
+                <div className="composer-chips" role="group" aria-label="คำสั่งด่วนสำหรับไฟล์เสียงประชุม">
+                  <button
+                    type="button"
+                    className="source-chip quiet"
+                    onClick={() => {
+                      setText(
+                        'ช่วยสรุปมติที่ประชุม ประเด็นสำคัญ และรายการงาน (Action Items พร้อมผู้รับผิดชอบและกำหนดส่ง) จากบันทึกเสียงที่ถอดข้อความไว้',
+                      );
+                      composer.current?.focus();
+                    }}
+                  >
+                    <FileAudio size={13} /> สรุปมติและ Action Items
+                  </button>
+                  <button
+                    type="button"
+                    className="source-chip quiet"
+                    onClick={() => {
+                      setText(
+                        'ช่วยร่างรายงานการประชุมฉบับทางการจากบันทึกเสียงที่ถอดข้อความไว้ แยกระเบียบวาระ มติ และสิ่งที่ต้องติดตาม',
+                      );
+                      composer.current?.focus();
+                    }}
+                  >
+                    <FileText size={13} /> ร่างรายงานการประชุม
+                  </button>
+                </div>
               )}
               <textarea
                 ref={composer}
                 aria-label="ข้อความถึง AI"
-                placeholder="พิมพ์สิ่งที่อยากให้ช่วย…"
+                enterKeyHint="send"
+                aria-controls={activeSlash ? 'composer-skills' : undefined}
+                aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
+                placeholder={
+                  skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
+                    ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
+                    : documentTool
+                      ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
+                      : 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill'
+                }
                 value={text}
                 maxLength={20000}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setSlashAtCaret(caretAtEnd(e.currentTarget));
+                  setText(e.target.value);
+                  setSlashIndex(0);
+                }}
+                onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
+                onBlur={() => setSlashAtCaret(false)}
+                onPaste={(event) => {
+                  if (!cloud) return;
+                  const files = transferredFiles(event.clipboardData);
+                  if (!files.length) return;
+                  if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+                  void attach(files);
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                  const atSlash =
+                    slash && caretAtEnd(e.currentTarget) && !e.altKey && !e.ctrlKey && !e.metaKey;
+                  if (atSlash && e.key === 'Escape') {
+                    e.preventDefault();
+                    setText(text.slice(0, slash.start).trimEnd());
+                    return;
+                  }
+                  if (
+                    atSlash &&
+                    activeSlash &&
+                    !e.shiftKey &&
+                    ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)
+                  ) {
+                    e.preventDefault();
+                    if (e.key === 'ArrowDown') setSlashIndex((i) => Math.min(i + 1, slashMatches.length - 1));
+                    else if (e.key === 'ArrowUp') setSlashIndex((i) => Math.max(i - 1, 0));
+                    else pickSkill(activeSlash);
+                    return;
+                  }
+                  if (e.key === 'Backspace' && !text && skill) {
+                    clearSkill();
+                    return;
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void send();
                   }
@@ -638,100 +1388,198 @@ export function Chat({
                 rows={1}
               />
               <div className="composer-tools">
-                {!cloud && (
-                  <button
-                    type="button"
-                    className="composer-add"
-                    aria-label={
-                      documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
-                    }
-                    title="เลือกเอกสารให้ AI อ่าน"
-                    onClick={() => setShowFiles((v) => !v)}
-                  >
-                    <Plus size={15} />
-                    {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
-                  </button>
-                )}
-                {!cloud && session?.visibility !== 'workspace' && (
-                  <label className="pill">
-                    <input
-                      type="checkbox"
-                      checked={useMemory}
-                      onChange={(e) => setUseMemory(e.target.checked)}
-                    />
-                    ใช้ความจำของฉัน
-                  </label>
-                )}
-                <span className="spacer" />
-                {active ? (
-                  <button
-                    type="button"
-                    className="stop"
-                    aria-label="หยุดงาน"
-                    disabled={run?.actor_id !== data.user.id}
-                    onClick={() =>
-                      void host
-                        .call('run.cancel', { tenant, id: run?.id })
-                        .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
-                        .catch(fail)
-                    }
-                  >
-                    <Square size={14} />
-                  </button>
-                ) : (
-                  <button className="send" aria-label="ส่งข้อความ" disabled={!text.trim() || busy}>
-                    {busy ? <Busy label="" /> : <ArrowUp size={17} />}
-                  </button>
-                )}
+                <div className="composer-options">
+                  {cloud && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button composer-add composer-attach"
+                        aria-label="แนบไฟล์"
+                        title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
+                        disabled={!canAttach}
+                        onClick={() => filePicker.current?.click()}
+                      >
+                        {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
+                      </button>
+                      <input
+                        ref={filePicker}
+                        type="file"
+                        hidden
+                        multiple
+                        accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
+                        aria-label="เลือกไฟล์แนบ"
+                        onChange={(event) => {
+                          const files = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = '';
+                          void attach(files);
+                        }}
+                      />
+                      {meeting?.available &&
+                        (skill?.skill_key === 'meeting-summary' ||
+                          documentTool === 'minutes' ||
+                          recorder.state !== 'idle' ||
+                          Boolean(recorder.error)) && (
+                          // As on Desktop: shown for meeting work only, so everyday chat stays uncluttered.
+                          <button
+                            type="button"
+                            className={`icon-button composer-add${recorder.state === 'recording' || recorder.state === 'paused' ? ' active' : ''}`}
+                            aria-label="อัดเสียงประชุมสด"
+                            title={
+                              meeting.minutesLeft > 0
+                                ? 'อัดเสียงประชุมจากไมโครโฟน แล้วถอดเป็นข้อความ (สูงสุด 60 นาที)'
+                                : 'วันนี้ถอดเสียงครบโควตาแล้ว'
+                            }
+                            disabled={!canAttach || meeting.minutesLeft <= 0}
+                            onClick={() => void recorder.start()}
+                          >
+                            <Mic size={18} />
+                          </button>
+                        )}
+                      <select
+                        className="composer-ai-source"
+                        aria-label="แหล่ง AI สำหรับแชต"
+                        title={aiSource === 'local' && localModel ? localModel : 'แหล่ง AI สำหรับคำขอถัดไป'}
+                        value={aiSource}
+                        disabled={active || busy}
+                        onChange={(event) =>
+                          onAiSourceChange(event.currentTarget.value === 'local' ? 'local' : 'organization')
+                        }
+                      >
+                        <option value="organization">AI ขององค์กร</option>
+                        <option value="local" disabled={!localModel}>
+                          {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
+                        </option>
+                      </select>
+                      {session?.id && notebook && (
+                        <ChatNotes
+                          notebook={notebook}
+                          disabled={busy || active}
+                          save={async (notes) =>
+                            setNotebook(
+                              await host.call<ChatNotebook>('session.notesSave', {
+                                tenant,
+                                id: session.id,
+                                notes,
+                              }),
+                            )
+                          }
+                        />
+                      )}
+                    </>
+                  )}
+                  {!cloud && (
+                    <button
+                      type="button"
+                      className="composer-add"
+                      aria-label={
+                        documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
+                      }
+                      title="เลือกเอกสารให้ AI อ่าน"
+                      onClick={() => setShowFiles((v) => !v)}
+                    >
+                      <Plus size={15} />
+                      {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
+                    </button>
+                  )}
+                </div>
+                <div className="composer-submit">
+                  {active ? (
+                    <button
+                      type="button"
+                      className="send stop"
+                      title="หยุดงาน"
+                      disabled={run?.actor_id !== data.user.id}
+                      onClick={() =>
+                        void host
+                          .call('run.cancel', { tenant, id: run?.id })
+                          .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
+                          .catch(fail)
+                      }
+                    >
+                      <Square size={15} aria-hidden="true" />
+                      หยุดงาน
+                    </button>
+                  ) : (
+                    <button
+                      className="send"
+                      title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
+                      disabled={!text.trim() || busy || attaching || recordingBusy}
+                    >
+                      {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
+                      ส่งคำขอ
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
-            <p className="composer-note">
-              {!session && workspace
-                ? `ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน ${workspace.name}`
-                : 'ตรวจข้อมูลและร่างก่อนนำไปใช้ · ประวัติเก็บในบัญชี STeP ของคุณ'}
-            </p>
-          </div>
-          {home && (
-            <div className="home-starters">
-              <div className="suggestions-label">
-                <span>
-                  {starterTeam
-                    ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam)
-                    : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
-                </span>
-                <select
-                  aria-label="ตัวอย่างงานตามทีม"
-                  value={starterTeam}
-                  onChange={(e) => setStarterTeam(e.target.value)}
-                >
-                  <option value="">งานทั่วไป</option>
-                  {starterTeams.map((team) => (
-                    <option key={team} value={team}>
-                      ทีม {team.toUpperCase()}
-                    </option>
+            {!cloud && !session && workspace && (
+              <p className="composer-note">
+                ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
+              </p>
+            )}
+            {home && (
+              <div className="welcome-extras">
+                <div className="welcome-quick-starts" role="group" aria-label="ลองเริ่มจาก">
+                  {QUICK_STARTS.map(({ label, request, Icon }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="quiet"
+                      title={request}
+                      onClick={() => {
+                        setText(request);
+                        composer.current?.focus();
+                      }}
+                    >
+                      <Icon size={15} aria-hidden="true" />
+                      {label}
+                    </button>
                   ))}
-                </select>
-              </div>
-              <div className="suggestions">
-                {starters.map((starter) => (
-                  <button
-                    key={starter.th}
-                    onClick={() => {
-                      setText(starter.th);
-                      composer.current?.focus();
-                    }}
-                  >
-                    <Sparkles size={16} />
+                </div>
+                <details className="welcome-tools">
+                  <summary>ตัวช่วยเริ่มงาน</summary>
+                  {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
+                  <div className="suggestions-label">
                     <span>
-                      <small className="starter-tag">{starter.tag.th}</small>
-                      {starter.th}
+                      {starterTeam
+                        ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam)
+                        : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
                     </span>
-                    <ChevronRight size={15} />
-                  </button>
-                ))}
+                    <select
+                      aria-label="ตัวอย่างงานตามทีม"
+                      value={starterTeam}
+                      onChange={(e) => setStarterTeam(e.target.value)}
+                    >
+                      <option value="">งานทั่วไป</option>
+                      {starterTeams.map((team) => (
+                        <option key={team} value={team}>
+                          ทีม {team.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="suggestions">
+                    {starters.map((starter) => (
+                      <button
+                        key={starter.th}
+                        onClick={() => {
+                          setText(starter.th);
+                          composer.current?.focus();
+                        }}
+                      >
+                        <Sparkles size={16} />
+                        <span>
+                          <small className="starter-tag">{starter.tag.th}</small>
+                          {starter.th}
+                        </span>
+                        <ChevronRight size={15} />
+                      </button>
+                    ))}
+                  </div>
+                </details>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
       {draftOpen &&
@@ -740,41 +1588,77 @@ export function Chat({
         createPortal(
           <aside className="artifact-pane" aria-label="ผลงาน">
             <header className="artifact-header">
-              <FileText size={17} />
-              <strong>ผลงาน</strong>
+              {cloud ? (
+                <Segmented
+                  label="ผลงาน"
+                  className="segmented artifact-tabs"
+                  value={workPanel}
+                  onChange={setWorkPanel}
+                  options={[
+                    { value: 'draft', label: 'ร่างผลงาน' },
+                    { value: 'documents', label: 'เอกสาร' },
+                  ]}
+                />
+              ) : (
+                <>
+                  <FileText size={17} />
+                  <strong>ผลงาน</strong>
+                </>
+              )}
               <button className="icon-button" onClick={() => setDraftOpen(false)} aria-label="ปิดร่าง">
                 <X size={17} />
               </button>
             </header>
-            <div className="draft-title">
-              <span>{session.title}</span>
-              <small>
-                {!draft.trim()
-                  ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
-                  : draftState?.saving
+            {workPanel === 'documents' && (
+              <WorkspaceFiles
+                key={session.id}
+                host={host}
+                data={data}
+                tenant={tenant}
+                workspaceId={session.workspace_id ?? null}
+                refresh={refresh}
+                fail={fail}
+              />
+            )}
+            <div
+              className="artifact-draft"
+              role={cloud ? 'tabpanel' : undefined}
+              aria-label={cloud ? 'ร่างผลงาน' : undefined}
+              hidden={workPanel !== 'draft'}
+            >
+              <div className="draft-title">
+                <small>
+                  {draftState?.saving
                     ? 'กำลังบันทึกร่าง'
-                    : draft === draftState?.savedText
-                      ? 'ร่าง Markdown · บันทึกแล้ว'
-                      : 'ร่าง Markdown · ยังไม่บันทึก'}
-              </small>
-            </div>
-            <div className="draft-toolbar" role="toolbar" aria-label="จัดรูปแบบร่าง">
-              <button onClick={() => setDraft((d) => d + '\n\n## หัวข้อ\n')}>
-                <Heading2 size={15} />
-                หัวข้อ
-              </button>
-              <button onClick={() => setDraft((d) => d + '\n- รายการ\n')}>
-                <List size={15} />
-                รายการ
-              </button>
-              <button
-                onClick={() =>
-                  setDraft((d) => d + '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n')
-                }
-              >
-                <Table size={15} />
-                ตาราง
-              </button>
+                    : unsavedDraft
+                      ? 'ร่าง · ยังไม่บันทึก'
+                      : !draft.trim()
+                        ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
+                        : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
+                </small>
+                {richDraft && (
+                  <button
+                    className="icon-button"
+                    aria-label="ประวัติเวอร์ชัน"
+                    aria-pressed={draftHistory}
+                    title="ประวัติเวอร์ชัน"
+                    onClick={() => setDraftHistory(!draftHistory)}
+                  >
+                    <History size={17} />
+                  </button>
+                )}
+              </div>
+              {draftHistory && (
+                <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                  <DraftHistory
+                    key={session.id}
+                    session={session}
+                    host={host}
+                    draft={draft}
+                    onRestore={openDraft}
+                  />
+                </Suspense>
+              )}
               <Segmented
                 label="มุมมองร่าง"
                 className="segmented draft-view"
@@ -783,71 +1667,146 @@ export function Chat({
                 options={[
                   { value: 'edit', label: 'แก้ไข' },
                   { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
+                  ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
                 ]}
               />
-            </div>
-            {draftView === 'page' && draft.trim() ? (
-              <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
-                <DraftPage draft={draft} documentTool={documentTool} choice={exportChoice} />
-              </Suspense>
-            ) : (
-              <textarea
-                className="draft-editor"
-                aria-label="ร่างเอกสาร"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
-              />
-            )}
-            <details className="draft-sources">
-              <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
-              {draftSources.length ? (
-                <ul>
-                  {draftSources.map((s) => (
-                    <li key={s.kind + s.id}>
-                      <button onClick={() => void openSource(s)}>
-                        <BookOpen size={12} />
-                        {s.title}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
-              )}
-            </details>
-            <p className="draft-note">
-              {['memo', 'letter'].includes(documentTool || '')
-                ? 'ตราครุฑและการจัดหน้าเป็นแบบทำงานตามระเบียบงานสารบรรณ ตรวจกับแบบของหน่วยงานก่อนเสนอ'
-                : 'การจัดหน้าเป็นแบบทำงาน ตรวจกับแบบของหน่วยงานก่อนใช้'}
-            </p>
-            <Suspense
-              fallback={
-                <footer className="artifact-footer">
-                  <Busy label="กำลังเตรียมการส่งออก" />
-                </footer>
-              }
-            >
-              <DraftExport
-                draft={draft}
-                title={session.title}
-                documentTool={documentTool}
-                choice={exportChoice}
-                onChoice={setExportChoice}
-                presentation={presentation}
-                onPresentation={setPresentation}
-                onError={fail}
-                leading={
-                  <button onClick={() => void saveDraft()} disabled={draftState?.saving}>
-                    <Save size={15} />
-                    บันทึก
-                  </button>
+              <div className="draft-body">
+                {richDraft && (
+                  <div className="rich-draft" hidden={draftView !== 'edit'}>
+                    {draftView === 'edit' || draftState?.document ? (
+                      <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                        <DraftEditor
+                          key={session.id}
+                          value={draftState!}
+                          onChange={(value) => setDraft(value.text, value.document)}
+                          onUnavailable={() => setDraftView('markdown')}
+                          onError={fail}
+                          loadImage={loadDraftImage}
+                          addImage={(image: Awaited<ReturnType<typeof prepareDraftImage>>) =>
+                            host.call('session.addDraftImage', { id: session.id, ...image })
+                          }
+                        />
+                      </Suspense>
+                    ) : null}
+                  </div>
+                )}
+                {draftView === 'page' && draft.trim() ? (
+                  <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                    <DraftPage
+                      draft={draft}
+                      richDocument={draftState?.document}
+                      loadImage={loadDraftImage}
+                      documentTool={documentTool}
+                      choice={exportChoice}
+                      presentation={presentation}
+                    />
+                  </Suspense>
+                ) : (
+                  (draftView === 'markdown' || !richDraft) && (
+                    <>
+                      {!richDraft && (
+                        <div className="draft-tools" role="toolbar" aria-label="จัดรูปแบบร่าง">
+                          {[
+                            { label: 'หัวข้อ', text: '\n\n## หัวข้อ\n' },
+                            { label: 'รายการ', text: '\n- รายการ\n' },
+                            {
+                              label: 'ตาราง',
+                              text: '\n\n| หัวข้อ | รายละเอียด |\n| --- | --- |\n| รายการ | รอยืนยัน |\n',
+                            },
+                          ].map(({ label, text }) => (
+                            <button key={label} className="quiet" onClick={() => setDraft(draft + text)}>
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {draftState?.document && (
+                        <p className="draft-note">
+                          การแก้ใน Markdown จะแทนที่รูปแบบเฉพาะของเอกสาร เช่น ขนาดรูปและคำบรรยาย
+                        </p>
+                      )}
+                      <textarea
+                        className="draft-editor markdown-editor"
+                        aria-label={richDraft ? 'ร่าง Markdown' : 'ร่างเอกสาร'}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        placeholder="ใช้คำตอบเป็นร่าง หรือเริ่มพิมพ์เองได้"
+                      />
+                    </>
+                  )
+                )}
+              </div>
+              <details className="draft-sources">
+                <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
+                {draftSources.length ? (
+                  <ul>
+                    {draftSources.map((s) => (
+                      <li key={s.kind + s.id}>
+                        <button onClick={() => void openSource(s)}>
+                          <BookOpen size={12} />
+                          {s.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="small muted">คำตอบในงานนี้ยังไม่ได้อ้างอิงเอกสารหรือความรู้องค์กร</p>
+                )}
+              </details>
+              <Suspense
+                fallback={
+                  <footer className="artifact-footer">
+                    <Busy label="กำลังเตรียมการส่งออก" />
+                  </footer>
                 }
-              />
-            </Suspense>
+              >
+                <DraftExport
+                  key={session.id}
+                  draft={draft}
+                  richDocument={draftState?.document}
+                  loadImage={loadDraftImage}
+                  title={session.title}
+                  documentTool={documentTool}
+                  choice={exportChoice}
+                  onChoice={setExportChoice}
+                  presentation={presentation}
+                  onPresentation={setPresentation}
+                  onError={fail}
+                  leading={
+                    <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
+                      <Save size={15} />
+                      บันทึก
+                    </button>
+                  }
+                />
+              </Suspense>
+            </div>
           </aside>,
           artifactSlot,
         )}
+      {draftReplacement && (
+        <Modal title="แทนที่ร่างที่ยังไม่บันทึก" onClose={() => setDraftReplacement(undefined)}>
+          <p>การแก้ไขที่ยังไม่ได้บันทึกจะถูกแทนที่ด้วยร่างที่เลือก</p>
+          <footer>
+            <button className="quiet" onClick={() => setDraftReplacement(undefined)}>
+              กลับไปแก้ร่าง
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                setDraft(draftReplacement.text, draftReplacement.document);
+                setDraftReplacement(undefined);
+                setDraftOpen(true);
+                setWorkPanel('draft');
+                setDraftView('edit');
+                setDraftHistory(false);
+              }}
+            >
+              แทนที่ร่าง
+            </button>
+          </footer>
+        </Modal>
+      )}
       {showFiles && (
         <Modal title="เอกสารที่ให้ AI อ่านในงานนี้" onClose={() => setShowFiles(false)}>
           <p className="muted">
@@ -901,7 +1860,9 @@ export function Chat({
                 checked={googleConsent}
                 onChange={(e) => setGoogleConsent(e.target.checked)}
               />
-              อ่าน Google Calendar ของฉันตามช่วงเวลาที่ถาม
+              {plan.googleOptional
+                ? `ให้ AI อ่าน Google ของฉันสำหรับคำขอนี้ (${plan.googleLabel})`
+                : 'อ่าน Google Calendar ของฉันตามช่วงเวลาที่ถาม'}
             </label>
           )}
           <FreeTierNote ai={data.ai} />
@@ -910,8 +1871,8 @@ export function Chat({
             <button onClick={() => setPlan(null)}>กลับไปแก้ข้อความ</button>
             <button
               className="primary"
-              disabled={busy || (plan.google && !googleConsent)}
-              onClick={() => void submit()}
+              disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
+              onClick={() => void submit(request(), { providerConsent: plan.providerConsent })}
             >
               {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}
             </button>
@@ -939,6 +1900,53 @@ export function Chat({
           ) : (
             <pre className="source-text">{source.body}</pre>
           )}
+        </Modal>
+      )}
+      {fixing && (
+        <Modal title="คำตอบนี้ต้องแก้อะไร" onClose={() => setFixing(null)}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const answer = fixing,
+                note = fixNote.trim();
+              setFixing(null);
+              if (!(await rate(answer, 'fix')) || !note || active || !session) return;
+              // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
+              const revised = reviseRequest(note, answer.body, messages.indexOf(answer) === lastAnswer);
+              setText(revised);
+              void preview(session.id, revised);
+            }}
+          >
+            <label>
+              บอกสั้น ๆ ว่าควรแก้อะไร เช่น “สรุปเป็นตาราง” หรือ “ใช้ภาษาทางการกว่านี้”
+              <textarea
+                autoFocus
+                rows={3}
+                maxLength={1000}
+                value={fixNote}
+                placeholder="เช่น สรุปเป็นตาราง ตัดให้สั้นลง หรือใช้ภาษาทางการกว่านี้"
+                onChange={(e) => setFixNote(e.target.value)}
+              />
+            </label>
+            {onReport && session && typeof fixing.index === 'number' && (
+              <button
+                type="button"
+                className="feedback-report"
+                onClick={() => {
+                  onReport({ answerOf: session.id, index: fixing.index, text: fixNote.trim() });
+                  setFixing(null);
+                }}
+              >
+                คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน
+              </button>
+            )}
+            <footer>
+              <button type="button" onClick={() => setFixing(null)}>
+                ยกเลิก
+              </button>
+              <button className="primary">{fixNote.trim() && !active ? 'แก้คำตอบ' : 'ส่งความเห็น'}</button>
+            </footer>
+          </form>
         </Modal>
       )}
       {remember && (
@@ -970,7 +1978,7 @@ export function Chat({
             </p>
             <label>
               ชื่อความจำ
-              <input name="title" maxLength={120} required />
+              <input name="title" maxLength={120} placeholder="เช่น รูปแบบการสรุปบันทึกประชุม" required />
             </label>
             <label>
               ประเภท
@@ -988,6 +1996,7 @@ export function Chat({
                 name="body"
                 rows={7}
                 maxLength={4000}
+                placeholder="เช่น สรุปเป็นตาราง แยกผู้รับผิดชอบและกำหนดส่ง"
                 defaultValue={remember.body.slice(0, 4000)}
                 required
               />

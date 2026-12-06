@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type {
   AskResult,
   ConversationMessage,
+  HostHandler,
   RuntimeDriver,
   RuntimeEvent,
 } from '../../src/workspace/contract.ts';
@@ -14,6 +15,8 @@ import type {
  */
 export function heldDriver() {
   const conversations = new Map<string, ConversationMessage[]>();
+  const drafts = new Map<string, { text: string; revision: number }>();
+  const titles = new Map<string, string>();
   const pending = new Map<string, (result: AskResult) => void>();
   /** Answers given before the runtime received the question; delivered as soon as it does. */
   const early = new Map<string, AskResult>();
@@ -29,6 +32,10 @@ export function heldDriver() {
   };
   const listeners = new Set<(event: RuntimeEvent) => void>();
   const cancels: string[] = [];
+  /** Every question the runtime received, as the Manager sent it. */
+  const asks: Record<string, unknown>[] = [];
+  /** The Manager's answerer of the latest runtime, for a test to make the runtime's own requests (HostCalls). */
+  let host: HostHandler | undefined;
   let next = 0;
   const driver: RuntimeDriver = {
     async start() {
@@ -37,6 +44,7 @@ export function heldDriver() {
         health: async () => ({ ok: true, workspaceId: '' }),
         onExit: (listener) => void (exit = listener),
         onEvent: (listener) => void listeners.add(listener),
+        serve: (handler) => void (host = handler),
         stop: async () => exit(0),
         call: (async (method: string, params: any) => {
           if (method === 'connect') return { ok: true };
@@ -46,6 +54,7 @@ export function heldDriver() {
             return { sessionId };
           }
           if (method === 'ask') {
+            asks.push({ ...params });
             conversations.get(params.sessionId)!.push({ role: 'user', text: params.text });
             const ready = early.get(params.sessionId);
             early.delete(params.sessionId);
@@ -63,9 +72,42 @@ export function heldDriver() {
             });
             return { ok: true };
           }
-          if (method === 'messages') return conversations.get(params.sessionId) ?? [];
+          if (method === 'messages')
+            return (conversations.get(params.sessionId) ?? []).map((m, index) => ({ ...m, index }));
+          if (method === 'draft' || method === 'saveDraft') {
+            if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            const draft = drafts.get(params.sessionId) ?? { text: '', revision: 0 };
+            if (method === 'draft') return draft;
+            if (params.revision !== draft.revision) throw new Error('DRAFT_CONFLICT');
+            const saved = { text: params.text, revision: draft.revision + 1 };
+            drafts.set(params.sessionId, saved);
+            return saved;
+          }
           if (method === 'conversations')
-            return [...conversations.keys()].map((id) => ({ id, title: '', status: 'review' }));
+            return [...conversations.keys()].map((id) => ({
+              id,
+              title: titles.get(id) ?? '',
+              status: 'review',
+            }));
+          if (method === 'editConversation') {
+            if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            if (params.title) titles.set(params.sessionId, params.title);
+            return {
+              id: params.sessionId,
+              title: titles.get(params.sessionId) ?? '',
+              status: 'review',
+              ...(params.pinned ? { pinned: true } : {}),
+            };
+          }
+          if (method === 'deleteConversation') {
+            if (!conversations.delete(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            return { ok: true };
+          }
+          if (method === 'feedback') {
+            const message = conversations.get(params.sessionId)?.[params.index];
+            if (message?.role !== 'assistant') throw new Error('INVALID_INPUT');
+            return { rating: params.rating };
+          }
           throw new Error('UNKNOWN_METHOD');
         }) as any,
       };
@@ -74,8 +116,14 @@ export function heldDriver() {
   return {
     driver,
     cancels,
+    asks,
     say(sessionId: string, text: string) {
       for (const listener of listeners) listener({ sessionId, type: 'delta', text });
+    },
+    /** As the runtime would: a request to the Manager during a run, such as a Google read. */
+    host(method: string, params: unknown) {
+      if (!host) throw new Error('no runtime is serving');
+      return host(method, params);
     },
     answer(sessionId: string, text: string) {
       this.say(sessionId, text);

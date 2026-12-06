@@ -1,8 +1,17 @@
 // Runtime Manager (ADR 0001 §3, phases 1–2): create, start, stop, resume and health of Workspace runtimes. Every call
 // names the acting user, and a Workspace is reachable only through its owner; sharing by ACL comes later and must
 // be granted explicitly, never by being in the same tenant.
+import { join } from 'node:path';
+import type { z } from 'zod';
 import {
   AskInput,
+  ConversationEdit,
+  DraftEdit,
+  DraftImageAdd,
+  DraftImageRef,
+  DraftVersionRef,
+  MessageFeedback,
+  ChatNotesSave,
   newWorkspaceId,
   ProviderGrant,
   parse,
@@ -12,6 +21,8 @@ import {
   type AskResult,
   type ConversationMessage,
   type ConversationSummary,
+  type DraftState,
+  type PlanView,
   SessionRef,
   type RuntimeDriver,
   type RuntimeEvent,
@@ -33,7 +44,7 @@ import {
 export type RuntimeManagerOptions = {
   dataRoot: string;
   driver: RuntimeDriver;
-  /** Admission control for the shared server: runtimes beyond this wait for the user to retry. */
+  /** Admission limit. At capacity, an inactive runtime can give its slot to a new request. */
   maxRunning?: number;
   /** A running Workspace with no activity for this long is stopped by sweepIdle(); its data stays. */
   idleMs?: number;
@@ -72,6 +83,8 @@ export class RuntimeManager {
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly grant: NonNullable<RuntimeManagerOptions['grant']>;
+  /** Answers runtimes' requests (HostCalls); set by the Gateway once its services exist. */
+  host?: (ownerId: string, workspaceId: string, method: string, params: unknown) => Promise<unknown>;
 
   constructor({
     dataRoot,
@@ -106,26 +119,57 @@ export class RuntimeManager {
     return this.view(await readRecord(this.dataRoot, actor, workspaceId));
   }
 
+  /** The owner's own Workspace files folder (what the runtime's read-only file tools see), for the Gateway's uploads. */
+  async filesDir(actor: string, workspaceId: string): Promise<string> {
+    const record = await readRecord(this.dataRoot, actor, workspaceId);
+    return workspacePaths(this.dataRoot, record.ownerId, record.id).filesDir;
+  }
+
+  /** Every files folder of this user, for the storage limit across all of their Workspaces. */
+  async allFilesDirs(actor: string): Promise<string[]> {
+    return (await listRecords(this.dataRoot, actor)).map(
+      (record) => workspacePaths(this.dataRoot, record.ownerId, record.id).filesDir,
+    );
+  }
+
   /** Starts the runtime, or resumes it from its folder after a stop, idle stop or crash. */
   async start(actor: string, workspaceId: string): Promise<Workspace> {
     const record = await readRecord(this.dataRoot, actor, workspaceId);
+    return this.withActivity(this.key(record), () => this.startRecord(record));
+  }
+
+  private async startRecord(record: WorkspaceRecord): Promise<Workspace> {
     const key = this.key(record);
     const current = this.live.get(key);
     if (current?.stopping) {
       await current.stopping;
-      return this.start(actor, workspaceId);
+      return this.startRecord(record);
     }
     if (current?.state === 'running') return this.touchRecord(record, current);
     if (current?.starting) {
       await current.starting;
       return this.view(record);
     }
-    if (this.running() >= this.maxRunning) throw new WorkspaceError('RUNTIME_CAPACITY');
+    if (this.running() >= this.maxRunning) {
+      const stopping = [...this.live.values()].find((entry) => entry.stopping)?.stopping;
+      if (stopping) await stopping;
+      else {
+        const candidate = [...this.live]
+          .filter(([id, entry]) => this.inactive(id, entry))
+          .sort(([, a], [, b]) => a.lastActive - b.lastActive)[0];
+        if (!candidate) throw new WorkspaceError('RUNTIME_CAPACITY');
+        await this.stopKey(candidate[0]);
+      }
+      return this.startRecord(record);
+    }
     const entry: Live = { state: 'starting', lastActive: this.now(), busy: 0 };
     this.live.set(key, entry);
     entry.starting = (async () => {
       try {
-        const handle = await this.driver.start(workspacePaths(this.dataRoot, record.ownerId, record.id));
+        const handle = await this.driver.start({
+          ...workspacePaths(this.dataRoot, record.ownerId, record.id),
+          knowledgeDir: join(this.dataRoot, 'knowledge-pack'),
+        });
         try {
           const provider = await this.grant(record.ownerId, record.id);
           if (provider) await handle.call('connect', ProviderGrant.parse(provider));
@@ -133,6 +177,12 @@ export class RuntimeManager {
           await handle.stop();
           throw error;
         }
+        // A runtime's own requests are answered for this Workspace's owner only; the Gateway decides each.
+        handle.serve?.((method, params) =>
+          this.host
+            ? this.host(record.ownerId, record.id, method, params)
+            : Promise.reject(new Error('TOOL_UNAVAILABLE')),
+        );
         handle.onEvent?.((event) => {
           for (const listener of this.listeners.get(key) ?? []) listener(event);
         });
@@ -189,18 +239,96 @@ export class RuntimeManager {
   /** A running runtime answers itself; a stopped one is listed from its index, without being woken. */
   async conversations(actor: string, workspaceId: string): Promise<ConversationSummary[]> {
     const record = await readRecord(this.dataRoot, actor, workspaceId);
-    const entry = this.live.get(this.key(record));
-    if (entry?.handle && entry.state === 'running') return entry.handle.call('conversations', {});
+    const key = this.key(record);
+    const entry = this.live.get(key);
+    if (entry?.handle && entry.state === 'running') {
+      const handle = entry.handle;
+      return this.withActivity(key, () => handle.call('conversations', {}));
+    }
     return readConversationIndex(this.dataRoot, record.ownerId, record.id);
   }
 
-  async newConversation(actor: string, workspaceId: string): Promise<SessionRef> {
-    return this.call(actor, workspaceId, (handle) => handle.call('newConversation', {}));
+  async newConversation(
+    actor: string,
+    workspaceId: string,
+    params: { claimPacketId?: string; title?: string } = {},
+  ): Promise<SessionRef> {
+    return this.call(actor, workspaceId, (handle) => handle.call('newConversation', params));
+  }
+
+  async answerQuestion(
+    actor: string,
+    workspaceId: string,
+    params: { sessionId: string; questionId: string; answer: string | null },
+  ): Promise<{ ok: true }> {
+    return this.call(actor, workspaceId, (handle) => handle.call('answerQuestion', params));
+  }
+
+  async forkConversation(actor: string, workspaceId: string, sessionId: string): Promise<SessionRef> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('forkConversation', ref));
   }
 
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+  }
+
+  /** The conversation's approved plan and its progress, for the web's checklist; null when it has none. */
+  async plan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView | null> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
+  }
+
+  async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draft', ref));
+  }
+
+  async saveDraft(actor: string, workspaceId: string, edit: DraftEdit): Promise<DraftState> {
+    const checked = parse(DraftEdit, edit, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('saveDraft', checked));
+  }
+
+  async draftVersion(actor: string, workspaceId: string, params: z.infer<typeof DraftVersionRef>) {
+    const ref = parse(DraftVersionRef, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draftVersion', ref));
+  }
+
+  async addDraftImage(actor: string, workspaceId: string, params: z.infer<typeof DraftImageAdd>) {
+    const input = parse(DraftImageAdd, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('addDraftImage', input));
+  }
+
+  async draftImage(actor: string, workspaceId: string, params: z.infer<typeof DraftImageRef>) {
+    const ref = parse(DraftImageRef, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('draftImage', ref));
+  }
+
+  async editConversation(actor: string, workspaceId: string, edit: ConversationEdit) {
+    const checked = parse(ConversationEdit, edit, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('editConversation', checked));
+  }
+
+  async deleteConversation(actor: string, workspaceId: string, sessionId: string) {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('deleteConversation', ref));
+  }
+
+  async feedback(actor: string, workspaceId: string, rating: MessageFeedback) {
+    const checked = parse(MessageFeedback, rating, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('feedback', checked));
+  }
+
+  /** The conversation's notebook (สมุดงาน) and the STeP documents its answers used. */
+  async chatNotes(actor: string, workspaceId: string, sessionId: string) {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('chatNotes', ref));
+  }
+
+  async chatNotesSave(actor: string, workspaceId: string, save: ChatNotesSave) {
+    const checked = parse(ChatNotesSave, save, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('chatNotesSave', checked));
   }
 
   /** Cancels a running answer. A stopped runtime has nothing running, so there is nothing to cancel. */
@@ -249,8 +377,7 @@ export class RuntimeManager {
   async sweepIdle(): Promise<string[]> {
     const cutoff = this.now() - this.idleMs;
     const idle = [...this.live].filter(
-      ([key, entry]) =>
-        entry.state === 'running' && !entry.busy && !this.activeCalls.get(key) && entry.lastActive < cutoff,
+      ([key, entry]) => this.inactive(key, entry) && entry.lastActive < cutoff,
     );
     await Promise.all(idle.map(([key]) => this.stopKey(key)));
     return idle.map(([key]) => key.split('/')[1]);
@@ -262,12 +389,9 @@ export class RuntimeManager {
 
   private async call<T>(actor: string, workspaceId: string, fn: (handle: RuntimeHandle) => Promise<T>) {
     const record = await readRecord(this.dataRoot, actor, workspaceId);
-    const key = this.key(record);
-    this.activeCalls.set(key, (this.activeCalls.get(key) ?? 0) + 1);
-    let entry: Live | undefined;
-    try {
-      await this.start(actor, workspaceId);
-      entry = this.live.get(key);
+    return this.withActivity(this.key(record), async () => {
+      await this.startRecord(record);
+      const entry = this.live.get(this.key(record));
       if (!entry?.handle || entry.state !== 'running') throw new WorkspaceError('RUNTIME_NOT_RUNNING');
       entry.busy++;
       try {
@@ -276,11 +400,28 @@ export class RuntimeManager {
         entry.busy--;
         await this.touchRecord(record, entry);
       }
+    });
+  }
+
+  private async withActivity<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    this.activeCalls.set(key, (this.activeCalls.get(key) ?? 0) + 1);
+    try {
+      return await fn();
     } finally {
       const remaining = (this.activeCalls.get(key) ?? 1) - 1;
       if (remaining) this.activeCalls.set(key, remaining);
       else this.activeCalls.delete(key);
     }
+  }
+
+  private inactive(key: string, entry: Live) {
+    return (
+      entry.state === 'running' &&
+      !entry.starting &&
+      !entry.stopping &&
+      !entry.busy &&
+      !this.activeCalls.has(key)
+    );
   }
 
   private async stopKey(key: string) {

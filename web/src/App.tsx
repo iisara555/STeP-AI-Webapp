@@ -8,16 +8,26 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ShieldCheck, Brain, FolderOpen, Check } from './icons.tsx';
-import type { Snapshot, Workspace, Conversation, Skill } from '../../packages/harness-core/src/contracts.ts';
+import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
+import { useRunElapsed } from './run-clock.ts';
+import { useZoom } from './zoom.ts';
+import type {
+  AiSource,
+  Snapshot,
+  Workspace,
+  Conversation,
+  Skill,
+} from '../../packages/harness-core/src/contracts.ts';
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
+import { onForeground } from './foreground.ts';
 import { demoHost } from './demo.ts';
-import { clearCredential, gatewayConfig, gatewayHost, pageAvailable, storedCredential } from './gateway.ts';
+import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
 import { Chat, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
+import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
 import { Sidebar, SidebarRail, sidebarChoice, tools } from './Sidebar.tsx';
 import { useTheme } from './ThemeSelect.tsx';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
@@ -45,6 +55,7 @@ const SkillsHub = lazy(() => import('./SkillsHub.tsx').then((m) => ({ default: m
 const DocumentTools = lazy(() => import('./DocumentTools.tsx').then((m) => ({ default: m.DocumentTools })));
 const MediaStudio = lazy(() => import('./MediaStudio.tsx').then((m) => ({ default: m.MediaStudio })));
 const Help = lazy(() => import('./Help.tsx').then((m) => ({ default: m.Help })));
+const Schedules = lazy(() => import('./Schedules.tsx').then((m) => ({ default: m.Schedules })));
 const History = lazy(() => import('./History.tsx').then((m) => ({ default: m.History })));
 export interface ViewProps {
   host: Host;
@@ -54,25 +65,23 @@ export interface ViewProps {
   refresh: () => Promise<void>;
   fail: (error: unknown) => void;
 }
-/** The page name shown in the title bar; each page states its own purpose under its heading. */
-const titles: Record<Exclude<Page, 'chat'>, string> = {
-  'document-tools': 'เครื่องมือร่างเอกสาร',
-  media: 'สื่อภายใน',
-  skills: 'ศูนย์รวม Skill',
-  documents: 'เอกสาร',
-  memory: 'ความจำ',
-  history: 'ค้นงานเก่า',
-  receipt: 'ตรวจใบเสร็จ AFP',
-  settings: 'การตั้งค่า',
-  help: 'คู่มือและความสามารถ',
-};
 /** Cloud Workspace mode (ADR 0001 phase 3b) is chosen at build time; otherwise the app runs on Supabase. */
 const gateway = gatewayConfig();
-const narrow = window.matchMedia('(max-width: 900px)');
+const narrow = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-height: 500px)');
 const subscribeNarrow = (onChange: () => void) => {
   narrow.addEventListener('change', onChange);
   return () => narrow.removeEventListener('change', onChange);
 };
+function StatusTimer() {
+  const elapsed = useRunElapsed();
+  return elapsed ? (
+    <span className="status-item" title="เวลาที่งานนี้ใช้">
+      <Timer size={12} />
+      {elapsed}
+    </span>
+  ) : null;
+}
+
 export function App() {
   const route = useSyncExternalStore(subscribeRoute, currentRoute);
   const pathname = route.split('?')[0];
@@ -86,10 +95,8 @@ export function App() {
         : gateway
           ? gatewayHost({
               ...gateway,
-              credential: () => storedCredential()?.token ?? null,
               onUnauthorized: () => {
-                clearCredential();
-                window.dispatchEvent(new Event(CREDENTIAL_EVENT));
+                window.dispatchEvent(new CustomEvent(CREDENTIAL_EVENT, { detail: '' }));
               },
             })
           : webHost(),
@@ -110,16 +117,46 @@ export function App() {
   const [error, setError] = useState<unknown>(null),
     [loading, setLoading] = useState(false),
     [mobile, setMobile] = useState(false),
-    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null);
+    [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
+    [removing, setRemoving] = useState<Conversation | null>(null),
+    [report, setReport] = useState<ReportAsk | null>(null),
+    [intake, setIntake] = useState('');
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
   const [fullSidebar, setFullSidebar] = useState(sidebarChoice.read()),
     [palette, setPalette] = useState(false),
     [historyQuery, setHistoryQuery] = useState('');
   const [theme, setTheme] = useTheme();
+  const zoom = useZoom();
   const isNarrow = useSyncExternalStore(subscribeNarrow, () => narrow.matches);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!isNarrow || !viewport) return;
+    const root = document.documentElement;
+    // Safari resizes its visual viewport for the keyboard while the layout viewport stays full height.
+    const clear = () => {
+      root.style.removeProperty('--keyboard-height');
+      root.style.removeProperty('--keyboard-top');
+      delete root.dataset.keyboard;
+    };
+    const sync = () => {
+      if (Math.abs(viewport.scale - 1) > 0.01 || window.innerHeight - viewport.height < 100) return clear();
+      root.style.setProperty('--keyboard-height', viewport.height + 'px');
+      root.style.setProperty('--keyboard-top', viewport.offsetTop + 'px');
+      root.dataset.keyboard = 'open';
+    };
+    sync();
+    viewport.addEventListener('resize', sync);
+    viewport.addEventListener('scroll', sync);
+    return () => {
+      viewport.removeEventListener('resize', sync);
+      viewport.removeEventListener('scroll', sync);
+      clear();
+    };
+  }, [isNarrow]);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
+  const [aiSource, setAiSource] = useState<AiSource>('organization');
   const consumePrepared = useCallback(() => setPrepared(null), []);
   const activeTenant = useRef(tenant);
   activeTenant.current = tenant;
@@ -127,12 +164,23 @@ export function App() {
   const authenticatedUser = useRef('');
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
-  useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftScope = useRef(drafts);
   draftScope.current = drafts;
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
-  const hasUnsaved = drafts.hasUnsaved();
+  const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
+  // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
+  useEffect(() => {
+    if (!gateway || !data?.user.id) return;
+    let live = true;
+    host
+      .call<{ available: boolean; host?: string }>('feedback.state', {})
+      .then((state) => live && setIntake(state.available ? state.host || '' : ''))
+      .catch(() => live && setIntake(''));
+    return () => {
+      live = false;
+    };
+  }, [host, data?.user.id]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const protect = (event: BeforeUnloadEvent) => {
@@ -156,6 +204,7 @@ export function App() {
       setAuthGeneration((v) => v + 1);
       setData(null);
       setSession(null);
+      setAiSource('organization');
       setTenant('');
       setWorkspaceId('');
       setDialog(null);
@@ -165,20 +214,44 @@ export function App() {
   }, []);
   useEffect(() => {
     if (demo || !gateway) return;
-    // Cloud Workspace: the tab's Google ID token is the session. When it ends (about an hour), the employee
-    // signs in again; Google may do so without a click.
-    const sync = () => {
-      applyIdentity(storedCredential()?.sub ?? '');
-      setAuthReady(true);
+    // Cloud Workspace: the Gateway keeps a sliding 15-day HttpOnly cookie session across tabs and reloads.
+    let active = true;
+    const checkSession = () =>
+      fetchGatewaySession(gateway.baseUrl)
+        .then((me) => {
+          if (!active) return;
+          applyIdentity(me?.userId ?? '');
+        })
+        .catch((err) => {
+          if (!active) return;
+          applyIdentity('');
+          setError(err);
+        })
+        .finally(() => {
+          if (active) setAuthReady(true);
+        });
+    void checkSession();
+    // Back from Google's consent screen (the Gateway's callback redirects here with the result).
+    if (authEntry.pathname === '/settings' && authEntry.searchParams.has('google')) {
+      const result = authEntry.searchParams.get('google') || '';
+      navigate('/settings', true);
+      if (result !== 'connected')
+        setError(new ApiError(/^[A-Z_]{3,60}$/.test(result) ? result : 'GOOGLE_LOGIN_FAILED'));
+    }
+    const onCredential = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === 'string') {
+        applyIdentity(event.detail);
+        setAuthReady(true);
+      } else {
+        void checkSession();
+      }
     };
-    sync();
-    const timer = setInterval(sync, 30_000);
-    window.addEventListener(CREDENTIAL_EVENT, sync);
+    window.addEventListener(CREDENTIAL_EVENT, onCredential);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener(CREDENTIAL_EVENT, sync);
+      active = false;
+      window.removeEventListener(CREDENTIAL_EVENT, onCredential);
     };
-  }, [demo, applyIdentity]);
+  }, [demo, applyIdentity, authEntry]);
   useEffect(() => {
     if (demo) {
       setSignedIn(true);
@@ -270,10 +343,14 @@ export function App() {
       navigate(returnPath(new URLSearchParams(location.search).get('next')), true);
     else if (signedIn && !pageAvailable(page)) navigate('/', true);
   }, [authReady, signedIn, pathname, route, page]);
+  const snapshotRequest = useRef(0);
+  const snapshotApplied = useRef(0);
   const refresh = useCallback(async () => {
     const current = epoch.current;
+    const request = ++snapshotRequest.current;
     const snapshot = await loadSnapshot(host);
-    if (current !== epoch.current) return;
+    if (current !== epoch.current || request < snapshotApplied.current) return;
+    snapshotApplied.current = request;
     setData(snapshot);
     setTenant((t) => (snapshot.tenants.some((x) => x.id === t) ? t : snapshot.tenants[0]?.id || ''));
   }, [host]);
@@ -284,6 +361,27 @@ export function App() {
       .catch(setError)
       .finally(() => setLoading(false));
   }, [signedIn, authReady, refresh, authGeneration]);
+  // Cloud Workspace: while the app is open, a quiet call each minute keeps the person shown as online to the
+  // administrator. Nothing about what they are doing is sent, and a failed call changes nothing on screen.
+  useEffect(() => {
+    if (!gateway || demo || !signedIn || !authReady) return;
+    const ping = () => void host.call('cloud.presence').catch(() => undefined);
+    let refreshing = false;
+    const stop = onForeground(() => {
+      ping();
+      if (refreshing) return;
+      refreshing = true;
+      void refresh()
+        .catch(() => undefined)
+        .finally(() => (refreshing = false));
+    });
+    ping();
+    const timer = setInterval(ping, 60_000);
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
+  }, [host, demo, signedIn, authReady, refresh]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),
@@ -291,7 +389,16 @@ export function App() {
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
     window.addEventListener('step-update-ready', ready);
+    let active = true;
+    if (import.meta.env.PROD && 'serviceWorker' in navigator)
+      void navigator.serviceWorker
+        .getRegistration()
+        .then((registration) => {
+          if (active && registration?.waiting && navigator.serviceWorker.controller) ready();
+        })
+        .catch(() => undefined);
     return () => {
+      active = false;
       window.removeEventListener('online', on);
       window.removeEventListener('offline', off);
       window.removeEventListener('step-update-ready', ready);
@@ -312,6 +419,7 @@ export function App() {
   };
   const fail = useCallback((e: unknown) => setError(e), []);
   const useSkill = (selected: Skill) => {
+    if (selected.metadata.personal === true) return;
     if (selected.skill_key === 'receipt-audit') changePage('receipt');
     else {
       setSkill(selected);
@@ -321,7 +429,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: { submit?: boolean; documents?: string[] } = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -334,7 +442,7 @@ export function App() {
     const current = epoch.current;
     let created = await host.call<Conversation>('session.create', {
       tenant,
-      workspace: null,
+      workspace: gateway && !host.demo ? (workspace?.id ?? null) : null,
       visibility: 'private',
       title: work.title,
     });
@@ -348,7 +456,7 @@ export function App() {
     if (current !== epoch.current || activeTenant.current !== tenant) return;
     await refresh();
     if (current !== epoch.current || activeTenant.current !== tenant) return;
-    setWorkspaceId('');
+    setWorkspaceId(created.workspace_id ?? '');
     setSession(created);
     setSkill(selected || null);
     setPrepared({ sessionId: created.id, text: work.message, documentTool: work.documentTool, ...options });
@@ -376,6 +484,9 @@ export function App() {
       } else if (k === 'm' && e.shiftKey) {
         e.preventDefault();
         changePage('memory');
+      } else if (k === 'b' && e.shiftKey && pageAvailable('schedules')) {
+        e.preventDefault();
+        changePage('schedules');
       } else if (k === ',') {
         e.preventDefault();
         changePage('settings');
@@ -392,6 +503,7 @@ export function App() {
     setDiscardAction(null);
     setData(null);
     setSession(null);
+    setAiSource('organization');
     setError(null);
     setPrepared(null);
     setPalette(false);
@@ -458,7 +570,7 @@ export function App() {
           </p>
           {Boolean(error) && <ErrorNotice error={error} onDismiss={() => setError(null)} />}
           {gateway ? (
-            <GoogleSignIn clientId={gateway.clientId} onError={setError} />
+            <GoogleSignIn clientId={gateway.clientId} baseUrl={gateway.baseUrl} onError={setError} />
           ) : configured() ? (
             <button className="primary login-button" onClick={() => void host.signIn().catch(setError)}>
               ลงชื่อเข้าใช้ด้วย Google
@@ -547,6 +659,7 @@ export function App() {
       .slice(0, 1)
       .toUpperCase(),
     avatar: memberProfile?.avatar || '',
+    picture: memberProfile?.avatar_image,
     name: shownName,
     // As on Desktop: the assistant and team once the employee has set them, otherwise the organization and role.
     detail: memberProfile
@@ -560,6 +673,28 @@ export function App() {
           .filter(Boolean)
           .join(' · '),
   };
+  const zoomItems = [
+    { id: 'zoom-in', label: 'ขยายตัวอักษร', hint: mod + '=', run: zoom.in },
+    { id: 'zoom-out', label: 'ย่อตัวอักษร', hint: mod + '-', run: zoom.out },
+    { id: 'zoom-reset', label: 'ขนาดปกติ', hint: mod + '0', run: zoom.reset },
+  ];
+  // Desktop's task-row actions. Pin and rename keep the task where it is; deleting asks first, as on Desktop.
+  const taskActions = {
+    pin: (s: Conversation) =>
+      void host
+        .call('session.pin', { tenant, id: s.id, pinned: !s.pinned })
+        .then(() => refresh())
+        .catch(setError),
+    rename: (s: Conversation, title: string) =>
+      void host
+        .call('session.rename', { tenant, id: s.id, title })
+        .then(async () => {
+          await refresh();
+          if (session?.id === s.id) setSession({ ...session, title });
+        })
+        .catch(setError),
+    remove: (s: Conversation) => setRemoving(s),
+  };
   const skillCount = data.skills.filter(
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
   ).length;
@@ -570,15 +705,15 @@ export function App() {
       items: [
         { id: 'new', label: 'เริ่มงานใหม่', hint: mod + 'Alt+N', run: newTask },
         { id: 'palette', label: 'ค้นหางานและคำสั่ง', hint: mod + 'K', run: () => setPalette(true) },
-        { id: 'receipt', label: 'ตรวจใบเสร็จ AFP', run: () => changePage('receipt') },
+        { id: 'receipt', label: 'ผู้ช่วยเบิกจ่าย', run: () => changePage('receipt') },
       ],
     },
     {
       label: 'มุมมอง',
       theme: true,
       items: isNarrow
-        ? []
-        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }],
+        ? zoomItems
+        : [{ id: 'left', label: fullSidebar ? 'ย่อแถบงาน' : 'ขยายแถบงาน', run: toggleSidebar }, ...zoomItems],
     },
     {
       label: 'เครื่องมือ',
@@ -587,7 +722,7 @@ export function App() {
         .map((t) => ({
           id: t.id,
           label: t.label,
-          hint: t.id === 'memory' ? mod + 'Shift+M' : undefined,
+          hint: t.id === 'memory' ? mod + 'Shift+M' : t.id === 'schedules' ? mod + 'Shift+B' : undefined,
           run: () => changePage(t.id),
         })),
     },
@@ -598,6 +733,7 @@ export function App() {
           ? [{ id: 'settings', label: 'การตั้งค่า', hint: mod + ',', run: () => changePage('settings') }]
           : []),
         { id: 'help', label: 'คู่มือและความสามารถ', run: () => changePage('help') },
+        ...(intake ? [{ id: 'feedback', label: 'แจ้งปัญหา / เสนอแนะ', run: () => setReport({}) }] : []),
         { id: 'logout', label: 'ออกจากระบบ', run: () => void logout(), danger: true },
       ],
     },
@@ -608,11 +744,11 @@ export function App() {
         groups={menu}
         theme={theme}
         onTheme={setTheme}
-        title={page === 'chat' ? session?.title || '' : titles[page]}
         sidebarOpen={fullSidebar}
         onSidebar={toggleSidebar}
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
+        onFeedback={intake ? () => setReport({}) : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspace={(id) => {
@@ -646,6 +782,7 @@ export function App() {
             page={page}
             sessions={sessions}
             currentSession={session?.id}
+            team={memberProfile?.team}
             skillCount={skillCount}
             profile={profile}
             update={update}
@@ -656,6 +793,7 @@ export function App() {
               setSession(s);
               changePage('chat');
             }}
+            onTask={gateway ? taskActions : undefined}
             onNew={newTask}
             onUpdate={() => setDialog('update')}
           />
@@ -673,20 +811,42 @@ export function App() {
                   clearSkill={() => setSkill(null)}
                   newSession={() => setDialog('conversation')}
                   prepared={prepared}
+                  aiSource={aiSource}
+                  onAiSourceChange={setAiSource}
                   consumePrepared={consumePrepared}
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
+                  onSkill={setSkill}
+                  onOpenPage={changePage}
+                  onReport={intake ? setReport : undefined}
                 />
               )}
-              {page === 'documents' && <Documents {...props} />}
+              {page === 'documents' && (
+                <Documents
+                  {...props}
+                  onUseInChat={(text) =>
+                    void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
+                  }
+                />
+              )}
               {page === 'memory' && <Memories {...props} />}
               {page === 'receipt' && <ReceiptView {...props} />}
+              {page === 'schedules' && (
+                <Schedules
+                  {...props}
+                  onOpen={(s) => {
+                    setSession(s);
+                    changePage('chat');
+                  }}
+                />
+              )}
               {page === 'settings' && (
                 <SettingsView
                   {...props}
                   key={tenant}
                   initialTab={settingsTab}
+                  onBack={() => changePage('chat')}
                   theme={theme}
                   onTheme={setTheme}
                   onLogout={() => void logout()}
@@ -733,6 +893,7 @@ export function App() {
                 'ออฟไลน์ · เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
               )}
             </span>
+            <StatusTimer />
             {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
@@ -775,6 +936,44 @@ export function App() {
           />
         </div>
       )}
+      {report && (
+        <ReportDialog
+          host={host}
+          tenant={tenant}
+          ask={report}
+          intake={intake}
+          userName={memberProfile?.display_name || data.user.name || ''}
+          team={memberProfile?.team || ''}
+          googleClientId={gateway?.clientId}
+          gatewayBaseUrl={gateway?.baseUrl}
+          onClose={() => setReport(null)}
+        />
+      )}
+      {removing && (
+        <Modal title="ลบงานนี้?" onClose={() => setRemoving(null)}>
+          <p>“{removing.title}” พร้อมบทสนทนาและร่างจะถูกลบออกจาก Workspace และกู้คืนไม่ได้</p>
+          <footer>
+            <button onClick={() => setRemoving(null)}>ยกเลิก</button>
+            <button
+              className="danger"
+              onClick={() => {
+                const target = removing;
+                setRemoving(null);
+                void host
+                  .call('session.delete', { tenant, id: target.id })
+                  .then(async () => {
+                    drafts.forget(target.id);
+                    if (session?.id === target.id) setSession(null);
+                    await refresh();
+                  })
+                  .catch(setError);
+              }}
+            >
+              ลบงาน
+            </button>
+          </footer>
+        </Modal>
+      )}
       {discardAction && (
         <Modal title="มีร่างที่ยังไม่บันทึก" onClose={() => setDiscardAction(null)}>
           <p>
@@ -803,6 +1002,8 @@ export function App() {
           tenant={tenant}
           sessions={sessions}
           onClose={() => setPalette(false)}
+          onNew={newTask}
+          onTheme={setTheme}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');
@@ -863,7 +1064,12 @@ export function App() {
             </label>
             <label>
               รายละเอียด
-              <textarea name="description" maxLength={1000} rows={3} />
+              <textarea
+                name="description"
+                maxLength={1000}
+                rows={3}
+                placeholder="เช่น รวมเอกสารและร่างงานสำหรับการประชุมประจำเดือน (เว้นไว้ได้)"
+              />
             </label>
             <footer>
               <button type="button" onClick={() => setDialog(null)}>
@@ -898,7 +1104,7 @@ export function App() {
             </p>
             <label>
               อีเมลพนักงานที่เป็นสมาชิก STeP แล้ว
-              <input name="email" type="email" required autoFocus />
+              <input name="email" type="email" placeholder="ชื่อ@step.cmu.ac.th" required autoFocus />
             </label>
             <label>
               สิทธิ์

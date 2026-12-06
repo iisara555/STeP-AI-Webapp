@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "npm run dev -w web",
     "build": "npm run build -w web",
-    "check": "tsc --noEmit && node scripts/check-server-types.mjs && prettier --check .",
+    "check": "node scripts/check-types.mjs && node scripts/check-server-types.mjs && prettier --check .",
     "check:engine-pin": "node scripts/check-engine-pin.mjs",
     "format": "prettier --write .",
     "test": "tsx --test test/*.test.ts",
@@ -23,6 +23,7 @@
     "engine:ask": "tsx --import ./server/src/register.mjs server/src/ask.ts",
     "engine:bench": "tsx --import ./server/src/register.mjs server/src/bench.ts",
     "gateway": "tsx --import ./server/src/register.mjs server/src/gateway/main.ts",
+    "gateway:import-memories": "tsx server/src/gateway/import-memories.ts",
     "ai-gateway": "tsx server/src/ai-proxy/main.ts",
     "web-search": "tsx server/src/web-search/main.ts",
     "ai-gateway:report": "tsx server/src/ai-proxy/report.ts",

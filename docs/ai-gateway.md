@@ -13,15 +13,23 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
 
 - **ตัวตน**: Google ID token ของบัญชีองค์กร (audience เป็น client ของเว็บหรือของ Desktop, `hd` ตรงโดเมน, อยู่ในไฟล์รายชื่อเชิญ
   ตัวเดียวกับ Gateway ของเว็บ) ลบชื่อออกจากไฟล์แล้วใช้ไม่ได้ตั้งแต่คำขอถัดไป runtime ของ Cloud Workspace ใช้ token ที่ Gateway ของเว็บ
-  เซ็นให้ในชื่อเจ้าของ (`STEP_AI_INTERNAL_SECRET` ค่าเดียวกันทั้งสองฝั่ง) และถูกตรวจกับไฟล์รายชื่อทุกครั้งเช่นกัน
+  เซ็นให้ในชื่อเจ้าของ (`STEP_AI_INTERNAL_SECRET` ค่าเดียวกันทั้งสองฝั่ง) และถูกตรวจกับไฟล์รายชื่อทุกครั้งเช่นกัน ส่วนหน้าผู้ดูแลจากเว็บใช้ token เฉพาะสิทธิ์ผู้ดูแลอายุสั้นที่ส่งต่อผ่าน Workspace Gateway
 - **โมเดล**: พนักงานเห็นแค่ชื่อในไฟล์ตั้งค่า เช่น `step-chat` และ `step-long` gateway แปลงเป็นโมเดลจริงของ OpenRouter เอง
   ขอโมเดลอื่นจะถูกปฏิเสธ เปลี่ยนโมเดลจริงได้โดยไม่ต้องออก Desktop รุ่นใหม่
 - **แยกงานตามประเภท (task-based routing)**: แต่ละโมเดลมีรายชื่อผู้ให้บริการ (`providers`) และความละเอียดของโมเดล
   (`quantizations` เช่น `["fp8"]` เพื่อไม่ให้ไปลงเจ้าที่ลดเป็น FP4) ของตัวเองได้ `routes.images` ส่งคำขอที่มีรูปหรือ PDF
-  (เช่นใบเสร็จ) ไปโมเดลอ่านภาพเอง เฉพาะเมื่อพนักงานใช้โมเดลหลัก ถ้าพนักงานเลือกโมเดลเอง (เช่น `step-long`) จะไม่ถูกเปลี่ยน
+  (เช่นใบเสร็จ ภาพถ่ายเอกสาร หน้า PDF สแกนที่ Desktop ส่งเป็นภาพ) ไปโมเดลอ่านภาพเอง เมื่อพนักงานใช้โมเดลหลัก
+  หรือโมเดลที่ตั้ง `"vision": false` (อ่านภาพไม่ได้) ถ้าพนักงานเลือกโมเดลอื่นที่อ่านภาพได้เองจะไม่ถูกเปลี่ยน
+  ตั้ง `"vision": true` ที่โมเดลอ่านภาพ `/v1/models` จะบอก Desktop (`architecture.input_modalities` มี `image`)
+  ว่าโมเดลไหนรับภาพได้ Desktop จึงขึ้นว่า "ให้ AI อ่านภาพ" ใช้ได้ แทน "ยังไม่ยืนยัน"
   `fallback` ส่งต่อให้โมเดลสำรอง 1 ครั้งเมื่อผู้ให้บริการของตัวหลักล่ม หนาแน่น หรือไม่มีเจ้าที่ผ่านเงื่อนไข ZDR
   (ไม่ส่งต่อเมื่อเครดิตหรือโควตาหมด) ตัวอย่างใน `deploy/ai-gateway/ai-gateway.trial-routing.example.json`
-- **ข้อมูล**: ทุกคำขอส่ง `provider: { zdr: true, data_collection: "deny" }` และรายชื่อผู้ให้บริการที่อนุญาต (`providers`)
+- **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
+  เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
+  reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
+  stream เดียวที่จบด้วยคำตอบ ทุกรอบบันทึกค่าใช้จ่ายแยกกัน หมดทางแล้วส่งท้ายเดิมออกไป (client ขึ้น `PROVIDER_STREAM_INCOMPLETE`
+  เหมือนเดิม) log `ai stream empty answer <model> <finish_reason> reasoning=<chars>` ทุกครั้ง
+- **ข้อมูล**: คำขอแชตผ่าน OpenRouter ส่ง `provider: { zdr: true, data_collection: "deny" }` และรายชื่อผู้ให้บริการที่อนุญาต (`providers`)
   ส่งชื่อผู้ใช้ไป OpenRouter เป็นรหัสแฮชเท่านั้น ไม่มีอีเมล ไม่มีการเก็บหรือ log ข้อความคำถาม/คำตอบที่ไหนเลย
 - **เงิน**: เพดานรายเดือน (ตามเวลาไทย) ต่อคน ต่อหน่วยงาน และทั้งองค์กร ถึงเพดานแล้วได้ 429 `quota_exceeded`
   (Desktop แสดงว่าโควตาหมด ไม่ใช่ให้ลงชื่อใหม่) ค่าใช้จ่ายใช้ตัวเลข `usage.cost` ที่ OpenRouter รายงาน ถ้าไม่มีใช้ราคาในไฟล์ตั้งค่า
@@ -48,6 +56,29 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
 | GET    | `/v1/admin/usage`      | รายงานหน่วยงานและรายคน (ผู้ดูแล)        |
 
 ทุก path ใช้ได้ทั้งที่ราก และใต้ `/ai` (เช่น `/ai/v1/models`) คำขอที่มี header `Origin` (มาจากหน้าเว็บ) ถูกปฏิเสธ
+
+## ทดลอง OpenRouter รุ่นฟรีด้วยข้อมูลสังเคราะห์
+
+ปิดไว้โดยค่าเริ่มต้น ให้ผู้ดูแลระบบอนุมัติโมเดลและข้อความสังเคราะห์ก่อนตั้ง
+`freeTrial.approved: true` ใน `ai-gateway.json` ตัวอย่างส่วนตั้งค่าที่ยังปิดอยู่
+
+```json
+{
+  "freeTrial": {
+    "approved": false,
+    "upstream": "example/test-model:free",
+    "syntheticPrompt": "แต่งประโยคภาษาไทยหนึ่งประโยคเกี่ยวกับดาวเคราะห์สมมติ"
+  }
+}
+```
+
+ตั้ง `OPENROUTER_FREE_TRIAL_KEY_FILE` ให้ชี้ไปยังไฟล์ key ทดลองแยก (สิทธิ์ 600)
+คงการตั้งค่า ZDR ของบัญชีหลักไว้ ถ้าบัญชีหลักจำกัดให้ใช้ ZDR ให้ใช้บัญชีสำหรับทดลองที่แยกจากบัญชีหลัก
+ผู้ดูแลที่ลงชื่อเข้าใช้เรียก `POST /v1/admin/openrouter/free-trial` จากฝั่งเซิร์ฟเวอร์ด้วย
+`{"consent":true}` เพื่อยอมรับว่าผู้ให้บริการอาจเก็บข้อความหรือนำไปฝึกโมเดล
+ส่งเฉพาะข้อความที่อนุมัติในไฟล์ตั้งค่า คำขอรับเพียงฟิลด์ `consent`
+ทดลองได้ทีละหนึ่งคำขอ และระบบตรวจราคาเป็นศูนย์จากแค็ตตาล็อกก่อนส่งทุกครั้ง
+ตั้ง `approved: false` เพื่อปิดการทดลองสำหรับคำขอใหม่
 
 ## ตั้งค่า OpenRouter (เจ้าของบัญชีทำเอง)
 
@@ -84,6 +115,90 @@ tailscale funnel --bg --set-path /ai http://127.0.0.1:8788
 
 **ให้ Cloud Workspace ใช้ด้วย**: ใน environment ของ `npm run gateway` ตั้ง `STEP_AI_BASE_URL=http://127.0.0.1:8788/v1`,
 `STEP_AI_MODEL=step-chat`, `STEP_AI_INTERNAL_SECRET=<ค่าเดียวกัน>` และเอา `STEP_AI_KEY` ออก
+ตั้ง `STEP_AI_MAX_OUTPUT_TOKENS` ให้เท่ากับ `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` (เช่น `32000`)
+ถ้าไม่ตั้ง engine จะขอคำตอบได้ไม่เกิน 8,192 token และร่างยาวเช่น TOR จะถูกตัด Desktop อ่านค่านี้จาก `/v1/models` เอง
+
+**แชตยาว (หน้าต่าง context)**: ใส่ `contextWindow` ให้แต่ละโมเดลใน `ai-gateway.json` (เช่น `128000`, ไม่เกินหน้าต่างจริงของ
+upstream) `/v1/models` จะส่งเป็น `context_length` ให้ Desktop และตั้ง `STEP_AI_CONTEXT_WINDOW` ใน environment ของ
+`npm run gateway` เป็นค่าเดียวกัน (มีสองโมเดลให้ใช้ค่าที่น้อยกว่า) ถ้าไม่ตั้ง engine ไม่รู้ขนาดของ `step-chat` จึงย่อแชตตั้งแต่
+48,000 token ตั้งแล้ว engine ใช้ 60% ของหน้าต่าง (128k → ราว 76,800 token, เพดาน 160,000) ค่าใช้จ่ายต่อรอบของแชตยาวจะสูงขึ้น
+ตามจำนวน token ที่ส่ง ดูใน ledger ก่อนเพิ่มเกิน 128k
+
+งานเอกสารทางการ (หน้าร่างเอกสาร หรือ Skill หนังสือราชการ TOR และบันทึกเสนอ) ใช้โมเดล `step-long` ให้เอง ตามกฎเดียวกับ Desktop
+เพราะเพดานคำตอบของ `step-chat` (8,192 token) สั้นเกินสำหรับร่างเอกสารยาว ไฟล์ตั้งค่า AI Gateway จึงต้องมีโมเดลชื่อ `step-long`
+Workspace ขอคำตอบจาก `step-long` ได้ถึง 32,000 token (ค่าเริ่มต้นของ engine คือ 8,192) โดย AI Gateway ยังตัดตามเพดานในไฟล์ตั้งค่าของตัวเอง
+โมเดล Cloud Workspace ที่ผู้ดูแลเลือกในหน้าตั้งค่าใช้แทนเฉพาะโมเดลแชตหลัก ไม่แทน `step-long`
+ตั้ง `STEP_AI_DOCUMENT_MODEL=none` ใน environment ของ Gateway เพื่อให้ทุกงานใช้ `STEP_AI_MODEL` เหมือนเดิม
+
+## ดูยอดและเปลี่ยนโมเดลจากเว็บ
+
+บน Cloud Workspace ที่เชื่อมกับ AI gateway ตามค่าด้านบน เปิด **การตั้งค่า → ผู้ดูแลระบบ → OpenRouter**
+บัญชีผู้ดูแลต้องอยู่ใน `STEP_ADMINS` ของทั้งสองบริการ หน้าเว็บอ่านยอดใช้ วงเงิน และวงเงินคงเหลือของคีย์จาก `GET /api/v1/key`
+โดยใช้คีย์เรียกโมเดลเดิม เครดิตรวมของบัญชีอ่านจาก `GET /api/v1/credits` (เครดิตที่ซื้อหักยอดใช้)
+ตั้ง `OPENROUTER_MANAGEMENT_KEY_FILE` ในบริการ **ai-gateway** ให้ชี้ไปยังไฟล์ Management Key ของบัญชีเดียวกัน
+ที่บริการอ่านได้และมีสิทธิ์ 0600 แล้วรีสตาร์ตบริการ ตัวเลขแสดงเป็น USD และโหลดใหม่ได้จากหน้าเว็บ
+
+ค้นหาโมเดลด้วยชื่อหรือรหัสได้ในหน้าตั้งค่า รายการรวมโมเดลที่ตั้งไว้กับแคตตาล็อกสดจาก `GET /api/v1/models`
+ที่รับและตอบเป็นข้อความและมีราคา token ที่อ่านได้ AI Gateway เก็บแคตตาล็อกไว้ 5 นาทีและแสดงราคาเป็น USD ต่อหนึ่งล้าน token
+โมเดลในแคตตาล็อกต้องผ่านผู้ให้บริการที่องค์กรอนุญาต รวมทั้ง Zero Data Retention และวงเงินเดิม
+หาก OpenRouter หาปลายทางที่ตรงกฎไม่ได้ คำขอจะแจ้งข้อผิดพลาด
+
+เมื่อกด “บันทึกโมเดล” ตัวเลือกมีผลกับคำขอ AI ขององค์กรจาก Cloud Workspace และเก็บไว้ใน `STEP_DATA_ROOT/cloud-model`
+เลือก “ตามการตั้งค่าเซิร์ฟเวอร์” เพื่อกลับไปใช้ `STEP_AI_MODEL` เส้นทางอ่านรูปและ PDF ที่ตั้งไว้มีลำดับก่อนตัวเลือกแชต
+การเรียก AI ขององค์กรจาก Desktop ยังคงใช้รายการโมเดลตามไฟล์ตั้งค่าของ AI Gateway
+
+## คลังความรู้ที่แก้จากเว็บ ให้ Desktop ดึง
+
+เมื่อผู้ดูแลแก้คลังความรู้จากหน้าเว็บ (การตั้งค่า → คลังความรู้ STeP) แต่ละรุ่นจะเก็บไว้ใน `<data ของ Cloud Workspace>/knowledge-org/versions/` ถ้าตั้ง `STEP_KNOWLEDGE_DATA_ROOT` ให้ชี้ไปที่ data ของ Cloud Workspace แล้ว gateway นี้จะส่งรุ่นที่ใช้อยู่ให้ STeP Desktop ได้ทาง
+
+- `GET /v1/knowledge/manifest.json`: manifest SHA-256 รูปแบบเดียวกับ Knowledge Pack ของ Desktop
+- `GET /v1/knowledge/manifest/documents.yaml` และ `GET /v1/knowledge/docs/knowledge/*.md`: เฉพาะไฟล์ที่ manifest ของรุ่นนั้นระบุไว้
+
+ต้องล็อกอิน Google ขององค์กรและอยู่ในรายชื่อที่เชิญเหมือนคำขอ AI ถ้ายังไม่มีคลังที่แก้จากเว็บจะตอบ 404 `knowledge_not_managed` และ Desktop จะใช้แหล่งเดิมต่อไป บริการนี้ต้องอ่านไฟล์ 0600 ของ Cloud Workspace ได้ จึงต้องรันด้วย uid เดียวกัน (บน ik-node-01 คือ 1000)
+
+## ใช้ Local LLM ใน Cloud Workspace
+
+เปิดเซิร์ฟเวอร์โมเดล OpenAI-compatible เช่น Ollama หรือ llama.cpp ให้ฟังบน loopback ของเครื่องเดียวกับ Workspace Gateway
+ตั้ง `STEP_LOCAL_AI_BASE_URL` เช่น `http://127.0.0.1:11434/v1` และ `STEP_LOCAL_AI_MODEL` เป็นรหัสโมเดลที่โหลดไว้
+ถ้าเซิร์ฟเวอร์ Local LLM ต้องใช้ Bearer token ให้ตั้ง `STEP_LOCAL_AI_KEY` ในบริการ Gateway แล้วรีสตาร์ตบริการ
+
+ผู้ใช้เลือก **Local LLM** หรือ **AI ขององค์กร** ที่ช่องพิมพ์แชตได้ก่อนส่งแต่ละคำขอ เริ่มต้นใช้ AI ขององค์กร
+คำขอต่อเนื่องใช้บริบทของบทสนทนาเดิมตามการทำงานของแชต การเลือก Local LLM ใช้ปลายทางบนเครื่องนั้น
+หากปลายทางขัดข้อง ระบบแสดงข้อผิดพลาดและให้ผู้ใช้เลือกแหล่ง AI ใหม่เอง งานตั้งเวลาและตรวจใบเสร็จใช้ค่าขององค์กร
+
+## โมเดลทดลองบนเซิร์ฟเวอร์ของเราเอง (เช่น Ollama บน Colab)
+
+โมเดลใน `ai-gateway.json` ที่มี `endpoint` จะไม่ไป OpenRouter แต่ไปที่เซิร์ฟเวอร์ OpenAI-compatible ของเราเอง
+ที่อยู่และ key อยู่ในไฟล์บน server (อ่านใหม่ทุกคำขอ ไม่ต้อง restart) ไม่อยู่ในไฟล์ตั้งค่า แชต หรือ repo
+`allowUsers` ให้เฉพาะคนในรายการเห็นและใช้โมเดลนี้ (Desktop และเว็บ) เซิร์ฟเวอร์ของเราไม่มี ZDR แบบ OpenRouter จึงควรใช้คู่กันเสมอ
+
+```json
+{
+  "id": "step-colab",
+  "label": "Qwen 3.5 9B (ทดลอง)",
+  "upstream": "qwen3.5:9b",
+  "price": { "input": 0, "output": 0 },
+  "maxOutputTokens": 4096,
+  "endpoint": {
+    "baseUrlFile": "/home/itsara/step-ai-gateway/colab/base-url",
+    "keyFile": "/home/itsara/step-ai-gateway/colab/api-key",
+    "connectTimeoutSeconds": 90,
+    "reasoningEffort": "none"
+  },
+  "allowUsers": ["itsara@step.cmu.ac.th"],
+  "fallback": "step-chat",
+  "vision": false
+}
+```
+
+- ใส่/เปลี่ยนที่อยู่: `bash deploy/ai-gateway/set-own-server.sh` (ถาม BASE_URL ทุกครั้ง ถาม key ครั้งแรก หรือเมื่อใส่ `--key`, key พิมพ์แล้วไม่แสดง)
+  สคริปต์ตรวจ `/models` ให้ทันทีและบอกว่า 401 = key ไม่ตรง, 502/530 = Tunnel หรือ Ollama ไม่ทำงาน
+- ไม่มีไฟล์ที่อยู่, ที่อยู่ไม่ใช่ https, key ไฟล์ไม่ใช่ chmod 600, เซิร์ฟเวอร์ตอบ 5xx/404/429 หรือไม่เริ่มตอบใน `connectTimeoutSeconds`
+  คำขอไปที่ `fallback` 1 ครั้ง (เช่น `step-chat`) ผู้ใช้ไม่เห็น error
+- คำขอที่ส่งไปมีเฉพาะฟิลด์ OpenAI ปกติ ไม่มี `provider` / `user` / `usage` ของ OpenRouter บันทึกในยอดใช้เป็น $0 (ตาม `price`)
+- โมเดลที่มี `allowUsers` ตั้งเป็น `default` หรือ `routes.images` ไม่ได้ `vision: false` ส่งรูปไปโมเดลอ่านรูปขององค์กรแทน
+- Quick tunnel (`trycloudflare.com`) เปลี่ยนที่อยู่ทุกครั้งที่ Colab เริ่มใหม่ ถ้าใช้นานควรทำ named tunnel กับโดเมนขององค์กรให้ที่อยู่คงที่
+- Colab ฟรีไม่อนุญาตให้รันเป็น server ให้ผู้อื่นใช้ และเอกสารที่ส่งไปประมวลผลบนเครื่องของ Google จึงเหมาะกับการทดลองของผู้ดูแลเท่านั้น
 
 ## ประมาณค่าใช้จ่าย (ราคาจาก OpenRouter `/api/v1/models` วันที่ 18 พ.ย. 2026)
 

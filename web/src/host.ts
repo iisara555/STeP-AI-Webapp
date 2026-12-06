@@ -9,9 +9,40 @@ export class ApiError extends Error {
     super(code);
   }
 }
+export type HostQuestion = { id: string; sessionId: string; question: string; options: string[] };
+export type HostWorkspaceEvent = {
+  type: string;
+  sessionId?: string;
+  text?: string;
+  count?: number;
+  status?: string;
+  code?: string;
+  /** With `plan`: the conversation's approved plan and its progress (Gateway PlanView). */
+  plan?: WorkPlanView;
+};
+/** A conversation's approved plan and its progress, as the Gateway's PlanView. */
+export type WorkPlanView = {
+  goal: string;
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  approvedAt?: string;
+  run?: {
+    status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
+    rounds: number;
+    maxRounds: number;
+    reason?: string;
+  };
+};
+/** A conversation's notebook (สมุดงาน): the employee's notes and the STeP documents its answers used. */
+export type ChatNotebook = { notes: { text: string; at: string }[]; documents: string[] };
 export interface Host {
   demo: boolean;
   call<T = unknown>(action: string, input?: Record<string, unknown>): Promise<T>;
+  /** Receives partial text already delivered by the Cloud event stream. Other hosts use run.read. */
+  watchRunText?(id: string, listener: (text: string) => void): () => void;
+  /** Receives open ask_user questions pushed by the Cloud event stream. */
+  watchQuestions?(listener: (questions: HostQuestion[]) => void): () => void;
+  /** Receives normalized workspace runtime events (delta, discard, activity, run, question). */
+  watchEvents?(listener: (event: HostWorkspaceEvent) => void): () => void;
   upload(path: string, file: File): Promise<void>;
   download(path: string): Promise<Blob>;
   signIn(): Promise<void>;

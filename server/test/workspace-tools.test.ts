@@ -1,14 +1,78 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
 import { workspaceInstructions, workspaceToolsHost } from '../src/workspace-tools.ts';
 import { runtimeEnv } from '../src/workspace/process-driver.ts';
+import { withGoogle } from '../src/google-tool.ts';
 
 const tool = (name: string, input: string, args?: Record<string, unknown>) =>
   '```step-tool\n' + JSON.stringify({ tool: name, input, ...(args ? { args } : {}) }) + '\n```';
+
+test('an Excel request recovers from malformed tool JSON and saves a usable workbook', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-excel-create-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const spec = {
+    sheets: [
+      {
+        name: 'งบทดสอบ',
+        columns: [
+          { label: 'รหัส', type: 'text' },
+          { label: 'ยอด', type: 'currency' },
+        ],
+        rows: [['00123', 150]],
+        formulas: [{ cell: 'B3', formula: 'SUM(B2:B2)' }],
+      },
+    ],
+  };
+  const runtime: Runtime = async () => ({
+    adapter: {
+      run: async (prompt: string, _connection: unknown, context: any) => {
+        if (!context.system?.includes('Tools in this Cloud Workspace')) return 'คำตอบทั่วไป';
+        if (!prompt.includes('<tool_results>')) return '```step-tool\n{"tool":"sheet_create",\n```';
+        if (!prompt.includes('required-in-spreadsheet-application'))
+          return tool('sheet_create', 'งบทดสอบ.xlsx', { spec });
+        return 'สร้างไฟล์ งบทดสอบ.xlsx แล้ว';
+      },
+    } as any,
+    context: { cwd: files, env: {} },
+  });
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: { filesDir: files },
+  });
+  engine.store.put('connection', 'central', {
+    id: 'central',
+    provider: 'compatible',
+    mode: 'api',
+    ready: true,
+  });
+  try {
+    const session = engine.store.create('central', 'cc');
+    await engine.work.run(session.id, 'ทำไฟล์ Excel งบทดสอบจากข้อมูลสังเคราะห์', '', true, undefined, 'chat');
+    const saved = engine.store.session(session.id);
+    assert.match(
+      saved.messages.at(-1)?.text || '',
+      /สร้างไฟล์ งบทดสอบ\.xlsx แล้ว/,
+      JSON.stringify(saved.runs?.at(-1)?.steps?.flatMap((step) => step.tools || [])),
+    );
+    const { default: ExcelJS } = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load((await readFile(join(files, 'งบทดสอบ.xlsx'))) as never);
+    const sheet = workbook.getWorksheet('งบทดสอบ')!;
+    assert.equal(sheet.getCell('A2').value, '00123');
+    assert.equal(sheet.getCell('B2').value, 150);
+    assert.deepEqual(sheet.getCell('B3').value, { formula: 'SUM(B2:B2)' });
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('the Cloud Workspace policy turns on only the tool loop; every other risky feature stays off', () => {
   assert.equal(serverPolicy().features.toolLoop, false);
@@ -55,7 +119,7 @@ test('a Workspace run reads a STeP document and its own file on the server, then
     const session = engine.store.create('central', 'cc');
     await engine.work.run(
       session.id,
-      'ชื่อผู้ซื้อในใบเสร็จต้องเป็นอะไร เทียบกับ notes.md',
+      'ช่วยตรวจสอบจากไฟล์ notes.md และเทียบกับชื่อผู้ซื้อในใบเสร็จ STeP',
       '',
       true,
       undefined,
@@ -68,6 +132,95 @@ test('a Workspace run reads a STeP document and its own file on the server, then
     assert.ok(used.some((t) => t.tool === 'reference' && t.ok));
     assert.ok(used.some((t) => t.tool === 'files' && t.ok));
     assert.ok(prompts.some((prompt) => prompt.includes('0994000423179')));
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Synthetic provider and synthetic Google: nothing leaves the process.
+test('with a connected account, the AI can read only the Google services granted through the Gateway', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-workspace-google-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const systems: string[] = [];
+  const prompts: string[] = [];
+  let step = 0;
+  const runtime: Runtime = async () => ({
+    adapter: {
+      run: async (prompt: string, _connection: unknown, context: any) => {
+        systems.push(context.system || '');
+        prompts.push(prompt);
+        if (!context.system?.includes('google_workspace')) return 'อ่าน Google ไม่ได้ในคำขอนี้';
+        step++;
+        if (step === 1)
+          return tool('google_workspace', 'calendar.events', {
+            params: {
+              calendarId: 'primary',
+              timeMin: '2026-11-30T00:00:00+07:00',
+              timeMax: '2026-11-30T23:59:59+07:00',
+            },
+          });
+        if (step === 2) return tool('google_workspace', 'gmail.list');
+        assert.match(prompt, /ประชุมทีม \(สังเคราะห์\)/);
+        return 'วันนี้มีประชุมทีม 10:00';
+      },
+    } as any,
+    context: { cwd: files, env: {} },
+  });
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: { filesDir: files },
+    publicSearch: async () => '',
+  });
+  engine.store.put('connection', 'central', {
+    id: 'central',
+    provider: 'compatible',
+    mode: 'api',
+    ready: true,
+  });
+  const reads: { operation: string; params?: Record<string, unknown> }[] = [];
+  try {
+    const session = engine.store.create('central', 'cc');
+    await withGoogle(
+      { account: 'alice@step.example', services: ['calendar-read'] },
+      async (operation, params) => {
+        reads.push({ operation, params });
+        return {
+          items: [{ summary: 'ประชุมทีม (สังเคราะห์)', start: { dateTime: '2026-11-30T10:00:00+07:00' } }],
+        };
+      },
+      () => engine.work.run(session.id, 'วันนี้ฉันมีนัดอะไรบ้าง', '', true, undefined, 'chat'),
+    );
+    const done = engine.store.session(session.id);
+    assert.equal(done.status, 'review', JSON.stringify(done.runs?.at(-1)));
+    assert.match(done.messages.at(-1)?.text || '', /ประชุมทีม/);
+    assert.deepEqual(reads, [
+      {
+        operation: 'calendar.events',
+        params: {
+          calendarId: 'primary',
+          timeMin: '2026-11-30T00:00:00+07:00',
+          timeMax: '2026-11-30T23:59:59+07:00',
+          calendarShape: 'events',
+        },
+      },
+    ]);
+    const used = done.runs?.at(-1)?.steps?.flatMap((step) => step.tools || []) || [];
+    assert.ok(used.some((t) => t.tool === 'google_workspace' && t.ok));
+    // Gmail was not allowed: the tool refuses it without asking the Gateway.
+    assert.ok(used.some((t) => t.tool === 'google_workspace' && !t.ok));
+    assert.ok(
+      systems.some((text) => /google_workspace: the employee has connected .*\(Calendar\)/.test(text)),
+    );
+
+    // Without an active connection the runtime has no Google tool.
+    systems.length = 0;
+    await engine.work.run(session.id, 'แล้วพรุ่งนี้ล่ะ', '', true, undefined, 'chat');
+    assert.ok(systems.length && systems.every((text) => !text.includes('google_workspace')));
+    assert.equal(reads.length, 1);
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });
@@ -219,5 +372,75 @@ test('the Gateway switch STEP_WORKSPACE_TOOLS=0 reaches the runtime; nothing els
   } finally {
     if (before === undefined) delete process.env.STEP_WORKSPACE_TOOLS;
     else process.env.STEP_WORKSPACE_TOOLS = before;
+  }
+});
+
+// Synthetic workbook only. Excel and CSV files read as STeP Desktop 0.6.48 attaches them: exact column totals from the
+// host, the "รวม" row and SUM subtotal left out, identifier columns never summed, every row privacy-checked.
+test('Excel and CSV files come with Desktop’s host totals, without counting the total row twice', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-workspace-sheets-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('งบโครงการ');
+  sheet.addRow(['สรุปงบประมาณโครงการ ปี 2569']);
+  sheet.addRow(['รหัสโครงการ', 'โครงการ', 'งบประมาณ']);
+  sheet.addRow([1100100001, 'อบรมผู้ประกอบการ', 1_200_000]);
+  sheet.addRow([1100100002, 'จัดงานแสดงสินค้า', 800_000]);
+  sheet.addRow([1100100003, 'บ่มเพาะสตาร์ทอัพ', 2_500_000]);
+  sheet.addRow(['', 'รวม', { formula: 'SUM(C3:C5)', result: 4_500_000 }]);
+  await book.xlsx.writeFile(join(files, 'budget.xlsx'));
+  const secret = new ExcelJS.Workbook();
+  const rows = secret.addWorksheet('a');
+  rows.addRow(['ชื่อ', 'งบประมาณ']);
+  for (let i = 0; i < 150; i++) rows.addRow([i === 140 ? 'secret' : `คน ${i}`, i]);
+  await secret.xlsx.writeFile(join(files, 'hidden.xlsx'));
+  await writeFile(join(files, 'items.csv'), 'รายการ,จำนวนเงิน\nก,100\nข,250\nรวม,350\n');
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const host = workspaceToolsHost(
+    {
+      query: 'q',
+      request: 'q',
+      sessionId: 's',
+      team: 'cc',
+      connection: {} as any,
+      contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+      signal: controller.signal,
+      cancel() {},
+      activity() {},
+      search: async () => '',
+    },
+    engine.harness,
+    {
+      filesDir: files,
+      privacy: (text) => ({
+        action: text.includes('secret') ? 'block-external' : 'pass',
+        redactedText: text,
+      }),
+    },
+  );
+  const run = (input: string) => host.execute({ tool: 'files', input }, controller.signal) as Promise<any>;
+  try {
+    const xlsx = await run('budget.xlsx');
+    assert.match(xlsx.text, /## ชีต: งบโครงการ/);
+    assert.match(xlsx.text, /หัวเรื่องชีต: สรุปงบประมาณโครงการ ปี 2569/);
+    // 1,200,000 + 800,000 + 2,500,000, not doubled by the SUM row; the project codes are not a column total.
+    assert.match(xlsx.text, /\| งบประมาณ \| 3 \| 4,500,000 \|/);
+    assert.match(xlsx.text, /ข้ามแถวสรุป\/สูตรรวม 1 แถว/);
+    assert.doesNotMatch(xlsx.text, /\| รหัสโครงการ \| \d/);
+    // A row the AI would not even see in the preview still has to pass the privacy check.
+    await assert.rejects(() => run('hidden.xlsx'), /PRIVACY_REVIEW_REQUIRED/);
+    const csv = await run('items.csv');
+    assert.match(csv.text, /^รายการ,จำนวนเงิน/);
+    assert.match(csv.text, /\| จำนวนเงิน \| 2 \| 350 \|/);
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });

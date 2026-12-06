@@ -1,12 +1,16 @@
 // Who is calling the Gateway (ADR 0001 §3): a Google account of the organization's domain that has been invited.
 // The bearer is a Google ID token; the Gateway keeps no password and no Google access to the user's data.
 import { createPublicKey, verify, type webcrypto } from 'node:crypto';
+import { googlePhotoUrl } from './photos.ts';
 
 export type Identity = {
   /** Stable id from Google's `sub`; the folder name under users/ (UserId in workspace/contract.ts). */
   userId: string;
   email: string;
   admin: boolean;
+  /** The Google account's name and photo, present only when the caller signed in with an ID token just now. */
+  name?: string;
+  picture?: string;
 };
 
 /** Returns the caller, or null when the request carries no acceptable credential. */
@@ -77,7 +81,15 @@ export function googleIdTokenAuth(options: GoogleAuthOptions): Authenticator {
     )
       return null;
     if (!(await options.invited()).has(email)) return null;
-    return { userId: `g${claims.sub}`, email, admin: admins.has(email) };
+    const name = typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '';
+    const picture = googlePhotoUrl(claims.picture);
+    return {
+      userId: `g${claims.sub}`,
+      email,
+      admin: admins.has(email),
+      ...(name ? { name } : {}),
+      ...(picture ? { picture } : {}),
+    };
   };
 }
 

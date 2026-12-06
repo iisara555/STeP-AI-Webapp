@@ -1,0 +1,25 @@
+# STeP Cloud Workspace Gateway on the host (systemd --user), so each Workspace runtime can run in its own
+# systemd scope + Bubblewrap sandbox. Docker blocks the user namespaces Bubblewrap needs (docs/runtime-sandbox.md).
+#
+#   install -Dm644 deploy/gateway-host/step-gateway.service ~/.config/systemd/user/step-gateway.service
+#   systemctl --user daemon-reload && systemctl --user enable --now step-gateway
+[Unit]
+Description=STeP Cloud Workspace Gateway (runtime sandbox)
+After=network-online.target step-ai-gateway.service
+
+[Service]
+WorkingDirectory=%h/step-gateway-host
+# gateway.env with host paths (STEP_DATA_ROOT, STEP_INVITES_FILE ...); never in Git.
+EnvironmentFile=%h/step-gateway-trial/gateway-host.env
+Environment=PATH=%h/.local/node-v24/bin:/usr/local/bin:/usr/bin:/bin
+Environment=STEP_RUNTIME_SANDBOX=systemd
+ExecStart=%h/.local/node-v24/bin/node --import tsx --import ./server/src/register.mjs server/src/gateway/main.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+# The Gateway alone; each runtime has its own scope and limits (STEP_RUNTIME_MEMORY_MAX ...).
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target

@@ -6,18 +6,31 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const PREFIX = 'stepint';
 const MAX_TTL_MS = 7 * 86_400_000;
+const MAX_ADMIN_TTL_MS = 5 * 60_000;
 
-export type InternalIdentity = { userId: string; email: string };
+export type InternalIdentity = { userId: string; email: string; scope?: 'admin' };
 
 export function internalTokens(secret: string, now: () => number = Date.now) {
   if (secret.length < 32) throw new Error('STEP_AI_INTERNAL_SECRET must be at least 32 characters');
   const mac = (payload: string) => createHmac('sha256', secret).update(payload).digest('base64url');
+  const issue = (who: { userId: string; email: string }, ttlMs: number, scope?: 'admin') => {
+    const payload = Buffer.from(
+      JSON.stringify({
+        u: who.userId,
+        e: who.email.toLowerCase(),
+        x: now() + ttlMs,
+        ...(scope ? { s: scope } : {}),
+      }),
+    ).toString('base64url');
+    return `${PREFIX}.${payload}.${mac(payload)}`;
+  };
   return {
-    sign(who: InternalIdentity, ttlMs = MAX_TTL_MS) {
-      const payload = Buffer.from(
-        JSON.stringify({ u: who.userId, e: who.email.toLowerCase(), x: now() + Math.min(ttlMs, MAX_TTL_MS) }),
-      ).toString('base64url');
-      return `${PREFIX}.${payload}.${mac(payload)}`;
+    sign(who: { userId: string; email: string }, ttlMs = MAX_TTL_MS) {
+      return issue(who, Math.min(Math.max(1_000, ttlMs), MAX_TTL_MS));
+    },
+    /** Short-lived admin-scoped token for Gateway admin forwarding (cannot run chat or image generation). */
+    signAdmin(who: { userId: string; email: string }, ttlMs = 60_000) {
+      return issue(who, Math.min(Math.max(1_000, ttlMs), MAX_ADMIN_TTL_MS), 'admin');
     },
     /** The identity inside a valid, unexpired token, or null. */
     verify(token: string): InternalIdentity | null {
@@ -33,10 +46,15 @@ export function internalTokens(secret: string, now: () => number = Date.now) {
           !/^g[0-9]{1,40}$/.test(claims.u) ||
           typeof claims.e !== 'string' ||
           typeof claims.x !== 'number' ||
-          claims.x < now()
+          claims.x < now() ||
+          (claims.s !== undefined && claims.s !== 'admin')
         )
           return null;
-        return { userId: claims.u, email: claims.e };
+        return {
+          userId: claims.u,
+          email: claims.e,
+          ...(claims.s === 'admin' ? { scope: 'admin' as const } : {}),
+        };
       } catch {
         return null;
       }

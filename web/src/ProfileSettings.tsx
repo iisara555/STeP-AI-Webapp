@@ -14,11 +14,35 @@ import {
   type Personality,
 } from '../../packages/harness-core/src/assistant-profile.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
+import { isProfilePhoto } from '../../packages/harness-core/src/profile-photo.ts';
 import { Avatar, Busy } from './components.tsx';
+import { cloudMode } from './gateway.ts';
 import type { ViewProps } from './App.tsx';
 
 type Draft = ReturnType<typeof normalizeProfile>;
 const initial = (name: string) => name.trim().slice(0, 1).toUpperCase();
+const cloud = cloudMode();
+
+async function profilePhoto(file: File) {
+  if (file.size > 12 * 1024 * 1024 || !/\.(png|jpe?g|webp)$/i.test(file.name))
+    throw new Error('FILE_INVALID');
+  const image = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  try {
+    const side = Math.min(image.width, image.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('FILE_INVALID');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 192, 192);
+    ctx.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 192, 192);
+    const jpeg = canvas.toDataURL('image/jpeg', 0.8);
+    if (!isProfilePhoto(jpeg)) throw new Error('FILE_INVALID');
+    return jpeg;
+  } finally {
+    image.close();
+  }
+}
 // Prepared examples from Desktop Settings: one request, worded in each style. No AI is called.
 const example = (d: Draft) =>
   d.interaction_style === 'witty'
@@ -44,15 +68,41 @@ export function ProfileSettings({
 }: ViewProps & { onSaved: () => void }) {
   const stored = data.profiles?.find((p) => p.tenant_id === tenant);
   const [draft, setDraft] = useState<Draft>(normalizeProfile(stored || DEFAULT_PROFILE));
+  const [picture, setPicture] = useState(stored?.avatar_image ?? '');
+  const [reading, setReading] = useState(false);
+  const [photoError, setPhotoError] = useState(false);
   const [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const fallback = initial(draft.display_name || data.user.name || data.user.email || 'S');
-  const changed = JSON.stringify(draft) !== JSON.stringify(normalizeProfile(stored || DEFAULT_PROFILE));
+  const changed =
+    picture !== (stored?.avatar_image ?? '') ||
+    JSON.stringify(draft) !== JSON.stringify(normalizeProfile(stored || DEFAULT_PROFILE));
+  const pickPhoto = async (file: File) => {
+    setReading(true);
+    setPhotoError(false);
+    try {
+      setPicture(await profilePhoto(file));
+      set('avatar', '');
+    } catch {
+      setPhotoError(true);
+    } finally {
+      setReading(false);
+    }
+  };
+  const pickDrawing = (id: string) => {
+    setPicture('');
+    setPhotoError(false);
+    set('avatar', id);
+  };
   const save = async () => {
     setBusy(true);
     try {
-      await host.call<MemberProfile>('profile.save', { tenant, ...draft });
+      await host.call<MemberProfile>('profile.save', {
+        tenant,
+        ...draft,
+        ...(cloud ? { avatar_image: picture } : {}),
+      });
       await refresh();
       onSaved();
     } catch (e) {
@@ -76,25 +126,41 @@ export function ProfileSettings({
       <h2>โปรไฟล์และทีม</h2>
       <div className="settings-card">
         <div className="profile-summary">
-          <Avatar id={draft.avatar} fallback={fallback} className="large" />
+          <Avatar id={draft.avatar} picture={picture} fallback={fallback} className="large" />
           <button type="button" aria-expanded={picker} onClick={() => setPicker(!picker)}>
             เปลี่ยนรูป
           </button>
         </div>
         {picker && (
           <div className="avatar-section">
-            <p className="small muted">
-              เลือกภาพวาดที่ชอบ ภาพเป็นลายเส้นประกอบ ไม่ใช่รูปถ่ายของใคร เก็บเฉพาะภาพที่เลือกไว้กับบัญชีของคุณ
-            </p>
+            {cloud && (
+              <label className="profile-photo-upload">
+                อัปโหลดรูปโปรไฟล์ (JPG, PNG หรือ WebP)
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  disabled={busy || reading}
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void pickPhoto(file);
+                  }}
+                />
+                {photoError && (
+                  <small role="alert">เปิดรูปไม่ได้ เลือก JPG, PNG หรือ WebP ขนาดไม่เกิน 12 MB</small>
+                )}
+              </label>
+            )}
             <div className="avatar-picker" role="radiogroup" aria-label="รูปโปรไฟล์">
               <button
                 type="button"
                 role="radio"
-                aria-checked={!draft.avatar}
+                aria-checked={!draft.avatar && !picture}
                 aria-label="ใช้ตัวอักษรแรกของชื่อ"
                 title="ใช้ตัวอักษรแรกของชื่อ"
                 className="avatar-option"
-                onClick={() => set('avatar', '')}
+                disabled={reading || busy}
+                onClick={() => pickDrawing('')}
               >
                 <Avatar fallback={fallback} />
               </button>
@@ -104,11 +170,12 @@ export function ProfileSettings({
                     key={id}
                     type="button"
                     role="radio"
-                    aria-checked={draft.avatar === id}
+                    aria-checked={draft.avatar === id && !picture}
                     aria-label={`ภาพที่ ${i + 1}`}
                     title={`ภาพที่ ${i + 1}`}
                     className="avatar-option"
-                    onClick={() => set('avatar', id)}
+                    disabled={reading || busy}
+                    onClick={() => pickDrawing(id)}
                   >
                     <Avatar id={id} fallback="" />
                   </button>
@@ -240,12 +307,11 @@ export function ProfileSettings({
           ))}
         </div>
         <p className="small muted">
-          ชื่อเรียก ทีม และสไตล์นี้ส่งไปกับคำขอถึง AI เพื่อจัดถ้อยคำ หน้ายืนยันก่อนส่งจะแจ้งทุกครั้ง
-          ผู้ดูแลองค์กรไม่เห็นข้อมูลนี้
+          ชื่อเรียก ทีม และสไตล์นี้ส่งไปกับคำขอถึง AI เพื่อจัดถ้อยคำ ผู้ดูแลองค์กรไม่เห็นข้อมูลนี้
         </p>
       </div>
       <div className="settings-save">
-        <button className="primary" disabled={busy || !changed} onClick={() => void save()}>
+        <button className="primary" disabled={busy || reading || !changed} onClick={() => void save()}>
           {busy ? <Busy label="" /> : <Check size={16} />}
           บันทึกโปรไฟล์และผู้ช่วย
         </button>

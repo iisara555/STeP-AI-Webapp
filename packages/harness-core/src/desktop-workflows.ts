@@ -1,5 +1,10 @@
-import { DOCUMENT_TOOLS, documentRequest, documentTool } from '../vendor/desktop/document-tools.ts';
-export { DOCUMENT_TOOLS };
+import {
+  DOCUMENT_TOOLS,
+  documentRequest,
+  documentTool,
+  fieldExample,
+} from '../vendor/desktop/document-tools.ts';
+export { DOCUMENT_TOOLS, fieldExample };
 export type PreparedWork = {
   title: string;
   draft: string;

@@ -1,3 +1,5 @@
+import type { DraftNode } from '../vendor/desktop/draft.ts';
+
 export type Visibility = 'private' | 'workspace';
 export type MemberRole = 'owner' | 'admin' | 'member';
 export interface AiService {
@@ -61,6 +63,7 @@ export interface MemberProfile {
   display_name: string;
   team: string;
   avatar: string;
+  avatar_image?: string;
   assistant_name: string;
   chat_language: 'auto' | 'th' | 'en';
   personality: 'coworker' | 'professional' | 'concise' | 'custom';
@@ -96,8 +99,14 @@ export interface Conversation {
   title: string;
   version: number;
   draft: string;
+  draft_document?: DraftNode;
+  draft_versions?: { revision: number; at: string }[];
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
+  /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */
+  status?: string;
+  /** Cloud Workspace: pinned to the top of the task list, as on Desktop. */
+  pinned?: boolean;
 }
 export interface SourceRef {
   id: string;
@@ -112,7 +121,18 @@ export interface ChatMessage {
   body: string;
   sources: SourceRef[];
   created_at: string;
+  /** Cloud Workspace: the answer's place in the engine's conversation, which a rating names. */
+  index?: number;
+  /** Cloud Workspace: Desktop's rating of an answer. */
+  feedback?: 'good' | 'fix';
+  /** Cloud Workspace: how long the answer took (ms). */
+  ms?: number;
+  /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
+  thinking?: unknown;
 }
+/** The inference source for a Cloud Workspace chat request. */
+export type AiSource = 'organization' | 'local';
+
 export interface Run {
   id: string;
   tenant_id: string;
@@ -127,6 +147,8 @@ export interface Run {
   created_at: string;
   /** The document tool a chat run drafted with, read from its input. */
   document_tool?: string | null;
+  /** Cloud Workspace: the run's latest short progress line, as Desktop's working line shows it. */
+  activity?: string;
 }
 export interface Skill {
   tenant_id?: string;

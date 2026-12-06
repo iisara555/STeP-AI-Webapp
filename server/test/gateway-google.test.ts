@@ -1,0 +1,567 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AuditEntry } from '../src/gateway/audit.ts';
+import type { Authenticator, Identity } from '../src/gateway/auth.ts';
+import { GoogleService, type CloudGoogleService } from '../src/gateway/google.ts';
+import { createGateway } from '../src/gateway/http.ts';
+import { MorningBriefService } from '../src/gateway/morning-brief.ts';
+import { RunService } from '../src/gateway/runs.ts';
+import { RuntimeManager } from '../src/workspace/manager.ts';
+import { heldDriver } from './support/held-driver.ts';
+
+const CLIENT = 'synthetic-client.apps.googleusercontent.com';
+const REFRESH = 'synthetic-refresh-token-never-real';
+const KEY = Buffer.alloc(32, 7);
+const jwt = (claims: object) =>
+  ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
+
+/** Google, as far as the Gateway talks to it: token, revoke, Calendar and Tasks. All synthetic. */
+function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[] } = {}) {
+  const calls: { url: string; body?: string; authorization?: string }[] = [];
+  const revoked: string[] = [];
+  let refreshFails = false;
+  const json = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const fetcher = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? String(init.body) : undefined;
+    const authorization = new Headers(init?.headers).get('authorization') ?? undefined;
+    calls.push({ url, body, authorization });
+    if (url === 'https://oauth2.googleapis.com/revoke') {
+      revoked.push(new URLSearchParams(body).get('token') ?? '');
+      return json(200, {});
+    }
+    if (url === 'https://oauth2.googleapis.com/token') {
+      const form = new URLSearchParams(body);
+      if (form.get('grant_type') === 'refresh_token')
+        return refreshFails
+          ? json(400, { error: 'invalid_grant' })
+          : json(200, { access_token: 'access-2', expires_in: 3600 });
+      return json(200, {
+        access_token: 'access-1',
+        refresh_token: REFRESH,
+        expires_in: 3600,
+        scope:
+          options.scope ??
+          'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/tasks.readonly',
+        id_token: jwt({
+          aud: CLIENT,
+          email: options.email ?? 'alice@step.example',
+          email_verified: true,
+        }),
+      });
+    }
+    if (init?.method === 'POST' && url.startsWith('https://www.googleapis.com/calendar/v3/calendars/'))
+      return json(200, { id: 'event_demo_1', htmlLink: 'https://calendar.example/event_demo_1' });
+    if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events'))
+      return json(200, { items: options.events ?? [] });
+    if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists'))
+      return json(200, { items: [{ id: 'list1', title: 'งานของฉัน' }] });
+    if (url.startsWith('https://tasks.googleapis.com/tasks/v1/lists/list1/tasks'))
+      return json(200, { items: [{ title: 'ส่งรายงาน (สังเคราะห์)', due: '2026-11-30T00:00:00.000Z' }] });
+    return json(404, {});
+  }) as typeof fetch;
+  return {
+    fetcher,
+    calls,
+    revoked,
+    failRefresh() {
+      refreshFails = true;
+    },
+  };
+}
+
+async function setup(google = fakeGoogle(), now = { value: Date.UTC(2026, 10, 30, 2, 30) }) {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-google-'));
+  const audit: AuditEntry[] = [];
+  const service = new GoogleService({
+    dataRoot,
+    clientId: CLIENT,
+    clientSecret: 'synthetic-secret',
+    redirectUri: 'https://app.example/gateway/api/google/callback',
+    tokenKey: KEY,
+    audit: (entry) => audit.push(entry),
+    fetch: google.fetcher,
+    now: () => now.value,
+  });
+  const brief = new MorningBriefService({
+    dataRoot,
+    google: service,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  return { dataRoot, service, brief, audit, google, now };
+}
+
+/** Connects alice as Google would after she agrees, returning the state from the consent URL. */
+async function connect(
+  service: GoogleService,
+  services: readonly CloudGoogleService[] = ['calendar-read', 'tasks-read'],
+) {
+  const { url } = service.begin('alice', 'alice@step.example', [...services]);
+  const state = new URL(url).searchParams.get('state')!;
+  await service.callback(new URLSearchParams({ state, code: 'synthetic-code' }));
+  return url;
+}
+
+test('connecting asks Google for read-only scopes with PKCE, and keeps the grant encrypted in the person’s file', async () => {
+  const { dataRoot, service, google, audit } = await setup();
+  try {
+    const url = new URL(await connect(service));
+    assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+    const scope = url.searchParams.get('scope')!.split(' ');
+    assert.deepEqual(scope, [
+      'openid',
+      'email',
+      'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+      'https://www.googleapis.com/auth/calendar.events.readonly',
+      'https://www.googleapis.com/auth/tasks.readonly',
+    ]);
+    assert.ok(
+      scope.every((s) => !/compose|send|modify|\/calendar$|\/drive$|\/tasks$/.test(s)),
+      'nothing that writes',
+    );
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(url.searchParams.get('login_hint'), 'alice@step.example');
+    const exchange = new URLSearchParams(google.calls.find((c) => c.url.endsWith('/token'))!.body);
+    assert.equal(exchange.get('client_secret'), 'synthetic-secret');
+    assert.ok(exchange.get('code_verifier')!.length >= 43);
+
+    assert.deepEqual(await service.state('alice'), {
+      status: 'ready',
+      services: ['calendar-read', 'tasks-read'],
+      email: 'alice@step.example',
+    });
+    const file = join(dataRoot, 'users', 'alice', 'google.json');
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    const raw = await readFile(file, 'utf8');
+    assert.ok(!raw.includes(REFRESH) && !raw.includes('access-1'), 'no token in clear');
+    assert.ok(!JSON.stringify(audit).includes(REFRESH));
+    assert.deepEqual(await service.state('bob'), { status: 'none', services: [] });
+
+    // A state is good once.
+    const state = new URL(url).searchParams.get('state')!;
+    await assert.rejects(service.callback(new URLSearchParams({ state, code: 'again' })), {
+      code: 'GOOGLE_LOGIN_FAILED',
+    });
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('another Google account than the signed-in one is refused and its grant revoked', async () => {
+  const { dataRoot, service, google } = await setup(fakeGoogle({ email: 'someone@elsewhere.example' }));
+  try {
+    await assert.rejects(connect(service), { code: 'GOOGLE_ACCOUNT_MISMATCH' });
+    assert.deepEqual(google.revoked, [REFRESH]);
+    assert.equal((await service.state('alice')).status, 'none');
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('reads are Desktop’s read operations of granted services only; pause, expired grant and disconnect', async () => {
+  const { dataRoot, service, google } = await setup();
+  try {
+    await assert.rejects(service.read('alice', { operation: 'tasks.lists', params: {} }), {
+      code: 'GOOGLE_NOT_CONNECTED',
+    });
+    await connect(service);
+    const lists = (await service.read('alice', { operation: 'tasks.lists', params: {} })) as {
+      items: unknown[];
+    };
+    assert.equal(lists.items.length, 1);
+    assert.equal(google.calls.at(-1)!.authorization, 'Bearer access-1');
+    await assert.rejects(service.read('alice', { operation: 'gmail.list', params: {} }), {
+      code: 'GOOGLE_SCOPE_MISSING',
+    });
+    await assert.rejects(service.read('alice', { operation: 'gmail.send', body: {} } as never), {
+      code: 'GOOGLE_OPERATION_UNSUPPORTED',
+    });
+    await assert.rejects(service.read('alice', { operation: 'tasks.list', params: { tasklistId: '../x' } }), {
+      code: 'INVALID_GOOGLE_INPUT',
+    });
+
+    await service.control('alice', 'paused');
+    await assert.rejects(service.read('alice', { operation: 'tasks.lists', params: {} }), {
+      code: 'GOOGLE_PAUSED',
+    });
+    await service.control('alice', 'ready');
+
+    // A new process has no access token; the refresh token is refused at Google: connect again.
+    const again = new GoogleService({
+      dataRoot,
+      clientId: CLIENT,
+      clientSecret: 'synthetic-secret',
+      redirectUri: 'https://app.example/gateway/api/google/callback',
+      tokenKey: KEY,
+      audit: () => {},
+      fetch: google.fetcher,
+    });
+    google.failRefresh();
+    await assert.rejects(again.read('alice', { operation: 'tasks.lists', params: {} }), {
+      code: 'GOOGLE_REAUTH_REQUIRED',
+    });
+    assert.equal((await again.state('alice')).status, 'reauth_required');
+
+    await again.control('alice', 'disconnect');
+    assert.deepEqual(google.revoked, [REFRESH]);
+    assert.equal((await again.state('alice')).status, 'none');
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('สรุปเช้านี้ reads today’s Calendar and Tasks after the OK and summarizes them as Desktop does', async () => {
+  const events = [
+    {
+      summary: 'ประชุมทีม (สังเคราะห์)',
+      start: { dateTime: '2026-11-30T10:00:00+07:00' },
+      end: { dateTime: '2026-11-30T11:00:00+07:00' },
+      hangoutLink: 'https://meet.google.com/abc-defg-hij',
+    },
+    {
+      summary: 'นัดซ้อน (สังเคราะห์)',
+      start: { dateTime: '2026-11-30T10:30:00+07:00' },
+      end: { dateTime: '2026-11-30T11:30:00+07:00' },
+    },
+  ];
+  // 08:30 in Thailand: before the default 09:00 the card is not due yet.
+  const now = { value: Date.UTC(2026, 10, 30, 1, 30) };
+  const { dataRoot, service, brief, audit } = await setup(fakeGoogle({ events }), now);
+  try {
+    assert.equal((await brief.state('alice')).available, false);
+    await connect(service);
+    let state = await brief.state('alice');
+    assert.deepEqual([state.available, state.due, state.tasks, state.time], [true, false, true, '09:00']);
+    now.value = Date.UTC(2026, 10, 30, 2, 5);
+    state = await brief.state('alice');
+    assert.equal(state.due, true);
+    assert.equal(state.brief, undefined, 'nothing is read before the OK');
+
+    state = await brief.run('alice', true);
+    assert.equal(state.brief!.date, '2026-11-30');
+    assert.deepEqual(
+      state.brief!.events.map((e) => [e.title, e.conflict]),
+      [
+        ['ประชุมทีม (สังเคราะห์)', true],
+        ['นัดซ้อน (สังเคราะห์)', true],
+      ],
+    );
+    assert.equal(state.brief!.events[0].meet, 'https://meet.google.com/abc-defg-hij');
+    assert.deepEqual(
+      state.brief!.dueToday.map((t) => t.title),
+      ['ส่งรายงาน (สังเคราะห์)'],
+    );
+    assert.equal(state.remembered, true);
+    assert.ok(!JSON.stringify(audit).includes('ประชุม'), 'the audit never holds what was read');
+
+    state = await brief.dismiss('alice');
+    assert.deepEqual([state.due, state.brief], [false, undefined]);
+    state = await brief.settings('alice', { time: '07:30', remembered: false });
+    assert.deepEqual([state.time, state.remembered], ['07:30', false]);
+    await assert.rejects(brief.run('bob', false), { code: 'GOOGLE_NOT_CONNECTED' });
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('the Google routes: connect URL, Google’s redirect back to the app, state and brief', async () => {
+  const { dataRoot, service, brief } = await setup();
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const audit = () => {};
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, audit),
+    authenticate,
+    audit,
+    origin: 'https://app.example',
+    google: service,
+    morningBrief: brief,
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: 'Bearer alice', 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  try {
+    assert.deepEqual(await (await call('GET', '/api/google')).json(), {
+      configured: true,
+      status: 'none',
+      services: [],
+    });
+    assert.equal((await call('POST', '/api/google/connect', { services: ['chat'] })).status, 400);
+    const { url } = await (await call('POST', '/api/google/connect', { services: ['calendar-read'] })).json();
+    const state = new URL(url).searchParams.get('state')!;
+
+    // Google's redirect carries no credential; the browser lands back on the app's Google settings.
+    const back = await fetch(`${base}/api/google/callback?state=${state}&code=synthetic`, {
+      redirect: 'manual',
+    });
+    assert.equal(back.status, 303);
+    assert.equal(back.headers.get('location'), 'https://app.example/settings?tab=google&google=connected');
+    const bad = await fetch(`${base}/api/google/callback?state=forged&code=x`, { redirect: 'manual' });
+    assert.equal(
+      bad.headers.get('location'),
+      'https://app.example/settings?tab=google&google=GOOGLE_LOGIN_FAILED',
+    );
+
+    assert.equal((await (await call('GET', '/api/google')).json()).status, 'ready');
+    assert.equal((await (await call('POST', '/api/brief/run', {})).json()).brief.date, '2026-11-30');
+    assert.equal((await call('PUT', '/api/brief', { time: '9am' })).status, 400);
+    assert.equal((await call('PUT', '/api/google', { state: 'disconnect' })).status, 200);
+    assert.equal((await call('POST', '/api/brief/run', {})).status, 409);
+    assert.equal((await fetch(base + '/api/brief')).status, 401);
+  } finally {
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('interactive runs use the owner’s saved scopes on demand and respect a paused connection', async () => {
+  const { dataRoot, service, audit, google } = await setup();
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+    bob: { userId: 'bob', email: 'bob@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const server = createGateway({ manager, runs, authenticate, audit: (e) => audit.push(e), google: service });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const events = {
+    calendarId: 'primary',
+    timeMin: '2026-11-30T00:00:00+07:00',
+    timeMax: '2026-11-30T23:59:59+07:00',
+  };
+  try {
+    const ws = await (await call('alice', 'POST', '/api/workspaces', { name: 'งาน' })).json();
+    // Not connected yet: asking for Google is refused before any run starts.
+    assert.equal(
+      (await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'นัดวันนี้', useGoogle: true }))
+        .status,
+      409,
+    );
+    await connect(service, ['calendar-read']);
+
+    const beforeAsk = google.calls.length;
+    const allowed = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'วันนี้มีประชุมไหม' })
+    ).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(runtime.asks.at(-1)!.google, {
+      account: 'alice@step.example',
+      services: ['calendar-read'],
+    });
+    assert.equal(google.calls.length, beforeAsk, 'starting a run does not fetch Google data');
+    const read = (sessionId: string, operation = 'calendar.events', params: unknown = events) =>
+      runtime.host('googleRead', { sessionId, operation, params });
+    assert.deepEqual(await read(allowed.sessionId), { items: [] });
+    await assert.rejects(read(allowed.sessionId, 'gmail.list', {}), { code: 'GOOGLE_SCOPE_MISSING' });
+    await assert.rejects(read(allowed.sessionId, 'calendar.createEvent', {}), {
+      code: 'GOOGLE_OPERATION_UNSUPPORTED',
+    });
+    await assert.rejects(runtime.host('readFile', { path: '/etc/passwd' }), { code: 'TOOL_UNAVAILABLE' });
+    await service.control('alice', 'paused');
+    await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_PAUSED' });
+    runtime.answer(allowed.sessionId, 'วันนี้ไม่มีนัด');
+    // Wait for the run to finish, not for a fixed time: CI machines can be slower.
+    while (runs.googleRun('alice', ws.id, allowed.sessionId))
+      await new Promise((done) => setTimeout(done, 5));
+    // Reads are tied to a running conversation.
+    await assert.rejects(read(allowed.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    // Ordinary chat still starts while the connection is paused.
+    const plain = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, {
+        text: 'ทั่วไป',
+        sessionId: allowed.sessionId,
+      })
+    ).json();
+    while (runtime.asks.length < 2) await new Promise((done) => setTimeout(done, 5));
+    assert.equal(runtime.asks.at(-1)!.google, undefined);
+    await assert.rejects(read(plain.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+    runtime.answer(plain.sessionId, 'ตอบ');
+
+    const reads = audit.filter((e) => e.action === 'google.read');
+    assert.deepEqual(
+      reads.map((e) => [e.outcome, e.code]),
+      [
+        ['read', undefined],
+        ['failed', 'GOOGLE_SCOPE_MISSING'],
+        ['failed', 'GOOGLE_OPERATION_UNSUPPORTED'],
+        ['failed', 'GOOGLE_PAUSED'],
+      ],
+    );
+    assert.ok(!JSON.stringify(audit).includes('primary'), 'no read details in the audit');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a Gmail message reaches the run as its decoded text, as on Desktop', async () => {
+  const body = Buffer.from('สวัสดีครับ (สังเคราะห์)').toString('base64url');
+  const google = fakeGoogle({
+    scope:
+      'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly',
+  });
+  const base = google.fetcher;
+  google.fetcher = (async (input: string | URL, init?: RequestInit) =>
+    String(input).startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages/m1')
+      ? new Response(
+          JSON.stringify({
+            id: 'm1',
+            payload: {
+              mimeType: 'text/plain',
+              headers: [{ name: 'Subject', value: 'นัดประชุม' }],
+              body: { data: body, size: 40 },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      : base(input, init)) as typeof fetch;
+  const { dataRoot, service } = await setup(google);
+  try {
+    await connect(service, ['gmail-read']);
+    const message = JSON.stringify(
+      await service.read('alice', { operation: 'gmail.get', params: { messageId: 'm1' } }),
+    );
+    assert.match(message, /สวัสดีครับ \(สังเคราะห์\)/);
+    assert.ok(!message.includes(body), 'no raw MIME data');
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('without Google configured the page says so', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-google-none-'));
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    authenticate: async () => ({ userId: 'alice', email: 'alice@step.example', admin: false }),
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    assert.equal((await (await fetch(base + '/api/google')).json()).configured, false);
+    assert.equal((await fetch(base + '/api/brief')).status, 404);
+  } finally {
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a confirmed Calendar write from a run reaches Google; scheduled and finished runs cannot write', async () => {
+  const scope =
+    'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events';
+  const { dataRoot, service, audit, google } = await setup(fakeGoogle({ scope }));
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const server = createGateway({ manager, runs, authenticate, audit: (e) => audit.push(e), google: service });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const event = {
+    operation: 'calendar.createEvent',
+    params: { calendarId: 'calendar@step.example' },
+    body: {
+      summary: '(TA TB) แผนงานสังเคราะห์',
+      start: '2026-12-08T14:00:00+07:00',
+      end: '2026-12-08T15:00:00+07:00',
+      attendees: ['ta@step.example'],
+    },
+  };
+  try {
+    await connect(service, ['calendar']);
+    const ws = await (await call('alice', 'POST', '/api/workspaces', { name: 'งาน' })).json();
+    const run = await (
+      await call('alice', 'POST', `/api/workspaces/${ws.id}/runs`, { text: 'ลงปฏิทินองค์กรให้หน่อย' })
+    ).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    const write = (sessionId: string, request: Record<string, unknown> = event) =>
+      runtime.host('googleWrite', { sessionId, ...request });
+
+    assert.deepEqual(await write(run.sessionId), {
+      id: 'event_demo_1',
+      htmlLink: 'https://calendar.example/event_demo_1',
+    });
+    const posted = google.calls.find((c) => c.url.includes('/calendars/calendar%40step.example/events'));
+    assert.ok(posted?.url.endsWith('?sendUpdates=all'));
+    assert.equal(JSON.parse(posted!.body!).summary, '(TA TB) แผนงานสังเคราะห์');
+    // A read operation sent as a write is refused.
+    await assert.rejects(
+      write(run.sessionId, {
+        operation: 'calendar.events',
+        params: {
+          calendarId: 'primary',
+          timeMin: '2026-12-08T00:00:00+07:00',
+          timeMax: '2026-12-09T00:00:00+07:00',
+        },
+      }),
+      { code: 'GOOGLE_OPERATION_UNSUPPORTED' },
+    );
+    runtime.answer(run.sessionId, 'ลงนัดแล้ว');
+    while (runs.googleRun('alice', ws.id, run.sessionId)) await new Promise((done) => setTimeout(done, 5));
+    // Writes are tied to a running conversation.
+    await assert.rejects(write(run.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    // A scheduled run may read but never write: nobody is there to confirm.
+    const scheduled = await runs.start('alice', ws.id, {
+      text: 'สรุปนัดเช้านี้',
+      google: { account: 'alice@step.example', services: ['calendar'] },
+      scheduled: { title: 'สรุปนัดเช้านี้' },
+    });
+    assert.ok(runs.googleRun('alice', ws.id, scheduled.sessionId));
+    await assert.rejects(write(scheduled.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+
+    assert.deepEqual(
+      audit.filter((e) => e.action === 'google.write').map((e) => [e.outcome, e.code]),
+      [
+        ['written', undefined],
+        ['failed', 'GOOGLE_OPERATION_UNSUPPORTED'],
+      ],
+    );
+    assert.ok(!JSON.stringify(audit).includes('แผนงานสังเคราะห์'), 'no event details in the audit');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

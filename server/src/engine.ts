@@ -6,11 +6,13 @@ import { pathToFileURL } from 'node:url';
 import { Store } from '../../harness/desktop/electron/store.ts';
 import { WorkService, type Harness } from '../../harness/desktop/electron/service.ts';
 import { defaultPolicy, type Policy } from '../../harness/desktop/electron/policy.ts';
+import { KnowledgePackManager } from '../../harness/desktop/electron/knowledge-pack.ts';
 import { searchPublicWeb } from '../../harness/desktop/electron/public-search.ts';
 import type { ProviderAdapter, ProviderContext } from '../../harness/desktop/electron/providers.ts';
 import type { Connection, RunEvent } from '../../harness/desktop/src/types.ts';
 import { PUBLIC_WEB_INSTRUCTIONS, publicWebHost, type PublicWebOptions } from './public-web.ts';
 import { workspaceInstructions, workspaceToolsHost } from './workspace-tools.ts';
+import { parseOrgEmailDomains, wrapOrgEmailPrivacy } from './org-email-privacy.ts';
 import { inWebFirstRun } from './web-search/evidence.ts';
 
 export const HARNESS_ROOT = resolve(import.meta.dirname, '../../harness');
@@ -40,6 +42,9 @@ export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: bo
   ] as const)
     policy.features[off] = false;
   policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
+  // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
+  // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
+  policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
   return policy;
 }
 
@@ -60,7 +65,18 @@ export type EngineOptions = {
   /** Explicit per-run consent for the public-only CLI trial; absent for Workspace runtimes. */
   publicWeb?: { fetchPage?: PublicWebOptions['fetchPage'] };
   /** A Cloud Workspace's read-only tool loop over its own files folder (workspace-tools.ts). */
-  workspaceTools?: { filesDir: string };
+  workspaceTools?: {
+    filesDir: string;
+    allowWeb?: () => boolean;
+    browserUrl?: string;
+    fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
+    renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
+    onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+  };
+  /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
+  knowledgePackDir?: string;
+  /** Ask the employee a structured question with options (ask_user card). */
+  ask?: Harness['ask'];
 };
 
 const load = (root: string, path: string) => import(pathToFileURL(join(root, path)).href);
@@ -73,6 +89,8 @@ export async function createEngine({
   root = HARNESS_ROOT,
   publicWeb,
   workspaceTools,
+  knowledgePackDir,
+  ask,
   publicSearch = (query, signal) => searchPublicWeb(query, signal, policy.network?.proxyUrl),
 }: EngineOptions) {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -85,9 +103,15 @@ export async function createEngine({
     load(root, 'src/modules/skills/catalog.js'),
   ]);
   const store = new Store(join(dataDir, 'workspace.sqlite'));
+  const knowledgePack = knowledgePackDir
+    ? new KnowledgePackManager(knowledgePackDir, root, () => policy)
+    : undefined;
   if (!store.settings().workspace) store.put('settings', 'main', { ...store.settings(), workspace: dataDir });
   // As in electron/main.ts, without the Vault masking (vault is off on the server) and without Electron paths.
-  const scanText = (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options);
+  const scanText = wrapOrgEmailPrivacy(
+    (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options),
+    parseOrgEmailDomains(process.env.STEP_ORG_EMAIL_DOMAINS),
+  );
   const harness: Harness = {
     permissionMode: () => 'ask',
     memoryDir: () => dataDir,
@@ -113,8 +137,14 @@ export async function createEngine({
       return found;
     },
     catalog: skillCatalog.createSkillCatalog(root),
-    documentMetadata: routing.loadDocumentContextMetadata,
-    documentCatalog: routing.loadDocumentCatalog,
+    ...(knowledgePack ? { knowledgeRoot: () => knowledgePack.activeRoot() } : {}),
+    ...(ask ? { ask } : {}),
+    documentMetadata: knowledgePack
+      ? (ids) => knowledgePack.overlayDocumentMetadata(ids, routing.loadDocumentContextMetadata)
+      : routing.loadDocumentContextMetadata,
+    documentCatalog: knowledgePack
+      ? async () => (await knowledgePack.overlayDocumentCatalog()) || routing.loadDocumentCatalog()
+      : routing.loadDocumentCatalog,
     // A run marked web-first (a current public question with the organization's search) answers without tools.
     toolLoop: () => Boolean((publicWeb || workspaceTools) && policy.features.toolLoop && !inWebFirstRun()),
     ...(publicWeb && policy.features.toolLoop
@@ -125,11 +155,21 @@ export async function createEngine({
         }
       : workspaceTools && policy.features.toolLoop
         ? {
-            toolInstructions: () => workspaceInstructions(workspaceTools.filesDir, scanText),
+            toolInstructions: () =>
+              workspaceInstructions(workspaceTools.filesDir, scanText, {
+                webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
+              }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
                 privacy: (text) => scanText(text),
                 filesDir: workspaceTools.filesDir,
+                history: store,
+                allowWeb: workspaceTools.allowWeb ?? (() => true),
+                proxyUrl: policy.network?.proxyUrl,
+                ...(workspaceTools.browserUrl ? { browserUrl: workspaceTools.browserUrl } : {}),
+                ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
+                ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
+                ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
               }),
           }
         : {}),
