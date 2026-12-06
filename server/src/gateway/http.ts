@@ -127,6 +127,17 @@ const RestoreKnowledge = z.object({ version: z.number().int().min(1).max(1_000_0
 const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
+const MemberBillingReport = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  users: z.array(
+    z.object({
+      email: z.string(),
+      inputTokens: z.number().nonnegative(),
+      outputTokens: z.number().nonnegative(),
+      spentUsd: z.number().nonnegative(),
+    }),
+  ),
+});
 
 const BODY_LIMIT = 64 * 1024;
 /** A draft of DRAFT_MAX Thai characters is up to three bytes each, plus JSON escaping. */
@@ -501,6 +512,25 @@ export function createGateway(options: GatewayOptions) {
     return { ...result, configured: true, defaultModel: ai.model };
   };
 
+  const memberBilling = async (who: Identity) => {
+    const ai = options.organizationAi;
+    if (!ai?.adminToken) return null;
+    try {
+      const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/usage', {
+        headers: { authorization: `Bearer ${ai.adminToken(who)}` },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      return MemberBillingReport.parse(await response.json());
+    } catch {
+      return null;
+    }
+  };
+
   /** Adds (no id) or replaces a knowledge document after the privacy gate; flagged text waits for confirmation. */
   const saveKnowledge = async (who: Identity, id: string | undefined, raw: unknown) => {
     adminOnly(who);
@@ -579,17 +609,31 @@ export function createGateway(options: GatewayOptions) {
         adminOnly(who);
         const today = new Date(now()).toISOString().slice(0, 10);
         const seen = new Map((accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email, a]));
-        const invited = [...(invites ? await invites.list() : new Set<string>())].sort();
+        const [inviteList, billing] = await Promise.all([invites?.list(), memberBilling(who)]);
+        const invited = [...(inviteList ?? [])].sort();
+        const paid = new Map<string, { tokens: number; spentUsd: number }>();
+        for (const entry of billing?.users ?? []) {
+          const email = entry.email.toLowerCase();
+          const sum = paid.get(email) ?? { tokens: 0, spentUsd: 0 };
+          sum.tokens += entry.inputTokens + entry.outputTokens;
+          sum.spentUsd += entry.spentUsd;
+          paid.set(email, sum);
+        }
         return {
           recentDays: RECENT_DAYS,
           editable: Boolean(invites),
+          billingMonth: billing?.month ?? null,
           members: await Promise.all(
             invited.map(async (email) => {
               const account = seen.get(email);
+              const entry = paid.get(email.toLowerCase());
               return {
                 email,
                 admin: admins.has(email),
                 you: email === who.email,
+                ...(billing && (account || entry)
+                  ? { tokens: entry?.tokens ?? 0, spentUsd: entry?.spentUsd ?? 0 }
+                  : {}),
                 ...(account
                   ? {
                       ...(await face(account)),

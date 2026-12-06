@@ -826,6 +826,7 @@ test(
     await expect(page.getByText('บันทึกโมเดลแล้ว')).toBeVisible();
     await page.reload();
     await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('tab', { name: 'AI และเครดิต' }).click();
     await expect(model).toHaveValue(catalogId);
   },
 );
@@ -1107,6 +1108,7 @@ test('administrators view answer ratings and manage feedback without breaking an
     await feedbackSection.getByLabel('กรองตามสถานะความเห็น').selectOption('all');
     await adminPage.reload();
     await adminPage.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await adminPage.getByRole('tab', { name: 'ข้อเสนอแนะ' }).click();
     const persistedCard = adminPage
       .locator('.feedback-admin-item')
       .filter({ hasText: 'คำตอบตัวเลขงบคลาดเคลื่อน' })
@@ -1329,13 +1331,25 @@ test('the administrator sees who is online now, with their photo', async ({ page
   await expect(faces.getByText('สมใจ ทดสอบ')).toBeAttached();
   await expect(faces.getByText('ผู้ดูแล ทดสอบ')).toBeAttached();
   await expect(tile.locator('img')).toHaveCount(2);
+  if (process.env.STEP_SCREENSHOTS)
+    await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
+  await page.getByRole('tab', { name: 'สมาชิก', exact: true }).click();
+  await expect(tile).toHaveCount(0);
   // In the member list the same people carry a green mark; someone never signed in keeps their email and initial.
   const members = page.locator('.cloud-members');
   await expect(members.getByText('สมใจ ทดสอบ')).toBeVisible();
   await expect(members.locator('.presence-dot')).toHaveCount(2);
   await expect(members.getByText('new@step.example')).toBeVisible();
+  await page.getByLabel('เรียงตาม').selectOption('tokens');
+  await expect(members.locator(':scope > div').first()).toContainText('Token 444');
+  await page.getByLabel('เรียงตาม').selectOption('spentUsd');
+  await expect(members.locator(':scope > div').first()).toContainText('0.017');
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).fill('สมใจ');
+  await expect(members.locator(':scope > div')).toHaveCount(1);
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).fill('new@step.example');
+  await expect(members.locator(':scope > div').first()).toContainText('ยังไม่เคยเข้าใช้');
+  await page.getByRole('searchbox', { name: 'ค้นหาสมาชิก' }).clear();
   if (process.env.STEP_SCREENSHOTS) {
-    await tile.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/online-tile-${info.project.name}.png` });
     await members.scrollIntoViewIfNeeded();
     await members.screenshot({
       path: `${process.env.STEP_SCREENSHOTS}/online-members-${info.project.name}.png`,
