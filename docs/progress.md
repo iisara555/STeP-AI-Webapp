@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-08 · ปรับหมุด engine (`harness`) เป็น `desktop-v0.6.56`
+
+- เลื่อน submodule `harness` จาก `desktop-v0.6.55` (`558f614`) เป็น `desktop-v0.6.56` (`109f169`) เพื่อรวมงานใน Harness PR #475 (สารบัญคลังความรู้และค้นหาภาษาไทย), #492 (Shared Creative Methods 11 Skills), #493 (ข้อเสนอ Creative Unit Lead), และ #476/#477/#488/#489
+- ตรวจ `check:engine-pin`, type checks (`web` + `server`), `harness:reference` และ `build` ผ่านครบ
+
 ## 2026-12-07 · แผงผู้ดูแลระบบ ระยะที่ 1 (System Health, Usage/Quotas, Routing/Policy, Audit CSV)
 
 - **ภาพรวมและสถานะเครื่อง (`overview`)**: เพิ่มการตรวจ SearXNG Web Search, Chromium Browser sidecar (พร้อมจำนวนหน้าที่เปิดอยู่) และสถานะคลังความรู้องค์กร (แหล่งที่มา รุ่น และจำนวนเอกสาร)
