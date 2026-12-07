@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-07 · แผงผู้ดูแลระบบ ระยะที่ 1 (System Health, Usage/Quotas, Routing/Policy, Audit CSV)
+
+- **ภาพรวมและสถานะเครื่อง (`overview`)**: เพิ่มการตรวจ SearXNG Web Search, Chromium Browser sidecar (พร้อมจำนวนหน้าที่เปิดอยู่) และสถานะคลังความรู้องค์กร (แหล่งที่มา รุ่น และจำนวนเอกสาร)
+- **การใช้จ่ายและโควตา (`usage`)**: ดูยอดใช้องค์กร/หน่วยงาน/รายบุคคล (USD, บาท, คำขอ) พร้อมปรับโควตาพิเศษรายบุคคล (`runsPerDay`, `maxWorkspaces`) ใน `admin-policy.json` (`0o600`) มีผลทันทีโดยไม่เห็นเนื้อหาแชท
+- **Model Routing และ Tool Policy (`ai`)**: เพิ่มการตั้งค่า `step-chat`, `step-long`, `routes.images` (`ai-routing.json`) และการเปิด/ปิด `webBrowser`, `googleWrite`, `receiptVision` สดพร้อมกล่องยืนยันก่อนบันทึกและลง Audit
+- **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
+- ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
+
 ## 2026-12-07 · OpenThai และพิมพ์ด้วยเสียงในแชต
 
 - ตัวถอดเสียงขององค์กรใช้ OpenThai 2.1 ASR Edge หัว TDT เป็นค่าเริ่มต้น พร้อมตัวเลือก Typhoon เดิมใน `STEP_ASR_MODEL`
