@@ -266,6 +266,37 @@ test('machine checks: any HTTP answer is reachable, no answer is down, and no ke
 
 const PHOTO = 'https://lh3.googleusercontent.com/a/ACg8ocSynthetic=s96-c';
 
+test('members see only current online display names and their own marker', async () => {
+  await withMembers(async ({ call, accounts, clock, invitesFile }) => {
+    accounts.profile('g1', 'alice@step.example', new Date(clock.now).toISOString(), {
+      name: 'อลิซ ทดสอบ',
+      picture: PHOTO,
+    });
+    assert.equal((await call('anonymous', '/api/presence')).status, 401);
+    await call('root', '/api/presence');
+    const response = await call('alice', '/api/presence');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      people: [
+        { name: 'อลิซ ทดสอบ', you: true },
+        { name: 'root', you: false },
+      ],
+    });
+    await call('alice', '/api/presence');
+    clock.now += 3 * 60_000 + 1;
+    assert.deepEqual(await (await call('alice', '/api/presence')).json(), {
+      ok: true,
+      people: [{ name: 'อลิซ ทดสอบ', you: true }],
+    });
+    await writeFile(invitesFile, 'root@step.example\n');
+    assert.deepEqual(await (await call('root', '/api/presence')).json(), {
+      ok: true,
+      people: [{ name: 'root', you: true }],
+    });
+  });
+});
+
 test('the administrator sees who has the app open now, with their Google name and photo', async () => {
   await withMembers(async ({ call, accounts, clock, photoAsks }) => {
     const today = new Date().toISOString().slice(0, 10);

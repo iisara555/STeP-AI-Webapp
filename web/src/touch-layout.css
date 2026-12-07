@@ -30,8 +30,7 @@
 @media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
   .shell {
     height: var(--keyboard-height, 100dvh);
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-      env(safe-area-inset-left);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .login {
     padding-inline: max(var(--space-5), env(safe-area-inset-left))

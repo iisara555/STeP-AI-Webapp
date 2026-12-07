@@ -1,9 +1,9 @@
-// Who has STeP open right now, for the administrator's page. Kept in memory only: any signed-in request (the web
+// Who has STeP open right now. Kept in memory only: any signed-in request (the web
 // app asks /api/presence every minute while it is open) marks the person, and a restart simply starts empty.
 /** A person counts as online for this long after their last request. */
 export const ONLINE_WINDOW_MS = 3 * 60_000;
 
-export type OnlinePerson = { userId: string; email: string; at: number };
+export type OnlinePerson = { userId: string; email: string; name?: string; at: number };
 
 export class Presence {
   private readonly last = new Map<string, OnlinePerson>();
@@ -13,8 +13,9 @@ export class Presence {
     readonly windowMs = ONLINE_WINDOW_MS,
   ) {}
 
-  touch(who: { userId: string; email: string }): void {
-    this.last.set(who.userId, { userId: who.userId, email: who.email, at: this.now() });
+  touch(who: { userId: string; email: string; name?: string }): void {
+    const name = who.name || this.last.get(who.userId)?.name;
+    this.last.set(who.userId, { userId: who.userId, email: who.email, name, at: this.now() });
   }
 
   /** Everyone seen within the window; older entries are dropped. */

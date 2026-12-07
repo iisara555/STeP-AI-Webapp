@@ -13,6 +13,7 @@ import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
 import type {
   AiSource,
+  PresenceMember,
   Snapshot,
   Workspace,
   Conversation,
@@ -112,6 +113,7 @@ export function App() {
   const [data, setData] = useState<Snapshot | null>(null),
     [tenant, setTenant] = useState(''),
     [workspaceId, setWorkspaceId] = useState('');
+  const [onlinePeople, setOnlinePeople] = useState<PresenceMember[]>();
   const [session, setSession] = useState<Conversation | null>(null),
     [skill, setSkill] = useState<Skill | null>(null);
   const [error, setError] = useState<unknown>(null),
@@ -203,6 +205,7 @@ export function App() {
       setDiscardAction(null);
       setAuthGeneration((v) => v + 1);
       setData(null);
+      setOnlinePeople(undefined);
       setSession(null);
       setAiSource('organization');
       setTenant('');
@@ -361,27 +364,41 @@ export function App() {
       .catch(setError)
       .finally(() => setLoading(false));
   }, [signedIn, authReady, refresh, authGeneration]);
-  // Cloud Workspace: while the app is open, a quiet call each minute keeps the person shown as online to the
-  // administrator. Nothing about what they are doing is sent, and a failed call changes nothing on screen.
+  // Refresh the organization's online list while this tab is visible, including when returning to it.
   useEffect(() => {
     if (!gateway || demo || !signedIn || !authReady) return;
-    const ping = () => void host.call('cloud.presence').catch(() => undefined);
+    let active = true;
+    let pending = false;
+    const current = epoch.current;
+    const ping = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const result = await host.call<{ people?: PresenceMember[] }>('cloud.presence');
+        if (active && epoch.current === current) setOnlinePeople(result.people);
+      } catch {
+        if (active && epoch.current === current) setOnlinePeople(undefined);
+      } finally {
+        pending = false;
+      }
+    };
     let refreshing = false;
     const stop = onForeground(() => {
-      ping();
+      void ping();
       if (refreshing) return;
       refreshing = true;
       void refresh()
         .catch(() => undefined)
         .finally(() => (refreshing = false));
     });
-    ping();
+    void ping();
     const timer = setInterval(ping, 60_000);
     return () => {
+      active = false;
       clearInterval(timer);
       stop();
     };
-  }, [host, demo, signedIn, authReady, refresh]);
+  }, [host, demo, signedIn, authReady, authGeneration, refresh]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),
@@ -749,6 +766,7 @@ export function App() {
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
         onFeedback={intake ? () => setReport({}) : undefined}
+        presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspace={(id) => {

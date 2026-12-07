@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronDown,
   FolderOpen,
@@ -8,8 +8,9 @@ import {
   Plus,
   Search,
   Share2,
+  Users,
 } from './icons.tsx';
-import type { Workspace } from '../../packages/harness-core/src/contracts.ts';
+import type { PresenceMember, Workspace } from '../../packages/harness-core/src/contracts.ts';
 import { THEMES, type Theme } from './ThemeSelect.tsx';
 export const mod =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
@@ -34,6 +35,7 @@ export function TitleBar({
   onCreateWorkspace,
   onShare,
   onFeedback,
+  presence,
 }: {
   groups: MenuGroup[];
   theme: Theme;
@@ -49,6 +51,7 @@ export function TitleBar({
   onShare?: () => void;
   /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
   onFeedback?: () => void;
+  presence?: { people?: PresenceMember[] };
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -170,6 +173,7 @@ export function TitleBar({
         <kbd>{mod}K</kbd>
       </button>
       <div className="titlebar-end">
+        {presence && <OnlineMembers people={presence.people} />}
         {onFeedback && (
           <button
             className="titlebar-icon"
@@ -187,5 +191,71 @@ export function TitleBar({
         )}
       </div>
     </header>
+  );
+}
+
+function OnlineMembers({ people }: { people?: PresenceMember[] }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open) panel.current?.focus();
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  const label = people ? `คนออนไลน์ ${people.length} คน` : 'คนออนไลน์';
+  return (
+    <div
+      className="titlebar-presence"
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="titlebar-icon presence-trigger"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <Users size={16} aria-hidden="true" />
+        {people && <span aria-hidden="true">{people.length}</span>}
+      </button>
+      {open && (
+        <>
+          <button className="menu-backdrop" type="button" tabIndex={-1} aria-hidden="true" onClick={close} />
+          <section
+            ref={panel}
+            id={id}
+            className="titlebar-dropdown presence-panel"
+            aria-label="รายชื่อคนออนไลน์"
+            tabIndex={-1}
+          >
+            <strong>{label}</strong>
+            {people?.length ? (
+              <ul>
+                {people.map((person, index) => (
+                  <li key={`${person.name}-${index}`}>
+                    <span>{person.name}</span>
+                    {person.you && <small>คุณ</small>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>{people ? 'ยังไม่มีสมาชิกออนไลน์' : 'ยังโหลดรายชื่อไม่ได้'}</p>
+            )}
+          </section>
+        </>
+      )}
+    </div>
   );
 }

@@ -2,6 +2,7 @@ import type { DraftNode } from '../vendor/desktop/draft.ts';
 
 export type Visibility = 'private' | 'workspace';
 export type MemberRole = 'owner' | 'admin' | 'member';
+export type PresenceMember = { name: string; you: boolean };
 export interface AiService {
   provider: 'gemini' | 'openrouter_free';
   model: string;
