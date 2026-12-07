@@ -6,17 +6,14 @@
 
 ```
 เว็บ (ตัวอัดเสียงของ Desktop) ──► Gateway: ไฟล์เสียงรอคิวใน data/meeting-audio (0600) ──unix socket──►
-ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → Typhoon ASR (sherpa-onnx)
+ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → OpenThai 2.1 ASR Edge (TDT ONNX)
 ──► บทถอดความ ──► Gateway บันทึกเป็นไฟล์ใน Workspace แล้วลบไฟล์เสียงทันที
 ```
 
-- โมเดล: Typhoon ASR Real-Time (SCB 10X, 115M, CC-BY-4.0) ไฟล์ INT8 ONNX และ sherpa-onnx v2.0.3 ชุดเดียวกับ Desktop
-  ติดตั้งด้วยตัวติดตั้งของ Desktop (`harness/desktop/electron/local-whisper.ts`, ตรวจ SHA-256 ทุกไฟล์) ตัวบริการตรวจ
-  SHA-256 ซ้ำทุกครั้งที่เริ่ม ไฟล์ไม่ตรงจะไม่เริ่ม
-- ต่างจาก Desktop หนึ่งจุด: Desktop ตัดเสียงช่วงละ 2 นาที เว็บตัดที่ช่วงเงียบไม่เกิน 25 วินาที เพราะวัดบน ik-node-01
-  (2026-12-05, FLEURS ไทย 20 ประโยค) ป้อนทีละประโยคผิด 8.3% ตัวอักษร แต่ป้อนรวด 230 วินาทีผิด 13.6% (ข้อความหาย)
-  บทถอดความยังขึ้นย่อหน้าใหม่พร้อมเวลา `[mm:ss]` ทุกราว 2 นาทีเหมือน Desktop
-- ความเร็วบน ik-node-01 (4 thread): เร็วกว่าเวลาจริงราว 17 เท่า ประชุม 1 ชั่วโมงราว 3–4 นาที RAM ราว 2 GB ขณะอ่าน
+- ค่าเริ่มต้นคือ OpenThai 2.1 ASR Edge รุ่น `20261205` หัว TDT รันบน CPU ตรวจ SHA-256 ตอนติดตั้งและเริ่มตัวบริการ
+  [โมเดลและสัญญาอนุญาตของ iApp](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205)
+- เลือก Typhoon ASR Real-Time ได้ผ่าน `STEP_ASR_MODEL=typhoon-asr-realtime` ผลเดิมบน ik-node-01 (4 เธรด) คือราว 17 เท่าของเวลาจริงและ RAM ราว 2 GB ส่วน OpenThai ยังรอตรวจบนเครื่องนั้น
+- บทถอดความประชุมขึ้นย่อหน้าใหม่พร้อมเวลา `[mm:ss]` ทุกราว 2 นาที
 - ถอดทีละไฟล์ทั้งเครื่อง (คิวสูงสุด 10 รวมไฟล์ที่กำลังอัปโหลด) แต่ละคนส่งได้ทีละไฟล์ เมื่อยกเลิกงาน
   คิวถัดไปรอให้ตัวถอดเสียงคืนช่องได้สูงสุด 15 วินาที งานถอดเสียงมีเวลาสูงสุด 15 นาที
   โควตา 240 นาทีเสียงต่อคนต่อวัน (`STEP_ASR_MINUTES_PER_DAY`)
@@ -27,18 +24,20 @@
 - backup เก็บบทถอดความใน Workspace และข้ามโฟลเดอร์พักไฟล์เสียง `meeting-audio`
 - เว็บ: ปุ่มไมค์ขึ้นเมื่อเลือก Skill `meeting-summary` หรือเครื่องมือรายงานการประชุม (แบบ Desktop) แนบไฟล์เสียงได้ทุกเมื่อ
   ที่ server มีตัวถอดเสียง ถ้าถอดไม่สำเร็จ แถบอัดเสียงเก็บเสียงไว้ให้ลองใหม่หรือบันทึกลงเครื่อง
+- ปุ่มพิมพ์ด้วยเสียงอยู่ข้างปุ่มส่งในแชต อัดได้สูงสุด 60 วินาทีและใช้คิวเดียวกับการถอดประชุม ข้อความกลับเข้าช่องพิมพ์ให้แก้ก่อนส่ง ผลอยู่ในหน่วยความจำ Gateway 5 นาทีและมีเฉพาะเจ้าของที่อ่านได้
 
 ## Route (Gateway)
 
 - `GET /api/meeting-audio/status` → `{ available, minutesLeft }`
 - `POST /api/workspaces/:ws/meeting-audio?type=<mime>&name=<ชื่อไฟล์ ถ้าเป็นไฟล์ที่เลือก>` body = เสียง (≤ 200 MB) → 202 งาน
+- เพิ่ม `mode=dictation` สำหรับ WAV PCM mono 16 kHz สูงสุด 60 วินาที งานสำเร็จคืน `text` สำหรับช่องแชต
 - `GET /api/meeting-audio/:id`, `POST /api/meeting-audio/:id/cancel` เฉพาะเจ้าของ (คนอื่นได้ 404)
 
 ## ติดตั้งบน ik-node-01 (ต้องให้เจ้าของพิมพ์อนุมัติก่อน)
 
 1. คัดลอก `deploy/thai-asr/` ไปที่ `~/step-thai-asr` ใส่ `STEP_REPO=<checkout ของ Webapp ที่ Gateway ใช้>` ใน `.env`
    แล้ว `mkdir -p engine run`
-2. `docker compose build` แล้ว `docker compose run --rm install` (ดาวน์โหลดราว 190 MB ครั้งเดียว)
+2. `docker compose build` แล้ว `docker compose run --rm install` เพื่อติดตั้ง OpenThai ก่อน restart (ไฟล์โมเดลราว 141 MB)
 3. `docker compose up -d asr` แล้วตรวจ `curl -s --unix-socket run/asr.sock http://asr/health` ได้ `{"ok":true,...}`
 4. ตั้ง `STEP_ASR_SOCKET=/home/<user>/step-thai-asr/run/asr.sock` ในไฟล์ environment ที่ Gateway ใช้ สำหรับ Docker ให้ mount
    `~/step-thai-asr/run` เข้า container ที่ path เดียวกัน สำหรับ systemd ให้คง path บน host ใน `gateway-host.env`
@@ -57,6 +56,7 @@
 - ตรวจ response header ของหน้าเว็บ `:10000` ว่าอนุญาต `microphone=(self)` แล้วเลือก Skill สรุปประชุม อัดเสียงตัวอย่างสั้น ๆ
   กดหยุด และเปิดไฟล์ `.md` ที่แนบเข้าช่องแชต ทดสอบแยกอีกครั้งด้วยการเลือกไฟล์เสียง
 - Browser test ใช้บัญชีสังเคราะห์และเสียงจาก Web Audio ผ่าน `MediaRecorder` จริงของเบราว์เซอร์ จนอ่านไฟล์ `.md` จาก Gateway ได้
+- กดไมค์ข้างปุ่มส่งในแชตทั่วไป พูดแล้วกดหยุด ตรวจว่าข้อความต่อท้ายร่างเดิมและยังแก้ได้ก่อนส่ง
 
 ## ปิด
 

@@ -1098,11 +1098,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             if (!(input.file instanceof Blob)) throw new ApiError('AUDIO_FORMAT_INVALID');
             const query = new URLSearchParams({ type: String(input.type ?? '').slice(0, 100) });
             if (input.name) query.set('name', String(input.name).slice(0, 400));
+            if (input.dictation === true) query.set('mode', 'dictation');
             const response = await gatewayFetch(
               'POST',
               `/api/workspaces/${workspaceId}/meeting-audio?${query}`,
               { file: input.file },
-              10 * 60_000,
+              input.dictation === true ? 30_000 : 10 * 60_000,
             );
             return response.json();
           }

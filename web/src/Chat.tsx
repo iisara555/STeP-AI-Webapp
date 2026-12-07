@@ -60,6 +60,7 @@ import {
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
+import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
@@ -263,7 +264,7 @@ export function Chat({
   const filePicker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const uploadGeneration = useRef<number | null>(null);
-  // Meeting transcription with the organization's Typhoon ASR (docs/meeting-audio.md), Desktop's recorder and bar.
+  // Meeting transcription on the organization's ASR, with Desktop's recorder and bar.
   const [meeting, setMeeting] = useState<{ available: boolean; minutesLeft: number } | null>(null);
   const [transcribing, setTranscribing] = useState<{ name: string; percent?: number; ahead?: number } | null>(
     null,
@@ -288,7 +289,9 @@ export function Chat({
       refreshMeeting();
     },
   });
-  const recordingBusy = recorder.state !== 'idle' || Boolean(transcribing);
+  const [dictating, setDictating] = useState(false);
+  const meetingBusy = recorder.state !== 'idle' || Boolean(transcribing);
+  const recordingBusy = meetingBusy || dictating;
   useEffect(() => {
     const off = host.watchQuestions?.(setQuestions);
     return () => off?.();
@@ -1210,7 +1213,7 @@ export function Chat({
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
-                void send();
+                if (!dictating) void send();
               }}
             >
               {draggingFiles && canAttach && (
@@ -1382,7 +1385,7 @@ export function Chat({
                   }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    void send();
+                    if (!dictating) void send();
                   }
                 }}
                 rows={1}
@@ -1483,6 +1486,24 @@ export function Chat({
                   )}
                 </div>
                 <div className="composer-submit">
+                  {cloud &&
+                    meeting?.available &&
+                    typeof MediaRecorder !== 'undefined' &&
+                    typeof navigator.mediaDevices?.getUserMedia === 'function' && (
+                      <DictationButton
+                        key={session?.id ?? workspace?.id ?? 'home'}
+                        host={host}
+                        workspace={meetingWorkspace.current}
+                        disabled={active || busy || attaching || meetingBusy || meeting.minutesLeft <= 0}
+                        onBusy={setDictating}
+                        onError={fail}
+                        onText={(draft) => {
+                          setText((current) => (current ? `${current}\n${draft}` : draft));
+                          refreshMeeting();
+                          composer.current?.focus();
+                        }}
+                      />
+                    )}
                   {active ? (
                     <button
                       type="button"

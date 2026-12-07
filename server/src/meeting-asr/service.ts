@@ -1,9 +1,6 @@
-// The organization's Thai meeting transcription (docs/meeting-audio.md): Typhoon ASR Real-Time, the model STeP
-// Desktop installs for local transcription, run on the server with Desktop's own pins and installer
-// (harness/desktop/electron/local-whisper.ts, see main.ts). ffmpeg turns any recording into 16 kHz mono audio;
-// it is cut at pauses into pieces of at most 25 seconds (the model drops words on long pieces: 13.6% character
-// errors on one 230-second piece against 8.3% sentence by sentence, measured on the server 2026-12-05), read in
-// batches, and joined into paragraphs that start with their time, as Desktop's transcript does.
+// Thai meeting transcription (docs/meeting-audio.md). ffmpeg converts input to 16 kHz mono WAV;
+// pieces of at most 25 seconds cut at pauses go to the selected model in batches. The result has the same
+// timestamped paragraphs as Desktop.
 //
 // One caller only: the Gateway, over a Unix socket. The container has no network, keeps the audio in its private
 // /tmp only while reading it and logs no file name, words or audio. One recording is read at a time.

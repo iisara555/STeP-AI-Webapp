@@ -1,17 +1,18 @@
 // Meeting transcription in Cloud Workspace, as STeP Desktop's "อัดเสียงประชุม" does (docs/meeting-audio.md). The
 // web sends the recording (or an audio file) once; it waits here, readable by the service user only, until the
-// organization's transcriber on this machine (server/src/meeting-asr, Typhoon ASR) reads it, one recording at a
+// organization's transcriber on this machine (server/src/meeting-asr) reads it, one recording at a
 // time. The transcript is saved as a file in the person's Workspace, in Desktop's transcript layout, and the
 // recording is deleted as soon as it has been read, cancelled or has failed. Nothing about the audio or the words
 // goes to the audit or the log.
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { request, type IncomingMessage } from 'node:http';
 import { extname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pcmOf } from '../meeting-asr/service.ts';
 import type { Audit } from './audit.ts';
 import type { FileStore, StoredFile } from './files.ts';
 import { GatewayError } from './runs.ts';
@@ -27,6 +28,8 @@ export type MeetingAudioJob = {
   progress?: { chunk: number; totalChunks: number; percent: number };
   /** The transcript as saved in the Workspace. */
   file?: StoredFile;
+  /** Plain text returned only to the person dictating a chat message. */
+  text?: string;
   durationSec?: number;
   /** The recording ran past an hour; only the first hour was read. */
   truncated?: boolean;
@@ -41,6 +44,7 @@ type Job = MeetingAudioJob & {
   bytes: number;
   /** The person's own file name, for a picked file; a recording has none. */
   source?: string;
+  dictation: boolean;
   controller: AbortController;
   cancelling?: Promise<void>;
 };
@@ -71,6 +75,8 @@ export type MeetingAudioOptions = {
 };
 
 export const MEETING_AUDIO_MAX_BYTES = 200 * 1024 * 1024;
+const DICTATION_MAX_BYTES = 60 * 16_000 * 2 + 44;
+const KEEP_DICTATION_MS = 5 * 60_000;
 export const DEFAULT_MINUTES_PER_DAY = 240;
 const QUEUE_LIMIT = 10;
 const ASR_TIMEOUT_MS = 15 * 60_000;
@@ -177,7 +183,7 @@ export function transcriptDocument(input: {
     `[บทถอดความจากไฟล์เสียงประชุม: ${input.title}]`,
     `- ขนาดไฟล์เสียง: ${size}`,
     `- ระยะเวลาเสียง: ${minutes} นาที${input.truncated ? ' (ถอดเฉพาะชั่วโมงแรก)' : ''}`,
-    '- ช่องทางถอดเสียง: Typhoon ASR บนเครื่องขององค์กร',
+    '- ช่องทางถอดเสียง: ตัวถอดเสียงบนเครื่องขององค์กร',
     '- หมายเหตุ: ถอดข้อความอัตโนมัติจากไฟล์เสียง โปรดตรวจทานชื่อบุคคล ตัวเลข และมติให้ตรงกับข้อเท็จจริงก่อนนำไปเผยแพร่หรืออ้างอิง',
     '',
     '### เนื้อหาที่ถอดจากบันทึกเสียง',
@@ -241,7 +247,7 @@ export class MeetingAudioService {
     actor: string,
     workspaceId: string,
     body: Readable & { headers?: IncomingMessage['headers'] },
-    input: { type: string; name?: string },
+    input: { type: string; name?: string; dictation?: boolean },
   ): Promise<MeetingAudioJob> {
     if (!this.transcribe) throw new GatewayError('ASR_NOT_CONFIGURED');
     const ext = audioExtension(input.type, input.name);
@@ -250,11 +256,12 @@ export class MeetingAudioService {
     if (this.activeActors.size >= this.queueLimit + Number(Boolean(this.running)))
       throw new GatewayError('ASR_QUEUE_FULL');
     const declared = Number(body.headers?.['content-length'] ?? NaN);
-    if (Number.isFinite(declared) && declared > this.maxBytes) throw new GatewayError('AUDIO_TOO_LARGE');
+    const max = input.dictation ? Math.min(this.maxBytes, DICTATION_MAX_BYTES) : this.maxBytes;
+    if (input.dictation && ext !== 'wav') throw new GatewayError('AUDIO_UNSUPPORTED');
+    if (Number.isFinite(declared) && declared > max) throw new GatewayError('AUDIO_TOO_LARGE');
     this.activeActors.add(actor);
     const id = 'aud_' + randomBytes(16).toString('hex');
     const path = join(this.dir, `${id}.${ext}`);
-    const max = this.maxBytes;
     let size = 0;
     const cap = new Transform({
       transform(chunk: Buffer, _encoding, done) {
@@ -266,6 +273,8 @@ export class MeetingAudioService {
       await this.ready;
       await pipeline(body, cap, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
       if (size < 12) throw new GatewayError('AUDIO_EMPTY');
+      if (input.dictation && !pcmOf(await readFile(path))?.length)
+        throw new GatewayError('AUDIO_FORMAT_INVALID');
     } catch (error) {
       try {
         await rm(path, { force: true });
@@ -283,6 +292,7 @@ export class MeetingAudioService {
       path,
       bytes: size,
       source: input.name ? input.name.slice(0, 120) : undefined,
+      dictation: Boolean(input.dictation),
       controller: new AbortController(),
     };
     this.prune();
@@ -314,12 +324,26 @@ export class MeetingAudioService {
   private own(actor: string, id: string) {
     const job = ID.test(id) ? this.jobs.get(id) : undefined;
     // Someone else's recording reads as missing, never as forbidden.
-    if (!job || job.ownerId !== actor) throw new GatewayError('NOT_FOUND');
+    if (
+      !job ||
+      job.ownerId !== actor ||
+      (job.dictation && job.finishedAt && this.now() - Date.parse(job.finishedAt) >= KEEP_DICTATION_MS)
+    )
+      throw new GatewayError('NOT_FOUND');
     return job;
   }
 
   private view(job: Job): MeetingAudioJob {
-    const { ownerId: _o, path: _p, bytes: _b, source: _s, controller: _c, cancelling: _x, ...shown } = job;
+    const {
+      ownerId: _o,
+      path: _p,
+      bytes: _b,
+      source: _s,
+      controller: _c,
+      cancelling: _x,
+      dictation: _d,
+      ...shown
+    } = job;
     return job.status === 'queued'
       ? { ...shown, ahead: Math.max(0, this.queue.indexOf(job) + Number(Boolean(this.running))) }
       : shown;
@@ -337,6 +361,10 @@ export class MeetingAudioService {
     // The audio goes first, so a job never reads as finished while its recording is still on disk.
     await rm(job.path, { force: true }).catch(() => {});
     Object.assign(job, patch, { finishedAt: new Date(this.now()).toISOString() });
+    if (job.dictation) {
+      const id = job.id;
+      setTimeout(() => this.jobs.delete(id), KEEP_DICTATION_MS).unref();
+    }
     delete job.progress;
     this.activeActors.delete(job.ownerId);
     this.options.audit?.({
@@ -369,6 +397,15 @@ export class MeetingAudioService {
       const done = await this.transcribeJob(job, signal);
       signal.throwIfAborted();
       if (!done?.transcript?.trim()) throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
+      const key = `${job.ownerId}:${this.day()}`;
+      if (job.dictation) {
+        const text = done.transcript.replace(/^\[\d{2}:\d{2}\]\s*/gm, '').trim();
+        if (!text || text.length > 20_000 || done.durationSec > 60 || done.truncated)
+          throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
+        this.minutes.set(key, (this.minutes.get(key) ?? 0) + Math.max(1, Math.ceil(done.durationSec / 60)));
+        await this.finish(job, { status: 'done', text, durationSec: done.durationSec });
+        return;
+      }
       const at = this.now();
       const title = job.source ?? `บันทึกเสียงประชุม-${stamp(Date.parse(job.createdAt))}`;
       const stem = job.source ? job.source.replace(/\.[^.]+$/, '') : `ถอดเสียงประชุม-${stamp(at)}`;
@@ -389,7 +426,6 @@ export class MeetingAudioService {
         job.source ? `${stem} (ถอดเสียง).md` : `${stem}.md`,
         stream,
       );
-      const key = `${job.ownerId}:${this.day()}`;
       this.minutes.set(key, (this.minutes.get(key) ?? 0) + Math.ceil(done.durationSec / 60));
       await this.finish(job, {
         status: 'done',

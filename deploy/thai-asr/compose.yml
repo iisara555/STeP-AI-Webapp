@@ -2,7 +2,7 @@
 # through the socket in ./run, and checks who is signed in. Copy this folder to the server (for example
 # ~/step-thai-asr), set STEP_REPO in .env, `mkdir -p engine run`, then:
 #   docker compose build
-#   docker compose run --rm install        (once; downloads ~190 MB, every file checked by SHA-256)
+#   docker compose run --rm install        (before restarting asr; files checked by SHA-256)
 #   docker compose up -d asr
 name: step-thai-asr
 x-common: &common
@@ -27,6 +27,7 @@ services:
       STEP_ASR_ENGINE: /opt/asr
       STEP_ASR_SOCKET: /run/asr/asr.sock
       STEP_ASR_THREADS: ${STEP_ASR_THREADS:-4}
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-openthai-2.1-asr-edge}
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
       - ./engine:/opt/asr:ro
@@ -39,13 +40,14 @@ services:
     mem_limit: 4g
     cpus: ${STEP_ASR_THREADS:-4}
 
-  # Once, and again only to change the model: Desktop's installer with Desktop's pins, the only time it goes online.
+  # The only service with network access to fetch the selected model.
   install:
     <<: *common
     profiles: [install]
     command: ['node', '--import', 'tsx', 'server/src/meeting-asr/main.ts', '--install']
     environment:
       STEP_ASR_ENGINE: /opt/asr
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-openthai-2.1-asr-edge}
       HOME: /tmp
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
