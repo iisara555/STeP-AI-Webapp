@@ -59,10 +59,12 @@ async function mockGoogleSignIn(page: import('@playwright/test').Page, subject =
 // Every test in this file shares one stateful e2e-gateway process (activeRunsPerUser: 2), so run sequentially.
 test.describe.configure({ mode: 'default' });
 
-test.beforeEach(({ isMobile }, info) => {
-  if (!info.tags.includes('@both'))
-    test.skip(isMobile !== info.tags.includes('@mobile'), 'viewport for this flow');
-});
+test.beforeEach(({ isMobile }, info) =>
+  test.skip(
+    !info.tags.includes('@all-viewports') && isMobile !== info.tags.includes('@mobile'),
+    'viewport for this flow',
+  ),
+);
 
 test(
   'the phone refreshes open chat, task history, and workspace files when returning from another device',
@@ -321,7 +323,7 @@ async function syntheticMic(page: Page) {
 
 test(
   'records through the browser and saves the transcript to the signed-in workspace',
-  { tag: '@both' },
+  { tag: '@all-viewports' },
   async ({ page }, info) => {
     await signInCloud(page, `e2e-meeting-${info.project.name}`);
     await syntheticMic(page);
@@ -351,7 +353,7 @@ test(
 
 test(
   'dictates from the send controls into the existing draft without sending',
-  { tag: '@both' },
+  { tag: '@all-viewports' },
   async ({ page }, info) => {
     await signInCloud(page, `e2e-dictation-${info.project.name}`);
     await syntheticMic(page);
@@ -739,6 +741,43 @@ test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ pa
   await page.reload();
   await expect(page.locator('.sidebar .sessions').getByText('ชื่อใหม่ของงาน')).toHaveCount(0);
 });
+
+test(
+  'members can open the online list next to Feedback on a tablet or phone',
+  { tag: '@all-viewports' },
+  async ({ page, browser }) => {
+    const other = await browser.newContext();
+    try {
+      await signInCloud(await other.newPage(), 'e2e-admin');
+      await signInCloud(page);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(APP);
+      const header = page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' });
+      const button = header.getByRole('button', { name: /^คนออนไลน์ \d+ คน$/ });
+      const feedback = header.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' });
+      await expect(feedback).toBeVisible();
+      await button.click();
+      const panel = header.getByRole('region', { name: 'รายชื่อคนออนไลน์' });
+      await expect(panel.getByRole('listitem').filter({ hasText: 'ผู้ดูแล ทดสอบ' })).toBeVisible();
+      await expect(panel.getByText('คุณ', { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
+      await expect(button).toBeFocused();
+
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await header.evaluate((element) =>
+        (element as HTMLElement).style.setProperty('--titlebar-top-inset', '24px'),
+      );
+      await expect(header).toHaveCSS('padding-top', '24px');
+      await expect(header).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#ffffff');
+      await expect(button).toBeInViewport();
+      await expect(feedback).toBeInViewport();
+    } finally {
+      await other.close();
+    }
+  },
+);
 
 test('“แจ้งปัญหา / เสนอแนะ” goes to the administrators, as on Desktop, and can carry the answer', async ({
   page,
