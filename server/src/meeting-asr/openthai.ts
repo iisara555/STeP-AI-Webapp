@@ -21,7 +21,7 @@ const FILES = [
   ['frontend.npz', '905b756e42cb3209653588a3f2a35e0f54e7382dfc37c81154526c905742020a', 100_000],
   ['tokenizer.model', 'c822212df292d1f21ed12733a45e5c6dc646e9cb566026f88f47ec7827b6f3a6', 100_000],
   ['meta.json', '22a041ce7206149c640053c78f77f450bf4eea01fe0b26c244e3e8d884fa143c', 10_000],
-  ['edge_onnx.py', 'f14f74e03e9c8646b0ec6a75eadae9dd119a0129421f17e7a53b7658f9c28ba5', 30_000],
+  ['edge_onnx.py', '0a488a017a038a6f45a40e1bcb0d5ce9dc7ac7d9f0051e29fa5f414bcb976078', 30_000],
 ] as const;
 
 const RUNNER = `
