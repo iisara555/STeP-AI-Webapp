@@ -193,3 +193,13 @@ export interface ErrorView {
   action: string;
   retry: boolean;
 }
+export type ActiveAssistantState = {
+  available: boolean;
+  enabled: boolean;
+  lastCheck: { at: string; outcome: 'complete' | 'partial' | 'failed' } | null;
+  suggestions: {
+    id: string;
+    kind: 'overlap' | 'invitation';
+    events: { title: string; start: string; end: string; allDay: boolean }[];
+  }[];
+};

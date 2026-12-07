@@ -27,6 +27,7 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
+import type { ActiveAssistant } from './active-assistant.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
@@ -74,6 +75,8 @@ export type GatewayOptions = {
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
   morningBrief?: MorningBriefService;
+  assistant?: ActiveAssistant;
+  authenticateAssistantDesktop?: Authenticator;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: {
     accounts(today: string, days: number): AccountUsage[];
@@ -413,6 +416,10 @@ export function createGateway(options: GatewayOptions) {
   const briefService = () => {
     if (!morningBrief) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
     return morningBrief;
+  };
+  const assistantService = () => {
+    if (!options.assistant) throw new GatewayError('NOT_FOUND');
+    return options.assistant;
   };
   const scheduleService = () => {
     if (!schedules) throw new GatewayError('NOT_FOUND');
@@ -1301,6 +1308,20 @@ export function createGateway(options: GatewayOptions) {
         return googleService().control(who.userId, state);
       },
     ],
+    ['GET', /^\/api\/assistant$/, async ({ who }) => assistantService().state(who.userId, who.email)],
+    [
+      'PUT',
+      /^\/api\/assistant$/,
+      async ({ req, who }) => {
+        const { enabled } = parseBody(z.strictObject({ enabled: z.boolean() }), await readJson(req));
+        return assistantService().setEnabled(who.userId, who.email, enabled);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/dismiss$/,
+      async ({ who, params: [id] }) => assistantService().dismiss(who.userId, who.email, id),
+    ],
     ['GET', /^\/api\/brief$/, async ({ who }) => briefService().state(who.userId)],
     [
       'POST',
@@ -1738,6 +1759,12 @@ export function createGateway(options: GatewayOptions) {
           }
         }
       }
+      const assistantRequest =
+        (['GET', 'PUT'].includes(req.method ?? '') && url.pathname === '/api/assistant') ||
+        (req.method === 'POST' &&
+          /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname));
+      if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
+        who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
       presence?.touch(who);

@@ -67,6 +67,67 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
+  'Active assistant waits for consent and adds a suggestion to the existing draft',
+  { tag: '@all-viewports' },
+  async ({ page }) => {
+    await signInCloud(page);
+    let enabled = false;
+    let dismissed = false;
+    const id = 'a'.repeat(32);
+    let modelRequests = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
+    });
+    await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.continue();
+      if (request.method() === 'PUT') enabled = request.postDataJSON().enabled;
+      if (request.url().endsWith(`/${id}/dismiss`)) dismissed = true;
+      await route.fulfill({
+        headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+        json: {
+          available: true,
+          enabled,
+          lastCheck: enabled ? { at: '2026-12-05T01:30:00Z', outcome: 'partial' } : null,
+          suggestions:
+            enabled && !dismissed
+              ? [
+                  {
+                    id,
+                    kind: 'invitation',
+                    events: [
+                      {
+                        title: 'ประชุมสังเคราะห์',
+                        start: '2026-12-06T05:00:00Z',
+                        end: '2026-12-06T05:30:00Z',
+                        allDay: false,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+        },
+      });
+    });
+    await page.goto(APP);
+    const assistant = page.getByRole('region', { name: 'ผู้ช่วยของฉัน' });
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await expect(assistant.getByText('อ่านปฏิทินได้บางส่วน')).toBeVisible();
+    const composer = page.locator('textarea').first();
+    await composer.fill('ร่างเดิม');
+    await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
+    await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
+    expect(modelRequests).toBe(0);
+    await assistant.getByRole('button', { name: 'ซ่อน' }).click();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await assistant.getByRole('button', { name: 'พักการตรวจปฏิทิน' }).click();
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+  },
+);
+
+test(
   'the phone refreshes open chat, task history, and workspace files when returning from another device',
   { tag: '@mobile' },
   async ({ page, browser }) => {

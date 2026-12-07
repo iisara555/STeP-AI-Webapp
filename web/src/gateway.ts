@@ -1040,6 +1040,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             });
           case 'google.control':
             return request('PUT', '/api/google', { state: input.state });
+          case 'assistant.state':
+            return request('GET', '/api/assistant');
+          case 'assistant.setEnabled':
+            return request('PUT', '/api/assistant', { enabled: input.enabled });
+          case 'assistant.dismiss':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
           case 'brief.state':
             return request('GET', '/api/brief');
           case 'brief.run':
