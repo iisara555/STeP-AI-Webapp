@@ -2,17 +2,20 @@
 
 /* Web-only state fills; the Desktop palette has no soft success/danger fills yet. */
 :root {
+  --titlebar-surface: #fff;
   --danger-soft: #fbeae8;
   --success: #286740;
   --success-soft: #e9f2ea;
 }
 :root[data-theme='dark'] {
+  --titlebar-surface: var(--surface);
   --danger-soft: #3b2321;
   --success: #98c379;
   --success-soft: #24301f;
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] {
+    --titlebar-surface: var(--surface);
     --danger-soft: #3b2321;
     --success: #98c379;
     --success-soft: #24301f;
@@ -20,6 +23,9 @@
 }
 
 /* Base */
+html {
+  background: var(--titlebar-surface);
+}
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -356,15 +362,17 @@ summary {
   overflow: hidden;
 }
 .titlebar {
+  --titlebar-height: 40px;
+  --titlebar-top-inset: env(safe-area-inset-top, 0px);
   position: relative;
   z-index: 45;
-  height: 40px;
+  height: calc(var(--titlebar-height) + var(--titlebar-top-inset));
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-2-5);
-  background: var(--sidebar);
+  padding: var(--titlebar-top-inset) var(--space-2-5) 0;
+  background: var(--titlebar-surface);
   border-bottom: 1px solid var(--line);
 }
 .titlebar-start,
@@ -411,6 +419,48 @@ summary {
   width: 28px;
   padding: 0;
   color: var(--muted);
+}
+.titlebar-presence {
+  position: relative;
+  flex-shrink: 0;
+}
+.presence-trigger {
+  width: auto;
+  min-width: 34px;
+  padding-inline: var(--space-1-5);
+  gap: var(--space-1);
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+}
+.presence-trigger[aria-expanded='true'] {
+  background: var(--selected);
+}
+.presence-panel.titlebar-dropdown {
+  left: auto;
+  right: 0;
+  width: min(252px, calc(100vw - 60px));
+  max-height: min(340px, calc(100dvh - 80px));
+  padding: var(--space-2-5);
+  font-size: var(--text-sm);
+}
+.presence-panel ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.presence-panel li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.presence-panel small,
+.presence-panel p {
+  color: var(--muted);
+}
+.presence-panel p {
+  margin: var(--space-1) 0 0;
 }
 .titlebar-workspace {
   display: flex;
@@ -3404,7 +3454,7 @@ summary {
 @media (max-width: 670px) {
   .titlebar {
     gap: var(--space-1);
-    padding: 0 var(--space-1-5);
+    padding-inline: var(--space-1-5);
   }
   .titlebar-command {
     flex: 0 0 auto;
@@ -3514,10 +3564,10 @@ summary {
     min-width: 44px;
   }
   .titlebar {
-    height: 52px;
+    --titlebar-height: 52px;
   }
   .artifact-pane {
-    inset: 52px 0 0;
+    inset: calc(env(safe-area-inset-top, 0px) + 52px) 0 0;
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
     padding-bottom: env(safe-area-inset-bottom);
   }

@@ -75,11 +75,14 @@ export type GatewayOptions = {
   google?: GoogleService;
   morningBrief?: MorningBriefService;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
-  accounts?: { accounts(today: string, days: number): AccountUsage[] };
+  accounts?: {
+    accounts(today: string, days: number): AccountUsage[];
+    accountName?(userId: string): string | undefined;
+  };
   /** Who has the app open now (any signed-in request marks them); without it nobody shows as online. */
   presence?: {
-    touch(who: { userId: string; email: string }): void;
-    online(): { userId: string; email: string }[];
+    touch(who: { userId: string; email: string; name?: string }): void;
+    online(): { userId: string; email: string; name?: string }[];
   };
   /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
   photos?: { get(url: string): Promise<string | null> };
@@ -579,8 +582,27 @@ export function createGateway(options: GatewayOptions) {
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
-    // The web app asks this every minute while it is open; being signed in is what marks the person online.
-    ['GET', /^\/api\/presence$/, async () => ({ ok: true })],
+    [
+      'GET',
+      /^\/api\/presence$/,
+      // Show signed-in organization members' display names only. Workspaces and activity details stay private.
+      async ({ who }) => {
+        const invited = await invites?.list();
+        const online = (presence?.online() ?? []).filter((person) => !invited || invited.has(person.email));
+        const people = await Promise.all(
+          online.map(async (person) => {
+            const profile = await profiles?.get(person.userId).catch(() => null);
+            const name =
+              profile?.display_name ||
+              person.name ||
+              accounts?.accountName?.(person.userId) ||
+              person.email.split('@')[0];
+            return { name, you: person.userId === who.userId };
+          }),
+        );
+        return { ok: true, people: people.sort((a, b) => a.name.localeCompare(b.name, 'th')) };
+      },
+    ],
     [
       'GET',
       /^\/api\/admin\/online$/,

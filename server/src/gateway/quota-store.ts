@@ -96,6 +96,12 @@ export class QuotaStore {
       }));
   }
 
+  /** Display name from the person's last sign-in. */
+  accountName(userId: string): string | undefined {
+    const row = this.db.prepare('SELECT name FROM accounts WHERE user_id = ?').get(userId);
+    return typeof row?.name === 'string' ? row.name : undefined;
+  }
+
   /** Runs counted for this user on this UTC day (`YYYY-MM-DD`). */
   used(userId: string, day: string): number {
     const row = this.db
