@@ -4313,3 +4313,65 @@ summary {
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
+
+.admin-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.admin-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.admin-policy-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+.admin-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+.admin-toggle-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-confirm {
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md, 8px);
+  background: rgba(245, 196, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.admin-table th,
+.admin-table td {
+  text-align: left;
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.quota-pill {
+  margin-left: var(--space-2);
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-xs);
+}

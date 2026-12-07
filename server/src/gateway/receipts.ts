@@ -63,6 +63,8 @@ export type ReceiptOptions = {
   ocrUrl?: string;
   /** Let the AI read the receipt picture itself when its model lists image input (STEP_RECEIPT_VISION, default on). */
   vision?: boolean;
+  /** Live admin override for receipt vision (evaluated per check). */
+  allowVision?: () => boolean;
   /** The same AI address, model and owner's token a runtime gets. */
   ai: (ownerId: string) => ProviderGrant | Promise<ProviderGrant>;
   /** Counts the check as one of the person's runs today; throws when none is left. */
@@ -198,8 +200,12 @@ export class ReceiptService {
     this.now = options.now ?? Date.now;
   }
 
+  private get visionEnabled() {
+    return Boolean(this.options.vision && (this.options.allowVision ? this.options.allowVision() : true));
+  }
+
   get available() {
-    return Boolean(this.options.ocrUrl || this.options.vision);
+    return Boolean(this.options.ocrUrl || this.visionEnabled);
   }
 
   /**
@@ -207,7 +213,7 @@ export class ReceiptService {
    * web can say so before asking; otherwise only the OCR's text reaches the AI.
    */
   async readsPicturesFor(userId: string): Promise<boolean> {
-    if (!this.options.vision) return false;
+    if (!this.visionEnabled) return false;
     try {
       return (await this.readsPictures(await this.options.ai(userId))) === true;
     } catch {
@@ -303,8 +309,9 @@ export class ReceiptService {
   private async read(userId: string, bytes: Uint8Array, extension: string) {
     const grant = await this.options.ai(userId);
     const fits = bytes.length <= RECEIPT_VISION_MAX_BYTES;
-    const pictures = this.options.vision && fits ? await this.readsPictures(grant) : undefined;
-    let ocrReason: NonNullable<ReceiptCheck['reading']>['ocrReason'] = !this.options.vision
+    const visionOn = this.visionEnabled;
+    const pictures = visionOn && fits ? await this.readsPictures(grant) : undefined;
+    let ocrReason: NonNullable<ReceiptCheck['reading']>['ocrReason'] = !visionOn
       ? 'vision-disabled'
       : !fits
         ? 'file-too-large'

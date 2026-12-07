@@ -197,7 +197,7 @@ export function SettingsView({
             terms:
               'สมาชิก เชิญ admin ' +
               (cloud
-                ? 'OpenRouter โมเดล model เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback สมาชิก token ค่าใช้จ่าย'
+                ? 'OpenRouter โมเดล model routing policy นโยบาย browser web search chromium knowledge คลังความรู้ audit log csv โควตา quota แผนก การใช้จ่าย เครดิต credit วงเงิน ยอดคงเหลือ ความเห็น ข้อเสนอแนะ แจ้งปัญหา คะแนนคำตอบ feedback สมาชิก token ค่าใช้จ่าย'
                 : ''),
           },
         ]
@@ -208,7 +208,10 @@ export function SettingsView({
   const selectTab = (key: string) => {
     if (key === 'team' && term) {
       if (/feedback|ความเห็น|ข้อเสนอแนะ|แจ้งปัญหา|คะแนน/.test(term)) setAdminSection('feedback');
-      else if (/openrouter|model|โมเดล|เครดิต|credit|วงเงิน|ยอดคงเหลือ/.test(term)) setAdminSection('ai');
+      else if (/audit|csv|ประวัติคำสั่ง/.test(term)) setAdminSection('audit');
+      else if (/โควตา|quota|แผนก|การใช้จ่าย/.test(term)) setAdminSection('usage');
+      else if (/openrouter|model|โมเดล|routing|policy|นโยบาย|เครดิต|credit|วงเงิน|ยอดคงเหลือ/.test(term))
+        setAdminSection('ai');
       else if (/สมาชิก|token|ค่าใช้จ่าย/.test(term)) setAdminSection('members');
     }
     setTab(key);
