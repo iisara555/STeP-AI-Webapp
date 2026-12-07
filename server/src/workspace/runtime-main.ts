@@ -98,6 +98,7 @@ const sendPlan = (sessionId: string, plan: PlanView | null) => {
   if (plan) reply({ type: 'event', event: { sessionId, type: 'plan', plan } });
 };
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
+const runAllowWeb = new AsyncLocalStorage<boolean>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
 // Web stays a client. STEP_WORKSPACE_TOOLS=0 turns it off without a deploy of new code.
@@ -115,6 +116,7 @@ const engine = await createEngine({
           ...(browserUrl ? { browserUrl } : {}),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           allowWeb: () =>
+            runAllowWeb.getStore() !== false &&
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl &&
             Boolean(webSearchUrl || browserUrl || grant?.publicSearch),
@@ -143,7 +145,7 @@ const engine = await createEngine({
     };
   },
   publicSearch: async (query, signal) => {
-    if (runSource.getStore() === 'local') return '';
+    if (runSource.getStore() === 'local' || runAllowWeb.getStore() === false) return '';
     if (webSearchUrl && !syntheticBaseUrl) {
       return webEvidence(query, signal, { url: webSearchUrl, proxyUrl: engine.policy.network?.proxyUrl });
     }
@@ -302,6 +304,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       aiSource = 'organization',
       images,
       continuePlan,
+      allowWeb = true,
     } = AskInput.parse(params);
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
@@ -403,28 +406,31 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // A current public question (this year's holidays, today's rates) is searched first and answered from the
       // evidence; the engine still checks route, authority and privacy before it searches.
       const publicQuestion =
+        allowWeb &&
         aiSource === 'organization' &&
         webSearchUrl &&
         !syntheticBaseUrl &&
         !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
-      if (publicQuestion) await runWebFirst(run);
-      else if (google)
-        await withGoogle(
-          google,
-          {
-            read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-            ...(scheduled
-              ? {}
-              : {
-                  write: (operation, params, body) =>
-                    hostCall('googleWrite', { sessionId: id, operation, params, body }),
-                }),
-          },
-          () => runSource.run(aiSource, answerThenPlan),
-        );
-      else await runSource.run(aiSource, answerThenPlan);
+      await runAllowWeb.run(allowWeb, async () => {
+        if (publicQuestion) await runWebFirst(run);
+        else if (google)
+          await withGoogle(
+            google,
+            {
+              read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+              ...(scheduled
+                ? {}
+                : {
+                    write: (operation, params, body) =>
+                      hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                  }),
+            },
+            () => runSource.run(aiSource, answerThenPlan),
+          );
+        else await runSource.run(aiSource, answerThenPlan);
+      });
     } finally {
       runMemories.delete(id);
       runPersonalSkills.delete(id);

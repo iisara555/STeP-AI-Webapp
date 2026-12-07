@@ -16,7 +16,8 @@ import {
 } from '../workspace/contract.ts';
 import type { CloudGoogleRequest } from '../google-reads.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
-import type { Audit } from './audit.ts';
+import type { AdminPolicyStore } from './admin-policy.ts';
+import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
@@ -97,6 +98,8 @@ export type GatewayOptions = {
   /** Public metadata only, for the chat's source selector. The runtime gets the grant separately. */
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
+  adminPolicy?: AdminPolicyStore;
+  auditRoot?: string;
   feedback?: FeedbackService;
   /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
   feedbackStore?: FeedbackStore;
@@ -209,6 +212,7 @@ const STATUS: Record<string, number> = {
   INVALID_JSON: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  GOOGLE_WRITE_DISABLED: 403,
   AI_GATEWAY_UNAVAILABLE: 503,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
@@ -345,6 +349,8 @@ export function createGateway(options: GatewayOptions) {
     photos,
     invites,
     system,
+    adminPolicy,
+    auditRoot,
     feedback,
     feedbackStore,
     knowledge,
@@ -384,6 +390,16 @@ export function createGateway(options: GatewayOptions) {
   const googleWrite = async (ownerId: string, workspaceId: string, params: unknown) => {
     const write = HostCalls.googleWrite.safeParse(params);
     if (!write.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    if (adminPolicy && !adminPolicy.readSync().tools.googleWrite) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        outcome: 'denied',
+        code: 'GOOGLE_WRITE_DISABLED',
+      });
+      throw new GatewayError('GOOGLE_WRITE_DISABLED');
+    }
     const runId = runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId);
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
     try {
@@ -473,12 +489,12 @@ export function createGateway(options: GatewayOptions) {
     if (!who.admin) throw new GatewayError('FORBIDDEN');
   };
   /** One person's numbers against their limits: counts and sizes only, never a name of a file or Workspace. */
-  const usageOf = async (userId: string) => {
+  const usageOf = async (userId: string, email?: string) => {
     const [stored, workspaces] = await Promise.all([
       files ? files.usage(userId) : null,
       manager.list(userId).catch(() => []),
     ]);
-    const run = runs.usage(userId);
+    const run = runs.usage(userId, email);
     return {
       files: stored,
       runs: {
@@ -581,7 +597,269 @@ export function createGateway(options: GatewayOptions) {
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
-    ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId)],
+    [
+      'GET',
+      /^\/api\/admin\/policy$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const cur = adminPolicy?.readSync();
+        return {
+          editable: Boolean(adminPolicy),
+          tools: cur?.tools ?? { webBrowser: true, googleWrite: true, receiptVision: true },
+          updatedAt: cur?.updatedAt,
+          updatedBy: cur?.updatedBy,
+        };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/policy$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        const body = parseBody(
+          z
+            .object({
+              webBrowser: z.boolean().optional(),
+              googleWrite: z.boolean().optional(),
+              receiptVision: z.boolean().optional(),
+            })
+            .strict(),
+          await readJson(req),
+        );
+        const saved = await adminPolicy.updateTools(body, who.email);
+        audit({ actor: who.userId, action: 'admin.policy', outcome: 'saved' });
+        return { editable: true, ...saved };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/quotas$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return {
+          editable: Boolean(adminPolicy),
+          baseQuotas: quotas,
+          userOverrides: adminPolicy?.readSync().quotas.userOverrides ?? {},
+        };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/quotas$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        const body = parseBody(
+          z
+            .object({
+              email: z.string().trim().email().max(254),
+              runsPerDay: z.number().int().min(1).max(2000).optional(),
+              maxWorkspaces: z.number().int().min(1).max(50).optional(),
+            })
+            .strict()
+            .refine((v) => v.runsPerDay !== undefined || v.maxWorkspaces !== undefined),
+          await readJson(req),
+        );
+        const { email, ...override } = body;
+        const saved = await adminPolicy.setUserQuota(email, override, who.email);
+        audit({ actor: who.userId, action: 'admin.quota.set', outcome: 'saved' });
+        return { editable: true, baseQuotas: quotas, userOverrides: saved.quotas.userOverrides };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/quotas$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        const email = new URL(req.url ?? '/', 'http://gateway').searchParams.get('email')?.trim() ?? '';
+        if (!email) throw new GatewayError('INVALID_INPUT');
+        let saved;
+        try {
+          saved = await adminPolicy.setUserQuota(email, null, who.email);
+        } catch {
+          throw new GatewayError('INVALID_INPUT');
+        }
+        audit({ actor: who.userId, action: 'admin.quota.clear', outcome: 'deleted' });
+        return { editable: true, baseQuotas: quotas, userOverrides: saved.quotas.userOverrides };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/usage$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const url = new URL(req.url ?? '/', 'http://gateway');
+        const monthParam = url.searchParams.get('month');
+        const month = monthParam || new Date(now()).toISOString().slice(0, 7);
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new GatewayError('INVALID_INPUT');
+        const today = new Date(now()).toISOString().slice(0, 10);
+        const accts = (accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => ({
+          email: a.email,
+          lastSeen: a.lastSeen,
+          runsToday: a.runsToday,
+          runsRecent: a.runsRecent,
+        }));
+        const userOverrides = adminPolicy?.readSync().quotas.userOverrides ?? {};
+        const ai = options.organizationAi;
+        if (!ai) {
+          return {
+            configured: false,
+            month,
+            org: null,
+            departments: [],
+            users: [],
+            baseQuotas: quotas,
+            userOverrides,
+            accounts: accts,
+          };
+        }
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(
+          `${ai.baseUrl.replace(/\/+$/, '')}/admin/usage?month=${encodeURIComponent(month)}`,
+          {
+            headers: { authorization },
+            redirect: 'error',
+            signal: AbortSignal.timeout(8000),
+          },
+        ).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        const report = (await response.json()) as {
+          month?: string;
+          org?: unknown;
+          departments?: unknown[];
+          users?: unknown[];
+        };
+        return {
+          configured: true,
+          month: report.month ?? month,
+          org: report.org ?? null,
+          departments: report.departments ?? [],
+          users: report.users ?? [],
+          baseQuotas: quotas,
+          userOverrides,
+          accounts: accts,
+        };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/routing$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) return { configured: false };
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/routing', {
+          headers: { authorization },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        return { ...(await response.json()), configured: true };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/routing$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        const body = parseBody(
+          z
+            .object({
+              chatModel: z.string().min(1).max(160).nullable().optional(),
+              documentModel: z.string().min(1).max(160).nullable().optional(),
+              visionModel: z.string().min(1).max(160).nullable().optional(),
+            })
+            .strict(),
+          await readJson(req),
+        );
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/routing', {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        const result = await response.json();
+        audit({ actor: who.userId, action: 'admin.routing', outcome: 'saved' });
+        return { ...result, configured: true };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/audit$/,
+      async ({ req, res, who }) => {
+        adminOnly(who);
+        const search = new URL(req.url ?? '/', 'http://gateway').searchParams;
+        const day = search.get('day') || undefined;
+        if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new GatewayError('INVALID_INPUT');
+        const daysRaw = search.get('days');
+        const days = daysRaw ? Number(daysRaw) : undefined;
+        if (days !== undefined && (!Number.isSafeInteger(days) || days < 1 || days > 31))
+          throw new GatewayError('INVALID_INPUT');
+        const limitRaw = search.get('limit');
+        const limit = limitRaw ? Number(limitRaw) : undefined;
+        if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 500))
+          throw new GatewayError('INVALID_INPUT');
+        const query = {
+          day,
+          days,
+          actor: search.get('actor') || undefined,
+          action: search.get('action') || undefined,
+          outcome: search.get('outcome') || undefined,
+          onlyFailures: search.get('onlyFailures') === '1' || search.get('onlyFailures') === 'true',
+          limit,
+        };
+        const result = auditRoot
+          ? await readAuditEntries(auditRoot, query)
+          : { entries: [], daysAvailable: [], truncated: false };
+        if (search.get('format') === 'csv') {
+          const stamp = day || new Date(now()).toISOString().slice(0, 10);
+          const csv = auditEntriesToCsv(result.entries);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="step-audit-${stamp}.csv"`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(csv);
+          return undefined;
+        }
+        return result;
+      },
+    ],
+    ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId, who.email)],
     [
       'GET',
       /^\/api\/presence$/,
@@ -672,7 +950,7 @@ export function createGateway(options: GatewayOptions) {
                       ...(await face(account)),
                       lastSeen: account.lastSeen,
                       runsRecent: account.runsRecent,
-                      ...(await usageOf(account.userId)),
+                      ...(await usageOf(account.userId, email)),
                     }
                   : {}),
               };
@@ -822,7 +1100,8 @@ export function createGateway(options: GatewayOptions) {
       /^\/api\/workspaces$/,
       async ({ req, who }) => {
         const { name } = parseBody(CreateWorkspace, await readJson(req));
-        if ((await manager.list(who.userId)).length >= quotas.workspacesPerUser)
+        const effective = adminPolicy ? adminPolicy.effectiveQuotas(who.email, quotas) : quotas;
+        if ((await manager.list(who.userId)).length >= effective.workspacesPerUser)
           throw new GatewayError('QUOTA_WORKSPACES');
         const workspace = await manager.create(who.userId, { name });
         audit({
@@ -1124,6 +1403,8 @@ export function createGateway(options: GatewayOptions) {
         res.statusCode = 202;
         return runs.start(who.userId, params[0], {
           ...input,
+          actorEmail: who.email,
+          ...(adminPolicy ? { allowWeb: adminPolicy.readSync().tools.webBrowser } : {}),
           ...(personal
             ? {
                 skill: undefined,
