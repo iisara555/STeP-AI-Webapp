@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-08 · มาสคอตผู้ช่วยขยับเป็นธรรมชาติและโต้ตอบตลอดเวลา (Live Animated Mascot)
+
+- เพิ่ม `LiveMascotStage` และ `useMascotLife` ใน `web/src/ActiveAssistant.tsx` + `web/src/assistant-mascot.css` สำหรับจุดแสดงมาสคอตทุกตำแหน่ง (`AssistantMascot`, `AssistantHeaderButton`, `AssistantShortcut`, `AssistantHomeStrip`)
+- รองรับการขยับสายตาตามเมาส์และกวาดสายตาอัตโนมัติ, กระพริบตา/กระพริบซ้ำ, ยกหูข้างเดียว, เอียงคอ, กระดิกหู, และการหายใจต่อเนื่อง โดยยังคง `earWiggle` และเคารพ `prefers-reduced-motion: reduce`
+
 ## 2026-12-08 · ปรับหมุด `harness` เป็น `desktop-v0.6.59` และเปิดใช้งาน Skill `underdog-creative-ops` บน Webapp
 
 - ปรับหมุด `harness` เป็นแท็ก `desktop-v0.6.59` (`83324e66`) ซึ่งเพิ่ม Skill `underdog-creative-ops` (Standard v3, v4.2 Complete Edition) พร้อมชุดวิธีคิดแคมเปญ Underdog Unlock SME, ปาด–ชง–ตบ, แตกข่าว PR 3 มุม, ล้างกลิ่น AI ภาษาไทย, ตรวจร่าง 2 โทน, แม่แบบใบส่งงานกราฟิกใน `templates/` และสคริปต์ `audit_output.py`
