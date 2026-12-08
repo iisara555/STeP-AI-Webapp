@@ -67,7 +67,7 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
-  'Active assistant places header shortcut on mobile, auto-wiggles without manual button, supports Inbox/Run Now/Automations, and drafts safely',
+  'Active assistant lives in sidebar drawer without top-right header button, auto-wiggles seamlessly, supports Inbox/Run Now/Automations, and drafts safely',
   { tag: '@all-viewports' },
   async ({ page, isMobile }) => {
     await signInCloud(page);
@@ -187,19 +187,23 @@ test(
       });
     });
     await page.goto(APP);
-    // No bottom navigation bar on mobile; shortcut lives in the top header on mobile and sidebar on desktop.
+    // Top header never shows the corner mascot button; sidebar drawer holds the shortcut cleanly on desktop & mobile.
     await expect(page.getByRole('navigation', { name: 'เมนูหลัก' })).toHaveCount(0);
-    const shortcut = isMobile
-      ? page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ })
-      : page.getByRole('complementary', { name: 'แถบงาน' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ });
+    await expect(
+      page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ }),
+    ).toHaveCount(0);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    }
+    const shortcut = page
+      .getByRole('complementary', { name: 'แถบงาน' })
+      .getByRole('button', { name: /ผู้ช่วยของฉัน/ });
     await expect(shortcut).toBeVisible();
     const shortcutBox = await shortcut.locator('.assistant-mascot-rig').boundingBox();
     expect(shortcutBox && shortcutBox.width >= 20 && shortcutBox.height >= 14).toBe(true);
-    if (!isMobile) {
-      expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
-        'เริ่มงานใหม่',
-      );
-    }
+    expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
+      'เริ่มงานใหม่',
+    );
     const composer = page.locator('textarea').first();
     await composer.fill('ร่างเดิม');
     await shortcut.click();
@@ -224,6 +228,9 @@ test(
     expect(modelRequests).toBe(0);
 
     await expect(page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' })).toBeVisible();
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    }
     await shortcut.click();
     await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });

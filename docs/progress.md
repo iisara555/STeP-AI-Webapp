@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-08 · ปรับมาสคอต 3 ชิ้นไร้รอยต่อทุกอริยาบถ และถอดปุ่มมาสคอตมุมขวาบน
+
+- แยก sprite มาสคอตจริง 3 ชิ้น (`step-assistant-head.webp`, `step-assistant-ear-left.webp`, `step-assistant-ear-right.webp`) ด้วยการเติมพื้นขนรอบดวงตาและโคนหูแบบ feather ซ้อนหลังศีรษะ แทนการตัด `clip-path` ทำให้ยกหู เอียงหัว และกะพริบตาได้เนียนไร้รอยขาดทั้ง Light และ Dark theme
+- ถอดปุ่มมาสคอตมุมขวาบน (`AssistantHeaderButton` ใน `TitleBar`) ตามคำแนะนำผู้ใช้ คงทางเข้า `ผู้ช่วยของฉัน` ไว้ในแถบงาน (รวมถึงเมนูด้านข้างบนมือถือ) และแถบหน้าหลัก พร้อมอัปเดต E2E verification (`cloud-workspace.spec.ts`)
+
 ## 2026-12-08 · มาสคอตผู้ช่วยขยับเป็นธรรมชาติและโต้ตอบตลอดเวลา (Live Animated Mascot)
 
 - เพิ่ม `LiveMascotStage` และ `useMascotLife` ใน `web/src/ActiveAssistant.tsx` + `web/src/assistant-mascot.css` สำหรับจุดแสดงมาสคอตทุกตำแหน่ง (`AssistantMascot`, `AssistantHeaderButton`, `AssistantShortcut`, `AssistantHomeStrip`)
