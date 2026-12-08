@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ActiveAssistantState } from '@step/harness-core/contracts';
 import { onForeground } from './foreground.ts';
 import type { Host } from './host.ts';
-import { Sparkles } from './icons.tsx';
+import mascot from './assets/step-assistant-mascot.webp';
+import earWiggle from './assets/step-assistant-ear-wiggle.webp';
+import './assistant-mascot.css';
 import './morning-brief.css';
 
 const day = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium' });
@@ -20,27 +22,27 @@ function eventText(event: ActiveAssistantState['suggestions'][number]['events'][
   return `${event.title || 'นัดไม่มีชื่อ'} · ${when}`;
 }
 
-export function ActiveAssistantCard({
-  host,
-  onError,
-  onDraft,
-}: {
-  host: Host;
-  onError: (error: unknown) => void;
-  onDraft: (text: string) => void;
-}) {
+export function useActiveAssistant(
+  host: Host,
+  account: string | undefined,
+  onError: (error: unknown) => void,
+) {
   const [state, setState] = useState<ActiveAssistantState>();
   const [busy, setBusy] = useState(false);
-  const [drafted, setDrafted] = useState<string>();
+  const [owner, setOwner] = useState<string>();
   const version = useRef(0);
   const updating = useRef(false);
   useEffect(() => {
+    if (!account) return;
     let mounted = true;
     const refresh = async () => {
       if (updating.current) return;
       const request = ++version.current;
       const next = await host.call<ActiveAssistantState>('assistant.state').catch(() => undefined);
-      if (mounted && request === version.current) setState(next);
+      if (mounted && request === version.current) {
+        setState(next);
+        setOwner(account);
+      }
     };
     void refresh();
     const unsubscribe = onForeground(refresh);
@@ -53,7 +55,7 @@ export function ActiveAssistantCard({
       clearInterval(interval);
       version.current++;
     };
-  }, [host]);
+  }, [host, account]);
   async function update(action: string, input: Record<string, unknown>) {
     if (updating.current) return;
     updating.current = true;
@@ -70,16 +72,68 @@ export function ActiveAssistantCard({
     }
   }
 
-  if (!state) return null;
+  return { state: account && owner === account ? state : undefined, busy, update };
+}
+
+export function AssistantShortcut({ onOpen }: { onOpen: () => void }) {
   return (
-    <section className="morning-brief active-assistant" aria-labelledby="active-assistant-title">
-      <header>
-        <h2 id="active-assistant-title">
-          <Sparkles size={17} aria-hidden="true" />
-          ผู้ช่วยของฉัน
-        </h2>
+    <button
+      type="button"
+      className="assistant-shortcut"
+      aria-haspopup="dialog"
+      title="ผู้ช่วยของฉัน"
+      onClick={onOpen}
+    >
+      <img src={mascot} alt="" width={32} height={26} />
+      <span>ผู้ช่วยของฉัน</span>
+    </button>
+  );
+}
+
+export function ActiveAssistantCard({
+  state,
+  busy,
+  update,
+  onDraft,
+}: {
+  state: ActiveAssistantState;
+  busy: boolean;
+  update: ReturnType<typeof useActiveAssistant>['update'];
+  onDraft: (text: string) => void;
+}) {
+  const [motion, setMotion] = useState(0);
+  return (
+    <section className="morning-brief active-assistant" aria-label="สถานะผู้ช่วย">
+      <div className="assistant-mascot">
+        <img
+          className="assistant-mascot-still"
+          src={mascot}
+          alt=""
+          width={196}
+          height={142}
+          hidden={motion > 0}
+        />
+        {motion > 0 && (
+          <img
+            key={motion}
+            className="assistant-mascot-motion"
+            src={earWiggle}
+            alt=""
+            width={196}
+            height={142}
+          />
+        )}
+        <button
+          type="button"
+          className="quiet assistant-mascot-play"
+          onClick={() => setMotion((value) => value + 1)}
+        >
+          กระดิกหู
+        </button>
+      </div>
+      <div>
         <span className="badge">{state.enabled ? 'Active' : 'พักอยู่'}</span>
-      </header>
+      </div>
       <p>ตรวจ Google Calendar หลักทุกวันหลัง 08:30 น. ล่วงหน้า 7 วัน แม้ปิดแอป</p>
       {state.available ? (
         <div className="morning-brief-actions">
@@ -121,9 +175,7 @@ export function ActiveAssistantCard({
                 <button
                   type="button"
                   className="quiet"
-                  disabled={drafted === item.id}
                   onClick={() => {
-                    setDrafted(item.id);
                     onDraft(
                       [
                         `ช่วยเสนอทางเลือกสำหรับรายการปฏิทินนี้ (${label(item)})`,
@@ -132,7 +184,7 @@ export function ActiveAssistantCard({
                     );
                   }}
                 >
-                  {drafted === item.id ? 'เพิ่มในร่างแล้ว' : 'ร่างคำขอให้ช่วยต่อ'}
+                  ร่างคำขอให้ช่วยต่อ
                 </button>
                 <button
                   type="button"

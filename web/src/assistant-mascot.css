@@ -1,0 +1,94 @@
+.assistant-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.assistant-shortcut:hover,
+.assistant-shortcut:focus-visible {
+  background: var(--hover);
+}
+.assistant-shortcut img {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+.sidebar .assistant-shortcut {
+  flex: none;
+  margin-bottom: 6px;
+}
+.sidebar.rail .assistant-shortcut {
+  justify-content: center;
+  width: 40px;
+  padding-inline: 0;
+}
+.sidebar.rail .assistant-shortcut span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.assistant-mascot {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.assistant-mascot img {
+  object-fit: contain;
+  max-width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-mascot .assistant-mascot-still {
+    display: block;
+  }
+  .assistant-mascot .assistant-mascot-motion,
+  .assistant-mascot .assistant-mascot-play {
+    display: none;
+  }
+}
+.assistant-mobile-nav {
+  display: none;
+}
+@media (max-width: 720px) {
+  .sidebar .assistant-shortcut {
+    display: none;
+  }
+  .assistant-mobile-nav {
+    z-index: 31;
+    display: flex;
+    justify-content: space-around;
+    flex: none;
+    padding: 3px 12px max(3px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .assistant-mobile-nav button {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    min-width: 88px;
+    min-height: 46px;
+    padding: 1px 8px;
+    border-color: transparent;
+    background: transparent;
+    font-size: var(--text-xs);
+  }
+  .assistant-mobile-nav .assistant-shortcut img {
+    width: 30px;
+    height: 22px;
+  }
+  :root[data-keyboard='open'] .assistant-mobile-nav {
+    display: none;
+  }
+}

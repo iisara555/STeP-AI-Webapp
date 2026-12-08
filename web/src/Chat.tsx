@@ -83,7 +83,6 @@ import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
-import { ActiveAssistantCard } from './ActiveAssistant.tsx';
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 /** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
@@ -192,6 +191,8 @@ export function Chat({
   aiSource,
   onAiSourceChange,
   consumePrepared,
+  assistantDraft,
+  consumeAssistantDraft,
   onPrepare,
   artifactSlot,
   drafts,
@@ -210,6 +211,8 @@ export function Chat({
   aiSource: AiSource;
   onAiSourceChange: (source: AiSource) => void;
   consumePrepared: () => void;
+  assistantDraft?: string;
+  consumeAssistantDraft: () => void;
   onPrepare: (
     work: PreparedWork,
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
@@ -411,6 +414,13 @@ export function Chat({
     },
     [drafts, setSession],
   );
+  useEffect(() => {
+    if (!assistantDraft || session) return;
+    setText((current) => [current, assistantDraft].filter(Boolean).join('\n\n'));
+    consumeAssistantDraft();
+    requestAnimationFrame(() => composer.current?.focus());
+  }, [assistantDraft, consumeAssistantDraft, session]);
+
   const navigation = useRef(0);
   useEffect(() => {
     const generation = ++navigation.current;
@@ -1520,16 +1530,6 @@ export function Chat({
             )}
             {home && (
               <div className="welcome-extras">
-                {cloud && !session && (
-                  <ActiveAssistantCard
-                    host={host}
-                    onError={fail}
-                    onDraft={(draft) => {
-                      setText((current) => [current, draft].filter(Boolean).join('\n\n'));
-                      composer.current?.focus();
-                    }}
-                  />
-                )}
                 <div className="welcome-quick-starts" role="group" aria-label="ลองเริ่มจาก">
                   {QUICK_STARTS.map(({ label, request, Icon }) => (
                     <button

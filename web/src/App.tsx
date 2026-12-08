@@ -8,6 +8,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { House } from 'lucide-react';
+import { ActiveAssistantCard, AssistantShortcut, useActiveAssistant } from './ActiveAssistant.tsx';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
@@ -159,6 +161,9 @@ export function App() {
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const [aiSource, setAiSource] = useState<AiSource>('organization');
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<{ text: string; scope: DraftBook } | null>(null);
+  const consumeAssistantDraft = useCallback(() => setAssistantDraft(null), []);
   const consumePrepared = useCallback(() => setPrepared(null), []);
   const activeTenant = useRef(tenant);
   activeTenant.current = tenant;
@@ -435,6 +440,15 @@ export function App() {
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
   };
   const fail = useCallback((e: unknown) => setError(e), []);
+  const account = gateway && !demo && signedIn && data ? data.user.id + ':' + authGeneration : undefined;
+  const assistant = useActiveAssistant(host, account, fail);
+  useEffect(() => {
+    setAssistantOpen(false);
+    consumeAssistantDraft();
+  }, [account, consumeAssistantDraft]);
+  const assistantShortcut = assistant.state ? (
+    <AssistantShortcut onOpen={() => setAssistantOpen(true)} />
+  ) : null;
   const useSkill = (selected: Skill) => {
     if (selected.metadata.personal === true) return;
     if (selected.skill_key === 'receipt-audit') changePage('receipt');
@@ -794,6 +808,7 @@ export function App() {
             onNew={newTask}
             onPalette={() => setPalette(true)}
             onExpand={toggleSidebar}
+            assistantShortcut={assistantShortcut}
           />
         ) : (
           <Sidebar
@@ -814,6 +829,7 @@ export function App() {
             onTask={gateway ? taskActions : undefined}
             onNew={newTask}
             onUpdate={() => setDialog('update')}
+            assistantShortcut={assistantShortcut}
           />
         )}
         <main className="main-pane">
@@ -832,6 +848,8 @@ export function App() {
                   aiSource={aiSource}
                   onAiSourceChange={setAiSource}
                   consumePrepared={consumePrepared}
+                  assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
+                  consumeAssistantDraft={consumeAssistantDraft}
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
@@ -917,6 +935,33 @@ export function App() {
         </main>
         <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
+      {assistantShortcut && (
+        <nav className="assistant-mobile-nav" aria-label="เมนูหลัก">
+          <button
+            type="button"
+            aria-current={page === 'chat' ? 'page' : undefined}
+            onClick={() => changePage('chat')}
+          >
+            <House size={21} aria-hidden="true" />
+            <span>หน้าหลัก</span>
+          </button>
+          {assistantShortcut}
+        </nav>
+      )}
+      {assistantOpen && assistant.state && (
+        <Modal title="ผู้ช่วยของฉัน" onClose={() => setAssistantOpen(false)}>
+          <ActiveAssistantCard
+            state={assistant.state}
+            busy={assistant.busy}
+            update={assistant.update}
+            onDraft={(text) => {
+              setAssistantOpen(false);
+              if (page === 'chat' && !session) setAssistantDraft({ text, scope: drafts });
+              else void prepareWork({ title: 'ข้อเสนอจากผู้ช่วย', draft: '', message: text }).catch(fail);
+            }}
+          />
+        </Modal>
+      )}
       {Boolean(error) && (
         <div className="toast-region">
           <ErrorNotice

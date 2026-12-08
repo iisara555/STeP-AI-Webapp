@@ -67,9 +67,9 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
-  'Active assistant waits for consent and adds a suggestion to the existing draft',
+  'Active assistant shortcut waits for consent and adds a suggestion to the existing draft',
   { tag: '@all-viewports' },
-  async ({ page }) => {
+  async ({ page, isMobile }) => {
     await signInCloud(page);
     let enabled = false;
     let dismissed = false;
@@ -110,16 +110,38 @@ test(
       });
     });
     await page.goto(APP);
-    const assistant = page.getByRole('region', { name: 'ผู้ช่วยของฉัน' });
-    await expect(assistant.getByText('พักอยู่')).toBeVisible();
-    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
-    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
-    await expect(assistant.getByText('อ่านปฏิทินได้บางส่วน')).toBeVisible();
+    const nav = isMobile
+      ? page.getByRole('navigation', { name: 'เมนูหลัก' })
+      : page.getByRole('complementary', { name: 'แถบงาน' });
+    const shortcut = nav.getByRole('button', { name: 'ผู้ช่วยของฉัน' });
+    await expect(shortcut).toBeVisible();
+    if (isMobile) {
+      const bounds = await nav.boundingBox();
+      expect(bounds!.y + bounds!.height).toBeCloseTo(page.viewportSize()!.height, 0);
+    } else {
+      expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
+        'เริ่มงานใหม่',
+      );
+    }
     const composer = page.locator('textarea').first();
     await composer.fill('ร่างเดิม');
+    await shortcut.click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await expect(assistant.locator('.assistant-mascot-still')).toBeVisible();
+    await expect(assistant.locator('.assistant-mascot-still')).toHaveJSProperty('complete', true);
+    await assistant.getByRole('button', { name: 'กระดิกหู' }).click();
+    await expect(assistant.locator('.assistant-mascot-motion')).toHaveJSProperty('complete', true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(assistant.locator('.assistant-mascot-motion')).toBeHidden();
+    await expect(assistant.locator('.assistant-mascot-still')).toBeVisible();
+    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await expect(assistant.getByText('อ่านปฏิทินได้บางส่วน')).toBeVisible();
     await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
+    await shortcut.click();
     await assistant.getByRole('button', { name: 'ซ่อน' }).click();
     await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
     await assistant.getByRole('button', { name: 'พักการตรวจปฏิทิน' }).click();
