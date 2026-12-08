@@ -446,6 +446,12 @@ test('the Skills page lists the pinned harness Skills staff may use, and a run c
   assert.equal(await library.usable('sustainable-event'), true);
   // Opened ahead of the harness pin that ships it: listed once the pin has the Skill, still as a draft.
   assert.ok(WEB_DRAFT_SKILLS.has('step-calendar-scheduler'));
+  assert.ok(WEB_DRAFT_SKILLS.has('creative-unit-lead'));
+  const creativeLead = listed.find((skill) => skill.skill_key === 'creative-unit-lead');
+  assert.equal(creativeLead?.metadata.stage, 'draft');
+  assert.equal(creativeLead?.title, 'บริหารหน่วยสร้างสรรค์และภาวะผู้นำ (Creative Ops)');
+  assert.match((await library.read('creative-unit-lead'))?.instructions ?? '', /^---/);
+  assert.equal(await library.usable('creative-unit-lead'), true);
   // Other drafts of this pin stay hidden.
   assert.ok(!keys.includes('event-planner-pro'));
 
