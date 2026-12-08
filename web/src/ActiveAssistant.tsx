@@ -133,46 +133,265 @@ export function useActiveAssistant(
   return { state: account && owner === account ? state : undefined, busy, update };
 }
 
-function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: boolean; pulseKey: string }) {
-  const [wiggling, setWiggling] = useState(true);
-  const [tick, setTick] = useState(0);
+type MascotPose = 'idle' | 'tilt-left' | 'tilt-right' | 'perk-left' | 'perk-right' | 'ear-bounce';
+const MASCOT_POSES: MascotPose[] = ['tilt-left', 'tilt-right', 'perk-left', 'perk-right', 'ear-bounce'];
 
-  useEffect(() => {
+function reducedMotionEnabled() {
+  return (
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
+}
+
+function useMascotLife({
+  active = true,
+  busy = false,
+  allowWebpWiggle = false,
+  pulseKey = '',
+}: {
+  active?: boolean;
+  busy?: boolean;
+  allowWebpWiggle?: boolean;
+  pulseKey?: string;
+}) {
+  const stageRef = useRef<HTMLSpanElement>(null);
+  const [wiggling, setWiggling] = useState(allowWebpWiggle);
+  const [tick, setTick] = useState(0);
+  const [pose, setPose] = useState<MascotPose>('idle');
+  const [blinking, setBlinking] = useState(false);
+  const [happy, setHappy] = useState(false);
+  const lastPointerAt = useRef(0);
+
+  const playWiggle = (ms = 2800) => {
+    if (!allowWebpWiggle || reducedMotionEnabled()) return;
     setWiggling(true);
     setTick((n) => n + 1);
-    const timer = window.setTimeout(() => setWiggling(false), 3000);
-    return () => window.clearTimeout(timer);
-  }, [pulseKey]);
+    window.setTimeout(() => setWiggling(false), ms);
+  };
 
   useEffect(() => {
-    if (!active) return;
-    const interval = window.setInterval(
-      () => {
-        if (document.visibilityState !== 'visible') return;
-        setWiggling(true);
-        setTick((n) => n + 1);
-        window.setTimeout(() => setWiggling(false), 3000);
-      },
-      busy ? 6_000 : 14_000,
-    );
-    return () => window.clearInterval(interval);
-  }, [active, busy]);
+    if (!allowWebpWiggle) return;
+    setWiggling(true);
+    setTick((n) => n + 1);
+    const timer = window.setTimeout(() => setWiggling(false), 2800);
+    return () => window.clearTimeout(timer);
+  }, [allowWebpWiggle, pulseKey]);
+
+  // Follow user pointer smoothly with eyes via CSS vars (no React state churn) + ambient glances when pointer is still.
+  useEffect(() => {
+    if (reducedMotionEnabled()) return;
+    let frame = 0;
+    let nextX = 0;
+    let nextY = 0;
+    const applyGaze = (gx: number, gy: number) => {
+      const el = stageRef.current;
+      if (!el) return;
+      el.style.setProperty('--gaze-x', gx.toFixed(3));
+      el.style.setProperty('--gaze-y', gy.toFixed(3));
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      const el = stageRef.current;
+      if (!el || document.visibilityState !== 'visible') return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      nextX = Math.tanh((event.clientX - cx) / 260);
+      nextY = Math.tanh((event.clientY - cy) / 220);
+      lastPointerAt.current = Date.now();
+      if (!frame) {
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          applyGaze(nextX, nextY);
+        });
+      }
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    const glanceTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || reducedMotionEnabled()) return;
+      if (Date.now() - lastPointerAt.current < 3400) return;
+      const gx = (Math.random() - 0.5) * 1.1;
+      const gy = (Math.random() - 0.55) * 0.7;
+      applyGaze(gx, gy);
+    }, 2400);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (frame) window.cancelAnimationFrame(frame);
+      window.clearInterval(glanceTimer);
+    };
+  }, []);
+
+  // Natural blinking with occasional double-blink.
+  useEffect(() => {
+    if (reducedMotionEnabled()) return;
+    let cancelled = false;
+    let outer = 0;
+    const timers: number[] = [];
+    const schedule = () => {
+      outer = window.setTimeout(
+        () => {
+          if (cancelled) return;
+          if (document.visibilityState === 'visible') {
+            setBlinking(true);
+            timers.push(window.setTimeout(() => !cancelled && setBlinking(false), 135));
+            if (Math.random() < 0.25) {
+              timers.push(window.setTimeout(() => !cancelled && setBlinking(true), 245));
+              timers.push(window.setTimeout(() => !cancelled && setBlinking(false), 375));
+            }
+          }
+          schedule();
+        },
+        2100 + Math.random() * 2900,
+      );
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(outer);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  // Organic autonomous head tilts, single-ear perks, ear bounces, and occasional WebP wiggle.
+  useEffect(() => {
+    if (reducedMotionEnabled()) return;
+    let cancelled = false;
+    let prevPose: MascotPose = 'idle';
+    let outer = 0;
+    const timers: number[] = [];
+    const schedule = () => {
+      const wait = (busy ? 1700 : 2500) + Math.random() * (busy ? 1400 : 2600);
+      outer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (document.visibilityState === 'visible') {
+          if (allowWebpWiggle && active && Math.random() < (busy ? 0.34 : 0.2)) {
+            playWiggle(2800);
+          } else {
+            const choices = MASCOT_POSES.filter((candidate) => candidate !== prevPose);
+            const next = choices[Math.floor(Math.random() * choices.length)] ?? 'perk-left';
+            prevPose = next;
+            setPose(next);
+            const hold = next === 'ear-bounce' ? 1600 : 1200 + Math.random() * 1100;
+            timers.push(window.setTimeout(() => !cancelled && setPose('idle'), hold));
+          }
+        }
+        schedule();
+      }, wait);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(outer);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [active, busy, allowWebpWiggle]);
+
+  const triggerReaction = () => {
+    setHappy(true);
+    window.setTimeout(() => setHappy(false), 750);
+    if (allowWebpWiggle) {
+      playWiggle(2800);
+    } else {
+      setPose('ear-bounce');
+      window.setTimeout(() => setPose('idle'), 1550);
+    }
+  };
+
+  return { stageRef, wiggling, tick, pose, blinking, happy, triggerReaction };
+}
+
+function LiveMascotStage({
+  width,
+  height,
+  active = true,
+  busy = false,
+  allowWebpWiggle = false,
+  pulseKey = '',
+  life: externalLife,
+}: {
+  width: number;
+  height: number;
+  active?: boolean;
+  busy?: boolean;
+  allowWebpWiggle?: boolean;
+  pulseKey?: string;
+  life?: ReturnType<typeof useMascotLife>;
+}) {
+  const internalLife = useMascotLife({ active, busy, allowWebpWiggle, pulseKey });
+  const { stageRef, wiggling, tick, pose, blinking, happy } = externalLife ?? internalLife;
+  const furGradId = useId();
+  const rigClass = `assistant-mascot-rig pose-${pose}${blinking ? ' is-blinking' : ''}${happy ? ' is-happy' : ''}`;
+
+  return (
+    <span ref={stageRef} className="assistant-mascot-stage" style={{ width, height }} aria-hidden="true">
+      <span className={rigClass} hidden={allowWebpWiggle && wiggling}>
+        <img className="assistant-mascot-ear-left" src={mascot} alt="" width={width} height={height} />
+        <img className="assistant-mascot-ear-right" src={mascot} alt="" width={width} height={height} />
+        <img
+          className="assistant-mascot-still"
+          src={mascot}
+          alt=""
+          width={width}
+          height={height}
+          hidden={allowWebpWiggle && wiggling}
+        />
+        <svg className="assistant-mascot-eyes" viewBox="0 0 320 226" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id={furGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#e2bd6e" />
+              <stop offset="52%" stopColor="#dfb66a" />
+              <stop offset="100%" stopColor="#cfa261" />
+            </linearGradient>
+          </defs>
+          {/* Soft golden fur mask covering static base eyes so live gaze + blink stay crisp */}
+          <ellipse cx="126.5" cy="117.5" rx="19" ry="30" fill={`url(#${furGradId})`} opacity="0.72" />
+          <ellipse cx="126.5" cy="117.5" rx="17" ry="28" fill={`url(#${furGradId})`} />
+          <ellipse cx="192.5" cy="117.5" rx="19" ry="30" fill={`url(#${furGradId})`} opacity="0.72" />
+          <ellipse cx="192.5" cy="117.5" rx="17" ry="28" fill={`url(#${furGradId})`} />
+          <g className="assistant-mascot-eye-iris">
+            <g className="assistant-mascot-eye-lids">
+              <ellipse cx="126.5" cy="117.5" rx="14.2" ry="24.5" fill="#060709" />
+              <ellipse cx="121.5" cy="107.5" rx="4.2" ry="6.2" fill="#fdf6f8" opacity="0.92" />
+              <circle cx="131" cy="126" r="2.2" fill="#fdf6f8" opacity="0.45" />
+              <ellipse cx="192.5" cy="117.5" rx="14.2" ry="24.5" fill="#060709" />
+              <ellipse cx="187.5" cy="107.5" rx="4.2" ry="6.2" fill="#fdf6f8" opacity="0.92" />
+              <circle cx="197" cy="126" r="2.2" fill="#fdf6f8" opacity="0.45" />
+            </g>
+          </g>
+        </svg>
+      </span>
+      {allowWebpWiggle && wiggling && (
+        <img
+          key={tick}
+          className="assistant-mascot-motion"
+          src={earWiggle}
+          alt=""
+          width={width}
+          height={height}
+        />
+      )}
+    </span>
+  );
+}
+
+function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: boolean; pulseKey: string }) {
+  const life = useMascotLife({ active, busy, allowWebpWiggle: true, pulseKey });
 
   return (
     <button
       type="button"
       className="assistant-mascot assistant-mascot-hit"
       aria-label="ทักทายผู้ช่วย"
-      onClick={() => {
-        setWiggling(true);
-        setTick((n) => n + 1);
-        window.setTimeout(() => setWiggling(false), 3000);
-      }}
+      onClick={life.triggerReaction}
     >
-      <img className="assistant-mascot-still" src={mascot} alt="" width={80} height={58} hidden={wiggling} />
-      {wiggling && (
-        <img key={tick} className="assistant-mascot-motion" src={earWiggle} alt="" width={80} height={58} />
-      )}
+      <LiveMascotStage
+        width={80}
+        height={58}
+        active={active}
+        busy={busy}
+        allowWebpWiggle
+        pulseKey={pulseKey}
+        life={life}
+      />
     </button>
   );
 }
@@ -196,7 +415,7 @@ export function AssistantHeaderButton({
       title={title}
       onClick={onOpen}
     >
-      <img src={mascot} alt="" width={24} height={19} />
+      <LiveMascotStage width={28} height={20} busy={enabled} />
       {count > 0 && (
         <span className="assistant-count-pill" aria-hidden="true">
           {count > 99 ? '99+' : count}
@@ -215,7 +434,7 @@ export function AssistantShortcut({ count = 0, onOpen }: { count?: number; onOpe
       title={count > 0 ? `ผู้ช่วยของฉัน (${count})` : 'ผู้ช่วยของฉัน'}
       onClick={onOpen}
     >
-      <img src={mascot} alt="" width={32} height={26} />
+      <LiveMascotStage width={32} height={23} />
       <span>ผู้ช่วยของฉัน</span>
       {count > 0 && <small className="assistant-count-pill">{count > 99 ? '99+' : count}</small>}
     </button>
@@ -238,7 +457,7 @@ export function AssistantHomeStrip({
   return (
     <section className="assistant-home-strip" aria-label="สรุปจากผู้ช่วยของฉัน">
       <div className="assistant-home-lead">
-        <img src={mascot} alt="" width={34} height={27} />
+        <LiveMascotStage width={36} height={26} />
         <div className="assistant-home-text">
           <strong>{state.brief?.headline || `ผู้ช่วยเตรียมไว้ ${state.suggestions.length} รายการ`}</strong>
           <small>
