@@ -67,6 +67,89 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
+  'Active assistant shortcut waits for consent and adds a suggestion to the existing draft',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }) => {
+    await signInCloud(page);
+    let enabled = false;
+    let dismissed = false;
+    const id = 'a'.repeat(32);
+    let modelRequests = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
+    });
+    await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.continue();
+      if (request.method() === 'PUT') enabled = request.postDataJSON().enabled;
+      if (request.url().endsWith(`/${id}/dismiss`)) dismissed = true;
+      await route.fulfill({
+        headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+        json: {
+          available: true,
+          enabled,
+          lastCheck: enabled ? { at: '2026-12-05T01:30:00Z', outcome: 'partial' } : null,
+          suggestions:
+            enabled && !dismissed
+              ? [
+                  {
+                    id,
+                    kind: 'invitation',
+                    events: [
+                      {
+                        title: 'ประชุมสังเคราะห์',
+                        start: '2026-12-06T05:00:00Z',
+                        end: '2026-12-06T05:30:00Z',
+                        allDay: false,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+        },
+      });
+    });
+    await page.goto(APP);
+    const nav = isMobile
+      ? page.getByRole('navigation', { name: 'เมนูหลัก' })
+      : page.getByRole('complementary', { name: 'แถบงาน' });
+    const shortcut = nav.getByRole('button', { name: 'ผู้ช่วยของฉัน' });
+    await expect(shortcut).toBeVisible();
+    if (isMobile) {
+      const bounds = await nav.boundingBox();
+      expect(bounds!.y + bounds!.height).toBeCloseTo(page.viewportSize()!.height, 0);
+    } else {
+      expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
+        'เริ่มงานใหม่',
+      );
+    }
+    const composer = page.locator('textarea').first();
+    await composer.fill('ร่างเดิม');
+    await shortcut.click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await expect(assistant.locator('.assistant-mascot-still')).toBeVisible();
+    await expect(assistant.locator('.assistant-mascot-still')).toHaveJSProperty('complete', true);
+    await assistant.getByRole('button', { name: 'กระดิกหู' }).click();
+    await expect(assistant.locator('.assistant-mascot-motion')).toHaveJSProperty('complete', true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(assistant.locator('.assistant-mascot-motion')).toBeHidden();
+    await expect(assistant.locator('.assistant-mascot-still')).toBeVisible();
+    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await expect(assistant.getByText('อ่านปฏิทินได้บางส่วน')).toBeVisible();
+    await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
+    await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
+    expect(modelRequests).toBe(0);
+    await shortcut.click();
+    await assistant.getByRole('button', { name: 'ซ่อน' }).click();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await assistant.getByRole('button', { name: 'พักการตรวจปฏิทิน' }).click();
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+  },
+);
+
+test(
   'the phone refreshes open chat, task history, and workspace files when returning from another device',
   { tag: '@mobile' },
   async ({ page, browser }) => {

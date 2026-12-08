@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
+import { ActiveAssistant } from '../src/gateway/active-assistant.ts';
 import { GoogleService, type CloudGoogleService } from '../src/gateway/google.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
@@ -20,7 +21,14 @@ const jwt = (claims: object) =>
   ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
 
 /** Google, as far as the Gateway talks to it: token, revoke, Calendar and Tasks. All synthetic. */
-function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[] } = {}) {
+function fakeGoogle(
+  options: {
+    email?: string;
+    scope?: string;
+    events?: unknown[];
+    eventPages?: (query: URLSearchParams) => unknown;
+  } = {},
+) {
   const calls: { url: string; body?: string; authorization?: string }[] = [];
   const revoked: string[] = [];
   let refreshFails = false;
@@ -58,7 +66,7 @@ function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[
     if (init?.method === 'POST' && url.startsWith('https://www.googleapis.com/calendar/v3/calendars/'))
       return json(200, { id: 'event_demo_1', htmlLink: 'https://calendar.example/event_demo_1' });
     if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events'))
-      return json(200, { items: options.events ?? [] });
+      return json(200, options.eventPages?.(new URL(url).searchParams) ?? { items: options.events ?? [] });
     if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists'))
       return json(200, { items: [{ id: 'list1', title: 'งานของฉัน' }] });
     if (url.startsWith('https://tasks.googleapis.com/tasks/v1/lists/list1/tasks'))
@@ -107,6 +115,142 @@ async function connect(
   await service.callback(new URLSearchParams({ state, code: 'synthetic-code' }));
   return url;
 }
+
+test('Active checks this week without a client, catches conflicts across pages, and keeps choices on restart', async () => {
+  const event = (id: string, from: string, to: string, extra = {}) => ({
+    id,
+    summary: `นัดทดสอบ ${id}`,
+    description: 'synthetic calendar notes that must never be saved',
+    start: { dateTime: `2026-12-01T${from}:00+07:00` },
+    end: { dateTime: `2026-12-01T${to}:00+07:00` },
+    ...extra,
+  });
+  const { dataRoot, service, google, now, audit } = await setup(
+    fakeGoogle({
+      eventPages: (query) =>
+        query.get('pageToken')
+          ? {
+              items: [
+                event('b', '10:30', '11:30', { attendees: [{ self: true, responseStatus: 'needsAction' }] }),
+                event('touching', '11:30', '12:00'),
+                event('transparent', '10:00', '11:30', { transparency: 'transparent' }),
+                event('declined', '10:00', '11:30', {
+                  attendees: [{ self: true, responseStatus: 'declined' }],
+                }),
+              ],
+            }
+          : { items: [event('a', '10:00', '11:00')], nextPageToken: 'page-2' },
+    }),
+    { value: Date.parse('2026-11-30T08:29:00+07:00') },
+  );
+  let invited = true;
+  const options = {
+    dataRoot,
+    google: service,
+    now: () => now.value,
+    invited: async () => invited,
+    audit: (e: AuditEntry) => audit.push(e),
+  };
+  const email = 'alice@step.example';
+  const active = new ActiveAssistant(options);
+  const calendarReads = () => google.calls.filter((call) => call.url.includes('/primary/events'));
+  try {
+    await connect(service);
+    assert.equal((await active.state('alice', email)).enabled, false);
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+    assert.equal(calendarReads().length, 0);
+    now.value += 60_000;
+    await Promise.all([active.sweep(), active.sweep()]);
+    assert.deepEqual(
+      calendarReads().map(({ url }) => new URL(url).searchParams.get('pageToken')),
+      ['', 'page-2'],
+    );
+    const range = new URL(calendarReads()[0].url).searchParams;
+    assert.equal(range.get('timeMax'), '2026-12-07T01:30:00.000Z');
+    assert.equal(range.get('singleEvents'), 'true');
+    const [conflict, invitation] = (await active.state('alice', email)).suggestions;
+    assert.equal(conflict.kind, 'overlap');
+    assert.deepEqual(
+      conflict.events.map((e) => e.title),
+      ['นัดทดสอบ a', 'นัดทดสอบ b'],
+    );
+    assert.equal(invitation.kind, 'invitation');
+    const restarted = new ActiveAssistant(options);
+    await restarted.sweep();
+    assert.equal(calendarReads().length, 2);
+    assert.equal((await restarted.state('alice', email)).lastCheck?.outcome, 'complete');
+    assert.deepEqual(await restarted.state('bob', 'bob@step.example'), {
+      available: false,
+      enabled: false,
+      lastCheck: null,
+      suggestions: [],
+    });
+    await restarted.dismiss('alice', email, conflict.id);
+    assert.deepEqual((await active.state('alice', email)).suggestions, [invitation]);
+    const file = await readFile(join(dataRoot, 'users', 'alice', 'active-assistant.json'), 'utf8');
+    assert.doesNotMatch(file, /synthetic calendar notes|responseStatus|access-1|synthetic-refresh/);
+    await service.control('alice', 'paused');
+    await service.control('alice', 'ready');
+    assert.equal((await active.state('alice', email)).enabled, false);
+    await active.sweep();
+    assert.equal(calendarReads().length, 2);
+    await active.setEnabled('alice', email, true);
+    invited = false;
+    await active.sweep();
+    invited = true;
+    assert.equal((await active.state('alice', email)).enabled, false);
+    assert.equal(calendarReads().length, 2);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('Active reports partial pagination and discards results if paused during a read', async () => {
+  const { dataRoot } = await setup();
+  const now = Date.parse('2026-11-30T08:31:00+07:00');
+  let reads = 0;
+  let stop: (() => Promise<unknown>) | undefined;
+  const email = 'alice@step.example';
+  const active = new ActiveAssistant({
+    dataRoot,
+    now: () => now,
+    invited: async () => true,
+    audit: () => {},
+    google: {
+      connection: async () => ({
+        services: ['calendar-read'],
+        email,
+        connectedAt: 'grant',
+        activeReadGeneration: 'grant',
+      }),
+      async read() {
+        reads++;
+        await stop?.();
+        return { items: [], nextPageToken: 'same-token' };
+      },
+    },
+  });
+  try {
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+    assert.equal(reads, 2);
+    assert.equal((await active.state('alice', email)).lastCheck?.outcome, 'partial');
+    await active.setEnabled('alice', email, false);
+    await active.setEnabled('alice', email, true);
+    stop = () => active.setEnabled('alice', email, false);
+    await active.sweep();
+    assert.equal(reads, 3);
+    assert.deepEqual(await active.state('alice', email), {
+      available: true,
+      enabled: false,
+      lastCheck: null,
+      suggestions: [],
+    });
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
 
 test('connecting asks Google for read-only scopes with PKCE, and keeps the grant encrypted in the person’s file', async () => {
   const { dataRoot, service, google, audit } = await setup();
@@ -470,7 +614,59 @@ test('without Google configured the page says so', async () => {
   try {
     assert.equal((await (await fetch(base + '/api/google')).json()).configured, false);
     assert.equal((await fetch(base + '/api/brief')).status, 404);
+    assert.equal((await fetch(base + '/api/assistant')).status, 404);
   } finally {
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('the Desktop audience is accepted only on Active assistant routes and shares the web account state', async () => {
+  const { dataRoot, service, audit, now } = await setup();
+  const identity = { userId: 'alice', email: 'alice@step.example', admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const origin = 'https://app.example';
+  const assistant = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant,
+    authenticate: async (header) => (header === 'Bearer web' ? identity : null),
+    authenticateAssistantDesktop: async (header) => (header === 'Bearer desktop' ? identity : null),
+    origin,
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    await connect(service);
+    const enabled = await fetch(base + '/api/assistant', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(enabled.status, 200);
+    const fromWeb = await fetch(base + '/api/assistant', {
+      headers: { authorization: 'Bearer web', origin },
+    });
+    assert.equal((await fromWeb.json()).enabled, true);
+    assert.equal(
+      (await fetch(base + '/api/assistant', { headers: { authorization: 'Bearer desktop', origin } })).status,
+      401,
+    );
+    assert.equal(
+      (await fetch(base + '/api/workspaces', { headers: { authorization: 'Bearer desktop' } })).status,
+      401,
+    );
+  } finally {
+    server.closeAllConnections();
     server.close();
     await manager.shutdown();
     await rm(dataRoot, { recursive: true, force: true });

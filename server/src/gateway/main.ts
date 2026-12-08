@@ -29,6 +29,7 @@ import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
+import { ActiveAssistant } from './active-assistant.ts';
 import { fileInvites } from './invites.ts';
 import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
@@ -245,6 +246,11 @@ const google = googleClientId
       audit,
     })
   : undefined;
+const assistant =
+  google && process.env.STEP_ASSISTANT_ACTIVE === 'on'
+    ? new ActiveAssistant({ dataRoot, google, invited: async (email) => (await invited()).has(email), audit })
+    : undefined;
+const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
 const files = new FileStore(manager, {
   fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
@@ -292,6 +298,16 @@ const server = createGateway({
       }),
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
+  ...(assistant ? { assistant } : {}),
+  ...(assistant && desktopAssistantClient
+    ? {
+        authenticateAssistantDesktop: googleIdTokenAuth({
+          clientId: desktopAssistantClient,
+          domains: [...domains],
+          invited,
+        }),
+      }
+    : {}),
   files,
   ...(asrSocket
     ? {
@@ -346,12 +362,17 @@ const server = createGateway({
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
+const checkAssistant = () =>
+  void assistant?.sweep().catch(() => console.error('ตรวจปฏิทินให้ผู้ช่วย Active ไม่สำเร็จ'));
+const assistantSweep = assistant ? setInterval(checkAssistant, 60_000) : undefined;
+checkAssistant();
 const host = process.env.STEP_GATEWAY_HOST ?? '127.0.0.1';
 const port = number('STEP_GATEWAY_PORT', 8787);
 server.listen(port, host, () => console.log(`STeP Gateway: http://${host}:${port}`));
 
 const shutdown = () => {
   clearInterval(sweep);
+  clearInterval(assistantSweep);
   server.close();
   void schedules
     .stop()
