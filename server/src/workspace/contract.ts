@@ -208,6 +208,8 @@ export const AskInput = z.object({
    * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
    */
   continuePlan: z.boolean().optional(),
+  /** Admin tool policy switch for public web search & headless browser (default true). */
+  allowWeb: z.boolean().optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 

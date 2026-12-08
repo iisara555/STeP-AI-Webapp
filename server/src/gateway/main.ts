@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
 import { probeRuntimeSandbox, processDriver, runtimeSandboxConfig } from '../workspace/process-driver.ts';
 import { LocalProviderGrant } from '../workspace/contract.ts';
+import { AdminPolicyStore } from './admin-policy.ts';
 import { fileAudit } from './audit.ts';
 import { internalTokens } from '../ai-proxy/internal-token.ts';
 import { googleIdTokenAuth, type Authenticator } from './auth.ts';
@@ -153,6 +154,7 @@ const quotas = {
   activeRunsPerUser: number('STEP_QUOTA_ACTIVE_RUNS', DEFAULT_QUOTAS.activeRunsPerUser),
   runsPerUserPerDay: number('STEP_QUOTA_DAILY_RUNS', DEFAULT_QUOTAS.runsPerUserPerDay),
 };
+const adminPolicy = new AdminPolicyStore(dataRoot);
 /** When each person was last written down as seen; at most once every few minutes, not on every request. */
 const lastSeen = new Map<string, number>();
 const SEEN_EVERY_MS = 5 * 60_000;
@@ -187,7 +189,9 @@ function remember(authenticate: Authenticator): Authenticator {
   };
 }
 
-const runs = new RunService(manager, audit, quotas, Date.now, quotaStore);
+const runs = new RunService(manager, audit, quotas, Date.now, quotaStore, (_actor, email) =>
+  adminPolicy.effectiveQuotas(email, quotas),
+);
 // The organization's Thai OCR on this machine (docs/receipts.md); unset means receipts cannot be checked here.
 const ocrUrl = process.env.STEP_OCR_URL || undefined;
 if (ocrUrl && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(ocrUrl)) {
@@ -252,6 +256,7 @@ const files = new FileStore(manager, {
   fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
   userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
 });
+const knowledge = new KnowledgeService({ dataRoot });
 const server = createGateway({
   manager,
   runs,
@@ -268,7 +273,9 @@ const server = createGateway({
     ocrUrl,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
   }),
-  knowledge: new KnowledgeService({ dataRoot }),
+  knowledge,
+  adminPolicy,
+  auditRoot: dataRoot,
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),
@@ -339,6 +346,16 @@ const server = createGateway({
     aiBaseUrl: env('STEP_AI_BASE_URL'),
     aiModel: env('STEP_AI_MODEL'),
     ocrUrl,
+    webSearchUrl: process.env.STEP_WEB_SEARCH_URL || undefined,
+    browserUrl: process.env.STEP_BROWSER_URL || undefined,
+    knowledge: async () => {
+      const ov = await knowledge.list();
+      return {
+        source: ov.status.managedHere ? 'web-managed' : ov.status.source,
+        version: ov.status.packVersion ?? 'bundled',
+        documentCount: ov.status.documentCount,
+      };
+    },
   }),
   invites,
   admins,

@@ -101,6 +101,7 @@ export type AiProxyOptions = {
   managementKey?: () => Promise<string | undefined>;
   freeTrialKey?: () => Promise<string | undefined>;
   cloudModelFile?: string;
+  routingFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -186,6 +187,20 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
+  type StoredRouting = {
+    chatModel: string | null;
+    documentModel: string | null;
+    visionModel: string | null;
+    updatedAt?: string;
+  };
+  const RoutingOverride = z
+    .object({
+      chatModel: z.string().min(1).max(160).nullable().optional(),
+      documentModel: z.string().min(1).max(160).nullable().optional(),
+      visionModel: z.string().min(1).max(160).nullable().optional(),
+    })
+    .strict();
+
   async function selectedCloudModelId() {
     if (!options.cloudModelFile) return null;
     try {
@@ -194,6 +209,49 @@ export function createAiProxy(options: AiProxyOptions) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
+  }
+
+  async function readRouting(): Promise<StoredRouting> {
+    const cloudModel = await selectedCloudModelId();
+    if (!options.routingFile) return { chatModel: cloudModel, documentModel: null, visionModel: null };
+    try {
+      const parsed = JSON.parse(await readFile(options.routingFile, 'utf8')) as Partial<StoredRouting>;
+      return {
+        chatModel: typeof parsed.chatModel === 'string' ? parsed.chatModel : cloudModel,
+        documentModel: typeof parsed.documentModel === 'string' ? parsed.documentModel : null,
+        visionModel: typeof parsed.visionModel === 'string' ? parsed.visionModel : null,
+        ...(typeof parsed.updatedAt === 'string' ? { updatedAt: parsed.updatedAt } : {}),
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { chatModel: cloudModel, documentModel: null, visionModel: null };
+      throw error;
+    }
+  }
+
+  async function atomicWrite(file: string, content: string) {
+    const temp = file + '.' + randomUUID();
+    try {
+      await writeFile(temp, content, { mode: 0o600, flag: 'wx' });
+      await rename(temp, file);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+
+  async function writeRouting(next: StoredRouting) {
+    if (options.routingFile) {
+      await atomicWrite(options.routingFile, JSON.stringify(next, null, 2) + '\n');
+    }
+    if (options.cloudModelFile) {
+      await atomicWrite(options.cloudModelFile, (next.chatModel ?? '') + '\n');
+    }
+  }
+
+  async function resolveRoutingModel(config: AiGatewayConfig, id: string, key: string | undefined) {
+    const configured = config.models.find((m) => m.id === id || m.upstream === id);
+    if (configured) return configured;
+    return cloudModel(config, id, key);
   }
 
   async function providerData(path: 'key' | 'credits' | 'models', key: string | undefined) {
@@ -465,20 +523,30 @@ export function createAiProxy(options: AiProxyOptions) {
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
     const key = await openRouterKey();
-    // Task-based routing: a picture or PDF sent to the default model, or to a model that cannot read pictures, uses
-    // the configured reader first.
-    const imageModel = carriesAttachment(input.messages) ? readerFor(config, asked) : undefined;
+    const routing = await readRouting();
+    const hasAttachment = carriesAttachment(input.messages);
+    let imageModel: AiModel | undefined;
+    if (hasAttachment && routing.visionModel) {
+      const picked = await resolveRoutingModel(config, routing.visionModel, key);
+      if (picked && openTo(picked, who.email)) imageModel = picked;
+    }
+    if (!imageModel && hasAttachment) imageModel = readerFor(config, asked);
     const attachmentRoute = Boolean(imageModel);
+    let documentOverride: AiModel | undefined;
+    if (!attachmentRoute && asked.id === 'step-long' && routing.documentModel) {
+      const picked = await resolveRoutingModel(config, routing.documentModel, key);
+      if (picked && openTo(picked, who.email)) documentOverride = picked;
+    }
     // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
     // model for official documents) is kept.
     const selected =
-      who.cloud && !attachmentRoute && asked === defaultModel(config) ? await selectedCloudModelId() : null;
-    const pickedForChat = selected ? await cloudModel(config, selected, key) : undefined;
+      who.cloud && !attachmentRoute && asked === defaultModel(config) ? routing.chatModel : null;
+    const pickedForChat = selected ? await resolveRoutingModel(config, selected, key) : undefined;
     // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
     const modelForChat = pickedForChat && openTo(pickedForChat, who.email) ? pickedForChat : undefined;
     if (selected?.includes('/') && !pickedForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
-    const first = imageModel ?? modelForChat ?? asked;
+    const first = imageModel ?? documentOverride ?? modelForChat ?? asked;
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
@@ -905,14 +973,63 @@ export function createAiProxy(options: AiProxyOptions) {
         if (requested !== null && !selected)
           throw new ProxyError(400, 'model_not_allowed', 'ไม่พบโมเดลสำหรับแชตใน OpenRouter');
         const model = selected?.id ?? null;
-        const temp = file + '.' + randomUUID();
-        try {
-          await writeFile(temp, (model ?? '') + '\n', { mode: 0o600, flag: 'wx' });
-          await rename(temp, file);
-        } finally {
-          await rm(temp, { force: true });
+        await atomicWrite(file, (model ?? '') + '\n');
+        if (options.routingFile) {
+          const cur = await readRouting();
+          await atomicWrite(
+            options.routingFile,
+            JSON.stringify({ ...cur, chatModel: model, updatedAt: new Date(now()).toISOString() }, null, 2) +
+              '\n',
+          );
         }
         return send(res, 200, { model });
+      }
+      if (path === '/v1/admin/routing' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const config = await settings();
+        const key = await keyOf().catch(() => undefined);
+        const live = await openRouterCatalog(key);
+        const defaults = {
+          chatModel: defaultModel(config).id,
+          documentModel: config.models.find((m) => m.id === 'step-long')?.id ?? defaultModel(config).id,
+          visionModel: config.routes?.images ?? null,
+        };
+        const formatRouting = (r: StoredRouting) => ({
+          chatModel: r.chatModel,
+          documentModel: r.documentModel,
+          visionModel: r.visionModel,
+          updatedAt: r.updatedAt ?? null,
+          defaults,
+          models: config.models.map((m) => ({
+            id: m.id,
+            label: m.label,
+            upstream: m.upstream,
+            vision: Boolean(inputModalities(config, m)?.includes('image')),
+          })),
+          catalog: live
+            ? [...live.values()].map(({ id, label, upstream, price }) => ({ id, label, upstream, price }))
+            : null,
+        });
+        if (req.method === 'GET') return send(res, 200, formatRouting(await readRouting()));
+        if (!options.routingFile) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งค่า Routing');
+        const parsed = RoutingOverride.safeParse(await readJson(req));
+        if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
+        const cur = await readRouting();
+        const resolveOpt = async (val: string | null | undefined, prev: string | null) => {
+          if (val === undefined) return prev;
+          if (val === null) return null;
+          const m = await resolveRoutingModel(config, val, key);
+          if (!m) throw new ProxyError(400, 'model_not_allowed', 'ไม่พบโมเดลนี้');
+          return OpenRouterModelId.safeParse(val).success && m.upstream === val ? val : m.id;
+        };
+        const next: StoredRouting = {
+          chatModel: await resolveOpt(parsed.data.chatModel, cur.chatModel),
+          documentModel: await resolveOpt(parsed.data.documentModel, cur.documentModel),
+          visionModel: await resolveOpt(parsed.data.visionModel, cur.visionModel),
+          updatedAt: new Date(now()).toISOString(),
+        };
+        await writeRouting(next);
+        return send(res, 200, formatRouting(next));
       }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');

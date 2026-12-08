@@ -1005,6 +1005,51 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
             return request('PUT', '/api/admin/openrouter', { model: input.model });
+          case 'cloud.adminUsage': {
+            const params = new URLSearchParams();
+            if (typeof input.month === 'string' && input.month) params.set('month', input.month);
+            const qs = params.toString();
+            return request('GET', `/api/admin/usage${qs ? `?${qs}` : ''}`);
+          }
+          case 'cloud.adminPolicy':
+            return request('GET', '/api/admin/policy');
+          case 'cloud.adminPolicy.save':
+            return request('PUT', '/api/admin/policy', input.tools);
+          case 'cloud.adminQuota.set':
+            return request('PUT', '/api/admin/quotas', {
+              email: input.email,
+              ...(input.runsPerDay !== undefined ? { runsPerDay: input.runsPerDay } : {}),
+              ...(input.maxWorkspaces !== undefined ? { maxWorkspaces: input.maxWorkspaces } : {}),
+            });
+          case 'cloud.adminQuota.clear':
+            return request(
+              'DELETE',
+              `/api/admin/quotas?email=${encodeURIComponent(String(input.email ?? ''))}`,
+            );
+          case 'cloud.adminRouting':
+            return request('GET', '/api/admin/routing');
+          case 'cloud.adminRouting.save':
+            return request('PUT', '/api/admin/routing', input.routing);
+          case 'cloud.adminAudit':
+          case 'cloud.adminAudit.csv': {
+            const params = new URLSearchParams();
+            if (typeof input.day === 'string' && input.day) params.set('day', input.day);
+            if (typeof input.days === 'number') params.set('days', String(input.days));
+            if (typeof input.actor === 'string' && input.actor) params.set('actor', input.actor);
+            if (typeof input.action === 'string' && input.action) params.set('action', input.action);
+            if (input.onlyFailures) params.set('onlyFailures', '1');
+            if (action === 'cloud.adminAudit.csv') {
+              params.set('format', 'csv');
+              const response = await gatewayFetch('GET', `/api/admin/audit?${params.toString()}`);
+              if (!response.ok) {
+                const payload = (await response.json().catch(() => ({}))) as { code?: string };
+                throw new ApiError(payload.code || 'SERVER_ERROR');
+              }
+              return { csv: await response.text() };
+            }
+            const qs = params.toString();
+            return request('GET', `/api/admin/audit${qs ? `?${qs}` : ''}`);
+          }
           case 'cloud.health':
             return request('GET', '/api/admin/health');
           case 'cloud.invite':

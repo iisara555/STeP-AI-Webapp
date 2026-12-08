@@ -99,7 +99,12 @@ export class RunService {
     private readonly now: () => number = Date.now,
     /** Keeps the daily counts across restarts; without it they live in memory only. */
     private readonly quotaStore?: QuotaStore,
+    private readonly quotasFor?: (actor: string, email?: string) => Quotas,
   ) {}
+
+  private limitsFor(actor: string, email?: string): Quotas {
+    return this.quotasFor ? this.quotasFor(actor, email) : this.quotas;
+  }
 
   async start(
     actor: string,
@@ -120,14 +125,16 @@ export class RunService {
       | 'aiSource'
       | 'images'
       | 'continuePlan'
-    >,
+      | 'allowWeb'
+    > & { actorEmail?: string },
   ): Promise<Run> {
     await this.manager.get(actor, workspaceId);
-    if (this.activeCount(actor) >= this.quotas.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
+    const limits = this.limitsFor(actor, input.actorEmail);
+    if (this.activeCount(actor) >= limits.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
     const day = this.day();
     const dayKey = `${actor}:${day}`;
     const usedToday = this.quotaStore ? this.quotaStore.used(actor, day) : (this.daily.get(dayKey) ?? 0);
-    if (usedToday >= this.quotas.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
+    if (usedToday >= limits.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
     if (input.sessionId && this.active.has(this.sessionKey(actor, workspaceId, input.sessionId)))
       throw new GatewayError('RUN_ALREADY_ACTIVE');
 
@@ -137,12 +144,12 @@ export class RunService {
     const key = this.sessionKey(actor, workspaceId, sessionId);
     if (this.active.has(key)) throw new GatewayError('RUN_ALREADY_ACTIVE');
     // Checked again after the awaits above, so two requests at once cannot both pass the limit.
-    if (this.activeCount(actor) >= this.quotas.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
+    if (this.activeCount(actor) >= limits.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
     // Counted at once with the check, with no await before the run is recorded, so nothing needs giving back.
     if (this.quotaStore) {
-      if (!this.quotaStore.reserve(actor, day, this.quotas.runsPerUserPerDay))
+      if (!this.quotaStore.reserve(actor, day, limits.runsPerUserPerDay))
         throw new GatewayError('QUOTA_DAILY_RUNS');
-    } else if ((this.daily.get(dayKey) ?? 0) >= this.quotas.runsPerUserPerDay) {
+    } else if ((this.daily.get(dayKey) ?? 0) >= limits.runsPerUserPerDay) {
       throw new GatewayError('QUOTA_DAILY_RUNS');
     }
 
@@ -183,6 +190,7 @@ export class RunService {
           aiSource: input.aiSource,
           ...(input.images ? { images: input.images } : {}),
           ...(input.continuePlan ? { continuePlan: true } : {}),
+          ...(input.allowWeb !== undefined ? { allowWeb: input.allowWeb } : {}),
         },
         dispatched,
       )
@@ -200,16 +208,17 @@ export class RunService {
    * Counts one of the person's runs today for work outside a conversation (a receipt check), with the same daily
    * limit as chat; QUOTA_DAILY_RUNS when none is left.
    */
-  reserveDaily(actor: string) {
+  reserveDaily(actor: string, email?: string) {
+    const limits = this.limitsFor(actor, email);
     const day = this.day();
     if (this.quotaStore) {
-      if (!this.quotaStore.reserve(actor, day, this.quotas.runsPerUserPerDay))
+      if (!this.quotaStore.reserve(actor, day, limits.runsPerUserPerDay))
         throw new GatewayError('QUOTA_DAILY_RUNS');
       return;
     }
     const key = `${actor}:${day}`;
     const used = this.daily.get(key) ?? 0;
-    if (used >= this.quotas.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
+    if (used >= limits.runsPerUserPerDay) throw new GatewayError('QUOTA_DAILY_RUNS');
     this.daily.set(key, used + 1);
   }
 
@@ -285,12 +294,12 @@ export class RunService {
   }
 
   /** This person's own counts against their limits, for the usage page. */
-  usage(actor: string) {
+  usage(actor: string, email?: string) {
     const day = this.day();
     return {
       today: this.quotaStore ? this.quotaStore.used(actor, day) : (this.daily.get(`${actor}:${day}`) ?? 0),
       active: this.activeCount(actor),
-      quotas: this.quotas,
+      quotas: this.limitsFor(actor, email),
     };
   }
 

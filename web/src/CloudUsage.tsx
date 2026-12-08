@@ -50,8 +50,10 @@ const memberMetric = {
 const usd = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 });
 export const adminSections = [
   { value: 'overview', label: 'ภาพรวม' },
-  { value: 'members', label: 'สมาชิก' },
+  { value: 'usage', label: 'การใช้จ่ายและโควตา' },
   { value: 'ai', label: 'AI และเครดิต' },
+  { value: 'members', label: 'สมาชิก' },
+  { value: 'audit', label: 'Audit Log' },
   { value: 'feedback', label: 'ข้อเสนอแนะ' },
 ] as const;
 export type AdminSection = (typeof adminSections)[number]['value'];
@@ -368,6 +370,9 @@ type Health = {
     disk: { freeBytes: number; totalBytes: number } | null;
     ai: Check & { model: string };
     ocr: Check | null;
+    webSearch?: Check | null;
+    browser?: (Check & { engine?: string; active?: number }) | null;
+    knowledge?: { source: string; version: string; documentCount: number } | null;
   } | null;
 };
 
@@ -889,6 +894,717 @@ function CloudFeedback({ host }: { host: Host }) {
   );
 }
 
+type AdminUsageReport = {
+  configured: boolean;
+  month: string;
+  org: { spentUsd: number; capUsd: number; spentThb?: number; requests: number } | null;
+  departments: {
+    id: string;
+    name: string;
+    spentUsd: number;
+    spentThb?: number;
+    capUsd?: number;
+    requests: number;
+  }[];
+  users: {
+    email: string;
+    department: string;
+    spentUsd: number;
+    spentThb?: number;
+    capUsd: number;
+    requests: number;
+    images?: number;
+  }[];
+  baseQuotas: { workspacesPerUser: number; activeRunsPerUser: number; runsPerUserPerDay: number };
+  userOverrides: Record<string, { runsPerDay?: number; maxWorkspaces?: number }>;
+  accounts: { email: string; lastSeen: string; runsToday: number; runsRecent: number }[];
+};
+
+type AdminPolicyState = {
+  editable: boolean;
+  tools: { webBrowser: boolean; googleWrite: boolean; receiptVision: boolean };
+  updatedAt?: string;
+  updatedBy?: string;
+};
+
+type RoutingState =
+  | { configured: false }
+  | {
+      configured: true;
+      chatModel: string | null;
+      documentModel: string | null;
+      visionModel: string | null;
+      defaults: { chatModel: string; documentModel: string; visionModel: string | null };
+      models: { id: string; label: string; upstream: string; vision?: boolean }[];
+      catalog?:
+        { id: string; label: string; upstream: string; price?: { input: number; output: number } }[] | null;
+      updatedAt?: string | null;
+    };
+
+type AuditRecord = {
+  at: string;
+  actor: string;
+  action: string;
+  outcome: string;
+  code?: string;
+  workspaceId?: string;
+  runId?: string;
+};
+
+const thbFormat = (n?: number) =>
+  typeof n === 'number' ? ` (≈ ${new Intl.NumberFormat('th-TH').format(n)} บาท)` : '';
+
+function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [data, setData] = useState<AdminUsageReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editEmail, setEditEmail] = useState('');
+  const [runsInput, setRunsInput] = useState('');
+  const [wsInput, setWsInput] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = (targetMonth = month) => {
+    setBusy(true);
+    return host
+      .call<AdminUsageReport>('cloud.adminUsage', { month: targetMonth })
+      .then(setData, onError)
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    void load(month);
+  }, [host, month]);
+
+  const startEdit = (email: string) => {
+    const existing = data?.userOverrides[email];
+    setEditEmail(email);
+    setRunsInput(existing?.runsPerDay !== undefined ? String(existing.runsPerDay) : '');
+    setWsInput(existing?.maxWorkspaces !== undefined ? String(existing.maxWorkspaces) : '');
+    setNotice('');
+  };
+
+  const saveQuota = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editEmail) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const payload: { email: string; runsPerDay?: number; maxWorkspaces?: number } = { email: editEmail };
+      if (runsInput.trim()) payload.runsPerDay = Number(runsInput.trim());
+      if (wsInput.trim()) payload.maxWorkspaces = Number(wsInput.trim());
+      await host.call('cloud.adminQuota.set', payload);
+      setEditEmail('');
+      setNotice('บันทึกโควตาพิเศษแล้ว');
+      await load(month);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearQuota = async (email: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      await host.call('cloud.adminQuota.clear', { email });
+      setEditEmail('');
+      setNotice('คืนค่าโควตาเริ่มต้นแล้ว');
+      await load(month);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const accountMap = new Map((data?.accounts ?? []).map((a) => [a.email.toLowerCase(), a]));
+  const aiUserMap = new Map((data?.users ?? []).map((u) => [u.email.toLowerCase(), u]));
+  const allEmails = [
+    ...new Set([...accountMap.keys(), ...aiUserMap.keys(), ...Object.keys(data?.userOverrides ?? {})]),
+  ].sort();
+
+  return (
+    <div className="admin-subpanel">
+      <section className="settings-card">
+        <div className="section-heading">
+          <h3>การใช้จ่ายและปริมาณ AI รายเดือน</h3>
+          <div className="admin-filter-row">
+            <label className="small">
+              เดือน
+              <input
+                type="month"
+                aria-label="เลือกเดือนรายงาน"
+                value={month}
+                onChange={(e) => setMonth(e.currentTarget.value)}
+              />
+            </label>
+            <button type="button" className="quiet" disabled={busy} onClick={() => void load(month)}>
+              โหลดใหม่
+            </button>
+          </div>
+        </div>
+        {notice && (
+          <p className="success-notice" role="status">
+            {notice}
+          </p>
+        )}
+        {!data ? (
+          <p className="muted">กำลังโหลด…</p>
+        ) : (
+          <>
+            {data.org ? (
+              <div className="usage-grid">
+                <div className="metric">
+                  <span>ยอดใช้องค์กร ({data.month})</span>
+                  <strong>
+                    {dollars.format(data.org.spentUsd)}
+                    {thbFormat(data.org.spentThb)}
+                  </strong>
+                  <small>
+                    จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ
+                  </small>
+                </div>
+                <div className="metric">
+                  <span>โควตาเริ่มต้นองค์กร</span>
+                  <strong>{number(data.baseQuotas.runsPerUserPerDay)} ครั้ง/วัน</strong>
+                  <small>Workspace สูงสุด {number(data.baseQuotas.workspacesPerUser)} ต่อคน</small>
+                </div>
+              </div>
+            ) : (
+              <p className="muted small">
+                ยังไม่ได้เชื่อมต่อ AI Gateway เพื่อนับค่าใช้จ่ายรายเดือน (แสดงจำนวนรันจาก Gateway ด้านล่าง)
+              </p>
+            )}
+            {data.departments.length > 0 && (
+              <>
+                <h4>แยกตามหน่วยงาน</h4>
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>หน่วยงาน</th>
+                        <th>คำขอ</th>
+                        <th>ค่าใช้จ่าย (USD / บาท)</th>
+                        <th>งบประมาณ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.departments.map((d) => (
+                        <tr key={d.id}>
+                          <td>{d.name}</td>
+                          <td>{number(d.requests)}</td>
+                          <td>
+                            {dollars.format(d.spentUsd)}
+                            {thbFormat(d.spentThb)}
+                          </td>
+                          <td>{d.capUsd !== undefined ? dollars.format(d.capUsd) : 'ไม่จำกัด'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            <h4>รายบุคคลและโควตา</h4>
+            {editEmail && (
+              <form className="admin-confirm" onSubmit={saveQuota}>
+                <strong>ตั้งโควตาพิเศษ: {editEmail}</strong>
+                <div className="admin-filter-row">
+                  <label>
+                    จำนวนรันต่อวัน
+                    <input
+                      type="number"
+                      min={1}
+                      max={2000}
+                      placeholder={String(data.baseQuotas.runsPerUserPerDay)}
+                      value={runsInput}
+                      onChange={(e) => setRunsInput(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    จำนวน Workspace
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      placeholder={String(data.baseQuotas.workspacesPerUser)}
+                      value={wsInput}
+                      onChange={(e) => setWsInput(e.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+                <div className="admin-filter-row">
+                  <button type="submit" disabled={busy || (!runsInput.trim() && !wsInput.trim())}>
+                    บันทึกโควตา
+                  </button>
+                  {data.userOverrides[editEmail] && (
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() => void clearQuota(editEmail)}
+                    >
+                      คืนค่าเริ่มต้น
+                    </button>
+                  )}
+                  <button type="button" className="quiet" onClick={() => setEditEmail('')}>
+                    ยกเลิก
+                  </button>
+                </div>
+              </form>
+            )}
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>อีเมล</th>
+                    <th>แผนก</th>
+                    <th>วันนี้ / โควตา</th>
+                    <th>30 วัน</th>
+                    <th>คำขอ/เดือน</th>
+                    <th>ค่าใช้จ่าย</th>
+                    <th>จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allEmails.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="muted">
+                        ยังไม่มีข้อมูลการใช้งานในเดือนนี้
+                      </td>
+                    </tr>
+                  ) : (
+                    allEmails.map((email) => {
+                      const acct = accountMap.get(email);
+                      const ai = aiUserMap.get(email);
+                      const ov = data.userOverrides[email];
+                      const dailyLimit = ov?.runsPerDay ?? data.baseQuotas.runsPerUserPerDay;
+                      return (
+                        <tr key={email}>
+                          <td>
+                            {email}
+                            {ov && <span className="badge quota-pill">พิเศษ</span>}
+                          </td>
+                          <td>{ai?.department ?? '-'}</td>
+                          <td>
+                            {number(acct?.runsToday ?? 0)} / {number(dailyLimit)}
+                          </td>
+                          <td>{number(acct?.runsRecent ?? 0)}</td>
+                          <td>{ai ? number(ai.requests) : '-'}</td>
+                          <td>
+                            {ai ? (
+                              <>
+                                {dollars.format(ai.spentUsd)}
+                                {thbFormat(ai.spentThb)}
+                              </>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                          <td>
+                            <button type="button" className="quiet" onClick={() => startEdit(email)}>
+                              ปรับโควตา
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
+  const [policy, setPolicy] = useState<AdminPolicyState | null>(null);
+  const [draftTools, setDraftTools] = useState({ webBrowser: true, googleWrite: true, receiptVision: true });
+  const [routing, setRouting] = useState<RoutingState | null>(null);
+  const [chatModel, setChatModel] = useState('');
+  const [docModel, setDocModel] = useState('');
+  const [visionModel, setVisionModel] = useState('');
+  const [confirmKind, setConfirmKind] = useState<'policy' | 'routing' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+
+  const loadAll = async () => {
+    setBusy(true);
+    try {
+      const [p, r] = await Promise.all([
+        host.call<AdminPolicyState>('cloud.adminPolicy'),
+        host.call<RoutingState>('cloud.adminRouting').catch(() => ({ configured: false }) as const),
+      ]);
+      setPolicy(p);
+      setDraftTools(p.tools);
+      setRouting(r);
+      if (r.configured) {
+        setChatModel(r.chatModel ?? '');
+        setDocModel(r.documentModel ?? '');
+        setVisionModel(r.visionModel ?? '');
+      }
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    void loadAll();
+  }, [host]);
+
+  const confirmAndSave = async () => {
+    setBusy(true);
+    setStatus('');
+    try {
+      if (confirmKind === 'policy') {
+        const saved = await host.call<AdminPolicyState>('cloud.adminPolicy.save', { tools: draftTools });
+        setPolicy(saved);
+        setDraftTools(saved.tools);
+        setStatus('บันทึกนโยบายเครื่องมือแล้ว (มีผลทันทีไม่ต้อง restart)');
+      } else if (confirmKind === 'routing') {
+        await host.call('cloud.adminRouting.save', {
+          routing: {
+            chatModel: chatModel || null,
+            documentModel: docModel || null,
+            visionModel: visionModel || null,
+          },
+        });
+        setStatus('บันทึก Model Routing แล้ว (มีผลทันที)');
+        await loadAll();
+      }
+      setConfirmKind(null);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const models = routing?.configured ? routing.models : [];
+  const configuredIds = new Set(models.map((m) => m.upstream));
+  const catalog = (routing?.configured ? (routing.catalog ?? []) : [])
+    .filter((m) => !configuredIds.has(m.upstream))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
+  const policyDirty =
+    policy !== null &&
+    (draftTools.webBrowser !== policy.tools.webBrowser ||
+      draftTools.googleWrite !== policy.tools.googleWrite ||
+      draftTools.receiptVision !== policy.tools.receiptVision);
+  const routingDirty = Boolean(
+    routing &&
+    routing.configured &&
+    (chatModel !== (routing.chatModel ?? '') ||
+      docModel !== (routing.documentModel ?? '') ||
+      visionModel !== (routing.visionModel ?? '')),
+  );
+
+  return (
+    <div className="admin-subpanel">
+      <section className="settings-card">
+        <div className="section-heading">
+          <h3>นโยบายเครื่องมือ AI (Tool Policy)</h3>
+          <button type="button" className="quiet" disabled={busy} onClick={() => void loadAll()}>
+            โหลดอีกครั้ง
+          </button>
+        </div>
+        <p className="muted small">
+          เปิดหรือปิดความสามารถของ AI ทั้งองค์กรได้ทันทีโดยไม่ต้อง restart เซิร์ฟเวอร์
+        </p>
+        <div className="admin-policy-grid">
+          <label className="admin-toggle-row">
+            <input
+              type="checkbox"
+              checked={draftTools.webBrowser}
+              onChange={(e) => setDraftTools((t) => ({ ...t, webBrowser: e.currentTarget.checked }))}
+            />
+            <span>
+              <strong>เปิดใช้ Web Browser และค้นเว็บ</strong>
+              <small>ให้ AI เปิดหน้าเว็บสาธารณะและค้นหาผ่าน SearXNG / Chromium</small>
+            </span>
+          </label>
+          <label className="admin-toggle-row">
+            <input
+              type="checkbox"
+              checked={draftTools.googleWrite}
+              onChange={(e) => setDraftTools((t) => ({ ...t, googleWrite: e.currentTarget.checked }))}
+            />
+            <span>
+              <strong>อนุญาต Google Workspace เขียน/แก้ไข</strong>
+              <small>สร้างนัด Calendar, งาน Tasks หรือร่างอีเมล Gmail (ยังยืนยันก่อนทำทุกครั้ง)</small>
+            </span>
+          </label>
+          <label className="admin-toggle-row">
+            <input
+              type="checkbox"
+              checked={draftTools.receiptVision}
+              onChange={(e) => setDraftTools((t) => ({ ...t, receiptVision: e.currentTarget.checked }))}
+            />
+            <span>
+              <strong>ใช้ AI Vision อ่านภาพใบเสร็จ</strong>
+              <small>ถ้าปิดจะสลับไปใช้ Typhoon OCR อ่านข้อความจากภาพแทน</small>
+            </span>
+          </label>
+        </div>
+        {confirmKind === 'policy' ? (
+          <div className="admin-confirm" role="alertdialog" aria-label="ยืนยันการเปลี่ยนนโยบาย">
+            <strong>ยืนยันเปลี่ยน Tool Policy สำหรับทุกคนในองค์กร?</strong>
+            <p className="small muted">จะมีผลทันทีตั้งแต่คำขอถัดไปและบันทึกไว้ใน Audit Log</p>
+            <div className="admin-filter-row">
+              <button type="button" disabled={busy} onClick={() => void confirmAndSave()}>
+                ยืนยันบันทึกนโยบาย
+              </button>
+              <button type="button" className="quiet" onClick={() => setConfirmKind(null)}>
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" disabled={busy || !policyDirty} onClick={() => setConfirmKind('policy')}>
+            บันทึก Tool Policy
+          </button>
+        )}
+      </section>
+
+      <section className="settings-card">
+        <h3>Model Routing (แยกตามประเภทงาน)</h3>
+        {!routing?.configured ? (
+          <p className="muted small">AI Gateway ยังไม่พร้อมตั้งค่า Routing</p>
+        ) : (
+          <>
+            <label>
+              โมเดลแชทหลัก (step-chat)
+              <select value={chatModel} onChange={(e) => setChatModel(e.currentTarget.value)}>
+                <option value="">ค่าเริ่มต้น ({routing.defaults.chatModel})</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+                {catalog.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              โมเดลร่างเอกสารยาว (step-long)
+              <select value={docModel} onChange={(e) => setDocModel(e.currentTarget.value)}>
+                <option value="">ค่าเริ่มต้น ({routing.defaults.documentModel})</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+                {catalog.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              โมเดลอ่านภาพและใบเสร็จ (routes.images)
+              <select value={visionModel} onChange={(e) => setVisionModel(e.currentTarget.value)}>
+                <option value="">ค่าเริ่มต้น ({routing.defaults.visionModel ?? 'ตามไฟล์ตั้งค่า'})</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+                {catalog.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label} · {m.upstream}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {confirmKind === 'routing' ? (
+              <div className="admin-confirm" role="alertdialog" aria-label="ยืนยันการเปลี่ยน Model Routing">
+                <strong>ยืนยันเปลี่ยน Model Routing ขององค์กร?</strong>
+                <p className="small muted">คำขอแชท ร่างเอกสาร และตรวจใบเสร็จจะเปลี่ยนไปใช้โมเดลใหม่ทันที</p>
+                <div className="admin-filter-row">
+                  <button type="button" disabled={busy} onClick={() => void confirmAndSave()}>
+                    ยืนยันบันทึก Routing
+                  </button>
+                  <button type="button" className="quiet" onClick={() => setConfirmKind(null)}>
+                    ยกเลิก
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || !routingDirty}
+                onClick={() => setConfirmKind('routing')}
+              >
+                บันทึก Model Routing
+              </button>
+            )}
+          </>
+        )}
+        {status && (
+          <p className="success-notice" role="status">
+            {status}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function AdminAuditLog({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
+  const [day, setDay] = useState('');
+  const [actor, setActor] = useState('');
+  const [action, setAction] = useState('');
+  const [onlyFailures, setOnlyFailures] = useState(false);
+  const [entries, setEntries] = useState<AuditRecord[]>([]);
+  const [daysAvailable, setDaysAvailable] = useState<string[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    setBusy(true);
+    return host
+      .call<{ entries: AuditRecord[]; daysAvailable: string[]; truncated: boolean }>('cloud.adminAudit', {
+        day,
+        days: 7,
+        actor,
+        action,
+        onlyFailures,
+      })
+      .then((res) => {
+        setEntries(res.entries);
+        setDaysAvailable(res.daysAvailable);
+        setTruncated(res.truncated);
+      }, onError)
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    void load();
+  }, [host]);
+
+  const exportCsv = async () => {
+    setBusy(true);
+    try {
+      const { csv } = await host.call<{ csv: string }>('cloud.adminAudit.csv', {
+        day,
+        days: 7,
+        actor,
+        action,
+        onlyFailures,
+      });
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `step-audit-${day || new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="admin-subpanel">
+      <section className="settings-card">
+        <div className="section-heading">
+          <h3>Audit Log (เมตาดาตาเท่านั้น ไม่มีเนื้อหาแชท)</h3>
+          <button type="button" className="quiet" disabled={busy} onClick={() => void exportCsv()}>
+            ส่งออก CSV
+          </button>
+        </div>
+        <form
+          className="admin-filter-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void load();
+          }}
+        >
+          <select aria-label="เลือกวัน Audit" value={day} onChange={(e) => setDay(e.currentTarget.value)}>
+            <option value="">7 วันล่าสุด</option>
+            {daysAvailable.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <input
+            type="search"
+            placeholder="กรองรหัสผู้ใช้ / actor"
+            aria-label="กรองรหัสผู้ใช้"
+            value={actor}
+            onChange={(e) => setActor(e.currentTarget.value)}
+          />
+          <input
+            type="search"
+            placeholder="กรองการกระทำ เช่น admin.policy"
+            aria-label="กรองการกระทำ"
+            value={action}
+            onChange={(e) => setAction(e.currentTarget.value)}
+          />
+          <label className="small">
+            <input
+              type="checkbox"
+              checked={onlyFailures}
+              onChange={(e) => setOnlyFailures(e.currentTarget.checked)}
+            />{' '}
+            เฉพาะรายการที่ล้มเหลว
+          </label>
+          <button type="submit" disabled={busy}>
+            ค้นหา
+          </button>
+        </form>
+        {truncated && (
+          <p className="muted small">แสดงสูงสุด 200 รายการล่าสุด — ระบุวันหรือตัวกรองเพื่อดูเจาะจงขึ้น</p>
+        )}
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>เวลา</th>
+                <th>ผู้ใช้</th>
+                <th>การกระทำ</th>
+                <th>ผลลัพธ์</th>
+                <th>รหัส</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    ไม่พบรายการตามเงื่อนไข
+                  </td>
+                </tr>
+              ) : (
+                entries.map((entry, idx) => (
+                  <tr key={`${entry.at}-${idx}`}>
+                    <td>{when(entry.at)}</td>
+                    <td className="mono">{entry.actor.slice(0, 20)}</td>
+                    <td className="mono">{entry.action}</td>
+                    <td>{entry.outcome}</td>
+                    <td className="mono">{entry.code ?? '-'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 /** Faces shown in the "online now" tile before the rest fold into +N. */
 const ONLINE_FACES = 6;
 
@@ -999,6 +1715,35 @@ export function CloudAdmin({
                   <>
                     <Status label="AI" check={health.system.ai} detail={health.system.ai.model} />
                     {health.system.ocr && <Status label="อ่านใบเสร็จ (OCR)" check={health.system.ocr} />}
+                    {health.system.webSearch && (
+                      <Status label="ค้นเว็บ (SearXNG)" check={health.system.webSearch} />
+                    )}
+                    {health.system.browser && (
+                      <Status
+                        label="Web Browser (Chromium)"
+                        check={health.system.browser}
+                        detail={
+                          health.system.browser.engine
+                            ? `${health.system.browser.engine} · เปิดอยู่ ${number(health.system.browser.active ?? 0)} หน้า`
+                            : undefined
+                        }
+                      />
+                    )}
+                    {health.system.knowledge && (
+                      <div>
+                        <span className="status-dot ok" aria-hidden="true" />
+                        <div>
+                          <strong>คลังความรู้องค์กร</strong>
+                          <p>
+                            {health.system.knowledge.source === 'web-managed'
+                              ? 'แก้ไขจากเว็บ'
+                              : health.system.knowledge.source}{' '}
+                            · รุ่น {health.system.knowledge.version}
+                          </p>
+                        </div>
+                        <span className="muted">{number(health.system.knowledge.documentCount)} ฉบับ</span>
+                      </div>
+                    )}
                   </>
                 )}
                 {disk && (
@@ -1041,7 +1786,14 @@ export function CloudAdmin({
           )}
         </>
       )}
-      {section === 'ai' && <OpenRouterSettings host={host} />}
+      {section === 'usage' && <AdminUsageAndQuotas host={host} onError={onError} />}
+      {section === 'ai' && (
+        <>
+          <OpenRouterSettings host={host} />
+          <AdminRoutingAndPolicy host={host} onError={onError} />
+        </>
+      )}
+      {section === 'audit' && <AdminAuditLog host={host} onError={onError} />}
       {section === 'feedback' && <CloudFeedback host={host} />}
       {section === 'members' && (
         <>

@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-08 · ปรับหมุด engine (`harness`) เป็น `desktop-v0.6.56`
+
+- เลื่อน submodule `harness` จาก `desktop-v0.6.55` (`558f614`) เป็น `desktop-v0.6.56` (`109f169`) เพื่อรวมงานใน Harness PR #475 (สารบัญคลังความรู้และค้นหาภาษาไทย), #492 (Shared Creative Methods 11 Skills), #493 (ข้อเสนอ Creative Unit Lead), และ #476/#477/#488/#489
+- ตรวจ `check:engine-pin`, type checks (`web` + `server`), `harness:reference` และ `build` ผ่านครบ
+
+## 2026-12-07 · แผงผู้ดูแลระบบ ระยะที่ 1 (System Health, Usage/Quotas, Routing/Policy, Audit CSV)
+
+- **ภาพรวมและสถานะเครื่อง (`overview`)**: เพิ่มการตรวจ SearXNG Web Search, Chromium Browser sidecar (พร้อมจำนวนหน้าที่เปิดอยู่) และสถานะคลังความรู้องค์กร (แหล่งที่มา รุ่น และจำนวนเอกสาร)
+- **การใช้จ่ายและโควตา (`usage`)**: ดูยอดใช้องค์กร/หน่วยงาน/รายบุคคล (USD, บาท, คำขอ) พร้อมปรับโควตาพิเศษรายบุคคล (`runsPerDay`, `maxWorkspaces`) ใน `admin-policy.json` (`0o600`) มีผลทันทีโดยไม่เห็นเนื้อหาแชท
+- **Model Routing และ Tool Policy (`ai`)**: เพิ่มการตั้งค่า `step-chat`, `step-long`, `routes.images` (`ai-routing.json`) และการเปิด/ปิด `webBrowser`, `googleWrite`, `receiptVision` สดพร้อมกล่องยืนยันก่อนบันทึกและลง Audit
+- **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
+- ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
+
 ## 2026-12-07 · แถบบน iPad และรายชื่อคนออนไลน์
 
 - ใช้พื้นทึบของแถบบนต่อเนื่องถึงพื้นที่สถานะของอุปกรณ์ และเผื่อพื้นที่ safe area ทั้ง iPad แนวตั้งและแนวนอน
