@@ -452,6 +452,15 @@ test('the Skills page lists the pinned harness Skills staff may use, and a run c
   assert.equal(creativeLead?.title, 'บริหารหน่วยสร้างสรรค์และภาวะผู้นำ (Creative Ops)');
   assert.match((await library.read('creative-unit-lead'))?.instructions ?? '', /^---/);
   assert.equal(await library.usable('creative-unit-lead'), true);
+  assert.ok(WEB_DRAFT_SKILLS.has('underdog-creative-ops'));
+  const underdogOps = listed.find((skill) => skill.skill_key === 'underdog-creative-ops');
+  assert.equal(underdogOps?.metadata.stage, 'draft');
+  assert.equal(underdogOps?.title, 'ปฏิบัติการครีเอทีฟและบรีฟกราฟิก (Underdog Ops)');
+  const underdogDetail = await library.read('underdog-creative-ops');
+  assert.match(underdogDetail?.instructions ?? '', /^---/);
+  const underdogSupport = underdogDetail?.metadata.support_source_keys;
+  assert.ok(Array.isArray(underdogSupport) && underdogSupport.length >= 5);
+  assert.equal(await library.usable('underdog-creative-ops'), true);
   // Other drafts of this pin stay hidden.
   assert.ok(!keys.includes('event-planner-pro'));
 
