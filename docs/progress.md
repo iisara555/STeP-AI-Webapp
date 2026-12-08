@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-08 · อัปเดต submodule `harness` เป็น `desktop-v0.6.57`
+
+- ปรับหมุด `harness` จาก `109f169` เป็นแท็ก `desktop-v0.6.57` (`7009dcf`) เพื่อรวมความสามารถผู้ช่วยงานส่วนตัว (Active Assistant) บน Desktop และ Skill ใหม่ `creative-unit-lead` (พร้อมทะเบียน 59 Skills และเกณฑ์ routing benchmark ล่าสุด)
+
 ## 2026-12-08 · ปรับหมุด engine (`harness`) เป็น `desktop-v0.6.56`
 
 - เลื่อน submodule `harness` จาก `desktop-v0.6.55` (`558f614`) เป็น `desktop-v0.6.56` (`109f169`) เพื่อรวมงานใน Harness PR #475 (สารบัญคลังความรู้และค้นหาภาษาไทย), #492 (Shared Creative Methods 11 Skills), #493 (ข้อเสนอ Creative Unit Lead), และ #476/#477/#488/#489
