@@ -16,10 +16,6 @@
 .assistant-shortcut:focus-visible {
   background: var(--hover);
 }
-.assistant-shortcut img {
-  display: block;
-  flex: none;
-}
 .sidebar .assistant-shortcut {
   flex: none;
   margin-bottom: 6px;
@@ -106,7 +102,8 @@
 .assistant-mascot-head,
 .assistant-mascot-ear-left,
 .assistant-mascot-ear-right,
-.assistant-mascot-eyes {
+.assistant-mascot-eyes,
+.assistant-mascot-mood {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -114,6 +111,11 @@
   object-fit: fill;
   user-select: none;
   -webkit-user-drag: none;
+}
+.assistant-mascot-mood {
+  z-index: 4;
+  object-fit: contain;
+  transform-origin: 50% 62%;
 }
 .assistant-mascot-ear-left {
   z-index: 1;
@@ -130,8 +132,14 @@
 .assistant-mascot-head {
   z-index: 2;
 }
-.assistant-mascot-still {
+.assistant-mascot-stage .assistant-mascot-still {
   z-index: 2;
+  display: none;
+}
+.assistant-mascot-rig.is-mood .assistant-mascot-ear-left,
+.assistant-mascot-rig.is-mood .assistant-mascot-ear-right,
+.assistant-mascot-rig.is-mood .assistant-mascot-head,
+.assistant-mascot-rig.is-mood .assistant-mascot-eyes {
   display: none;
 }
 .assistant-mascot-eyes {
@@ -229,6 +237,85 @@
   }
 }
 
+.assistant-mascot-rig.mood-greeting .assistant-mascot-mood {
+  animation: assistant-mood-greet 2.6s ease-in-out infinite;
+}
+.assistant-mascot-rig.mood-thinking .assistant-mascot-mood {
+  animation: assistant-mood-think 2.8s ease-in-out infinite;
+}
+.assistant-mascot-rig.mood-working .assistant-mascot-mood {
+  animation: assistant-mood-work 1.9s ease-in-out infinite;
+}
+.assistant-mascot-rig.mood-success .assistant-mascot-mood {
+  animation: assistant-mood-joy 1.2s ease-in-out infinite;
+}
+.assistant-mascot-rig.mood-sleep .assistant-mascot-mood {
+  animation: assistant-mood-sleep 4.2s ease-in-out infinite;
+}
+.assistant-mascot-rig.mood-alert .assistant-mascot-mood {
+  animation: assistant-mood-alert 1.8s ease-in-out infinite;
+}
+@keyframes assistant-mood-greet {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0px);
+  }
+  35% {
+    transform: rotate(-4deg) translateY(-1.5px);
+  }
+  70% {
+    transform: rotate(3deg) translateY(0px);
+  }
+}
+@keyframes assistant-mood-think {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(3.5deg) translateY(-1.5px);
+  }
+}
+@keyframes assistant-mood-work {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(1px) rotate(-2deg);
+  }
+}
+@keyframes assistant-mood-joy {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  45% {
+    transform: translateY(-3px) scale(1.04);
+  }
+}
+@keyframes assistant-mood-sleep {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(1px) scale(0.98);
+  }
+}
+@keyframes assistant-mood-alert {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  25% {
+    transform: translateY(-2.5px) scale(1.03);
+  }
+  55% {
+    transform: translateY(0px) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .assistant-mascot-stage {
     animation: none !important;
@@ -240,9 +327,10 @@
   .assistant-mascot-rig {
     transform: none !important;
   }
-  .assistant-mascot-still {
+  .assistant-mascot-stage .assistant-mascot-still {
     display: block !important;
   }
+  .assistant-mascot-mood,
   .assistant-mascot-motion,
   .assistant-mascot-head,
   .assistant-mascot-ear-left,

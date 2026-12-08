@@ -13,6 +13,7 @@ import {
   AssistantHomeStrip,
   AssistantShortcut,
   useActiveAssistant,
+  useMascotActivityMood,
 } from './ActiveAssistant.tsx';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useRunElapsed } from './run-clock.ts';
@@ -451,9 +452,15 @@ export function App() {
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
   const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
+  const mascotActivity = useMascotActivityMood({
+    assistantState: assistant.state,
+    assistantBusy: assistant.busy,
+    sessions: data?.sessions,
+  });
   const assistantShortcut = assistant.state ? (
     <AssistantShortcut
       count={assistantCount}
+      activity={mascotActivity}
       onOpen={() => {
         setMobile(false);
         setAssistantOpen(true);
@@ -864,6 +871,7 @@ export function App() {
                   assistantHome={
                     <AssistantHomeStrip
                       state={assistant.state}
+                      activity={mascotActivity}
                       onOpen={() => setAssistantOpen(true)}
                       onRun={(prompt, title) => {
                         changePage('chat');
@@ -964,6 +972,7 @@ export function App() {
           <ActiveAssistantCard
             state={assistant.state}
             busy={assistant.busy}
+            activity={mascotActivity}
             update={assistant.update}
             onRun={(prompt, title) => {
               setAssistantOpen(false);
