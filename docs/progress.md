@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-08 · เปลี่ยนมาสคอตเป็นแอนิเมชันสไตล์ Stop Motion จากภาพขนนุ่ม 6 ท่าจริง
+
+- ถอด rig 3 ชิ้นแยกหูและตา SVG ออกทั้งหมด (`head`/`ear-left`/`ear-right`) แล้วใช้ภาพขนนุ่มจริง 6 ท่า (`greeting`, `thinking`, `working`, `success`, `sleep`, `alert`) สลับเฟรมสไตล์ Stop Motion ทีละภาพแบบไร้รอยต่อและไม่มีภาพซ้อนทั้ง Light และ Dark theme
+
 ## 2026-12-08 · แก้บั๊กมาสคอตซ้อนสองตัวในแถบข้าง และเพิ่มอริยาบถตามสถานะจริง 6 แบบ
 
 - ถอดกฎ CSS `.assistant-shortcut img { display: block; }` ที่ชนกับ `.assistant-mascot-still { display: none; }` ทำให้ไม่มีมาสคอตซ้อนกันสองตัวในแถบงาน (พร้อมเพิ่ม E2E regression guard ตรวจ `getComputedStyle(.assistant-mascot-still).display === 'none'`)
