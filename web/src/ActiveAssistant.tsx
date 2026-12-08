@@ -7,6 +7,9 @@ import type {
 import { onForeground } from './foreground.ts';
 import type { Host } from './host.ts';
 import mascot from './assets/step-assistant-mascot.webp';
+import headSprite from './assets/step-assistant-head.webp';
+import earLeftSprite from './assets/step-assistant-ear-left.webp';
+import earRightSprite from './assets/step-assistant-ear-right.webp';
 import earWiggle from './assets/step-assistant-ear-wiggle.webp';
 import './assistant-mascot.css';
 import './morning-brief.css';
@@ -318,14 +321,20 @@ function LiveMascotStage({
 }) {
   const internalLife = useMascotLife({ active, busy, allowWebpWiggle, pulseKey });
   const { stageRef, wiggling, tick, pose, blinking, happy } = externalLife ?? internalLife;
-  const furGradId = useId();
   const rigClass = `assistant-mascot-rig pose-${pose}${blinking ? ' is-blinking' : ''}${happy ? ' is-happy' : ''}`;
 
   return (
     <span ref={stageRef} className="assistant-mascot-stage" style={{ width, height }} aria-hidden="true">
       <span className={rigClass} hidden={allowWebpWiggle && wiggling}>
-        <img className="assistant-mascot-ear-left" src={mascot} alt="" width={width} height={height} />
-        <img className="assistant-mascot-ear-right" src={mascot} alt="" width={width} height={height} />
+        <img className="assistant-mascot-ear-left" src={earLeftSprite} alt="" width={width} height={height} />
+        <img
+          className="assistant-mascot-ear-right"
+          src={earRightSprite}
+          alt=""
+          width={width}
+          height={height}
+        />
+        <img className="assistant-mascot-head" src={headSprite} alt="" width={width} height={height} />
         <img
           className="assistant-mascot-still"
           src={mascot}
@@ -335,26 +344,14 @@ function LiveMascotStage({
           hidden={allowWebpWiggle && wiggling}
         />
         <svg className="assistant-mascot-eyes" viewBox="0 0 320 226" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id={furGradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#e2bd6e" />
-              <stop offset="52%" stopColor="#dfb66a" />
-              <stop offset="100%" stopColor="#cfa261" />
-            </linearGradient>
-          </defs>
-          {/* Soft golden fur mask covering static base eyes so live gaze + blink stay crisp */}
-          <ellipse cx="126.5" cy="117.5" rx="19" ry="30" fill={`url(#${furGradId})`} opacity="0.72" />
-          <ellipse cx="126.5" cy="117.5" rx="17" ry="28" fill={`url(#${furGradId})`} />
-          <ellipse cx="192.5" cy="117.5" rx="19" ry="30" fill={`url(#${furGradId})`} opacity="0.72" />
-          <ellipse cx="192.5" cy="117.5" rx="17" ry="28" fill={`url(#${furGradId})`} />
           <g className="assistant-mascot-eye-iris">
             <g className="assistant-mascot-eye-lids">
-              <ellipse cx="126.5" cy="117.5" rx="14.2" ry="24.5" fill="#060709" />
-              <ellipse cx="121.5" cy="107.5" rx="4.2" ry="6.2" fill="#fdf6f8" opacity="0.92" />
-              <circle cx="131" cy="126" r="2.2" fill="#fdf6f8" opacity="0.45" />
-              <ellipse cx="192.5" cy="117.5" rx="14.2" ry="24.5" fill="#060709" />
-              <ellipse cx="187.5" cy="107.5" rx="4.2" ry="6.2" fill="#fdf6f8" opacity="0.92" />
-              <circle cx="197" cy="126" r="2.2" fill="#fdf6f8" opacity="0.45" />
+              <ellipse cx="126.5" cy="117.5" rx="14.2" ry="24.5" fill="#08090c" />
+              <ellipse cx="121.7" cy="107.7" rx="4.0" ry="6.0" fill="#fdf6f8" opacity="0.93" />
+              <circle cx="130.9" cy="126" r="2.0" fill="#fdf6f8" opacity="0.45" />
+              <ellipse cx="192.5" cy="117.5" rx="14.2" ry="24.5" fill="#08090c" />
+              <ellipse cx="187.7" cy="107.7" rx="4.0" ry="6.0" fill="#fdf6f8" opacity="0.93" />
+              <circle cx="196.9" cy="126" r="2.0" fill="#fdf6f8" opacity="0.45" />
             </g>
           </g>
         </svg>
@@ -392,35 +389,6 @@ function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: bo
         pulseKey={pulseKey}
         life={life}
       />
-    </button>
-  );
-}
-
-export function AssistantHeaderButton({
-  count,
-  enabled,
-  onOpen,
-}: {
-  count: number;
-  enabled: boolean;
-  onOpen: () => void;
-}) {
-  const title = count > 0 ? `ผู้ช่วยของฉัน (${count} รายการรอตรวจ)` : 'ผู้ช่วยของฉัน';
-  return (
-    <button
-      type="button"
-      className={'titlebar-icon assistant-header-btn' + (enabled ? ' is-active' : '')}
-      aria-haspopup="dialog"
-      aria-label={title}
-      title={title}
-      onClick={onOpen}
-    >
-      <LiveMascotStage width={28} height={20} busy={enabled} />
-      {count > 0 && (
-        <span className="assistant-count-pill" aria-hidden="true">
-          {count > 99 ? '99+' : count}
-        </span>
-      )}
     </button>
   );
 }

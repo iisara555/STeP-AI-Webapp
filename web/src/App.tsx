@@ -10,7 +10,6 @@ import {
 } from 'react';
 import {
   ActiveAssistantCard,
-  AssistantHeaderButton,
   AssistantHomeStrip,
   AssistantShortcut,
   useActiveAssistant,
@@ -453,13 +452,12 @@ export function App() {
   }, [account, consumeAssistantDraft]);
   const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
   const assistantShortcut = assistant.state ? (
-    <AssistantShortcut count={assistantCount} onOpen={() => setAssistantOpen(true)} />
-  ) : null;
-  const assistantHeader = assistant.state ? (
-    <AssistantHeaderButton
+    <AssistantShortcut
       count={assistantCount}
-      enabled={assistant.state.enabled}
-      onOpen={() => setAssistantOpen(true)}
+      onOpen={() => {
+        setMobile(false);
+        setAssistantOpen(true);
+      }}
     />
   ) : null;
   const useSkill = (selected: Skill) => {
@@ -793,7 +791,6 @@ export function App() {
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
         onFeedback={intake ? () => setReport({}) : undefined}
-        assistant={assistantHeader}
         presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
