@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-08 · ปรับหมุด `harness` เป็น `desktop-v0.6.58` และเปิดใช้งาน Skill `creative-unit-lead` บน Webapp
+
+- ปรับหมุด `harness` เป็นแท็ก `desktop-v0.6.58` (`e97fd69`) ซึ่งเพิ่มการสแกนไฟล์อ้างอิงซ้อนชั้น `references/leadership/*.md` (9 วิธีภาวะผู้นำ + คลังบริหารหน่วยสร้างสรรค์), ชื่อภาษาไทย และ trigger `creative operation` / `designops` / `ภาวะผู้นำงานสร้างสรรค์`
+- เปิด `creative-unit-lead` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และเพิ่มชื่อแสดงผลภาษาไทยใน `packages/harness-core/src/skill-labels.ts` พร้อมทดสอบบน `skillLibrary`
+
 ## 2026-12-08 · ยกระดับผู้ช่วยของฉัน (Active Assistant v2 — มาสคอตขยับเอง, กล่องงาน Codex & หลายแหล่งข้อมูล)
 
 - **UI และมาสคอต**: ถอดปุ่ม "กระดิกหู" ออก แล้วให้ตัวมาสคอตขยับหูอัตโนมัติตามบริบท (ตอนเปิดดู, เมื่อตรวจพบข้อมูลใหม่, เป็นระยะระหว่างทำงาน และเมื่อแตะที่ตัวมาสคอต โดยยังเคารพ `prefers-reduced-motion`); ถอดแถบล่างมือถือ 2 ปุ่มออก แล้วย้ายทางเข้าพร้อมตัวเลขแจ้งเตือนขึ้น `TitleBar` รวมถึงเพิ่มแถบสรุป `AssistantHomeStrip` บนหน้าหลัก

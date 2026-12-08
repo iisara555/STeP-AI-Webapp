@@ -32,6 +32,7 @@ export const THAI_NAMES: Record<string, string> = {
   'thai-official-documents': 'เอกสารราชการไทย',
   'voice-of-customer': 'สรุปเสียงของลูกค้า',
   'creative-art-director': 'กำหนดแนวทางงานสร้างสรรค์',
+  'creative-unit-lead': 'บริหารหน่วยสร้างสรรค์และภาวะผู้นำ (Creative Ops)',
   'designer-brief': 'บรีฟงานออกแบบ',
   'event-concept': 'ออกแบบแนวคิดงานอีเวนต์',
   'event-run-of-show': 'ลำดับงานบนเวที (Run of Show)',
