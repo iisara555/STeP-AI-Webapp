@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-08 · แก้บั๊กมาสคอตซ้อนสองตัวในแถบข้าง และเพิ่มอริยาบถตามสถานะจริง 6 แบบ
+
+- ถอดกฎ CSS `.assistant-shortcut img { display: block; }` ที่ชนกับ `.assistant-mascot-still { display: none; }` ทำให้ไม่มีมาสคอตซ้อนกันสองตัวในแถบงาน (พร้อมเพิ่ม E2E regression guard ตรวจ `getComputedStyle(.assistant-mascot-still).display === 'none'`)
+- เพิ่มสไปรท์มาสคอตไร้ขอบขาวสำหรับ Dark/Light 6 อริยาบถตามสถานะจริง (`greeting`, `thinking`, `working`, `success`, `sleep`, `alert`) ผ่าน `useMascotActivityMood` โดยแสดงทีละหนึ่งชั้นเสมอไม่ซ้อนกับ rig ปกติ และยังเคารพ `prefers-reduced-motion`
+
 ## 2026-12-08 · ปรับมาสคอต 3 ชิ้นไร้รอยต่อทุกอริยาบถ และถอดปุ่มมาสคอตมุมขวาบน
 
 - แยก sprite มาสคอตจริง 3 ชิ้น (`step-assistant-head.webp`, `step-assistant-ear-left.webp`, `step-assistant-ear-right.webp`) ด้วยการเติมพื้นขนรอบดวงตาและโคนหูแบบ feather ซ้อนหลังศีรษะ แทนการตัด `clip-path` ทำให้ยกหู เอียงหัว และกะพริบตาได้เนียนไร้รอยขาดทั้ง Light และ Dark theme

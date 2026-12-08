@@ -10,6 +10,12 @@ import mascot from './assets/step-assistant-mascot.webp';
 import headSprite from './assets/step-assistant-head.webp';
 import earLeftSprite from './assets/step-assistant-ear-left.webp';
 import earRightSprite from './assets/step-assistant-ear-right.webp';
+import greetingSprite from './assets/step-assistant-greeting.webp';
+import thinkingSprite from './assets/step-assistant-thinking.webp';
+import workingSprite from './assets/step-assistant-working.webp';
+import successSprite from './assets/step-assistant-success.webp';
+import sleepSprite from './assets/step-assistant-sleep.webp';
+import alertSprite from './assets/step-assistant-alert.webp';
 import earWiggle from './assets/step-assistant-ear-wiggle.webp';
 import './assistant-mascot.css';
 import './morning-brief.css';
@@ -134,6 +140,88 @@ export function useActiveAssistant(
   }
 
   return { state: account && owner === account ? state : undefined, busy, update };
+}
+
+export type MascotActivity = 'idle' | 'greeting' | 'thinking' | 'working' | 'success' | 'sleep' | 'alert';
+
+const MOOD_SPRITES: Record<Exclude<MascotActivity, 'idle'>, string> = {
+  greeting: greetingSprite,
+  thinking: thinkingSprite,
+  working: workingSprite,
+  success: successSprite,
+  sleep: sleepSprite,
+  alert: alertSprite,
+};
+
+export function useMascotActivityMood({
+  assistantState,
+  assistantBusy,
+  sessions,
+}: {
+  assistantState?: ActiveAssistantState | null;
+  assistantBusy: boolean;
+  sessions?: { status?: string }[];
+}): MascotActivity {
+  const [bootGreeting, setBootGreeting] = useState(true);
+  const [justFinished, setJustFinished] = useState(false);
+  const [sleepyIdle, setSleepyIdle] = useState(false);
+  const wasBusyRef = useRef(false);
+
+  const hasRunning = Boolean(sessions?.some((s) => s.status === 'running'));
+  const hasWaiting = Boolean(sessions?.some((s) => s.status === 'waiting'));
+  const hasError = Boolean(sessions?.some((s) => s.status === 'error'));
+  const isWorking = hasRunning || assistantBusy;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setBootGreeting(false), 3800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    let finishTimer = 0;
+    if (wasBusyRef.current && !isWorking && !hasError) {
+      setJustFinished(true);
+      finishTimer = window.setTimeout(() => setJustFinished(false), 4500);
+    }
+    wasBusyRef.current = isWorking;
+    return () => window.clearTimeout(finishTimer);
+  }, [isWorking, hasError]);
+
+  useEffect(() => {
+    if (isWorking || hasWaiting || bootGreeting) {
+      setSleepyIdle(false);
+      return;
+    }
+    let sleepTimer = 0;
+    const arm = () => {
+      window.clearTimeout(sleepTimer);
+      setSleepyIdle(false);
+      sleepTimer = window.setTimeout(() => setSleepyIdle(true), 45_000);
+    };
+    arm();
+    const events: (keyof WindowEventMap)[] = ['pointermove', 'keydown', 'touchstart', 'focus'];
+    events.forEach((ev) => window.addEventListener(ev, arm, { passive: true }));
+    return () => {
+      window.clearTimeout(sleepTimer);
+      events.forEach((ev) => window.removeEventListener(ev, arm));
+    };
+  }, [isWorking, hasWaiting, bootGreeting]);
+
+  if (assistantBusy) return 'thinking';
+  if (hasRunning) return 'working';
+  if (hasWaiting) return 'thinking';
+  if (justFinished) return 'success';
+  if (
+    hasError ||
+    (assistantState?.enabled && assistantState.suggestions.length > 0) ||
+    assistantState?.lastCheck?.outcome === 'failed'
+  ) {
+    return 'alert';
+  }
+  if (assistantState && !assistantState.enabled) return 'sleep';
+  if (bootGreeting) return 'greeting';
+  if (sleepyIdle) return 'sleep';
+  return 'idle';
 }
 
 type MascotPose = 'idle' | 'tilt-left' | 'tilt-right' | 'perk-left' | 'perk-right' | 'ear-bounce';
@@ -307,6 +395,7 @@ function LiveMascotStage({
   height,
   active = true,
   busy = false,
+  activity = 'idle',
   allowWebpWiggle = false,
   pulseKey = '',
   life: externalLife,
@@ -315,16 +404,28 @@ function LiveMascotStage({
   height: number;
   active?: boolean;
   busy?: boolean;
+  activity?: MascotActivity;
   allowWebpWiggle?: boolean;
   pulseKey?: string;
   life?: ReturnType<typeof useMascotLife>;
 }) {
   const internalLife = useMascotLife({ active, busy, allowWebpWiggle, pulseKey });
   const { stageRef, wiggling, tick, pose, blinking, happy } = externalLife ?? internalLife;
-  const rigClass = `assistant-mascot-rig pose-${pose}${blinking ? ' is-blinking' : ''}${happy ? ' is-happy' : ''}`;
+  const effectiveMood: MascotActivity =
+    activity !== 'idle' ? activity : busy ? 'working' : !active ? 'sleep' : happy ? 'success' : 'idle';
+  const showMood = effectiveMood !== 'idle' && !(allowWebpWiggle && wiggling);
+  const rigClass = `assistant-mascot-rig pose-${pose}${blinking ? ' is-blinking' : ''}${happy ? ' is-happy' : ''}${
+    showMood ? ` is-mood mood-${effectiveMood}` : ''
+  }`;
 
   return (
-    <span ref={stageRef} className="assistant-mascot-stage" style={{ width, height }} aria-hidden="true">
+    <span
+      ref={stageRef}
+      className="assistant-mascot-stage"
+      data-mood={effectiveMood}
+      style={{ width, height }}
+      aria-hidden="true"
+    >
       <span className={rigClass} hidden={allowWebpWiggle && wiggling}>
         <img className="assistant-mascot-ear-left" src={earLeftSprite} alt="" width={width} height={height} />
         <img
@@ -355,6 +456,15 @@ function LiveMascotStage({
             </g>
           </g>
         </svg>
+        {showMood && (
+          <img
+            className="assistant-mascot-mood"
+            src={MOOD_SPRITES[effectiveMood]}
+            alt=""
+            width={width}
+            height={height}
+          />
+        )}
       </span>
       {allowWebpWiggle && wiggling && (
         <img
@@ -370,7 +480,17 @@ function LiveMascotStage({
   );
 }
 
-function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: boolean; pulseKey: string }) {
+function AssistantMascot({
+  active,
+  busy,
+  activity = 'idle',
+  pulseKey,
+}: {
+  active: boolean;
+  busy: boolean;
+  activity?: MascotActivity;
+  pulseKey: string;
+}) {
   const life = useMascotLife({ active, busy, allowWebpWiggle: true, pulseKey });
 
   return (
@@ -385,6 +505,7 @@ function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: bo
         height={58}
         active={active}
         busy={busy}
+        activity={activity}
         allowWebpWiggle
         pulseKey={pulseKey}
         life={life}
@@ -393,7 +514,15 @@ function AssistantMascot({ active, busy, pulseKey }: { active: boolean; busy: bo
   );
 }
 
-export function AssistantShortcut({ count = 0, onOpen }: { count?: number; onOpen: () => void }) {
+export function AssistantShortcut({
+  count = 0,
+  activity = 'idle',
+  onOpen,
+}: {
+  count?: number;
+  activity?: MascotActivity;
+  onOpen: () => void;
+}) {
   return (
     <button
       type="button"
@@ -402,7 +531,7 @@ export function AssistantShortcut({ count = 0, onOpen }: { count?: number; onOpe
       title={count > 0 ? `ผู้ช่วยของฉัน (${count})` : 'ผู้ช่วยของฉัน'}
       onClick={onOpen}
     >
-      <LiveMascotStage width={32} height={23} />
+      <LiveMascotStage width={32} height={23} activity={activity} />
       <span>ผู้ช่วยของฉัน</span>
       {count > 0 && <small className="assistant-count-pill">{count > 99 ? '99+' : count}</small>}
     </button>
@@ -411,10 +540,12 @@ export function AssistantShortcut({ count = 0, onOpen }: { count?: number; onOpe
 
 export function AssistantHomeStrip({
   state,
+  activity = 'idle',
   onOpen,
   onRun,
 }: {
   state?: ActiveAssistantState;
+  activity?: MascotActivity;
   onOpen: () => void;
   onRun: (prompt: string, title?: string) => void;
 }) {
@@ -425,7 +556,7 @@ export function AssistantHomeStrip({
   return (
     <section className="assistant-home-strip" aria-label="สรุปจากผู้ช่วยของฉัน">
       <div className="assistant-home-lead">
-        <LiveMascotStage width={36} height={26} />
+        <LiveMascotStage width={36} height={26} activity={activity} />
         <div className="assistant-home-text">
           <strong>{state.brief?.headline || `ผู้ช่วยเตรียมไว้ ${state.suggestions.length} รายการ`}</strong>
           <small>
@@ -455,12 +586,14 @@ export function AssistantHomeStrip({
 export function ActiveAssistantCard({
   state,
   busy,
+  activity = 'idle',
   update,
   onDraft,
   onRun,
 }: {
   state: ActiveAssistantState;
   busy: boolean;
+  activity?: MascotActivity;
   update: ReturnType<typeof useActiveAssistant>['update'];
   onDraft: (text: string) => void;
   onRun?: (prompt: string, title?: string) => void;
@@ -480,7 +613,7 @@ export function ActiveAssistantCard({
     <section className="morning-brief active-assistant" aria-labelledby={headingId}>
       <header className="assistant-inbox-header">
         <div className="assistant-inbox-identity">
-          <AssistantMascot active={state.enabled} busy={busy} pulseKey={pulseKey} />
+          <AssistantMascot active={state.enabled} busy={busy} activity={activity} pulseKey={pulseKey} />
           <div className="assistant-inbox-meta">
             <div className="assistant-inbox-status-row">
               <strong id={headingId} className="sr-only">

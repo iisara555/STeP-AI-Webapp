@@ -201,6 +201,10 @@ test(
     await expect(shortcut).toBeVisible();
     const shortcutBox = await shortcut.locator('.assistant-mascot-rig').boundingBox();
     expect(shortcutBox && shortcutBox.width >= 20 && shortcutBox.height >= 14).toBe(true);
+    // Never stack the static fallback image over the animated rig (prevents double mascot overlap).
+    expect(
+      await shortcut.locator('.assistant-mascot-still').evaluate((el) => getComputedStyle(el).display),
+    ).toBe('none');
     expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
       'เริ่มงานใหม่',
     );
