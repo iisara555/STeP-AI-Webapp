@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   FolderOpen,
@@ -35,6 +35,7 @@ export function TitleBar({
   onCreateWorkspace,
   onShare,
   onFeedback,
+  assistant,
   presence,
 }: {
   groups: MenuGroup[];
@@ -51,6 +52,7 @@ export function TitleBar({
   onShare?: () => void;
   /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
   onFeedback?: () => void;
+  assistant?: ReactNode;
   presence?: { people?: PresenceMember[] };
 }) {
   const [open, setOpen] = useState(false);
@@ -173,6 +175,7 @@ export function TitleBar({
         <kbd>{mod}K</kbd>
       </button>
       <div className="titlebar-end">
+        {assistant}
         {presence && <OnlineMembers people={presence.people} />}
         {onFeedback && (
           <button

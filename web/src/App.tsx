@@ -8,8 +8,13 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { House } from 'lucide-react';
-import { ActiveAssistantCard, AssistantShortcut, useActiveAssistant } from './ActiveAssistant.tsx';
+import {
+  ActiveAssistantCard,
+  AssistantHeaderButton,
+  AssistantHomeStrip,
+  AssistantShortcut,
+  useActiveAssistant,
+} from './ActiveAssistant.tsx';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
@@ -446,8 +451,16 @@ export function App() {
     setAssistantOpen(false);
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
+  const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
   const assistantShortcut = assistant.state ? (
-    <AssistantShortcut onOpen={() => setAssistantOpen(true)} />
+    <AssistantShortcut count={assistantCount} onOpen={() => setAssistantOpen(true)} />
+  ) : null;
+  const assistantHeader = assistant.state ? (
+    <AssistantHeaderButton
+      count={assistantCount}
+      enabled={assistant.state.enabled}
+      onOpen={() => setAssistantOpen(true)}
+    />
   ) : null;
   const useSkill = (selected: Skill) => {
     if (selected.metadata.personal === true) return;
@@ -780,6 +793,7 @@ export function App() {
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
         onFeedback={intake ? () => setReport({}) : undefined}
+        assistant={assistantHeader}
         presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
@@ -850,6 +864,19 @@ export function App() {
                   consumePrepared={consumePrepared}
                   assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
                   consumeAssistantDraft={consumeAssistantDraft}
+                  assistantHome={
+                    <AssistantHomeStrip
+                      state={assistant.state}
+                      onOpen={() => setAssistantOpen(true)}
+                      onRun={(prompt, title) => {
+                        changePage('chat');
+                        void prepareWork(
+                          { title: title || 'ข้อเสนอจากผู้ช่วย', draft: '', message: prompt },
+                          { submit: true },
+                        ).catch(fail);
+                      }}
+                    />
+                  }
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
@@ -935,25 +962,20 @@ export function App() {
         </main>
         <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
-      {assistantShortcut && (
-        <nav className="assistant-mobile-nav" aria-label="เมนูหลัก">
-          <button
-            type="button"
-            aria-current={page === 'chat' ? 'page' : undefined}
-            onClick={() => changePage('chat')}
-          >
-            <House size={21} aria-hidden="true" />
-            <span>หน้าหลัก</span>
-          </button>
-          {assistantShortcut}
-        </nav>
-      )}
       {assistantOpen && assistant.state && (
-        <Modal title="ผู้ช่วยของฉัน" onClose={() => setAssistantOpen(false)}>
+        <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
           <ActiveAssistantCard
             state={assistant.state}
             busy={assistant.busy}
             update={assistant.update}
+            onRun={(prompt, title) => {
+              setAssistantOpen(false);
+              changePage('chat');
+              void prepareWork(
+                { title: title || 'ข้อเสนอจากผู้ช่วย', draft: '', message: prompt },
+                { submit: true },
+              ).catch(fail);
+            }}
             onDraft={(text) => {
               setAssistantOpen(false);
               if (page === 'chat' && !session) setAssistantDraft({ text, scope: drafts });

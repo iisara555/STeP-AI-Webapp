@@ -1088,7 +1088,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.state':
             return request('GET', '/api/assistant');
           case 'assistant.setEnabled':
-            return request('PUT', '/api/assistant', { enabled: input.enabled });
+            return request('PUT', '/api/assistant', {
+              enabled: input.enabled,
+              ...(input.automations ? { automations: input.automations } : {}),
+            });
+          case 'assistant.run':
+            return request('POST', '/api/assistant/run');
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
