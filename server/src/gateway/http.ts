@@ -1594,10 +1594,24 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       /^\/api\/assistant$/,
       async ({ req, who }) => {
-        const { enabled } = parseBody(z.strictObject({ enabled: z.boolean() }), await readJson(req));
-        return assistantService().setEnabled(who.userId, who.email, enabled);
+        const { enabled, automations } = parseBody(
+          z.strictObject({
+            enabled: z.boolean(),
+            automations: z
+              .strictObject({
+                'calendar-conflicts': z.boolean().optional(),
+                'morning-brief': z.boolean().optional(),
+                'gmail-triage': z.boolean().optional(),
+                'tasks-due': z.boolean().optional(),
+              })
+              .optional(),
+          }),
+          await readJson(req),
+        );
+        return assistantService().setEnabled(who.userId, who.email, enabled, automations);
       },
     ],
+    ['POST', /^\/api\/assistant\/run$/, async ({ who }) => assistantService().runNow(who.userId, who.email)],
     [
       'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/dismiss$/,
@@ -2043,7 +2057,8 @@ export function createGateway(options: GatewayOptions) {
       const assistantRequest =
         (['GET', 'PUT'].includes(req.method ?? '') && url.pathname === '/api/assistant') ||
         (req.method === 'POST' &&
-          /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname));
+          (url.pathname === '/api/assistant/run' ||
+            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname)));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);

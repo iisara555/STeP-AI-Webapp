@@ -8,6 +8,7 @@ import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { ActiveAssistant } from '../src/gateway/active-assistant.ts';
 import { GoogleService, type CloudGoogleService } from '../src/gateway/google.ts';
+import { GatewayError } from '../src/gateway/runs.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
 import { RunService } from '../src/gateway/runs.ts';
@@ -754,6 +755,204 @@ test('a confirmed Calendar write from a run reaches Google; scheduled and finish
       ],
     );
     assert.ok(!JSON.stringify(audit).includes('แผนงานสังเคราะห์'), 'no event details in the audit');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, supports runNow, toggles, partial failures, and dismiss', async () => {
+  const { dataRoot, service, audit } = await setup({
+    fetcher: (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return json(200, {
+          access_token: 'access-1',
+          refresh_token: REFRESH,
+          expires_in: 3600,
+          scope:
+            'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/tasks.readonly',
+          id_token: jwt({ aud: CLIENT, email: 'alice@step.example', email_verified: true }),
+        });
+      }
+      if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events')) {
+        return json(200, {
+          items: [
+            {
+              id: 'm1',
+              summary: 'ประชุมติดตามงาน STeP',
+              start: { dateTime: '2026-11-30T14:00:00+07:00' },
+              end: { dateTime: '2026-11-30T15:00:00+07:00' },
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?')) {
+        return json(200, {
+          messages: [
+            { id: 'msg-urgent', threadId: 'thr-1' },
+            { id: 'msg-noreply', threadId: 'thr-2' },
+          ],
+        });
+      }
+      if (url.includes('/messages/msg-urgent')) {
+        return json(200, {
+          id: 'msg-urgent',
+          threadId: 'thr-1',
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'ด่วน: ขออนุมัติกำหนดการแถลงข่าว' },
+              { name: 'From', value: 'boss@step.example' },
+              { name: 'Date', value: 'Mon, 30 Nov 2026 08:00:00 +0700' },
+            ],
+            mimeType: 'text/plain',
+            body: {
+              data: Buffer.from('ช่วยตรวจร่างกำหนดการส่งก่อนเที่ยงวันนี้ด้วยครับ', 'utf8').toString(
+                'base64url',
+              ),
+            },
+          },
+        });
+      }
+      if (url.includes('/messages/msg-noreply')) {
+        return json(200, {
+          id: 'msg-noreply',
+          threadId: 'thr-2',
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'แจ้งเตือนระบบอัตโนมัติ' },
+              { name: 'From', value: 'no-reply@service.example' },
+              { name: 'Date', value: 'Mon, 30 Nov 2026 07:00:00 +0700' },
+            ],
+            mimeType: 'text/plain',
+            body: { data: Buffer.from('automated notice', 'utf8').toString('base64url') },
+          },
+        });
+      }
+      if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists')) {
+        return json(200, { items: [{ id: 'list1', title: 'งานสำคัญ' }] });
+      }
+      if (url.startsWith('https://tasks.googleapis.com/tasks/v1/lists/list1/tasks')) {
+        return json(200, {
+          items: [
+            {
+              id: 'task-1',
+              title: 'ส่งสรุปงบประจำสัปดาห์',
+              status: 'needsAction',
+              due: '2026-11-29T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      void init;
+      return json(404, {});
+    }) as typeof fetch,
+    calls: [],
+    revoked: [],
+    failRefresh() {},
+  });
+
+  const now = { value: Date.parse('2026-11-30T08:10:00+07:00') };
+  let failGmail = false;
+  const wrappedGoogle = {
+    connection: service.connection.bind(service),
+    read: async (userId: string, req: Parameters<GoogleService['read']>[1], gen?: string) => {
+      if (failGmail && req.operation === 'gmail.list') throw new GatewayError('GOOGLE_SERVICE_ERROR');
+      return service.read(userId, req, gen);
+    },
+  };
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: wrappedGoogle,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+
+  const email = 'alice@step.example';
+  const identity = { userId: 'alice', email, admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant: active,
+    authenticate: async (h) => (h === 'Bearer web' ? identity : null),
+    authenticateAssistantDesktop: async (h) => (h === 'Bearer desktop' ? identity : null),
+    origin: 'https://app.example',
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    await connect(service, ['calendar-read', 'gmail-read', 'tasks-read']);
+    // Disabled users cannot trigger /api/assistant/run.
+    assert.equal(
+      (
+        await fetch(base + '/api/assistant/run', {
+          method: 'POST',
+          headers: { authorization: 'Bearer desktop' },
+        })
+      ).status,
+      400,
+    );
+
+    await active.setEnabled('alice', email, true);
+    const runRes = await fetch(base + '/api/assistant/run', {
+      method: 'POST',
+      headers: { authorization: 'Bearer web', origin: 'https://app.example' },
+    });
+    assert.equal(runRes.status, 200);
+    const state = await runRes.json();
+    assert.equal(state.enabled, true);
+    assert.deepEqual(state.connectedSources, ['calendar', 'gmail', 'tasks']);
+    assert.equal(state.lastCheck.outcome, 'complete');
+    assert.equal(state.brief.meetingsToday.length, 1);
+    assert.equal(state.brief.unreadImportantEmails.length, 2);
+    assert.equal(state.brief.dueTasks.length, 1);
+    assert.equal(state.brief.dueTasks[0].overdue, true);
+
+    const kinds = state.suggestions.map((s: any) => s.kind);
+    assert.ok(kinds.includes('meeting-prep'));
+    assert.ok(kinds.includes('email-reply'));
+    assert.ok(kinds.includes('task-due'));
+    // Automated sender is excluded from email-reply triage.
+    assert.equal(state.suggestions.filter((s: any) => s.kind === 'email-reply').length, 1);
+    const mailItem = state.suggestions.find((s: any) => s.kind === 'email-reply');
+    assert.equal(mailItem.priority, 'high');
+    assert.ok(mailItem.preparedDraft.includes('ด่วน: ขออนุมัติกำหนดการแถลงข่าว'));
+    assert.ok(mailItem.actions.some((a: any) => a.autoSubmit === true));
+
+    // Dismissing non-calendar suggestion hides it immediately and expires after 2 days.
+    await active.dismiss('alice', email, mailItem.id);
+    assert.ok(!(await active.state('alice', email)).suggestions.some((s) => s.id === mailItem.id));
+
+    // Toggling gmail-triage off preserves brief/consent and skips email-reply on Desktop runNow.
+    const toggledRes = await fetch(base + '/api/assistant', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true, automations: { 'gmail-triage': false } }),
+    });
+    assert.equal(toggledRes.status, 200);
+    const afterToggle = await (
+      await fetch(base + '/api/assistant/run', {
+        method: 'POST',
+        headers: { authorization: 'Bearer desktop' },
+      })
+    ).json();
+    assert.ok(!afterToggle.suggestions.some((s: any) => s.kind === 'email-reply'));
+    assert.equal(afterToggle.automations.find((a: any) => a.id === 'gmail-triage').enabled, false);
+
+    // Partial failure when Gmail fails while Calendar & Tasks still succeed.
+    failGmail = true;
+    const partial = await active.runNow('alice', email);
+    assert.equal(partial.lastCheck?.outcome, 'partial');
+    assert.ok(partial.suggestions.some((s) => s.kind === 'meeting-prep'));
+    assert.ok(partial.suggestions.some((s) => s.kind === 'task-due'));
   } finally {
     server.closeAllConnections();
     server.close();

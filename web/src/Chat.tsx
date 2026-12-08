@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
 } from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
@@ -193,6 +194,7 @@ export function Chat({
   consumePrepared,
   assistantDraft,
   consumeAssistantDraft,
+  assistantHome,
   onPrepare,
   artifactSlot,
   drafts,
@@ -213,6 +215,7 @@ export function Chat({
   consumePrepared: () => void;
   assistantDraft?: string;
   consumeAssistantDraft: () => void;
+  assistantHome?: ReactNode;
   onPrepare: (
     work: PreparedWork,
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
@@ -1547,6 +1550,7 @@ export function Chat({
                     </button>
                   ))}
                 </div>
+                {assistantHome}
                 <details className="welcome-tools">
                   <summary>ตัวช่วยเริ่มงาน</summary>
                   {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
