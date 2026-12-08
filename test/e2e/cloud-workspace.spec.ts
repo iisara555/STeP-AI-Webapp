@@ -193,6 +193,8 @@ test(
       ? page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ })
       : page.getByRole('complementary', { name: 'แถบงาน' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ });
     await expect(shortcut).toBeVisible();
+    const shortcutBox = await shortcut.locator('.assistant-mascot-rig').boundingBox();
+    expect(shortcutBox && shortcutBox.width >= 20 && shortcutBox.height >= 14).toBe(true);
     if (!isMobile) {
       expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
         'เริ่มงานใหม่',
