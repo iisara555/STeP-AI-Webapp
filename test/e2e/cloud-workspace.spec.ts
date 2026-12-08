@@ -228,6 +228,9 @@ test(
     expect(modelRequests).toBe(0);
 
     await expect(page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' })).toBeVisible();
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    }
     await shortcut.click();
     await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
