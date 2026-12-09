@@ -222,6 +222,14 @@ export class GoogleService {
     return this.state(userId);
   }
 
+  /** Clears cached access tokens and pending OAuth flows for a revoked user without touching stored grants. */
+  invalidate(userId: string): void {
+    this.tokens.delete(userId);
+    for (const [key, value] of this.pending) {
+      if (value.userId === userId) this.pending.delete(key);
+    }
+  }
+
   /** When the current connection was made, so a remembered OK is tied to it. */
   async connection(userId: string) {
     const stored = await this.file.read(userId);

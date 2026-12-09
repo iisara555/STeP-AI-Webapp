@@ -5,7 +5,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const PREFIX = 'stepint';
-const MAX_TTL_MS = 7 * 86_400_000;
+const DEFAULT_TTL_MS = 4 * 3_600_000;
+const MAX_TTL_MS = 12 * 3_600_000;
 const MAX_ADMIN_TTL_MS = 5 * 60_000;
 
 export type InternalIdentity = { userId: string; email: string; scope?: 'admin' };
@@ -25,7 +26,7 @@ export function internalTokens(secret: string, now: () => number = Date.now) {
     return `${PREFIX}.${payload}.${mac(payload)}`;
   };
   return {
-    sign(who: { userId: string; email: string }, ttlMs = MAX_TTL_MS) {
+    sign(who: { userId: string; email: string }, ttlMs = DEFAULT_TTL_MS) {
       return issue(who, Math.min(Math.max(1_000, ttlMs), MAX_TTL_MS));
     },
     /** Short-lived admin-scoped token for Gateway admin forwarding (cannot run chat or image generation). */

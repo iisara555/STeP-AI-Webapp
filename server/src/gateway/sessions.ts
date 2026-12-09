@@ -145,15 +145,23 @@ export class SessionStore {
   peek(token: string): { userId: string; email: string } | null {
     if (!TOKEN_PATTERN.test(token)) return null;
     const row = this.db
-      .prepare('SELECT user_id, email, expires_at FROM sessions WHERE token_hash = ?')
-      .get(digest(token)) as Pick<SessionRow, 'user_id' | 'email' | 'expires_at'> | undefined;
-    if (!row || row.expires_at <= this.now()) return null;
+      .prepare('SELECT user_id, email, created_at, expires_at FROM sessions WHERE token_hash = ?')
+      .get(digest(token)) as Pick<SessionRow, 'user_id' | 'email' | 'created_at' | 'expires_at'> | undefined;
+    const at = this.now();
+    if (!row || row.expires_at <= at || at >= row.created_at + this.maxLifetimeMs) return null;
     return { userId: row.user_id, email: row.email };
   }
 
   revoke(token: string): void {
     if (!TOKEN_PATTERN.test(token)) return;
     this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(digest(token));
+  }
+
+  userIdsForEmail(email: string): string[] {
+    const rows = this.db
+      .prepare('SELECT DISTINCT user_id FROM sessions WHERE email = ?')
+      .all(email.trim().toLowerCase()) as { user_id: string }[];
+    return rows.map((r) => String(r.user_id));
   }
 
   revokeEmail(email: string): void {

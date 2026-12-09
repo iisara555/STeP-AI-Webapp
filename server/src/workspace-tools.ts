@@ -722,18 +722,23 @@ export function workspaceToolsHost(
               return { operation: target, data: await readCalendarEvents(google.read, params, signal) };
             return { operation: target, data: await google.read(target, params) };
           }
-          if (!google.write || !harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+          if (!google.write) throw new Error('GOOGLE_WRITE_DISABLED');
           // Validate payload shape before bothering the user with a confirmation card.
           cloudGoogleInvocation({ operation: target, params, body });
-          const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
-          const answer = await harness.ask(
-            scope.sessionId,
-            confirmPrompt,
-            ['ยืนยันดำเนินการ', 'ยกเลิก'],
-            signal,
-          );
-          if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
-            throw new Error('GOOGLE_WRITE_CANCELLED');
+          // When running behind the Cloud Gateway, the Gateway itself enforces human confirmation bound to the
+          // canonical invocation digest (zero trust in runtime). Standalone/unit engine runs still confirm locally.
+          if (!google.gatewayConfirmed) {
+            if (!harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+            const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
+            const answer = await harness.ask(
+              scope.sessionId,
+              confirmPrompt,
+              ['ยืนยันดำเนินการ', 'ยกเลิก'],
+              signal,
+            );
+            if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
+              throw new Error('GOOGLE_WRITE_CANCELLED');
+          }
           return {
             operation: target,
             confirmed: true,

@@ -269,8 +269,9 @@ const server = createGateway({
     ocrUrl,
     // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
     vision: process.env.STEP_RECEIPT_VISION !== 'off',
+    allowVision: () => adminPolicy.readSync().tools.receiptVision,
     ai: grant,
-    reserve: (ownerId) => runs.reserveDaily(ownerId),
+    reserve: (ownerId) => runs.reserveDaily(ownerId, emails.get(ownerId)),
   }),
   receiptPackets: new ReceiptPacketService({
     dataRoot,
@@ -334,6 +335,11 @@ const server = createGateway({
     }),
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
+  onUserRevoked: (userId) => {
+    emails.delete(userId);
+    lastSeen.delete(userId);
+    googleProfiles.delete(userId);
+  },
   accounts: quotaStore,
   presence: new Presence(),
   photos: new PhotoCache(),
