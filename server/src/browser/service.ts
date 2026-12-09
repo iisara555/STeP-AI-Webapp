@@ -80,11 +80,16 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
     return parsed.href;
   };
 
-  const getBrowser = () => {
-    if (!sharedBrowser) {
-      const executablePath = options.chromiumPath || process.env.CHROMIUM_PATH || undefined;
-      proxyUrl ??= proxy.listen();
-      sharedBrowser = proxyUrl.then((server) =>
+  const getBrowser = async () => {
+    if (sharedBrowser) {
+      const existing = await sharedBrowser.catch(() => undefined);
+      if (existing?.isConnected()) return existing;
+      sharedBrowser = undefined;
+    }
+    const executablePath = options.chromiumPath || process.env.CHROMIUM_PATH || undefined;
+    proxyUrl ??= proxy.listen();
+    const pending = proxyUrl
+      .then((server) =>
         chromium.launch({
           headless: true,
           ...(executablePath ? { executablePath } : {}),
@@ -99,9 +104,19 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
             '--webrtc-ip-handling-policy=disable_non_proxied_udp',
           ],
         }),
-      );
-    }
-    return sharedBrowser;
+      )
+      .then((browser) => {
+        browser.once('disconnected', () => {
+          if (sharedBrowser === pending) sharedBrowser = undefined;
+        });
+        return browser;
+      })
+      .catch((error) => {
+        if (sharedBrowser === pending) sharedBrowser = undefined;
+        throw error;
+      });
+    sharedBrowser = pending;
+    return pending;
   };
 
   const defaultRender = async (

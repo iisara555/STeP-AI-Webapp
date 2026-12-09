@@ -16,6 +16,7 @@ import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
+import { RunStore } from './run-store.ts';
 import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
@@ -63,6 +64,7 @@ const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
 const quotaStore = new QuotaStore(join(dataRoot, 'gateway-quotas.sqlite'));
+const runStore = new RunStore(join(dataRoot, 'gateway-runs.sqlite'));
 const sessionTtlDays = number('STEP_SESSION_TTL_DAYS', DEFAULT_SESSION_TTL_DAYS);
 if (sessionTtlDays > 90) {
   console.error('STEP_SESSION_TTL_DAYS ต้องอยู่ระหว่าง 1 ถึง 90');
@@ -152,6 +154,8 @@ const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(runtimeSandbox),
   maxRunning: number('STEP_MAX_RUNNING', 8),
+  queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
+  maxQueued: number('STEP_RUNTIME_QUEUE_MAX', 64),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
   grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
@@ -196,8 +200,14 @@ function remember(authenticate: Authenticator): Authenticator {
   };
 }
 
-const runs = new RunService(manager, audit, quotas, Date.now, quotaStore, (_actor, email) =>
-  adminPolicy.effectiveQuotas(email, quotas),
+const runs = new RunService(
+  manager,
+  audit,
+  quotas,
+  Date.now,
+  quotaStore,
+  (_actor, email) => adminPolicy.effectiveQuotas(email, quotas),
+  runStore,
 );
 // The organization's Thai OCR on this machine (docs/receipts.md); unset means receipts cannot be checked here.
 const ocrUrl = process.env.STEP_OCR_URL || undefined;
@@ -393,6 +403,7 @@ const shutdown = () => {
     .finally(() => {
       sessionStore.close();
       quotaStore.close();
+      runStore.close();
       feedbackStore.close();
       process.exit(0);
     });
