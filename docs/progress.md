@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
+
+- ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง
+
 ## 2026-12-08 · เปลี่ยนมาสคอตเป็นแอนิเมชันสไตล์ Stop Motion จากภาพขนนุ่ม 6 ท่าจริง
 
 - ถอด rig 3 ชิ้นแยกหูและตา SVG ออกทั้งหมด (`head`/`ear-left`/`ear-right`) แล้วใช้ภาพขนนุ่มจริง 6 ท่า (`greeting`, `thinking`, `working`, `success`, `sleep`, `alert`) สลับเฟรมสไตล์ Stop Motion ทีละภาพแบบไร้รอยต่อและไม่มีภาพซ้อนทั้ง Light และ Dark theme
