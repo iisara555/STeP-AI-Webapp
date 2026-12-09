@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-09 · Security Hardening P1/P2 (PR 4): Supply Chain, Production Infra Templates, Encrypted Backups & Security Docs
+
+- **Supply chain & CI hardening (`SEC-009`)**: เพิ่ม `overrides` (`unzipper@0.12.5`, `katex@0.19.1`) ใน `package.json` และอัปเดต `package-lock.json` ลดช่องโหว่ระดับ High/Critical ใน production dependencies เป็น 0 (`npm audit --omit=dev --audit-level=high` ผ่าน), ปักหมุด `node:24-alpine@sha256:c20202e3...` ใน Docker และปักหมุด GitHub Actions ทุกตัวด้วย commit SHA พร้อมเพิ่มขั้น `npm audit` ใน `.github/workflows/ci.yml`
+- **Production infrastructure templates (`SEC-008`, `SEC-012`)**: เพิ่ม `deploy/production/nginx.conf` (HTTPS, HSTS, CSP, rate limit, ปิด `/html-sandbox.html` บน origin หลัก) และ `deploy/production/sandbox-nginx.conf` (origin แยกสำหรับ Interactive HTML Sandbox), แทนที่ `network_mode: host` ใน `deploy/web-search/compose.yml` ด้วย `network_mode: 'service:searxng'` (ไม่เปิด `:8888` สู่ host), เพิ่ม `pids_limit`/`cpus` ให้ sidecars และเพิ่มคำสั่ง systemd sandboxing ใน `deploy/gateway-host/step-gateway.service`
+- **Encrypted backups (`SEC-013`)**: เพิ่มการเข้ารหัส AES-256-GCM (`--encrypt-key-file`) และตัดไฟล์ความลับ (`.env`, `*.key`/`*.pem`, `gateway-sessions.sqlite`) ออกจาก `scripts/backup-workspace-data.mjs` พร้อมชุดทดสอบใน `test/backup-workspace-data.test.ts`
+- **Phase 5 Security Deliverables**: จัดทำรายงานและคู่มือสำหรับทีม IT ของ STeP ครบ 3 ฉบับ (`docs/security-audit.md`, `docs/production-security-architecture.md`, `docs/production-hardening-checklist.md`) รวมข้อเสนอแก้ไขแยกสำหรับ `STeP-AI-Harness`
+
 ## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
 
 - ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง

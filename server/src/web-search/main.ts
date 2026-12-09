@@ -4,6 +4,7 @@
 //   STEP_WEB_TRUSTED       optional comma list of trusted domain suffixes, replacing the default list
 import { DEFAULT_TRUSTED, SearchFront, searchServer } from './service.ts';
 
+const host = process.env.STEP_WEB_SEARCH_HOST || '127.0.0.1';
 const port = Number(process.env.STEP_WEB_SEARCH_PORT || 8890);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('STEP_WEB_SEARCH_PORT');
 const trusted = process.env.STEP_WEB_TRUSTED?.split(',')
@@ -14,6 +15,6 @@ const front = new SearchFront({
   trusted: trusted?.length ? trusted : DEFAULT_TRUSTED,
 });
 const server = searchServer(front);
-server.listen(port, '127.0.0.1', () => console.log(`web search front on http://127.0.0.1:${port}`));
+server.listen(port, host, () => console.log(`web search front on http://${host}:${port}`));
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.on(signal, () => server.close(() => process.exit(0)));
