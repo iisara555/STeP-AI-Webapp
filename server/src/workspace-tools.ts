@@ -34,7 +34,7 @@ import { fetchPublic, publicUrl } from '../../harness/desktop/electron/web-fetch
 import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
-import { cloudGoogleInvocation } from './google-reads.ts';
+import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
   formatGoogleWriteConfirmation,
@@ -266,8 +266,25 @@ const MAX_SEARCH_FILES = 500;
 const MAX_SEARCH_BYTES = 256_000;
 const MAX_WEB_SEARCHES = 5;
 const MAX_WEB_FETCHES = 8;
-/** Desktop reads Excel files up to this size (main.ts), in a bounded worker. */
+/** Desktop reads Excel and PDF/DOCX files up to this size (main.ts), in a bounded worker. */
 const MAX_SHEET_FILE = 8_000_000;
+const MAX_DOC_FILE = 8_000_000;
+const READ_ONLY_WORKSPACE_TOOLS = new Set([
+  'skill',
+  'reference',
+  'files',
+  'search_files',
+  'sheet_read',
+  'doc_outline',
+  'doc_section',
+  'web_search',
+  'web_fetch',
+  'browser',
+  'browser_control',
+  'web_extract',
+  'session_search',
+  'artifact_read',
+]);
 const SHEET_WORKER = fileURLToPath(
   new URL('../../harness/desktop/electron/sheet-worker.cjs', import.meta.url),
 );
@@ -452,7 +469,13 @@ export function workspaceToolsHost(
   return {
     enabled: () => true,
     check,
-    readOnly: (request) => request.tool !== 'sheet_create',
+    readOnly: (request) => {
+      if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
+      if (request.tool === 'google_workspace') {
+        return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
+      }
+      return false;
+    },
     async execute(request, signal) {
       await check();
       if (signal.aborted) throw new Error('CANCELLED');
@@ -747,7 +770,13 @@ export function workspaceToolsHost(
         }
         case 'doc_outline':
         case 'doc_section': {
-          const { actual, within } = await inside(options.filesDir, target);
+          const { actual, within } = await inside(
+            options.filesDir,
+            target,
+            'file',
+            '/workspace/',
+            MAX_DOC_FILE,
+          );
           if (!['.docx', '.pdf'].includes(extname(actual).toLowerCase()))
             throw new Error('ATTACH_UNSUPPORTED');
           const report = await harness.documentPrivacy(actual, { includeRedacted: true });

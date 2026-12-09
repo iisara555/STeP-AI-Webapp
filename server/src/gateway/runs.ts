@@ -6,6 +6,7 @@ import type { AskInput, AskResult, QuestionPrompt, RuntimeEvent } from '../works
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { QuotaStore } from './quota-store.ts';
+import type { RunStore } from './run-store.ts';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -117,6 +118,8 @@ export class RunService {
     /** Keeps the daily counts across restarts; without it they live in memory only. */
     private readonly quotaStore?: QuotaStore,
     private readonly quotasFor?: (actor: string, email?: string) => Quotas,
+    /** Persists run metadata across restarts so interrupted/past runs remain visible (PERF-001). */
+    private readonly runStore?: RunStore,
   ) {}
 
   private limitsFor(actor: string, email?: string): Quotas {
@@ -184,6 +187,7 @@ export class RunService {
     };
     this.runs.set(run.id, run);
     this.active.set(key, run.id);
+    this.runStore?.recordStart(actor, this.view(run));
     if (!this.quotaStore) this.daily.set(dayKey, (this.daily.get(dayKey) ?? 0) + 1);
     this.count('started');
     feed.push('run', this.view(run));
@@ -256,14 +260,23 @@ export class RunService {
   }
 
   get(actor: string, workspaceId: string, runId: string): Run {
-    return this.view(this.owned(actor, workspaceId, runId));
+    const live = this.runs.get(runId);
+    if (live && live.ownerId === actor && live.workspaceId === workspaceId) return this.view(live);
+    const persisted = this.runStore?.get(actor, workspaceId, runId);
+    if (persisted) return persisted;
+    throw new GatewayError('RUN_NOT_FOUND');
   }
 
   async list(actor: string, workspaceId: string): Promise<Run[]> {
     await this.manager.get(actor, workspaceId);
-    return [...this.runs.values()]
-      .filter((run) => run.ownerId === actor && run.workspaceId === workspaceId)
-      .map((run) => this.view(run));
+    const byId = new Map<string, Run>();
+    for (const persisted of this.runStore?.list(actor, workspaceId) ?? []) {
+      byId.set(persisted.id, persisted);
+    }
+    for (const run of this.runs.values()) {
+      if (run.ownerId === actor && run.workspaceId === workspaceId) byId.set(run.id, this.view(run));
+    }
+    return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   }
 
   pendingQuestions(actor: string, workspaceId: string): QuestionPrompt[] {
@@ -482,6 +495,7 @@ export class RunService {
       feed.push('question-close', { runId: run.id, sessionId: run.sessionId, questionId: openQuestion.id });
     }
     this.active.delete(sKey);
+    this.runStore?.recordFinish(run.ownerId, this.view(run));
     this.count(status, failure);
     // The answer goes to the owner's feed; the audit trail keeps only the outcome.
     feed.push('run', {
