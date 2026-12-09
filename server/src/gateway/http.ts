@@ -407,7 +407,9 @@ export function createGateway(options: GatewayOptions) {
         options.onUserRevoked?.(userId, email);
       }),
     );
-    audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
+    if (userIds.size > 0) {
+      audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
+    }
   };
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
