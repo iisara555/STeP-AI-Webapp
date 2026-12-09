@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
+
+- **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
+- **Memory & cost telemetry fixes (`PERF-005`, `PERF-007`)**: แก้ ternary operator precedence bug ใน `selectMemories()` (`packages/harness-core/src/index.ts`) ให้ `preference` รวมคะแนน term hits และ `feedback` ได้ base score 1 เท่า Desktop พร้อมรองรับส่วนลด `cachedInput` ใน `costOf()` (`server/src/ai-proxy/config.ts`, `proxy.ts`)
+- **Performance Audit Docs & Reproducible Benchmark Suite**: เพิ่มรายงานฉบับสมบูรณ์ `docs/performance-audit/README.md`, พิมพ์เขียวสถาปัตยกรรม `docs/long-task-architecture/README.md` และชุดทดสอบจำลองทำซ้ำได้ 3 ชุดใน `evals/real-world-workloads/`
+- เพิ่มชุดทดสอบ `test/perf-p1-memory-prompt-cost.test.ts`
+
 ## 2026-12-09 · Long Task Reliability & Performance P0 (PR 1): Runtime FIFO Queue, Durable RunStore, Workspace Tools & Browser Crash Recovery
 
 - **Fair FIFO runtime admission queue & write coalescing (`PERF-003`)**: เพิ่ม FIFO waiting queue (`STEP_RUNTIME_QUEUE_TIMEOUT_MS` default 30s, `STEP_RUNTIME_QUEUE_MAX` default 64, แสดง `queued` ใน `RuntimeStats`) ใน `server/src/workspace/manager.ts` แทนการปฏิเสธ `503 RUNTIME_CAPACITY` ทันทีเมื่อครบ `STEP_MAX_RUNNING` พร้อม coalesce การเขียน `workspace.json` (`touchFlushMs`)
