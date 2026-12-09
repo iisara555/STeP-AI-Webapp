@@ -14,7 +14,8 @@ import {
   WorkspaceId,
   WorkspaceName,
 } from '../workspace/contract.ts';
-import type { CloudGoogleRequest } from '../google-reads.ts';
+import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '../google-reads.ts';
+import { formatGoogleWriteConfirmation } from '../google-tool.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { AdminPolicyStore } from './admin-policy.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
@@ -87,6 +88,7 @@ export type GatewayOptions = {
   presence?: {
     touch(who: { userId: string; email: string; name?: string }): void;
     online(): { userId: string; email: string; name?: string }[];
+    forget?(userId: string): void;
   };
   /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
   photos?: { get(url: string): Promise<string | null> };
@@ -111,6 +113,8 @@ export type GatewayOptions = {
   knowledge?: KnowledgeService;
   /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
   receiptPackets?: ReceiptPacketService;
+  /** Called when a user's access is revoked so the host can drop in-memory identity caches. */
+  onUserRevoked?: (userId: string, email: string) => void;
   sessions?: {
     store: SessionStore;
     invited: () => Set<string> | Promise<Set<string>>;
@@ -216,6 +220,7 @@ const STATUS: Record<string, number> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
   GOOGLE_WRITE_DISABLED: 403,
+  GOOGLE_WRITE_CANCELLED: 409,
   AI_GATEWAY_UNAVAILABLE: 503,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
@@ -360,6 +365,52 @@ export function createGateway(options: GatewayOptions) {
     receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
+  const activeStreams = new Map<string, Set<() => void>>();
+  const knownUserIdsByEmail = new Map<string, Set<string>>();
+  const knownEmailByUserId = new Map<string, string>();
+  const trackIdentity = (who: Pick<Identity, 'userId' | 'email'>) => {
+    const email = who.email.trim().toLowerCase();
+    knownEmailByUserId.set(who.userId, email);
+    let ids = knownUserIdsByEmail.get(email);
+    if (!ids) {
+      ids = new Set();
+      knownUserIdsByEmail.set(email, ids);
+    }
+    ids.add(who.userId);
+  };
+  const revokeUserCascade = async (rawEmail: string, actorId: string) => {
+    const email = rawEmail.trim().toLowerCase();
+    const userIds = new Set<string>();
+    for (const id of options.sessions?.store.userIdsForEmail(email) ?? []) userIds.add(id);
+    for (const id of knownUserIdsByEmail.get(email) ?? []) userIds.add(id);
+    for (const person of presence?.online() ?? []) {
+      if (person.email.trim().toLowerCase() === email) userIds.add(person.userId);
+    }
+    if (accounts) {
+      const today = new Date(now()).toISOString().slice(0, 10);
+      for (const account of accounts.accounts(today, RECENT_DAYS)) {
+        if (account.email.trim().toLowerCase() === email) userIds.add(account.userId);
+      }
+    }
+    options.sessions?.store.revokeEmail(email);
+    knownUserIdsByEmail.delete(email);
+    await Promise.all(
+      [...userIds].map(async (userId) => {
+        knownEmailByUserId.delete(userId);
+        for (const close of [...(activeStreams.get(userId) ?? [])]) close();
+        activeStreams.delete(userId);
+        await runs.cancelUser(userId).catch(() => {});
+        await manager.stopUser(userId).catch(() => {});
+        await meetingAudio?.cancelUser(userId).catch(() => {});
+        google?.invalidate(userId);
+        presence?.forget?.(userId);
+        options.onUserRevoked?.(userId, email);
+      }),
+    );
+    if (userIds.size > 0) {
+      audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
+    }
+  };
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
@@ -388,8 +439,9 @@ export function createGateway(options: GatewayOptions) {
       throw error;
     }
   };
-  // The runtime asked the employee in chat to confirm this exact write (ADR 0002) before sending it here;
-  // scheduled runs have nobody to confirm, so they never write.
+  // Gateway-enforced human confirmation (SEC-001): never trust the runtime's own claim of confirmation.
+  // The Gateway validates the canonical invocation + digest, prompts the owner itself over the Workspace feed,
+  // waits for an authenticated single-use approval, re-checks policy/invite/digest, and only then calls Google.
   const googleWrite = async (ownerId: string, workspaceId: string, params: unknown) => {
     const write = HostCalls.googleWrite.safeParse(params);
     if (!write.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -405,12 +457,85 @@ export function createGateway(options: GatewayOptions) {
     }
     const runId = runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId);
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    const request: CloudGoogleRequest = {
+      operation: write.data.operation,
+      ...(write.data.params ? { params: write.data.params } : {}),
+      ...(write.data.body ? { body: write.data.body } : {}),
+    };
+    let invocation;
     try {
-      const data = await googleService().write(ownerId, {
-        operation: write.data.operation,
-        ...(write.data.params ? { params: write.data.params } : {}),
-        ...(write.data.body ? { body: write.data.body } : {}),
+      if (request.operation in GOOGLE_READS) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+      invocation = cloudGoogleInvocation(request);
+      if (!invocation.write || invocation.method === 'GET')
+        throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+    } catch (error) {
+      const code =
+        error instanceof GatewayError
+          ? error.code
+          : codeOf(error) === 'RUN_FAILED'
+            ? 'INVALID_GOOGLE_INPUT'
+            : codeOf(error);
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'failed',
+        code,
       });
+      throw new GatewayError(code);
+    }
+    const ownerEmail = knownEmailByUserId.get(ownerId);
+    if (options.sessions && ownerEmail && !(await options.sessions.invited()).has(ownerEmail)) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'denied',
+        code: 'UNAUTHENTICATED',
+      });
+      throw new GatewayError('UNAUTHENTICATED');
+    }
+    const confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
+    const approved = await runs.confirmHostAction(ownerId, workspaceId, write.data.sessionId, runId, {
+      question: confirmPrompt,
+      options: ['ยืนยันดำเนินการ', 'ยกเลิก'],
+      approveValue: 'ยืนยันดำเนินการ',
+      digest: invocation.digest,
+    });
+    if (!approved) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'cancelled',
+        code: 'GOOGLE_WRITE_CANCELLED',
+      });
+      throw new GatewayError('GOOGLE_WRITE_CANCELLED');
+    }
+    if (adminPolicy && !adminPolicy.readSync().tools.googleWrite) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'denied',
+        code: 'GOOGLE_WRITE_DISABLED',
+      });
+      throw new GatewayError('GOOGLE_WRITE_DISABLED');
+    }
+    if (runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId) !== runId) {
+      throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    }
+    if (options.sessions && ownerEmail && !(await options.sessions.invited()).has(ownerEmail)) {
+      throw new GatewayError('UNAUTHENTICATED');
+    }
+    const rechecked = cloudGoogleInvocation(request);
+    if (rechecked.digest !== invocation.digest) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    try {
+      const data = await googleService().write(ownerId, request);
       audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
       return data;
     } catch (error) {
@@ -991,7 +1116,7 @@ export function createGateway(options: GatewayOptions) {
         // An administrator stays invited, so no one can lock the organization out from this page.
         if (admins.has(email) || email === who.email) throw new GatewayError('INVITE_PROTECTED');
         await inviteList().remove(email);
-        options.sessions?.store.revokeEmail(email);
+        await revokeUserCascade(email, who.userId);
         audit({ actor: who.userId, action: 'invite.remove', outcome: 'done' });
         return { ok: true };
       },
@@ -1998,6 +2123,7 @@ export function createGateway(options: GatewayOptions) {
           const who = await authenticate(`Bearer ${credential}`);
           if (!who) throw new GatewayError('UNAUTHENTICATED');
           const created = sessions.store.create({ userId: who.userId, email: who.email });
+          trackIdentity(who);
           sessions.onAuthenticated?.(who);
           presence?.touch(who);
           res.setHeader(
@@ -2033,7 +2159,7 @@ export function createGateway(options: GatewayOptions) {
             throw new GatewayError('UNAUTHENTICATED');
           }
           if (!(await sessions.invited()).has(verified.email)) {
-            sessions.store.revoke(cookieToken);
+            await revokeUserCascade(verified.email, verified.userId);
             res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
             throw new GatewayError('UNAUTHENTICATED');
           }
@@ -2063,6 +2189,7 @@ export function createGateway(options: GatewayOptions) {
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
+      trackIdentity(who);
       presence?.touch(who);
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);
@@ -2100,18 +2227,56 @@ export function createGateway(options: GatewayOptions) {
     if (!Number.isSafeInteger(after) || after < 0) throw new WorkspaceError('INVALID_INPUT');
     const buffered: string[] = [];
     let open = false;
-    const write = (chunk: string) => (open ? res.write(chunk) : buffered.push(chunk));
+    let closed = false;
+    const write = (chunk: string) => {
+      if (closed) return;
+      if (open) res.write(chunk);
+      else buffered.push(chunk);
+    };
     const stop = await runs.follow(who.userId, workspaceId, after, (event) =>
       write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`),
     );
+    const cookieToken =
+      options.sessions && !req.headers.authorization ? parseCookie(req.headers.cookie) : undefined;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
     open = true;
     res.write(': connected\n\n' + buffered.join(''));
-    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), heartbeatMs);
-    req.on('close', () => {
+    let streams = activeStreams.get(who.userId);
+    if (!streams) {
+      streams = new Set();
+      activeStreams.set(who.userId, streams);
+    }
+    const closeStream = () => {
+      if (closed) return;
+      closed = true;
       clearInterval(heartbeat);
       stop();
-    });
+      streams?.delete(closeStream);
+      if (streams && !streams.size && activeStreams.get(who.userId) === streams) {
+        activeStreams.delete(who.userId);
+      }
+      if (!res.writableEnded) res.end();
+    };
+    const heartbeat = setInterval(() => {
+      if (closed) return;
+      if (options.sessions) {
+        if (cookieToken && !options.sessions.store.peek(cookieToken)) {
+          closeStream();
+          return;
+        }
+        void Promise.resolve(options.sessions.invited())
+          .then((list) => {
+            if (!list.has(who.email.toLowerCase())) closeStream();
+            else if (!closed) res.write(': heartbeat\n\n');
+          })
+          .catch(() => closeStream());
+        return;
+      }
+      res.write(': heartbeat\n\n');
+    }, heartbeatMs);
+    heartbeat.unref?.();
+    streams.add(closeStream);
+    res.on('close', closeStream);
   }
 }
 

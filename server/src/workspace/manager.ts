@@ -210,6 +210,14 @@ export class RuntimeManager {
     return this.view(record);
   }
 
+  /** Stops every running or starting Workspace runtime owned by a revoked user. */
+  async stopUser(actor: string): Promise<number> {
+    const prefix = `${actor}/`;
+    const keys = [...this.live.keys()].filter((key) => key.startsWith(prefix));
+    await Promise.all(keys.map((key) => this.stopKey(key).catch(() => {})));
+    return keys.length;
+  }
+
   async health(actor: string, workspaceId: string): Promise<RuntimeHealth & { state: RuntimeState }> {
     const record = await readRecord(this.dataRoot, actor, workspaceId);
     const entry = this.live.get(this.key(record));
