@@ -17,9 +17,21 @@ export type GoogleWriter = (
   params?: Record<string, unknown>,
   body?: Record<string, unknown>,
 ) => Promise<unknown>;
-export type GoogleIo = GoogleReader | { read: GoogleReader; write?: GoogleWriter };
+export type GoogleIo =
+  | GoogleReader
+  | {
+      read: GoogleReader;
+      write?: GoogleWriter;
+      /** True when the Gateway enforces per-action human confirmation itself before calling Google. */
+      gatewayConfirmed?: boolean;
+    };
 
-const current = new AsyncLocalStorage<{ grant: GoogleGrant; read: GoogleReader; write?: GoogleWriter }>();
+const current = new AsyncLocalStorage<{
+  grant: GoogleGrant;
+  read: GoogleReader;
+  write?: GoogleWriter;
+  gatewayConfirmed?: boolean;
+}>();
 
 /** Runs one request with the person's Google allowed; outside it (or after it) there is no Google tool. */
 export const withGoogle = <T>(grant: GoogleGrant, io: GoogleIo, run: () => Promise<T>) => {
@@ -96,26 +108,62 @@ export function formatGoogleWriteConfirmation(
 ): string {
   const title = WRITE_ACTION_LABELS[operation] || `ดำเนินการใน Google Workspace (${operation})`;
   const details: string[] = [];
-  if (typeof body?.summary === 'string' && body.summary.trim())
-    details.push(`หัวข้อ: ${body.summary.trim()}`);
-  if (typeof body?.title === 'string' && body.title.trim()) details.push(`ชื่อเรื่อง: ${body.title.trim()}`);
-  if (typeof body?.subject === 'string' && body.subject.trim())
-    details.push(`เรื่อง: ${body.subject.trim()}`);
+  const pushList = (label: string, value: unknown) => {
+    if (Array.isArray(value) && value.length) {
+      const items = value.map((v) => String(v)).filter(Boolean);
+      if (items.length) details.push(`${label}: ${items.join(', ')}`);
+    }
+  };
+  const pushString = (label: string, value: unknown, max = 240) => {
+    if (typeof value === 'string' && value.trim()) {
+      const trimmed = value.trim();
+      details.push(`${label}: ${trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed}`);
+    }
+  };
+  pushString('หัวข้อ', body?.summary);
+  pushString('ชื่อเรื่อง', body?.title);
+  pushString('ชื่อไฟล์/โฟลเดอร์', body?.name);
+  pushString('เรื่อง', body?.subject);
+  pushList('ถึง', body?.to);
+  pushList('สำเนา (CC)', body?.cc);
+  pushList('สำเนาลับ (BCC)', body?.bcc);
+  pushList('ผู้เข้าร่วม', body?.attendees);
   if (typeof body?.start === 'string') details.push(`เริ่ม: ${body.start}`);
   if (typeof body?.end === 'string') details.push(`สิ้นสุด: ${body.end}`);
   if (typeof body?.due === 'string') details.push(`กำหนดส่ง: ${body.due}`);
-  if (Array.isArray(body?.attendees) && body.attendees.length)
-    details.push(`ผู้เข้าร่วม: ${body.attendees.join(', ')}`);
-  if (Array.isArray(body?.to) && body.to.length) details.push(`ถึง: ${body.to.join(', ')}`);
+  if (typeof body?.status === 'string') details.push(`สถานะ: ${body.status}`);
   if (typeof params?.calendarId === 'string' && params.calendarId !== 'primary')
     details.push(`ปฏิทิน: ${params.calendarId}`);
-  if (typeof params?.eventId === 'string') details.push(`รหัสนัดหมาย: ${params.eventId}`);
-  if (typeof params?.taskId === 'string') details.push(`รหัสงาน: ${params.taskId}`);
-  const preview = typeof body?.text === 'string' && body.text.trim() ? body.text.trim().slice(0, 140) : '';
-  if (preview) details.push(`รายละเอียด: ${preview}`);
+  pushString('รหัสนัดหมาย', params?.eventId, 120);
+  pushString('รหัสรายการงาน', params?.tasklistId, 120);
+  pushString('รหัสงาน', params?.taskId, 120);
+  pushString('รหัสฉบับร่าง', params?.draftId, 120);
+  pushString('รหัสเอกสาร', params?.documentId, 120);
+  pushString('รหัสสเปรดชีต', params?.spreadsheetId, 120);
+  pushString('รหัสงานนำเสนอ', params?.presentationId, 120);
+  pushString('รหัสไฟล์', params?.fileId, 120);
+  pushString('โฟลเดอร์ปลายทาง', body?.parentId ?? params?.parentId, 120);
+  pushString('ช่วงเซลล์', params?.range ?? body?.range, 120);
+  pushList('หลายช่วงเซลล์', params?.ranges ?? body?.ranges);
+  if (Array.isArray(body?.requests) && body.requests.length) {
+    details.push(`ชุดคำสั่งแก้ไข: ${body.requests.length} รายการ`);
+  }
+  if (Array.isArray(body?.data) && body.data.length) {
+    details.push(`ชุดข้อมูลที่จะเขียน: ${body.data.length} ช่วง`);
+  }
+  if (Array.isArray(body?.values) && body.values.length) {
+    details.push(`จำนวนแถวข้อมูล: ${body.values.length} แถว`);
+  }
+  if (typeof body?.text === 'string' && body.text.trim()) {
+    const raw = body.text.trim();
+    const maxPreview = 400;
+    const preview =
+      raw.length > maxPreview ? `${raw.slice(0, maxPreview)}… (ตัดทอนจาก ${raw.length} อักขระ)` : raw;
+    details.push(`รายละเอียด: ${preview}`);
+  }
   return details.length
     ? `ยืนยัน${title}\n• ${details.join('\n• ')}`
-    : `ยืนยัน${title} (${JSON.stringify({ ...(params || {}), ...(body || {}) }).slice(0, 180)})`;
+    : `ยืนยัน${title} (${JSON.stringify({ ...(params || {}), ...(body || {}) }).slice(0, 300)})`;
 }
 
 export function googleInstructions(grant: GoogleGrant, now = Date.now()) {

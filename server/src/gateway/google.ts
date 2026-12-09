@@ -144,7 +144,21 @@ export class GoogleService {
       throw new GatewayError('GOOGLE_LOGIN_FAILED');
     // The ID token came straight from Google's token endpoint over TLS, so its claims need no signature check here.
     const claims = idClaims(tokens.id_token);
+    const validIssuer =
+      claims?.iss === undefined ||
+      claims.iss === 'https://accounts.google.com' ||
+      claims.iss === 'accounts.google.com';
+    const validSub =
+      claims?.sub === undefined ||
+      !/^g[0-9]{1,40}$/.test(pending.userId) ||
+      `g${String(claims.sub)}` === pending.userId;
+    const validExp =
+      claims?.exp === undefined ||
+      (typeof claims.exp === 'number' && claims.exp * 1000 > this.now() - 60_000);
     if (
+      !validIssuer ||
+      !validSub ||
+      !validExp ||
       claims?.aud !== this.options.clientId ||
       claims.email_verified !== true ||
       String(claims.email ?? '').toLowerCase() !== pending.email.toLowerCase()
@@ -206,6 +220,14 @@ export class GoogleService {
     }
     this.options.audit({ actor: userId, action: 'google.' + state, outcome: 'saved' });
     return this.state(userId);
+  }
+
+  /** Clears cached access tokens and pending OAuth flows for a revoked user without touching stored grants. */
+  invalidate(userId: string): void {
+    this.tokens.delete(userId);
+    for (const [key, value] of this.pending) {
+      if (value.userId === userId) this.pending.delete(key);
+    }
   }
 
   /** When the current connection was made, so a remembered OK is tied to it. */

@@ -311,6 +311,15 @@ export class MeetingAudioService {
     return this.view(job);
   }
 
+  /** Cancels every queued or running transcription belonging to a revoked user. */
+  async cancelUser(actor: string): Promise<number> {
+    const active = [...this.jobs.values()].filter(
+      (job) => job.ownerId === actor && (job.status === 'queued' || job.status === 'running'),
+    );
+    await Promise.all(active.map((job) => this.cancel(actor, job.id).catch(() => {})));
+    return active.length;
+  }
+
   private own(actor: string, id: string) {
     const job = ID.test(id) ? this.jobs.get(id) : undefined;
     // Someone else's recording reads as missing, never as forbidden.

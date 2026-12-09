@@ -53,6 +53,8 @@ export const ffmpegConvert: Converter = (input, output, maxSeconds, signal) =>
         '-hide_banner',
         '-loglevel',
         'error',
+        '-protocol_whitelist',
+        'file',
         '-i',
         input,
         '-t',

@@ -7,6 +7,28 @@
 - **Encrypted backups (`SEC-013`)**: เพิ่มการเข้ารหัส AES-256-GCM (`--encrypt-key-file`) และตัดไฟล์ความลับ (`.env`, `*.key`/`*.pem`, `gateway-sessions.sqlite`) ออกจาก `scripts/backup-workspace-data.mjs` พร้อมชุดทดสอบใน `test/backup-workspace-data.test.ts`
 - **Phase 5 Security Deliverables**: จัดทำรายงานและคู่มือสำหรับทีม IT ของ STeP ครบ 3 ฉบับ (`docs/security-audit.md`, `docs/production-security-architecture.md`, `docs/production-hardening-checklist.md`) รวมข้อเสนอแก้ไขแยกสำหรับ `STeP-AI-Harness`
 
+## 2026-12-09 · Security Hardening P1 (PR 3): Sidecar Auth, Session Bounds, Rate Limiting, FFmpeg & OAuth/Input Validation
+
+- **Sidecar authentication (`SEC-002`)**: เพิ่มการตรวจ Bearer token แบบ constant-time (`STEP_BROWSER_TOKEN`, `STEP_WEB_SEARCH_TOKEN`) ให้ browser sidecar (`server/src/browser/service.ts`) และ web-search front (`server/src/web-search/service.ts`) พร้อมส่ง token ผ่าน memory-only `ProviderGrant` (ไม่วางใน `process.env` ของ runtime) และเปลี่ยนค่า bind เริ่มต้นของ browser sidecar เป็น `127.0.0.1`
+- **Session bounds, rate limiting & security headers (`SEC-011`)**: จำกัด absolute max lifetime (30 วัน) และจำนวน session พร้อมกันต่อผู้ใช้ (10) ใน `SessionStore`, หมุนเวียน session เดิมเมื่อ login ซ้ำ, เพิ่ม rate limit ให้ `/api/auth/session`, จำกัด SSE streams ต่อผู้ใช้ (สูงสุด 6) และ export พร้อมกัน (สูงสุด 2), เพิ่ม `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` และลดอายุ `recentGoogleToken` ในหน่วยความจำเบราว์เซอร์เหลือ 10 นาที + ล้างเมื่อ `pagehide`
+- **Medium/Low hardening (`SEC-014`, `SEC-015`)**: เพิ่ม `-protocol_whitelist file` ใน `ffmpegConvert` (`meeting-asr/service.ts`), เพิ่ม Zod validation + ป้องกัน prototype pollution บน `PUT /api/receipt-packets/:id`, sanitize ชื่อไฟล์ใน `Content-Disposition`, ตรวจ `iss`/`sub`/`exp` ใน `GoogleService.callback` และปิดช่องทาง `..` ใน `EDITABLE_PATH` ของ `knowledge-editor.ts`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-runtime-sessions-dos.test.ts`
+
+## 2026-12-09 · Security Hardening P0 (PR 2): File Upload Magic Bytes, ZIP-Bomb Isolated Preview Worker & Separated HTML/SVG Sandbox
+
+- **Upload validation & TOCTOU defense (`SEC-010`)**: เพิ่ม `validateUploadBytes` ตรวจ magic bytes ของ `.pdf`/`.png`/`.jpg`/`.webp`/`.docx`/`.xlsx`/`.pptx` และปฏิเสธไฟล์ PHP/HTML/SVG/executable ปลอมแปลงใน `server/src/gateway/files.ts`, ปิดช่องโหว่ concurrent-upload storage quota race ด้วย `inFlightBytes` + per-user lock และเปิดไฟล์อ่านด้วย `O_NOFOLLOW` + `fstat()`
+- **ZIP-bomb defense & isolated preview worker (`SEC-003`)**: แทนที่การเรียก `ExcelJS`/`JSZip` ใน main process ของ Gateway ด้วย `office-preview-safe.mjs` + `preview-worker.mjs` (ตรวจ ZIP Central Directory ก่อนแตกไฟล์, นับไบต์แตกไฟล์แบบ streaming, ปฏิเสธ Zip Slip / `<!DOCTYPE`/`<!ENTITY`, รันใน child process แยกจำกัด `--max-old-space-size=256`, timeout 10 วินาที, สูงสุด 2 งานพร้อมกัน)
+- **Separated Static & Interactive HTML/SVG Preview (`SEC-006`)**: เพิ่ม `web/src/html-sandbox.ts`, `web/src/HtmlPreviewFrame.tsx` และ `web/public/html-sandbox.html` แยก Static Preview (`sandbox=""`, ตัด comment/script/event/external URL และวาง CSP ที่ราก `<head>` จริง ป้องกัน `<!-- <head> -->` bypass) จาก Interactive Preview (เปิดได้เฉพาะเมื่อตั้งค่า `VITE_HTML_SANDBOX_ORIGIN` เป็นโดเมนแยก พร้อม `sandbox="allow-scripts"` ไม่มี `allow-same-origin` และ `connect-src 'none'`) พร้อมโหมด `untrusted` สำหรับ `.md` ใน `FilePreviewPane`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-upload-preview.test.ts` และ `test/security-html-sandbox.test.ts`
+
+## 2026-12-09 · Security Hardening P0 (PR 1): Gateway Human Approval, Immediate Revocation, Policy Wiring & Indirect Prompt Injection Defense
+
+- **Gateway-enforced human approval (`SEC-001`)**: ย้ายการยืนยัน `googleWrite` จาก runtime มาบังคับที่ Gateway (`RunService.confirmHostAction` + `http.ts`) ผูกแบบ single-use กับ `(ownerId, workspaceId, sessionId, runId, canonical digest)` และขยายรายละเอียดกล่องยืนยัน (`cc`, `bcc`, target IDs, batch count, truncation indicator)
+- **Live `receiptVision` policy (`SEC-004`)**: เชื่อม `allowVision: () => adminPolicy.readSync().tools.receiptVision` และ per-email daily quota เข้าสู่ `ReceiptService` ใน `server/src/gateway/main.ts`
+- **Cascading revocation (`SEC-005`)**: เมื่อถอนสิทธิ์ผ่าน `DELETE /api/admin/invites/:email` (หรือตรวจพบใน session) ระบบจะเพิกถอน session, ปิด SSE streams ที่เปิดอยู่, ยกเลิกรันและ pending approvals, หยุด Workspace runtimes, ยกเลิกงาน Meeting ASR และล้างแคช Google token ทันที พร้อมลด default TTL ของ internal AI token จาก 7 วันเป็น 4 ชั่วโมง (max 12 ชั่วโมง)
+- **Active Assistant prompt injection defense (`SEC-007`)**: แก้บั๊ก regex `/\s+/gu`, ล้าง control chars, ครอบข้อมูลภายนอก (Gmail/Calendar/Tasks) ด้วย `<untrusted_external_data>` พร้อมปิด `autoSubmit` สำหรับรายการจากแหล่งภายนอก
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-authz-approval-revocation.test.ts`
+
 ## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
 
 - ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง

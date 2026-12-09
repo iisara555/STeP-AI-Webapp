@@ -1,6 +1,7 @@
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
@@ -14,7 +15,8 @@ import {
   WorkspaceId,
   WorkspaceName,
 } from '../workspace/contract.ts';
-import type { CloudGoogleRequest } from '../google-reads.ts';
+import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '../google-reads.ts';
+import { formatGoogleWriteConfirmation } from '../google-tool.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { AdminPolicyStore } from './admin-policy.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
@@ -87,6 +89,7 @@ export type GatewayOptions = {
   presence?: {
     touch(who: { userId: string; email: string; name?: string }): void;
     online(): { userId: string; email: string; name?: string }[];
+    forget?(userId: string): void;
   };
   /** Google profile photos as data: URLs for the administrator's page; without it people show their initial. */
   photos?: { get(url: string): Promise<string | null> };
@@ -111,6 +114,8 @@ export type GatewayOptions = {
   knowledge?: KnowledgeService;
   /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
   receiptPackets?: ReceiptPacketService;
+  /** Called when a user's access is revoked so the host can drop in-memory identity caches. */
+  onUserRevoked?: (userId: string, email: string) => void;
   sessions?: {
     store: SessionStore;
     invited: () => Set<string> | Promise<Set<string>>;
@@ -216,6 +221,7 @@ const STATUS: Record<string, number> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
   GOOGLE_WRITE_DISABLED: 403,
+  GOOGLE_WRITE_CANCELLED: 409,
   AI_GATEWAY_UNAVAILABLE: 503,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
@@ -320,6 +326,7 @@ const STATUS: Record<string, number> = {
   PACKET_EMPTY: 400,
   INVALID_EXPORT: 400,
   PACKET_SOURCE_NOT_FOUND: 404,
+  RATE_LIMITED: 429,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -360,6 +367,52 @@ export function createGateway(options: GatewayOptions) {
     receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
+  const activeStreams = new Map<string, Set<() => void>>();
+  const knownUserIdsByEmail = new Map<string, Set<string>>();
+  const knownEmailByUserId = new Map<string, string>();
+  const trackIdentity = (who: Pick<Identity, 'userId' | 'email'>) => {
+    const email = who.email.trim().toLowerCase();
+    knownEmailByUserId.set(who.userId, email);
+    let ids = knownUserIdsByEmail.get(email);
+    if (!ids) {
+      ids = new Set();
+      knownUserIdsByEmail.set(email, ids);
+    }
+    ids.add(who.userId);
+  };
+  const revokeUserCascade = async (rawEmail: string, actorId: string) => {
+    const email = rawEmail.trim().toLowerCase();
+    const userIds = new Set<string>();
+    for (const id of options.sessions?.store.userIdsForEmail(email) ?? []) userIds.add(id);
+    for (const id of knownUserIdsByEmail.get(email) ?? []) userIds.add(id);
+    for (const person of presence?.online() ?? []) {
+      if (person.email.trim().toLowerCase() === email) userIds.add(person.userId);
+    }
+    if (accounts) {
+      const today = new Date(now()).toISOString().slice(0, 10);
+      for (const account of accounts.accounts(today, RECENT_DAYS)) {
+        if (account.email.trim().toLowerCase() === email) userIds.add(account.userId);
+      }
+    }
+    options.sessions?.store.revokeEmail(email);
+    knownUserIdsByEmail.delete(email);
+    await Promise.all(
+      [...userIds].map(async (userId) => {
+        knownEmailByUserId.delete(userId);
+        for (const close of [...(activeStreams.get(userId) ?? [])]) close();
+        activeStreams.delete(userId);
+        await runs.cancelUser(userId).catch(() => {});
+        await manager.stopUser(userId).catch(() => {});
+        await meetingAudio?.cancelUser(userId).catch(() => {});
+        google?.invalidate(userId);
+        presence?.forget?.(userId);
+        options.onUserRevoked?.(userId, email);
+      }),
+    );
+    if (userIds.size > 0) {
+      audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
+    }
+  };
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
@@ -388,8 +441,9 @@ export function createGateway(options: GatewayOptions) {
       throw error;
     }
   };
-  // The runtime asked the employee in chat to confirm this exact write (ADR 0002) before sending it here;
-  // scheduled runs have nobody to confirm, so they never write.
+  // Gateway-enforced human confirmation (SEC-001): never trust the runtime's own claim of confirmation.
+  // The Gateway validates the canonical invocation + digest, prompts the owner itself over the Workspace feed,
+  // waits for an authenticated single-use approval, re-checks policy/invite/digest, and only then calls Google.
   const googleWrite = async (ownerId: string, workspaceId: string, params: unknown) => {
     const write = HostCalls.googleWrite.safeParse(params);
     if (!write.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -405,12 +459,85 @@ export function createGateway(options: GatewayOptions) {
     }
     const runId = runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId);
     if (!runId) throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    const request: CloudGoogleRequest = {
+      operation: write.data.operation,
+      ...(write.data.params ? { params: write.data.params } : {}),
+      ...(write.data.body ? { body: write.data.body } : {}),
+    };
+    let invocation;
     try {
-      const data = await googleService().write(ownerId, {
-        operation: write.data.operation,
-        ...(write.data.params ? { params: write.data.params } : {}),
-        ...(write.data.body ? { body: write.data.body } : {}),
+      if (request.operation in GOOGLE_READS) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+      invocation = cloudGoogleInvocation(request);
+      if (!invocation.write || invocation.method === 'GET')
+        throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+    } catch (error) {
+      const code =
+        error instanceof GatewayError
+          ? error.code
+          : codeOf(error) === 'RUN_FAILED'
+            ? 'INVALID_GOOGLE_INPUT'
+            : codeOf(error);
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'failed',
+        code,
       });
+      throw new GatewayError(code);
+    }
+    const ownerEmail = knownEmailByUserId.get(ownerId);
+    if (options.sessions && ownerEmail && !(await options.sessions.invited()).has(ownerEmail)) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'denied',
+        code: 'UNAUTHENTICATED',
+      });
+      throw new GatewayError('UNAUTHENTICATED');
+    }
+    const confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
+    const approved = await runs.confirmHostAction(ownerId, workspaceId, write.data.sessionId, runId, {
+      question: confirmPrompt,
+      options: ['ยืนยันดำเนินการ', 'ยกเลิก'],
+      approveValue: 'ยืนยันดำเนินการ',
+      digest: invocation.digest,
+    });
+    if (!approved) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'cancelled',
+        code: 'GOOGLE_WRITE_CANCELLED',
+      });
+      throw new GatewayError('GOOGLE_WRITE_CANCELLED');
+    }
+    if (adminPolicy && !adminPolicy.readSync().tools.googleWrite) {
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: 'denied',
+        code: 'GOOGLE_WRITE_DISABLED',
+      });
+      throw new GatewayError('GOOGLE_WRITE_DISABLED');
+    }
+    if (runs.googleWriteRun(ownerId, workspaceId, write.data.sessionId) !== runId) {
+      throw new GatewayError('GOOGLE_NOT_ALLOWED');
+    }
+    if (options.sessions && ownerEmail && !(await options.sessions.invited()).has(ownerEmail)) {
+      throw new GatewayError('UNAUTHENTICATED');
+    }
+    const rechecked = cloudGoogleInvocation(request);
+    if (rechecked.digest !== invocation.digest) throw new GatewayError('INVALID_GOOGLE_INPUT');
+    try {
+      const data = await googleService().write(ownerId, request);
       audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
       return data;
     } catch (error) {
@@ -461,6 +588,76 @@ export function createGateway(options: GatewayOptions) {
     sessionId: z.string().min(1).max(200),
     answer: z.string().max(2000).nullable(),
   });
+  const PacketSaveEnvelope = z
+    .object({
+      id: z.uuid(),
+      revision: z.number().int().min(0).max(1_000_000),
+    })
+    .passthrough();
+  const sanitizeDownloadFilename = (raw: string) =>
+    raw
+      .replace(/[\r\n\0"\\]/g, '_')
+      .replace(/[^\x20-\x7e]/g, '_')
+      .slice(0, 180) || 'download.bin';
+  const authRateHits = new Map<string, number[]>();
+  const authFailHits = new Map<string, number[]>();
+  const recentlyRotated = new Map<string, number>();
+  const ROTATION_GRACE_MS = 15_000;
+  const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+  const markRotated = (token: string) => {
+    const current = now();
+    recentlyRotated.set(tokenHash(token), current + ROTATION_GRACE_MS);
+    if (recentlyRotated.size > 1_000) {
+      for (const [k, exp] of recentlyRotated) {
+        if (exp <= current) recentlyRotated.delete(k);
+      }
+    }
+  };
+  const wasRecentlyRotated = (token: string) => {
+    const key = tokenHash(token);
+    const exp = recentlyRotated.get(key);
+    if (exp === undefined) return false;
+    if (exp <= now()) {
+      recentlyRotated.delete(key);
+      return false;
+    }
+    return true;
+  };
+  const AUTH_RATE_WINDOW_MS = 60_000;
+  const AUTH_RATE_MAX = 120;
+  const AUTH_FAIL_MAX = 15;
+  const checkAuthRate = (req: IncomingMessage) => {
+    const key = req.socket.remoteAddress || 'unknown';
+    const current = now();
+    const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    if (recentFails.length >= AUTH_FAIL_MAX) throw new GatewayError('RATE_LIMITED');
+    const recent = (authRateHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    if (recent.length >= AUTH_RATE_MAX) throw new GatewayError('RATE_LIMITED');
+    recent.push(current);
+    authRateHits.set(key, recent);
+    if (authRateHits.size > 5_000) {
+      for (const [k, v] of authRateHits) {
+        if (!v.some((ts) => current - ts < AUTH_RATE_WINDOW_MS)) authRateHits.delete(k);
+      }
+    }
+    if (authFailHits.size > 5_000) {
+      for (const [k, v] of authFailHits) {
+        if (!v.some((ts) => current - ts < AUTH_RATE_WINDOW_MS)) authFailHits.delete(k);
+      }
+    }
+  };
+  const recordAuthFailure = (req: IncomingMessage) => {
+    const key = req.socket.remoteAddress || 'unknown';
+    const current = now();
+    const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    recentFails.push(current);
+    authFailHits.set(key, recentFails);
+  };
+  const activeSsePerUser = new Map<string, number>();
+  const MAX_SSE_PER_USER = 6;
+  const activeExportsPerUser = new Map<string, number>();
+  const MAX_EXPORTS_PER_USER = 2;
+
   const PacketImportBody = z.object({ revision: z.number().int().min(0) });
   const PacketExportBody = z.object({
     revision: z.number().int().min(0),
@@ -991,7 +1188,7 @@ export function createGateway(options: GatewayOptions) {
         // An administrator stays invited, so no one can lock the organization out from this page.
         if (admins.has(email) || email === who.email) throw new GatewayError('INVITE_PROTECTED');
         await inviteList().remove(email);
-        options.sessions?.store.revokeEmail(email);
+        await revokeUserCascade(email, who.userId);
         audit({ actor: who.userId, action: 'invite.remove', outcome: 'done' });
         return { ok: true };
       },
@@ -1824,9 +2021,17 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/receipt-packets/${TASK}$`),
       async ({ req, who, params }) => {
         const body = (await readJson(req, DRAFT_BODY_LIMIT)) as { packet?: unknown };
-        const packet = (body && typeof body === 'object' && 'packet' in body ? body.packet : body) as any;
-        if (!packet || typeof packet !== 'object' || packet.id !== params[0])
+        const candidate = body && typeof body === 'object' && 'packet' in body ? body.packet : body;
+        if (
+          !candidate ||
+          typeof candidate !== 'object' ||
+          Array.isArray(candidate) ||
+          Object.hasOwn(candidate, '__proto__') ||
+          Object.hasOwn(candidate, 'constructor')
+        )
           throw new GatewayError('INVALID_INPUT');
+        const packet = parseBody(PacketSaveEnvelope, candidate) as any;
+        if (packet.id !== params[0]) throw new GatewayError('INVALID_INPUT');
         return packetService().save(who.userId, packet);
       },
     ],
@@ -1907,21 +2112,31 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/receipt-packets/${TASK}/export$`),
       async ({ req, res, who, params }) => {
         const { revision, format } = parseBody(PacketExportBody, await readJson(req));
-        const exported = await packetService().exportPacket(
-          who.userId,
-          params[0],
-          revision,
-          format as PacketExportFormat,
-        );
-        res.writeHead(200, {
-          'Content-Type': exported.mime,
-          'Content-Length': String(exported.bytes.length),
-          'Content-Disposition': `attachment; filename="${exported.filename}"`,
-          'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'private, no-store',
-        });
-        res.end(exported.bytes);
-        return undefined;
+        const inflight = activeExportsPerUser.get(who.userId) ?? 0;
+        if (inflight >= MAX_EXPORTS_PER_USER) throw new GatewayError('RATE_LIMITED');
+        activeExportsPerUser.set(who.userId, inflight + 1);
+        try {
+          const exported = await packetService().exportPacket(
+            who.userId,
+            params[0],
+            revision,
+            format as PacketExportFormat,
+          );
+          const safeName = sanitizeDownloadFilename(exported.filename);
+          res.writeHead(200, {
+            'Content-Type': exported.mime,
+            'Content-Length': String(exported.bytes.length),
+            'Content-Disposition': `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          });
+          res.end(exported.bytes);
+          return undefined;
+        } finally {
+          const next = (activeExportsPerUser.get(who.userId) ?? 1) - 1;
+          if (next > 0) activeExportsPerUser.set(who.userId, next);
+          else activeExportsPerUser.delete(who.userId);
+        }
       },
     ],
     [
@@ -1953,6 +2168,9 @@ export function createGateway(options: GatewayOptions) {
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const url = new URL(req.url ?? '/', 'http://gateway');
     try {
       if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { ok: true });
@@ -1994,10 +2212,21 @@ export function createGateway(options: GatewayOptions) {
       if (sessions && url.pathname === '/api/auth/session') {
         if (req.method === 'POST') {
           requireCsrf();
+          checkAuthRate(req);
           const { credential } = parseBody(SessionLoginBody, await readJson(req));
           const who = await authenticate(`Bearer ${credential}`);
-          if (!who) throw new GatewayError('UNAUTHENTICATED');
+          if (!who) {
+            recordAuthFailure(req);
+            throw new GatewayError('UNAUTHENTICATED');
+          }
+          // Rotate away any prior session cookie presented on re-login (SEC-011).
+          const priorToken = parseCookie(req.headers.cookie);
+          if (priorToken) {
+            sessions.store.revoke(priorToken);
+            markRotated(priorToken);
+          }
           const created = sessions.store.create({ userId: who.userId, email: who.email });
+          trackIdentity(who);
           sessions.onAuthenticated?.(who);
           presence?.touch(who);
           res.setHeader(
@@ -2029,11 +2258,13 @@ export function createGateway(options: GatewayOptions) {
           if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) requireCsrf();
           const verified = sessions.store.verify(cookieToken);
           if (!verified) {
-            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            if (!wasRecentlyRotated(cookieToken)) {
+              res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            }
             throw new GatewayError('UNAUTHENTICATED');
           }
           if (!(await sessions.invited()).has(verified.email)) {
-            sessions.store.revoke(cookieToken);
+            await revokeUserCascade(verified.email, verified.userId);
             res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
             throw new GatewayError('UNAUTHENTICATED');
           }
@@ -2063,6 +2294,7 @@ export function createGateway(options: GatewayOptions) {
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);
       if (!who) throw new GatewayError('UNAUTHENTICATED');
+      trackIdentity(who);
       presence?.touch(who);
 
       const events = new RegExp(`^/api/workspaces/${WS}/events$`).exec(url.pathname);
@@ -2098,20 +2330,76 @@ export function createGateway(options: GatewayOptions) {
   ) {
     const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new WorkspaceError('INVALID_INPUT');
+    const currentStreams = activeSsePerUser.get(who.userId) ?? 0;
+    if (currentStreams >= MAX_SSE_PER_USER) throw new GatewayError('RATE_LIMITED');
+    activeSsePerUser.set(who.userId, currentStreams + 1);
+    let released = false;
+    const releaseSse = () => {
+      if (released) return;
+      released = true;
+      const next = (activeSsePerUser.get(who.userId) ?? 1) - 1;
+      if (next > 0) activeSsePerUser.set(who.userId, next);
+      else activeSsePerUser.delete(who.userId);
+    };
     const buffered: string[] = [];
     let open = false;
-    const write = (chunk: string) => (open ? res.write(chunk) : buffered.push(chunk));
-    const stop = await runs.follow(who.userId, workspaceId, after, (event) =>
-      write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`),
-    );
+    let closed = false;
+    const write = (chunk: string) => {
+      if (closed) return;
+      if (open) res.write(chunk);
+      else buffered.push(chunk);
+    };
+    let stop: () => void;
+    try {
+      stop = await runs.follow(who.userId, workspaceId, after, (event) =>
+        write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`),
+      );
+    } catch (error) {
+      releaseSse();
+      throw error;
+    }
+    const cookieToken =
+      options.sessions && !req.headers.authorization ? parseCookie(req.headers.cookie) : undefined;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
     open = true;
     res.write(': connected\n\n' + buffered.join(''));
-    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), heartbeatMs);
-    req.on('close', () => {
+    let streams = activeStreams.get(who.userId);
+    if (!streams) {
+      streams = new Set();
+      activeStreams.set(who.userId, streams);
+    }
+    const closeStream = () => {
+      if (closed) return;
+      closed = true;
       clearInterval(heartbeat);
       stop();
-    });
+      releaseSse();
+      streams?.delete(closeStream);
+      if (streams && !streams.size && activeStreams.get(who.userId) === streams) {
+        activeStreams.delete(who.userId);
+      }
+      if (!res.writableEnded) res.end();
+    };
+    const heartbeat = setInterval(() => {
+      if (closed) return;
+      if (options.sessions) {
+        if (cookieToken && !options.sessions.store.peek(cookieToken)) {
+          closeStream();
+          return;
+        }
+        void Promise.resolve(options.sessions.invited())
+          .then((list) => {
+            if (!list.has(who.email.toLowerCase())) closeStream();
+            else if (!closed) res.write(': heartbeat\n\n');
+          })
+          .catch(() => closeStream());
+        return;
+      }
+      res.write(': heartbeat\n\n');
+    }, heartbeatMs);
+    heartbeat.unref?.();
+    streams.add(closeStream);
+    res.on('close', closeStream);
   }
 }
 

@@ -61,6 +61,8 @@ export type WorkspaceToolsOptions = {
   proxyUrl?: string;
   /** Optional loopback URL of the isolated Chromium rendering sidecar (e.g. http://127.0.0.1:8895). */
   browserUrl?: string;
+  /** Optional bearer token provider for authenticated browser sidecar requests (SEC-002). */
+  browserToken?: () => string | undefined;
   /** Test seam for public web fetch without touching the external network. */
   fetchPage?: typeof fetchPublic;
   /** Test seam for headless Chromium browser rendering without hitting external network. */
@@ -720,18 +722,23 @@ export function workspaceToolsHost(
               return { operation: target, data: await readCalendarEvents(google.read, params, signal) };
             return { operation: target, data: await google.read(target, params) };
           }
-          if (!google.write || !harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+          if (!google.write) throw new Error('GOOGLE_WRITE_DISABLED');
           // Validate payload shape before bothering the user with a confirmation card.
           cloudGoogleInvocation({ operation: target, params, body });
-          const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
-          const answer = await harness.ask(
-            scope.sessionId,
-            confirmPrompt,
-            ['ยืนยันดำเนินการ', 'ยกเลิก'],
-            signal,
-          );
-          if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
-            throw new Error('GOOGLE_WRITE_CANCELLED');
+          // When running behind the Cloud Gateway, the Gateway itself enforces human confirmation bound to the
+          // canonical invocation digest (zero trust in runtime). Standalone/unit engine runs still confirm locally.
+          if (!google.gatewayConfirmed) {
+            if (!harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+            const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
+            const answer = await harness.ask(
+              scope.sessionId,
+              confirmPrompt,
+              ['ยืนยันดำเนินการ', 'ยกเลิก'],
+              signal,
+            );
+            if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
+              throw new Error('GOOGLE_WRITE_CANCELLED');
+          }
           return {
             operation: target,
             confirmed: true,
@@ -821,9 +828,13 @@ export function workspaceToolsHost(
               const rendered = options.renderBrowser
                 ? await options.renderBrowser(renderReq, signal)
                 : await (async () => {
+                    const browserToken = options.browserToken?.();
                     const res = await fetch(`${options.browserUrl!.replace(/\/$/, '')}/render`, {
                       method: 'POST',
-                      headers: { 'content-type': 'application/json' },
+                      headers: {
+                        'content-type': 'application/json',
+                        ...(browserToken ? { authorization: `Bearer ${browserToken}` } : {}),
+                      },
                       body: JSON.stringify(renderReq),
                       signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
                     });
