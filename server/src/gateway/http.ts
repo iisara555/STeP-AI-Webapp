@@ -474,11 +474,15 @@ export function createGateway(options: GatewayOptions) {
       .replace(/[^\x20-\x7e]/g, '_')
       .slice(0, 180) || 'download.bin';
   const authRateHits = new Map<string, number[]>();
+  const authFailHits = new Map<string, number[]>();
   const AUTH_RATE_WINDOW_MS = 60_000;
-  const AUTH_RATE_MAX = 20;
+  const AUTH_RATE_MAX = 120;
+  const AUTH_FAIL_MAX = 15;
   const checkAuthRate = (req: IncomingMessage) => {
     const key = req.socket.remoteAddress || 'unknown';
     const current = now();
+    const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    if (recentFails.length >= AUTH_FAIL_MAX) throw new GatewayError('RATE_LIMITED');
     const recent = (authRateHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
     if (recent.length >= AUTH_RATE_MAX) throw new GatewayError('RATE_LIMITED');
     recent.push(current);
@@ -488,6 +492,18 @@ export function createGateway(options: GatewayOptions) {
         if (!v.some((ts) => current - ts < AUTH_RATE_WINDOW_MS)) authRateHits.delete(k);
       }
     }
+    if (authFailHits.size > 5_000) {
+      for (const [k, v] of authFailHits) {
+        if (!v.some((ts) => current - ts < AUTH_RATE_WINDOW_MS)) authFailHits.delete(k);
+      }
+    }
+  };
+  const recordAuthFailure = (req: IncomingMessage) => {
+    const key = req.socket.remoteAddress || 'unknown';
+    const current = now();
+    const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    recentFails.push(current);
+    authFailHits.set(key, recentFails);
   };
   const activeSsePerUser = new Map<string, number>();
   const MAX_SSE_PER_USER = 6;
@@ -2051,7 +2067,10 @@ export function createGateway(options: GatewayOptions) {
           checkAuthRate(req);
           const { credential } = parseBody(SessionLoginBody, await readJson(req));
           const who = await authenticate(`Bearer ${credential}`);
-          if (!who) throw new GatewayError('UNAUTHENTICATED');
+          if (!who) {
+            recordAuthFailure(req);
+            throw new GatewayError('UNAUTHENTICATED');
+          }
           // Rotate away any prior session cookie presented on re-login (SEC-011).
           const priorToken = parseCookie(req.headers.cookie);
           if (priorToken) sessions.store.revoke(priorToken);
