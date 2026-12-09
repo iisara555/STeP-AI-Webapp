@@ -2,6 +2,7 @@
 // private networks, metadata endpoints, the organization's intranet (web-scope.ts), local files, or user
 // credentials/cookies). Chromium's every connection goes through egress-proxy.ts, which checks the address it
 // actually connects to; page.route below is a first, earlier refusal.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { chromium, type Browser } from 'playwright-core';
 import { extractWeb } from '../../../harness/desktop/electron/web-extract.ts';
@@ -45,7 +46,18 @@ export type BrowserServerOptions = {
   scope?: ReturnType<typeof webScope>;
   /** DNS seam for tests. */
   resolve?: Resolve;
+  /** Optional shared bearer token required on POST /render (SEC-002). */
+  authToken?: string;
 };
+
+function matchesBearer(header: string | undefined, expected: string): boolean {
+  if (!header?.startsWith('Bearer ')) return false;
+  const given = header.slice('Bearer '.length).trim();
+  if (!given) return false;
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
 export function createBrowserServer(options: BrowserServerOptions = {}) {
   let sharedBrowser: Promise<Browser> | undefined;
@@ -195,6 +207,10 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
         return;
       }
       if (req.method === 'POST' && req.url === '/render') {
+        if (options.authToken && !matchesBearer(req.headers.authorization, options.authToken)) {
+          json(res, 401, { error: 'UNAUTHENTICATED' });
+          return;
+        }
         if (active >= MAX_CONCURRENT) {
           json(res, 429, { error: 'BROWSER_BUSY' });
           return;

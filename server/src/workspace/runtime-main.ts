@@ -113,7 +113,7 @@ const engine = await createEngine({
     ? {
         workspaceTools: {
           filesDir: join(dir, 'files'),
-          ...(browserUrl ? { browserUrl } : {}),
+          ...(browserUrl ? { browserUrl, browserToken: () => grant?.browserToken } : {}),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&
@@ -136,6 +136,7 @@ const engine = await createEngine({
             : webSearchUrl
               ? searchingAdapter(new CompatibleAdapter(), {
                   url: webSearchUrl,
+                  authToken: grant?.webSearchToken,
                   proxyUrl: engine.policy.network?.proxyUrl,
                 })
               : new CompatibleAdapter(),
@@ -147,7 +148,11 @@ const engine = await createEngine({
   publicSearch: async (query, signal) => {
     if (runSource.getStore() === 'local' || runAllowWeb.getStore() === false) return '';
     if (webSearchUrl && !syntheticBaseUrl) {
-      return webEvidence(query, signal, { url: webSearchUrl, proxyUrl: engine.policy.network?.proxyUrl });
+      return webEvidence(query, signal, {
+        url: webSearchUrl,
+        authToken: grant?.webSearchToken,
+        proxyUrl: engine.policy.network?.proxyUrl,
+      });
     }
     return grant?.publicSearch ? searchPublicWeb(query, signal, engine.policy.network?.proxyUrl) : '';
   },

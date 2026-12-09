@@ -61,6 +61,8 @@ export type WorkspaceToolsOptions = {
   proxyUrl?: string;
   /** Optional loopback URL of the isolated Chromium rendering sidecar (e.g. http://127.0.0.1:8895). */
   browserUrl?: string;
+  /** Optional bearer token provider for authenticated browser sidecar requests (SEC-002). */
+  browserToken?: () => string | undefined;
   /** Test seam for public web fetch without touching the external network. */
   fetchPage?: typeof fetchPublic;
   /** Test seam for headless Chromium browser rendering without hitting external network. */
@@ -826,9 +828,13 @@ export function workspaceToolsHost(
               const rendered = options.renderBrowser
                 ? await options.renderBrowser(renderReq, signal)
                 : await (async () => {
+                    const browserToken = options.browserToken?.();
                     const res = await fetch(`${options.browserUrl!.replace(/\/$/, '')}/render`, {
                       method: 'POST',
-                      headers: { 'content-type': 'application/json' },
+                      headers: {
+                        'content-type': 'application/json',
+                        ...(browserToken ? { authorization: `Bearer ${browserToken}` } : {}),
+                      },
                       body: JSON.stringify(renderReq),
                       signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
                     });

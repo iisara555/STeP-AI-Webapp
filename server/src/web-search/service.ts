@@ -1,6 +1,7 @@
 // Shared front for the organization's own SearXNG (deploy/web-search). Every Workspace runtime on this machine asks
 // here, never SearXNG directly, so one cache and one pace protect the search engines SearXNG queries from being
 // flooded (they block a machine that searches too fast). Binds to loopback only; the result is public data.
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 export type SearchResult = {
@@ -207,13 +208,25 @@ const reply = (res: ServerResponse, status: number, body: unknown) => {
   res.end(JSON.stringify(body));
 };
 
+function matchesBearer(header: string | undefined, expected: string): boolean {
+  if (!header?.startsWith('Bearer ')) return false;
+  const given = header.slice('Bearer '.length).trim();
+  if (!given) return false;
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 /** GET /search?q=… and GET /healthz on loopback. Query text is never logged. */
-export function searchServer(front: SearchFront): Server {
+export function searchServer(front: SearchFront, options: { authToken?: string } = {}): Server {
   return createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
     if (req.method !== 'GET') return reply(res, 405, { error: 'METHOD_NOT_ALLOWED' });
     if (url.pathname === '/healthz') return reply(res, 200, { ok: true });
     if (url.pathname !== '/search') return reply(res, 404, { error: 'NOT_FOUND' });
+    if (options.authToken && !matchesBearer(req.headers.authorization, options.authToken)) {
+      return reply(res, 401, { error: 'UNAUTHENTICATED' });
+    }
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {

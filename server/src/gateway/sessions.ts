@@ -6,6 +6,8 @@ import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 export const DEFAULT_SESSION_TTL_DAYS = 15;
+export const DEFAULT_SESSION_MAX_LIFETIME_DAYS = 30;
+export const DEFAULT_MAX_SESSIONS_PER_USER = 10;
 export const SESSION_COOKIE_NAME = 'step_session';
 export const DEFAULT_SLIDING_REFRESH_MS = 60 * 60 * 1000;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -13,6 +15,10 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
 export type SessionStoreOptions = {
   ttlMs?: number;
+  /** Absolute maximum lifetime from session creation (prevents infinite sliding sessions, SEC-011). */
+  maxLifetimeMs?: number;
+  /** Maximum concurrent active sessions kept per user; oldest are pruned on new login (SEC-011). */
+  maxSessionsPerUser?: number;
   refreshAfterMs?: number;
   now?: () => number;
 };
@@ -32,6 +38,7 @@ export type VerifiedSession = {
 type SessionRow = {
   user_id: string;
   email: string;
+  created_at: number;
   last_seen_at: number;
   expires_at: number;
 };
@@ -43,16 +50,28 @@ function digest(token: string): string {
 export class SessionStore {
   private readonly db: DatabaseSync;
   readonly ttlMs: number;
+  readonly maxLifetimeMs: number;
+  readonly maxSessionsPerUser: number;
   private readonly refreshAfterMs: number;
   private readonly now: () => number;
   private lastPrunedAt = 0;
 
   constructor(path: string, options: SessionStoreOptions = {}) {
     const ttlMs = options.ttlMs ?? DEFAULT_SESSION_TTL_DAYS * 86_400_000;
+    const maxLifetimeMs = Math.max(
+      ttlMs,
+      options.maxLifetimeMs ?? DEFAULT_SESSION_MAX_LIFETIME_DAYS * 86_400_000,
+    );
+    const maxSessionsPerUser = options.maxSessionsPerUser ?? DEFAULT_MAX_SESSIONS_PER_USER;
     const refreshAfterMs = options.refreshAfterMs ?? DEFAULT_SLIDING_REFRESH_MS;
     if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error('INVALID_SESSION_TTL');
+    if (!Number.isFinite(maxLifetimeMs) || maxLifetimeMs <= 0) throw new Error('INVALID_SESSION_TTL');
+    if (!Number.isSafeInteger(maxSessionsPerUser) || maxSessionsPerUser < 1)
+      throw new Error('INVALID_SESSION_LIMIT');
     if (!Number.isFinite(refreshAfterMs) || refreshAfterMs < 0) throw new Error('INVALID_SESSION_REFRESH');
     this.ttlMs = ttlMs;
+    this.maxLifetimeMs = maxLifetimeMs;
+    this.maxSessionsPerUser = maxSessionsPerUser;
     this.refreshAfterMs = refreshAfterMs;
     this.now = options.now ?? Date.now;
 
@@ -87,6 +106,14 @@ export class SessionStore {
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(digest(token), who.userId, email, at, at, expiresAt);
+    // Keep at most maxSessionsPerUser newest active sessions per user.
+    this.db
+      .prepare(
+        `DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (
+           SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+         )`,
+      )
+      .run(who.userId, who.userId, this.maxSessionsPerUser);
     return { token, expiresAt };
   }
 
@@ -94,16 +121,19 @@ export class SessionStore {
     if (!TOKEN_PATTERN.test(token)) return null;
     const hash = digest(token);
     const row = this.db
-      .prepare('SELECT user_id, email, last_seen_at, expires_at FROM sessions WHERE token_hash = ?')
+      .prepare(
+        'SELECT user_id, email, created_at, last_seen_at, expires_at FROM sessions WHERE token_hash = ?',
+      )
       .get(hash) as SessionRow | undefined;
     if (!row) return null;
     const at = this.now();
-    if (row.expires_at <= at) {
+    const hardDeadline = row.created_at + this.maxLifetimeMs;
+    if (row.expires_at <= at || at >= hardDeadline) {
       this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash);
       return null;
     }
     if (at - row.last_seen_at >= this.refreshAfterMs) {
-      const expiresAt = at + this.ttlMs;
+      const expiresAt = Math.min(at + this.ttlMs, hardDeadline);
       this.db
         .prepare('UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?')
         .run(at, expiresAt, hash);
@@ -115,9 +145,10 @@ export class SessionStore {
   peek(token: string): { userId: string; email: string } | null {
     if (!TOKEN_PATTERN.test(token)) return null;
     const row = this.db
-      .prepare('SELECT user_id, email, expires_at FROM sessions WHERE token_hash = ?')
-      .get(digest(token)) as Pick<SessionRow, 'user_id' | 'email' | 'expires_at'> | undefined;
-    if (!row || row.expires_at <= this.now()) return null;
+      .prepare('SELECT user_id, email, created_at, expires_at FROM sessions WHERE token_hash = ?')
+      .get(digest(token)) as Pick<SessionRow, 'user_id' | 'email' | 'created_at' | 'expires_at'> | undefined;
+    const at = this.now();
+    if (!row || row.expires_at <= at || at >= row.created_at + this.maxLifetimeMs) return null;
     return { userId: row.user_id, email: row.email };
   }
 

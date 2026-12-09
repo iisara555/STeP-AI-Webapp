@@ -13,7 +13,8 @@ const front = new SearchFront({
   searxngUrl: process.env.STEP_SEARXNG_URL || 'http://127.0.0.1:8888',
   trusted: trusted?.length ? trusted : DEFAULT_TRUSTED,
 });
-const server = searchServer(front);
+const authToken = process.env.STEP_WEB_SEARCH_TOKEN?.trim() || undefined;
+const server = searchServer(front, { authToken });
 server.listen(port, '127.0.0.1', () => console.log(`web search front on http://127.0.0.1:${port}`));
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.on(signal, () => server.close(() => process.exit(0)));

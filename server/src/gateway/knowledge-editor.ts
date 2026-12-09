@@ -23,7 +23,7 @@ export const KNOWLEDGE_LIMITS = {
 };
 const MANIFEST_FILE = 'knowledge-pack-manifest.json';
 const VERSION_FILE = 'version.json';
-const EDITABLE_PATH = /^docs\/knowledge\/[a-zA-Z0-9._/-]+\.md$/;
+const EDITABLE_PATH = /^docs\/knowledge\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.md$/;
 const SAFE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const SAFE_OWNER = /^[a-z][a-z0-9-]{0,30}$/;
 
