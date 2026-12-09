@@ -16,6 +16,8 @@ export { localSearchUrl };
 export type WebEvidenceOptions = {
   /** The search front on loopback (server/src/web-search/main.ts), for example http://127.0.0.1:8890. */
   url: string;
+  /** Optional shared bearer token for the search front (SEC-002). */
+  authToken?: string;
   proxyUrl?: string;
   /** Pages read in full (official ones first); the rest stay as search snippets. */
   pages?: number;
@@ -94,7 +96,13 @@ export async function webEvidence(question: string, signal: AbortSignal, options
   const fetchJson =
     options.fetchJson ??
     (async (url: string, s: AbortSignal) => {
-      const response = await fetch(url, { signal: s, headers: { accept: 'application/json' } });
+      const response = await fetch(url, {
+        signal: s,
+        headers: {
+          accept: 'application/json',
+          ...(options.authToken ? { authorization: `Bearer ${options.authToken}` } : {}),
+        },
+      });
       if (!response.ok)
         throw new Error(response.status === 429 ? 'WEB_SEARCH_BUSY' : 'WEB_SEARCH_UNAVAILABLE');
       return (await response.json()) as SearchAnswer;

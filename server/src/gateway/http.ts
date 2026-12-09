@@ -320,6 +320,7 @@ const STATUS: Record<string, number> = {
   PACKET_EMPTY: 400,
   INVALID_EXPORT: 400,
   PACKET_SOURCE_NOT_FOUND: 404,
+  RATE_LIMITED: 429,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -461,6 +462,38 @@ export function createGateway(options: GatewayOptions) {
     sessionId: z.string().min(1).max(200),
     answer: z.string().max(2000).nullable(),
   });
+  const PacketSaveEnvelope = z
+    .object({
+      id: z.uuid(),
+      revision: z.number().int().min(0).max(1_000_000),
+    })
+    .passthrough();
+  const sanitizeDownloadFilename = (raw: string) =>
+    raw
+      .replace(/[\r\n\0"\\]/g, '_')
+      .replace(/[^\x20-\x7e]/g, '_')
+      .slice(0, 180) || 'download.bin';
+  const authRateHits = new Map<string, number[]>();
+  const AUTH_RATE_WINDOW_MS = 60_000;
+  const AUTH_RATE_MAX = 20;
+  const checkAuthRate = (req: IncomingMessage) => {
+    const key = req.socket.remoteAddress || 'unknown';
+    const current = now();
+    const recent = (authRateHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
+    if (recent.length >= AUTH_RATE_MAX) throw new GatewayError('RATE_LIMITED');
+    recent.push(current);
+    authRateHits.set(key, recent);
+    if (authRateHits.size > 5_000) {
+      for (const [k, v] of authRateHits) {
+        if (!v.some((ts) => current - ts < AUTH_RATE_WINDOW_MS)) authRateHits.delete(k);
+      }
+    }
+  };
+  const activeSsePerUser = new Map<string, number>();
+  const MAX_SSE_PER_USER = 6;
+  const activeExportsPerUser = new Map<string, number>();
+  const MAX_EXPORTS_PER_USER = 2;
+
   const PacketImportBody = z.object({ revision: z.number().int().min(0) });
   const PacketExportBody = z.object({
     revision: z.number().int().min(0),
@@ -1824,9 +1857,17 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/receipt-packets/${TASK}$`),
       async ({ req, who, params }) => {
         const body = (await readJson(req, DRAFT_BODY_LIMIT)) as { packet?: unknown };
-        const packet = (body && typeof body === 'object' && 'packet' in body ? body.packet : body) as any;
-        if (!packet || typeof packet !== 'object' || packet.id !== params[0])
+        const candidate = body && typeof body === 'object' && 'packet' in body ? body.packet : body;
+        if (
+          !candidate ||
+          typeof candidate !== 'object' ||
+          Array.isArray(candidate) ||
+          Object.hasOwn(candidate, '__proto__') ||
+          Object.hasOwn(candidate, 'constructor')
+        )
           throw new GatewayError('INVALID_INPUT');
+        const packet = parseBody(PacketSaveEnvelope, candidate) as any;
+        if (packet.id !== params[0]) throw new GatewayError('INVALID_INPUT');
         return packetService().save(who.userId, packet);
       },
     ],
@@ -1907,21 +1948,31 @@ export function createGateway(options: GatewayOptions) {
       new RegExp(`^/api/receipt-packets/${TASK}/export$`),
       async ({ req, res, who, params }) => {
         const { revision, format } = parseBody(PacketExportBody, await readJson(req));
-        const exported = await packetService().exportPacket(
-          who.userId,
-          params[0],
-          revision,
-          format as PacketExportFormat,
-        );
-        res.writeHead(200, {
-          'Content-Type': exported.mime,
-          'Content-Length': String(exported.bytes.length),
-          'Content-Disposition': `attachment; filename="${exported.filename}"`,
-          'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'private, no-store',
-        });
-        res.end(exported.bytes);
-        return undefined;
+        const inflight = activeExportsPerUser.get(who.userId) ?? 0;
+        if (inflight >= MAX_EXPORTS_PER_USER) throw new GatewayError('RATE_LIMITED');
+        activeExportsPerUser.set(who.userId, inflight + 1);
+        try {
+          const exported = await packetService().exportPacket(
+            who.userId,
+            params[0],
+            revision,
+            format as PacketExportFormat,
+          );
+          const safeName = sanitizeDownloadFilename(exported.filename);
+          res.writeHead(200, {
+            'Content-Type': exported.mime,
+            'Content-Length': String(exported.bytes.length),
+            'Content-Disposition': `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          });
+          res.end(exported.bytes);
+          return undefined;
+        } finally {
+          const next = (activeExportsPerUser.get(who.userId) ?? 1) - 1;
+          if (next > 0) activeExportsPerUser.set(who.userId, next);
+          else activeExportsPerUser.delete(who.userId);
+        }
       },
     ],
     [
@@ -1953,6 +2004,9 @@ export function createGateway(options: GatewayOptions) {
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const url = new URL(req.url ?? '/', 'http://gateway');
     try {
       if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { ok: true });
@@ -1994,9 +2048,13 @@ export function createGateway(options: GatewayOptions) {
       if (sessions && url.pathname === '/api/auth/session') {
         if (req.method === 'POST') {
           requireCsrf();
+          checkAuthRate(req);
           const { credential } = parseBody(SessionLoginBody, await readJson(req));
           const who = await authenticate(`Bearer ${credential}`);
           if (!who) throw new GatewayError('UNAUTHENTICATED');
+          // Rotate away any prior session cookie presented on re-login (SEC-011).
+          const priorToken = parseCookie(req.headers.cookie);
+          if (priorToken) sessions.store.revoke(priorToken);
           const created = sessions.store.create({ userId: who.userId, email: who.email });
           sessions.onAuthenticated?.(who);
           presence?.touch(who);
@@ -2098,19 +2156,38 @@ export function createGateway(options: GatewayOptions) {
   ) {
     const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new WorkspaceError('INVALID_INPUT');
+    const currentStreams = activeSsePerUser.get(who.userId) ?? 0;
+    if (currentStreams >= MAX_SSE_PER_USER) throw new GatewayError('RATE_LIMITED');
+    activeSsePerUser.set(who.userId, currentStreams + 1);
+    let released = false;
+    const releaseSse = () => {
+      if (released) return;
+      released = true;
+      const next = (activeSsePerUser.get(who.userId) ?? 1) - 1;
+      if (next > 0) activeSsePerUser.set(who.userId, next);
+      else activeSsePerUser.delete(who.userId);
+    };
     const buffered: string[] = [];
     let open = false;
     const write = (chunk: string) => (open ? res.write(chunk) : buffered.push(chunk));
-    const stop = await runs.follow(who.userId, workspaceId, after, (event) =>
-      write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`),
-    );
+    let stop: () => void;
+    try {
+      stop = await runs.follow(who.userId, workspaceId, after, (event) =>
+        write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`),
+      );
+    } catch (error) {
+      releaseSse();
+      throw error;
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive' });
     open = true;
     res.write(': connected\n\n' + buffered.join(''));
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), heartbeatMs);
-    req.on('close', () => {
+    heartbeat.unref?.();
+    res.on('close', () => {
       clearInterval(heartbeat);
       stop();
+      releaseSse();
     });
   }
 }

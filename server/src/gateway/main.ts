@@ -100,12 +100,16 @@ const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
 const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
   ? Math.min(Math.max(number('STEP_AI_CONTEXT_WINDOW', 128_000), 16_384), 2_000_000)
   : undefined;
+const browserToken = process.env.STEP_BROWSER_TOKEN?.trim() || undefined;
+const webSearchToken = process.env.STEP_WEB_SEARCH_TOKEN?.trim() || undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
   ...(documentModel ? { documentModel } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
+  ...(browserToken ? { browserToken } : {}),
+  ...(webSearchToken ? { webSearchToken } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;

@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-09 · Security Hardening P1 (PR 3): Sidecar Auth, Session Bounds, Rate Limiting, FFmpeg & OAuth/Input Validation
+
+- **Sidecar authentication (`SEC-002`)**: เพิ่มการตรวจ Bearer token แบบ constant-time (`STEP_BROWSER_TOKEN`, `STEP_WEB_SEARCH_TOKEN`) ให้ browser sidecar (`server/src/browser/service.ts`) และ web-search front (`server/src/web-search/service.ts`) พร้อมส่ง token ผ่าน memory-only `ProviderGrant` (ไม่วางใน `process.env` ของ runtime) และเปลี่ยนค่า bind เริ่มต้นของ browser sidecar เป็น `127.0.0.1`
+- **Session bounds, rate limiting & security headers (`SEC-011`)**: จำกัด absolute max lifetime (30 วัน) และจำนวน session พร้อมกันต่อผู้ใช้ (10) ใน `SessionStore`, หมุนเวียน session เดิมเมื่อ login ซ้ำ, เพิ่ม rate limit ให้ `/api/auth/session`, จำกัด SSE streams ต่อผู้ใช้ (สูงสุด 6) และ export พร้อมกัน (สูงสุด 2), เพิ่ม `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` และลดอายุ `recentGoogleToken` ในหน่วยความจำเบราว์เซอร์เหลือ 10 นาที + ล้างเมื่อ `pagehide`
+- **Medium/Low hardening (`SEC-014`, `SEC-015`)**: เพิ่ม `-protocol_whitelist file` ใน `ffmpegConvert` (`meeting-asr/service.ts`), เพิ่ม Zod validation + ป้องกัน prototype pollution บน `PUT /api/receipt-packets/:id`, sanitize ชื่อไฟล์ใน `Content-Disposition`, ตรวจ `iss`/`sub`/`exp` ใน `GoogleService.callback` และปิดช่องทาง `..` ใน `EDITABLE_PATH` ของ `knowledge-editor.ts`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-runtime-sessions-dos.test.ts`
+
 ## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
 
 - ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง

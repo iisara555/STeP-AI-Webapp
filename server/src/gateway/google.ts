@@ -144,7 +144,21 @@ export class GoogleService {
       throw new GatewayError('GOOGLE_LOGIN_FAILED');
     // The ID token came straight from Google's token endpoint over TLS, so its claims need no signature check here.
     const claims = idClaims(tokens.id_token);
+    const validIssuer =
+      claims?.iss === undefined ||
+      claims.iss === 'https://accounts.google.com' ||
+      claims.iss === 'accounts.google.com';
+    const validSub =
+      claims?.sub === undefined ||
+      !/^g[0-9]{1,40}$/.test(pending.userId) ||
+      `g${String(claims.sub)}` === pending.userId;
+    const validExp =
+      claims?.exp === undefined ||
+      (typeof claims.exp === 'number' && claims.exp * 1000 > this.now() - 60_000);
     if (
+      !validIssuer ||
+      !validSub ||
+      !validExp ||
       claims?.aud !== this.options.clientId ||
       claims.email_verified !== true ||
       String(claims.email ?? '').toLowerCase() !== pending.email.toLowerCase()
