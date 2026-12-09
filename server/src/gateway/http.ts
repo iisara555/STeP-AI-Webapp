@@ -1,6 +1,7 @@
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
@@ -600,6 +601,28 @@ export function createGateway(options: GatewayOptions) {
       .slice(0, 180) || 'download.bin';
   const authRateHits = new Map<string, number[]>();
   const authFailHits = new Map<string, number[]>();
+  const recentlyRotated = new Map<string, number>();
+  const ROTATION_GRACE_MS = 15_000;
+  const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+  const markRotated = (token: string) => {
+    const current = now();
+    recentlyRotated.set(tokenHash(token), current + ROTATION_GRACE_MS);
+    if (recentlyRotated.size > 1_000) {
+      for (const [k, exp] of recentlyRotated) {
+        if (exp <= current) recentlyRotated.delete(k);
+      }
+    }
+  };
+  const wasRecentlyRotated = (token: string) => {
+    const key = tokenHash(token);
+    const exp = recentlyRotated.get(key);
+    if (exp === undefined) return false;
+    if (exp <= now()) {
+      recentlyRotated.delete(key);
+      return false;
+    }
+    return true;
+  };
   const AUTH_RATE_WINDOW_MS = 60_000;
   const AUTH_RATE_MAX = 120;
   const AUTH_FAIL_MAX = 15;
@@ -2198,7 +2221,10 @@ export function createGateway(options: GatewayOptions) {
           }
           // Rotate away any prior session cookie presented on re-login (SEC-011).
           const priorToken = parseCookie(req.headers.cookie);
-          if (priorToken) sessions.store.revoke(priorToken);
+          if (priorToken) {
+            sessions.store.revoke(priorToken);
+            markRotated(priorToken);
+          }
           const created = sessions.store.create({ userId: who.userId, email: who.email });
           trackIdentity(who);
           sessions.onAuthenticated?.(who);
@@ -2232,7 +2258,9 @@ export function createGateway(options: GatewayOptions) {
           if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) requireCsrf();
           const verified = sessions.store.verify(cookieToken);
           if (!verified) {
-            res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            if (!wasRecentlyRotated(cookieToken)) {
+              res.setHeader('Set-Cookie', clearSessionCookieHeader({ secure: cookieSecure }));
+            }
             throw new GatewayError('UNAUTHENTICATED');
           }
           if (!(await sessions.invited()).has(verified.email)) {
