@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-09 · Long Task Reliability & Performance P0 (PR 1): Runtime FIFO Queue, Durable RunStore, Workspace Tools & Browser Crash Recovery
+
+- **Fair FIFO runtime admission queue & write coalescing (`PERF-003`)**: เพิ่ม FIFO waiting queue (`STEP_RUNTIME_QUEUE_TIMEOUT_MS` default 30s, `STEP_RUNTIME_QUEUE_MAX` default 64, แสดง `queued` ใน `RuntimeStats`) ใน `server/src/workspace/manager.ts` แทนการปฏิเสธ `503 RUNTIME_CAPACITY` ทันทีเมื่อครบ `STEP_MAX_RUNNING` พร้อม coalesce การเขียน `workspace.json` (`touchFlushMs`)
+- **Workspace tool concurrency & document size fixes (`PERF-003`)**: แก้ `readOnly` ใน `server/src/workspace-tools.ts` ให้จำกัดเฉพาะ read-only tools จริง (ป้องกัน `artifact_save`, `plan`, `plan_update`, `ask_user`, `google_workspace` writes ถูกรันขนานผ่าน `Promise.all`) และขยายเพดานไฟล์ `doc_outline`/`doc_section` จาก 1 MB เป็น 8 MB ให้สอดคล้องกับ `MAX_SHEET_FILE` และ Desktop
+- **Durable run metadata across restart (`PERF-001`)**: เพิ่ม `server/src/gateway/run-store.ts` (`gateway-runs.sqlite`, เก็บเฉพาะ metadata ไม่มีข้อความหรือความลับ) เชื่อมเข้า `RunService` และ `gateway/main.ts` ให้บันทึกสถานะ run และทำเครื่องหมายงานที่ค้างตอน restart เป็น `RUN_INTERRUPTED` แทนการหายจากหน่วยความจำ
+- **Browser sidecar crash recovery (`PERF-006`)**: เพิ่ม `browser.once('disconnected')` และ `isConnected()` guard ใน `server/src/browser/service.ts` เพื่อ relaunch Chromium อัตโนมัติหลัง crash
+- เพิ่มชุดทดสอบ `server/test/perf-p0-runtime-tools-recovery.test.ts`
+
 ## 2026-12-09 · Security Hardening P1/P2 (PR 4): Supply Chain, Production Infra Templates, Encrypted Backups & Security Docs
 
 - **Supply chain & CI hardening (`SEC-009`)**: เพิ่ม `overrides` (`unzipper@0.12.5`, `katex@0.19.1`) ใน `package.json` และอัปเดต `package-lock.json` ลดช่องโหว่ระดับ High/Critical ใน production dependencies เป็น 0 (`npm audit --omit=dev --audit-level=high` ผ่าน), ปักหมุด `node:24-alpine@sha256:c20202e3...` ใน Docker และปักหมุด GitHub Actions ทุกตัวด้วย commit SHA พร้อมเพิ่มขั้น `npm audit` ใน `.github/workflows/ci.yml`

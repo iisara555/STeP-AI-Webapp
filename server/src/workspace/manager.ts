@@ -46,6 +46,15 @@ export type RuntimeManagerOptions = {
   driver: RuntimeDriver;
   /** Admission limit. At capacity, an inactive runtime can give its slot to a new request. */
   maxRunning?: number;
+  /**
+   * Optional FIFO waiting timeout (ms) when all runtime slots are busy (PERF-003).
+   * 0 (default) rejects immediately with RUNTIME_CAPACITY; production Gateway enables waiting.
+   */
+  queueTimeoutMs?: number;
+  /** Maximum concurrent callers waiting for a runtime slot before failing fast with RUNTIME_CAPACITY. */
+  maxQueued?: number;
+  /** Minimum interval (ms) between workspace.json lastActiveAt disk flushes per workspace. */
+  touchFlushMs?: number;
   /** A running Workspace with no activity for this long is stopped by sweepIdle(); its data stays. */
   idleMs?: number;
   now?: () => number;
@@ -65,21 +74,39 @@ type Live = {
   starting?: Promise<void>;
   stopping?: Promise<void>;
   lastActive: number;
+  lastSavedAt: number;
   /** Requests in flight; a busy runtime is never stopped as idle, so work goes on after the browser closes. */
   busy: number;
   error?: string;
 };
 
-export type RuntimeStats = { running: number; starting: number; failed: number; max: number; busy: number };
+type SlotWaiter = {
+  wake: () => void;
+  fail: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+export type RuntimeStats = {
+  running: number;
+  starting: number;
+  failed: number;
+  max: number;
+  busy: number;
+  queued: number;
+};
 
 export class RuntimeManager {
   private readonly live = new Map<string, Live>();
   private readonly activeCalls = new Map<string, number>();
+  private readonly waiters: SlotWaiter[] = [];
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
   private readonly listeners = new Map<string, Set<(event: RuntimeEvent) => void>>();
   private readonly dataRoot: string;
   private readonly driver: RuntimeDriver;
   private readonly maxRunning: number;
+  private readonly queueTimeoutMs: number;
+  private readonly maxQueued: number;
+  private readonly touchFlushMs: number;
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly grant: NonNullable<RuntimeManagerOptions['grant']>;
@@ -90,6 +117,9 @@ export class RuntimeManager {
     dataRoot,
     driver,
     maxRunning = 8,
+    queueTimeoutMs = 0,
+    maxQueued = 64,
+    touchFlushMs = 30_000,
     idleMs = 30 * 60_000,
     now = Date.now,
     grant = () => undefined,
@@ -97,6 +127,9 @@ export class RuntimeManager {
     this.dataRoot = dataRoot;
     this.driver = driver;
     this.maxRunning = maxRunning;
+    this.queueTimeoutMs = Math.max(0, queueTimeoutMs);
+    this.maxQueued = Math.max(0, maxQueued);
+    this.touchFlushMs = Math.max(0, touchFlushMs);
     this.idleMs = idleMs;
     this.now = now;
     this.grant = grant;
@@ -138,12 +171,12 @@ export class RuntimeManager {
     return this.withActivity(this.key(record), () => this.startRecord(record));
   }
 
-  private async startRecord(record: WorkspaceRecord): Promise<Workspace> {
+  private async startRecord(record: WorkspaceRecord, deadline?: number): Promise<Workspace> {
     const key = this.key(record);
     const current = this.live.get(key);
     if (current?.stopping) {
       await current.stopping;
-      return this.startRecord(record);
+      return this.startRecord(record, deadline);
     }
     if (current?.state === 'running') return this.touchRecord(record, current);
     if (current?.starting) {
@@ -157,12 +190,21 @@ export class RuntimeManager {
         const candidate = [...this.live]
           .filter(([id, entry]) => this.inactive(id, entry))
           .sort(([, a], [, b]) => a.lastActive - b.lastActive)[0];
-        if (!candidate) throw new WorkspaceError('RUNTIME_CAPACITY');
-        await this.stopKey(candidate[0]);
+        if (candidate) {
+          await this.stopKey(candidate[0]);
+        } else {
+          const until = deadline ?? this.now() + this.queueTimeoutMs;
+          const remaining = until - this.now();
+          if (remaining <= 0 || this.waiters.length >= this.maxQueued) {
+            throw new WorkspaceError('RUNTIME_CAPACITY');
+          }
+          await this.waitForSlot(remaining);
+          return this.startRecord(record, until);
+        }
       }
-      return this.startRecord(record);
+      return this.startRecord(record, deadline);
     }
-    const entry: Live = { state: 'starting', lastActive: this.now(), busy: 0 };
+    const entry: Live = { state: 'starting', lastActive: this.now(), lastSavedAt: 0, busy: 0 };
     this.live.set(key, entry);
     entry.starting = (async () => {
       try {
@@ -192,16 +234,18 @@ export class RuntimeManager {
           if (this.live.get(key) !== entry) return;
           if (entry.state !== 'stopping')
             Object.assign(entry, { state: 'failed', handle: undefined, error: 'RUNTIME_EXITED' });
+          this.notifyWaiters();
         });
       } catch {
         Object.assign(entry, { state: 'failed', error: 'RUNTIME_START_FAILED' });
+        this.notifyWaiters();
         throw new WorkspaceError('RUNTIME_START_FAILED');
       } finally {
         entry.starting = undefined;
       }
     })();
     await entry.starting;
-    return this.touchRecord(record, entry);
+    return this.touchRecord(record, entry, true);
   }
 
   async stop(actor: string, workspaceId: string): Promise<Workspace> {
@@ -371,6 +415,7 @@ export class RuntimeManager {
       failed: count('failed'),
       max: this.maxRunning,
       busy: entries.filter((entry) => entry.busy > 0).length,
+      queued: this.waiters.length,
     };
   }
 
@@ -392,7 +437,43 @@ export class RuntimeManager {
   }
 
   async shutdown() {
+    while (this.waiters.length) {
+      const waiter = this.waiters.shift()!;
+      clearTimeout(waiter.timer);
+      waiter.fail(new WorkspaceError('RUNTIME_CAPACITY'));
+    }
     await Promise.all([...this.live.keys()].map((key) => this.stopKey(key)));
+  }
+
+  private waitForSlot(timeoutMs: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const waiter: SlotWaiter = {
+        wake: () => {
+          clearTimeout(waiter.timer);
+          resolve();
+        },
+        fail: (error) => {
+          clearTimeout(waiter.timer);
+          reject(error);
+        },
+        timer: setTimeout(() => {
+          const idx = this.waiters.indexOf(waiter);
+          if (idx >= 0) this.waiters.splice(idx, 1);
+          reject(new WorkspaceError('RUNTIME_CAPACITY'));
+        }, timeoutMs),
+      };
+      waiter.timer.unref?.();
+      this.waiters.push(waiter);
+    });
+  }
+
+  private notifyWaiters() {
+    if (!this.waiters.length) return;
+    const hasCapacity =
+      this.running() < this.maxRunning || [...this.live].some(([id, entry]) => this.inactive(id, entry));
+    if (!hasCapacity) return;
+    const next = this.waiters.shift();
+    next?.wake();
   }
 
   private async call<T>(actor: string, workspaceId: string, fn: (handle: RuntimeHandle) => Promise<T>) {
@@ -418,7 +499,10 @@ export class RuntimeManager {
     } finally {
       const remaining = (this.activeCalls.get(key) ?? 1) - 1;
       if (remaining) this.activeCalls.set(key, remaining);
-      else this.activeCalls.delete(key);
+      else {
+        this.activeCalls.delete(key);
+        this.notifyWaiters();
+      }
     }
   }
 
@@ -445,15 +529,20 @@ export class RuntimeManager {
         }
       } finally {
         if (this.live.get(key) === entry) this.live.delete(key);
+        this.notifyWaiters();
       }
     })();
     return entry.stopping;
   }
 
-  private async touchRecord(record: WorkspaceRecord, entry: Live) {
-    entry.lastActive = this.now();
-    record.lastActiveAt = new Date(entry.lastActive).toISOString();
-    await saveRecord(this.dataRoot, record);
+  private async touchRecord(record: WorkspaceRecord, entry: Live, force = false) {
+    const at = this.now();
+    entry.lastActive = at;
+    record.lastActiveAt = new Date(at).toISOString();
+    if (force || entry.lastSavedAt === 0 || at - entry.lastSavedAt >= this.touchFlushMs) {
+      entry.lastSavedAt = at;
+      await saveRecord(this.dataRoot, record);
+    }
     return this.view(record);
   }
 
