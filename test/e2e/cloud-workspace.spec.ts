@@ -412,7 +412,10 @@ test('the right-hand files tab previews PDF, Word, PowerPoint, images and text',
     ['pixel.png', png],
     ['table.csv', Buffer.from('ชื่อ,จำนวน\nโครงการ,3')],
     ['notes.md', Buffer.from('# หัวข้อจาก Markdown')],
-    ['broken.docx', Buffer.from('invalid office file')],
+    [
+      'broken.docx',
+      Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('corrupt office zip')]),
+    ],
   ] as const) {
     const upload = await page.request.post(root + '/files?name=' + name, {
       headers: { ...headers, 'Content-Type': 'application/octet-stream' },

@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-09 · Security Hardening P0 (PR 2): File Upload Magic Bytes, ZIP-Bomb Isolated Preview Worker & Separated HTML/SVG Sandbox
+
+- **Upload validation & TOCTOU defense (`SEC-010`)**: เพิ่ม `validateUploadBytes` ตรวจ magic bytes ของ `.pdf`/`.png`/`.jpg`/`.webp`/`.docx`/`.xlsx`/`.pptx` และปฏิเสธไฟล์ PHP/HTML/SVG/executable ปลอมแปลงใน `server/src/gateway/files.ts`, ปิดช่องโหว่ concurrent-upload storage quota race ด้วย `inFlightBytes` + per-user lock และเปิดไฟล์อ่านด้วย `O_NOFOLLOW` + `fstat()`
+- **ZIP-bomb defense & isolated preview worker (`SEC-003`)**: แทนที่การเรียก `ExcelJS`/`JSZip` ใน main process ของ Gateway ด้วย `office-preview-safe.mjs` + `preview-worker.mjs` (ตรวจ ZIP Central Directory ก่อนแตกไฟล์, นับไบต์แตกไฟล์แบบ streaming, ปฏิเสธ Zip Slip / `<!DOCTYPE`/`<!ENTITY`, รันใน child process แยกจำกัด `--max-old-space-size=256`, timeout 10 วินาที, สูงสุด 2 งานพร้อมกัน)
+- **Separated Static & Interactive HTML/SVG Preview (`SEC-006`)**: เพิ่ม `web/src/html-sandbox.ts`, `web/src/HtmlPreviewFrame.tsx` และ `web/public/html-sandbox.html` แยก Static Preview (`sandbox=""`, ตัด comment/script/event/external URL และวาง CSP ที่ราก `<head>` จริง ป้องกัน `<!-- <head> -->` bypass) จาก Interactive Preview (เปิดได้เฉพาะเมื่อตั้งค่า `VITE_HTML_SANDBOX_ORIGIN` เป็นโดเมนแยก พร้อม `sandbox="allow-scripts"` ไม่มี `allow-same-origin` และ `connect-src 'none'`) พร้อมโหมด `untrusted` สำหรับ `.md` ใน `FilePreviewPane`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-upload-preview.test.ts` และ `test/security-html-sandbox.test.ts`
+
 ## 2026-12-09 · Security Hardening P0 (PR 1): Gateway Human Approval, Immediate Revocation, Policy Wiring & Indirect Prompt Injection Defense
 
 - **Gateway-enforced human approval (`SEC-001`)**: ย้ายการยืนยัน `googleWrite` จาก runtime มาบังคับที่ Gateway (`RunService.confirmHostAction` + `http.ts`) ผูกแบบ single-use กับ `(ownerId, workspaceId, sessionId, runId, canonical digest)` และขยายรายละเอียดกล่องยืนยัน (`cc`, `bcc`, target IDs, batch count, truncation indicator)
