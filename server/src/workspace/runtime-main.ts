@@ -423,6 +423,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
               ...(scheduled
                 ? {}
                 : {
+                    gatewayConfirmed: true,
                     write: (operation, params, body) =>
                       hostCall('googleWrite', { sessionId: id, operation, params, body }),
                   }),
