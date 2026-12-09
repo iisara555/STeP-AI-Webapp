@@ -96,10 +96,13 @@ const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
   ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
   : undefined;
 // The context window of the organization's models (their contextWindow in ai-gateway.json; with two models, the smaller).
-// Unset keeps the engine's 48,000-token budget for a model it does not know, which shortens long chats early.
+// When the organization AI gateway is active and STEP_AI_CONTEXT_WINDOW is unset, default to 128,000 tokens so long
+// drafts and TOR tasks are not cut early at the engine's unknown-model 48,000 fallback (PERF-004).
 const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
   ? Math.min(Math.max(number('STEP_AI_CONTEXT_WINDOW', 128_000), 16_384), 2_000_000)
-  : undefined;
+  : tokens
+    ? 128_000
+    : undefined;
 const browserToken = process.env.STEP_BROWSER_TOKEN?.trim() || undefined;
 const webSearchToken = process.env.STEP_WEB_SEARCH_TOKEN?.trim() || undefined;
 const grant = (ownerId: string) => ({

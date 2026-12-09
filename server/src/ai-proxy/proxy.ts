@@ -1222,19 +1222,22 @@ const NO_COST: Cost = {
   costSource: 'provider',
 };
 
-function costOf(model: Pick<AiModel, 'price'>, usage: any): Cost {
+export function costOf(model: Pick<AiModel, 'price'>, usage: any): Cost {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
   const inputTokens = n(usage?.prompt_tokens);
   const outputTokens = n(usage?.completion_tokens);
   const cachedTokens = n(usage?.prompt_tokens_details?.cached_tokens);
   const provider = typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0;
+  const cached = Math.min(cachedTokens, inputTokens);
+  const uncached = Math.max(0, inputTokens - cached);
+  const cachedPrice = model.price.cachedInput ?? model.price.input;
+  const fallbackUsd =
+    (uncached * model.price.input + cached * cachedPrice + outputTokens * model.price.output) / 1e6;
   return {
     inputTokens,
     outputTokens,
     cachedTokens,
-    costUsd: usd(
-      provider ? usage.cost : (inputTokens * model.price.input + outputTokens * model.price.output) / 1e6,
-    ),
+    costUsd: usd(provider ? usage.cost : fallbackUsd),
     costSource: provider ? 'provider' : 'price',
   } satisfies Cost;
 }

@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
+
+- **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
+- **Memory & cost telemetry fixes (`PERF-005`, `PERF-007`)**: แก้ ternary operator precedence bug ใน `selectMemories()` (`packages/harness-core/src/index.ts`) ให้ `preference` รวมคะแนน term hits และ `feedback` ได้ base score 1 เท่า Desktop พร้อมรองรับส่วนลด `cachedInput` ใน `costOf()` (`server/src/ai-proxy/config.ts`, `proxy.ts`)
+- **Performance Audit Docs & Reproducible Benchmark Suite**: เพิ่มรายงานฉบับสมบูรณ์ `docs/performance-audit/README.md`, พิมพ์เขียวสถาปัตยกรรม `docs/long-task-architecture/README.md` และชุดทดสอบจำลองทำซ้ำได้ 3 ชุดใน `evals/real-world-workloads/`
+- เพิ่มชุดทดสอบ `test/perf-p1-memory-prompt-cost.test.ts`
+
 ## 2026-12-09 · Security Hardening P1/P2 (PR 4): Supply Chain, Production Infra Templates, Encrypted Backups & Security Docs
 
 - **Supply chain & CI hardening (`SEC-009`)**: เพิ่ม `overrides` (`unzipper@0.12.5`, `katex@0.19.1`) ใน `package.json` และอัปเดต `package-lock.json` ลดช่องโหว่ระดับ High/Critical ใน production dependencies เป็น 0 (`npm audit --omit=dev --audit-level=high` ผ่าน), ปักหมุด `node:24-alpine@sha256:c20202e3...` ใน Docker และปักหมุด GitHub Actions ทุกตัวด้วย commit SHA พร้อมเพิ่มขั้น `npm audit` ใน `.github/workflows/ci.yml`
