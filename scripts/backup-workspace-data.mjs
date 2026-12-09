@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Backs up the Cloud Workspace data folder (STEP_DATA_ROOT) and checks that a backup restores.
 //
-//   node scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups [--keep 14]
-//   node scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<stamp>
+//   node scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups [--keep 14] [--encrypt-key-file /etc/step-ai/backup.key]
+//   node scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<stamp> [--encrypt-key-file /etc/step-ai/backup.key]
 //
 // SQLite files are copied with SQLite's online backup, so a running Gateway or runtime is never caught mid-write;
-// other files are copied as they are. Symbolic links, sockets and SQLite side files (-wal, -shm, -journal) are
-// skipped, as is the temporary meeting audio spool. Every copy is listed with its size and SHA-256. Output is counts only: no file names,
-// no content. Needs Node 22.16 or newer (node:sqlite backup).
-import { createHash, randomUUID } from 'node:crypto';
+// other files are copied as they are (or AES-256-GCM encrypted when --encrypt-key-file is supplied, SEC-013).
+// Symbolic links, sockets, SQLite side files (-wal, -shm, -journal), temporary meeting audio spools, .env files,
+// private keys, and active session databases (gateway-sessions.sqlite) are excluded. Every copy is listed with its
+// size and SHA-256. Output is counts only: no file names, no content. Needs Node 22.16 or newer (node:sqlite backup).
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import {
   chmod,
@@ -31,6 +32,40 @@ const SIDE_FILE = /\.(sqlite|sqlite3|db)-(wal|shm|journal)$/;
 const STAMP = /^\d{8}T\d{6}Z$/;
 // Deployments back up either STEP_DATA_ROOT or its parent to also keep the invites file.
 const AUDIO_SPOOL = /^(?:data\/)?meeting-audio(?:\/|$)/;
+// Exclude secrets, environment files, and ephemeral session token DBs from backups (SEC-013).
+const EXCLUDED_SENSITIVE =
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.env|gateway-sessions\.sqlite|[^/]*\.(?:key|pem|p12|pfx))$/i;
+
+async function readEncryptionKey(keyFile) {
+  if (!keyFile) return null;
+  const raw = (await readFile(resolve(keyFile), 'utf8')).trim();
+  const key = Buffer.from(raw, 'base64');
+  if (key.length !== 32) fail('--encrypt-key-file ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
+  return key;
+}
+
+async function encryptFile(srcPath, dstPath, key, aad) {
+  const plain = await readFile(srcPath);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from('step-backup:' + aad, 'utf8'));
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  await writeFile(dstPath, Buffer.concat([iv, tag, ciphertext]), { mode: 0o600 });
+}
+
+async function decryptFile(srcPath, dstPath, key, aad) {
+  const sealed = await readFile(srcPath);
+  if (sealed.length < 28) throw new Error('DECRYPT_FAILED');
+  const iv = sealed.subarray(0, 12);
+  const tag = sealed.subarray(12, 28);
+  const ciphertext = sealed.subarray(28);
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAAD(Buffer.from('step-backup:' + aad, 'utf8'));
+  decipher.setAuthTag(tag);
+  const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  await writeFile(dstPath, plain, { mode: 0o600 });
+}
 
 function fail(message) {
   console.error(`backup-workspace-data: ${message}`);
@@ -81,10 +116,11 @@ function integrity(path) {
   }
 }
 
-async function backup({ data, out, keep = '14' }) {
+async function backup({ data, out, keep = '14', 'encrypt-key-file': encryptKeyFile }) {
   if (!data || !out) fail('ต้องระบุ --data และ --out');
   const keepCount = Number(keep);
   if (!Number.isSafeInteger(keepCount) || keepCount < 1) fail('--keep ต้องเป็นจำนวนเต็มบวก');
+  const encKey = await readEncryptionKey(encryptKeyFile);
   const source = resolve(data);
   const target = resolve(out);
   if (target === source || target.startsWith(source + sep)) fail('--out ต้องอยู่นอก --data');
@@ -97,32 +133,49 @@ async function backup({ data, out, keep = '14' }) {
   const partial = join(target, `.${stamp}.${randomUUID()}.partial`);
   const files = [];
   try {
-    const { files: names, skipped } = await walk(source, (path) => AUDIO_SPOOL.test(path));
+    const { files: names, skipped } = await walk(
+      source,
+      (path) => AUDIO_SPOOL.test(path) || EXCLUDED_SENSITIVE.test(path),
+    );
     for (const name of names) {
+      const relKey = name.split(sep).join('/');
       const from = join(source, name);
-      const to = join(partial, 'data', name);
-      await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+      const plainDest = join(partial, 'data', name);
+      const finalDest = encKey ? `${plainDest}.enc` : plainDest;
+      await mkdir(dirname(plainDest), { recursive: true, mode: 0o700 });
       const sqlite = SQLITE.test(name);
       if (sqlite) {
         const db = new DatabaseSync(from, { readOnly: true });
         try {
-          await sqliteBackup(db, to);
+          await sqliteBackup(db, plainDest);
         } finally {
           db.close();
         }
-        if (!integrity(to)) throw new Error('SQLITE_INTEGRITY');
+        if (!integrity(plainDest)) throw new Error('SQLITE_INTEGRITY');
       } else {
-        await copyFile(from, to);
+        await copyFile(from, plainDest);
       }
-      await chmod(to, 0o600);
+      const plainSha = await sha256(plainDest);
+      if (encKey) {
+        await encryptFile(plainDest, finalDest, encKey, relKey);
+        await rm(plainDest, { force: true });
+      }
+      await chmod(finalDest, 0o600);
       files.push({
-        path: name.split(sep).join('/'),
+        path: relKey,
         sqlite,
-        bytes: (await lstat(to)).size,
-        sha256: await sha256(to),
+        bytes: (await lstat(finalDest)).size,
+        sha256: plainSha,
+        ...(encKey ? { encrypted: true, cipherSha256: await sha256(finalDest) } : {}),
       });
     }
-    const manifest = { version: 1, createdAt: new Date().toISOString(), skipped, files };
+    const manifest = {
+      version: encKey ? 2 : 1,
+      encrypted: Boolean(encKey),
+      createdAt: new Date().toISOString(),
+      skipped,
+      files,
+    };
     await writeFile(join(partial, 'manifest.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
     await rename(partial, join(target, stamp));
   } catch (error) {
@@ -140,6 +193,7 @@ async function backup({ data, out, keep = '14' }) {
     JSON.stringify({
       ok: true,
       backup: stamp,
+      encrypted: Boolean(encKey),
       files: files.length,
       sqlite: files.filter((f) => f.sqlite).length,
       bytes,
@@ -149,7 +203,7 @@ async function backup({ data, out, keep = '14' }) {
 }
 
 /** Restores the backup into a fresh temporary folder and checks every file against the manifest. */
-async function verify({ backup: folder }) {
+async function verify({ backup: folder, 'encrypt-key-file': encryptKeyFile }) {
   if (!folder) fail('ต้องระบุ --backup');
   const root = resolve(folder);
   let manifest;
@@ -158,6 +212,8 @@ async function verify({ backup: folder }) {
   } catch {
     fail('ไม่พบ manifest.json หรืออ่านไม่ได้');
   }
+  const encKey = manifest.encrypted ? await readEncryptionKey(encryptKeyFile) : null;
+  if (manifest.encrypted && !encKey) fail('สำรองนี้เข้ารหัสไว้ ต้องระบุ --encrypt-key-file');
   const restore = await mkdtemp(join(tmpdir(), 'step-restore-'));
   const problems = { missing: 0, changed: 0, sqliteBroken: 0, extra: 0, rawAudio: 0 };
   try {
@@ -166,19 +222,28 @@ async function verify({ backup: folder }) {
         problems.rawAudio++;
         continue;
       }
-      const from = join(root, 'data', ...file.path.split('/'));
+      const from = join(root, 'data', ...file.path.split('/')) + (file.encrypted ? '.enc' : '');
       const to = join(restore, ...file.path.split('/'));
       await mkdir(dirname(to), { recursive: true, mode: 0o700 });
       try {
-        await copyFile(from, to);
-      } catch {
-        problems.missing++;
+        if (file.encrypted) {
+          if (file.cipherSha256 && (await sha256(from)) !== file.cipherSha256) {
+            problems.changed++;
+            continue;
+          }
+          await decryptFile(from, to, encKey, file.path);
+        } else {
+          await copyFile(from, to);
+        }
+      } catch (err) {
+        if (err?.code === 'ENOENT') problems.missing++;
+        else problems.changed++;
         continue;
       }
       if ((await sha256(to)) !== file.sha256) problems.changed++;
       else if (file.sqlite && !integrity(to)) problems.sqliteBroken++;
     }
-    const listed = new Set(manifest.files.map((file) => file.path));
+    const listed = new Set(manifest.files.map((file) => file.path + (file.encrypted ? '.enc' : '')));
     problems.extra = (await walk(join(root, 'data'))).files.filter(
       (p) => !listed.has(p.split(sep).join('/')),
     ).length;
@@ -186,7 +251,14 @@ async function verify({ backup: folder }) {
     await rm(restore, { recursive: true, force: true });
   }
   const ok = Object.values(problems).every((count) => count === 0);
-  console.log(JSON.stringify({ ok, files: manifest.files.length, ...problems }));
+  console.log(
+    JSON.stringify({
+      ok,
+      ...(manifest.encrypted ? { encrypted: true } : {}),
+      files: manifest.files.length,
+      ...problems,
+    }),
+  );
   if (!ok) process.exit(1);
 }
 

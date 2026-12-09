@@ -18,8 +18,16 @@ Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 UMask=0077
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitNOFILE=4096
+# In production, run under a dedicated non-interactive `step-gateway` service account (not a personal login UID)
+# and keep production policy files owned by root:step-gateway (0640) so the service cannot alter its own policy.
 # The Gateway alone; each runtime has its own scope and limits (STEP_RUNTIME_MEMORY_MAX ...).
 MemoryMax=2G
+MemorySwapMax=0
 
 [Install]
 WantedBy=default.target

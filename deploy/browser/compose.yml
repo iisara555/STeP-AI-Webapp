@@ -19,12 +19,15 @@ services:
       CHROMIUM_PATH: /usr/bin/chromium-browser
       STEP_BROWSER_HOST: 0.0.0.0
       STEP_BROWSER_PORT: '8895'
+      # Shared bearer token (set in host .env, chmod 600) required on POST /render (SEC-002).
+      STEP_BROWSER_TOKEN:
       # Passed only when set on the host; unset keeps the built-in defaults (cmu.ac.th blocked, STeP site allowed).
       STEP_WEB_BLOCK_DOMAINS:
       STEP_WEB_BLOCK_RANGES:
       STEP_WEB_ALLOW_HOSTS:
     volumes:
-      - ${STEP_REPO:-/home/itsara/step-gateway-tools}:/app:ro
+      # Mount a clean, dedicated release checkout only (never a directory containing .env or host secrets).
+      - ${STEP_REPO:-/opt/step-ai/release}:/app:ro
     command: ['node_modules/.bin/tsx', '--import', './server/src/register.mjs', 'server/src/browser/main.ts']
     restart: unless-stopped
     read_only: true
@@ -33,4 +36,6 @@ services:
       - /dev/shm:rw,nosuid,size=256m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    pids_limit: 128
     mem_limit: 1g
+    cpus: '1.5'
