@@ -76,6 +76,21 @@ export type RunStats = {
   failuresByCode: Record<string, number>;
 };
 
+const DEFAULT_HOST_APPROVAL_TTL_MS = 5 * 60_000;
+
+type PendingHostApproval = {
+  id: string;
+  ownerId: string;
+  workspaceId: string;
+  sessionId: string;
+  runId: string;
+  digest: string;
+  approveValue: string;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (approved: boolean) => void;
+};
+
 export class RunService {
   private readonly runs = new Map<string, OwnedRun>();
   private readonly feeds = new Map<string, Feed>();
@@ -83,6 +98,8 @@ export class RunService {
   private readonly active = new Map<string, string>();
   private readonly daily = new Map<string, number>();
   private readonly questions = new Map<string, QuestionPrompt>();
+  /** Gateway-owned human approvals (e.g. external Google writes), never controllable by a runtime. */
+  private readonly hostApprovals = new Map<string, PendingHostApproval>();
   private today = {
     day: '',
     started: 0,
@@ -266,22 +283,137 @@ export class RunService {
     answer: string | null,
   ) {
     await this.manager.get(actor, workspaceId);
+    const approval = this.hostApprovals.get(questionId);
+    if (approval) {
+      if (
+        approval.ownerId !== actor ||
+        approval.workspaceId !== workspaceId ||
+        approval.sessionId !== sessionId
+      ) {
+        throw new GatewayError('NOT_FOUND');
+      }
+      const run = this.runs.get(approval.runId);
+      const approved =
+        Boolean(run && run.status === 'running') &&
+        this.now() <= approval.expiresAt &&
+        typeof answer === 'string' &&
+        answer.trim() === approval.approveValue;
+      this.settleHostApproval(approval, approved);
+      return { ok: true as const };
+    }
     await this.manager.answerQuestion(actor, workspaceId, { sessionId, questionId, answer });
     const qKey = this.sessionKey(actor, workspaceId, sessionId);
     if (this.questions.get(qKey)?.id === questionId) this.questions.delete(qKey);
     return { ok: true as const };
   }
 
+  /**
+   * Gateway-owned human confirmation for sensitive host actions (e.g. external Google writes).
+   * Bound to (ownerId, workspaceId, sessionId, runId, canonical digest), single-use, and fail-closed on
+   * timeout, run end, cancellation, or user revocation.
+   */
+  async confirmHostAction(
+    actor: string,
+    workspaceId: string,
+    sessionId: string,
+    runId: string,
+    input: {
+      question: string;
+      options: string[];
+      approveValue: string;
+      digest: string;
+      timeoutMs?: number;
+    },
+  ): Promise<boolean> {
+    const sKey = this.sessionKey(actor, workspaceId, sessionId);
+    const run = this.runs.get(runId);
+    if (
+      !run ||
+      run.ownerId !== actor ||
+      run.workspaceId !== workspaceId ||
+      run.sessionId !== sessionId ||
+      run.status !== 'running' ||
+      run.scheduled ||
+      this.active.get(sKey) !== runId
+    ) {
+      return false;
+    }
+    // Fail closed if another Gateway-owned approval is already open on this conversation.
+    for (const existing of this.hostApprovals.values()) {
+      if (
+        existing.ownerId === actor &&
+        existing.workspaceId === workspaceId &&
+        existing.sessionId === sessionId
+      ) {
+        return false;
+      }
+    }
+    const feed = await this.feed(actor, workspaceId);
+    const id = randomUUID();
+    const prompt: QuestionPrompt = {
+      id,
+      sessionId,
+      question: input.question,
+      options: input.options,
+    };
+    const timeoutMs = Math.max(100, input.timeoutMs ?? DEFAULT_HOST_APPROVAL_TTL_MS);
+    return await new Promise<boolean>((resolve) => {
+      const approval: PendingHostApproval = {
+        id,
+        ownerId: actor,
+        workspaceId,
+        sessionId,
+        runId,
+        digest: input.digest,
+        approveValue: input.approveValue,
+        expiresAt: this.now() + timeoutMs,
+        timer: setTimeout(() => this.settleHostApproval(approval, false), timeoutMs),
+        resolve,
+      };
+      approval.timer.unref?.();
+      this.hostApprovals.set(id, approval);
+      this.questions.set(sKey, prompt);
+      feed.push('question', { runId, sessionId, question: prompt });
+    });
+  }
+
   /** Asks the runtime to stop; the run ends as `cancelled` when the engine has stopped it. */
   async cancel(actor: string, workspaceId: string, runId: string): Promise<Run> {
     const run = this.owned(actor, workspaceId, runId);
     if (run.status !== 'running') throw new GatewayError('RUN_NOT_ACTIVE');
+    this.denyHostApprovalsForRun(runId);
     // A cancel right after the start must not overtake the request it cancels.
     await run.dispatched;
     if (run.status !== 'running') throw new GatewayError('RUN_NOT_ACTIVE');
     await this.manager.cancel(actor, workspaceId, run.sessionId);
     this.audit({ actor, action: 'run.cancel', workspaceId, runId, outcome: 'requested' });
     return this.view(run);
+  }
+
+  /** Cancels every active run and pending host approval belonging to a revoked user. */
+  async cancelUser(actor: string): Promise<number> {
+    for (const approval of [...this.hostApprovals.values()]) {
+      if (approval.ownerId === actor) this.settleHostApproval(approval, false);
+    }
+    const activeRuns = [...this.runs.values()].filter(
+      (run) => run.ownerId === actor && run.status === 'running',
+    );
+    await Promise.all(
+      activeRuns.map(async (run) => {
+        try {
+          await run.dispatched;
+          if (run.status === 'running') {
+            await this.manager.cancel(actor, run.workspaceId, run.sessionId).catch(() => {});
+          }
+        } finally {
+          if (run.status === 'running') {
+            const feed = this.feeds.get(`${actor}/${run.workspaceId}`);
+            if (feed) this.finish(run, feed, { sessionId: run.sessionId, status: 'cancelled', sources: [] });
+          }
+        }
+      }),
+    );
+    return activeRuns.length;
   }
 
   /** Replays what the client missed after `after`, then follows live events until the returned stop is called. */
@@ -313,8 +445,29 @@ export class RunService {
     };
   }
 
+  private settleHostApproval(approval: PendingHostApproval, approved: boolean) {
+    if (!this.hostApprovals.delete(approval.id)) return;
+    clearTimeout(approval.timer);
+    const sKey = this.sessionKey(approval.ownerId, approval.workspaceId, approval.sessionId);
+    if (this.questions.get(sKey)?.id === approval.id) this.questions.delete(sKey);
+    const feed = this.feeds.get(`${approval.ownerId}/${approval.workspaceId}`);
+    feed?.push('question-close', {
+      runId: approval.runId,
+      sessionId: approval.sessionId,
+      questionId: approval.id,
+    });
+    approval.resolve(approved);
+  }
+
+  private denyHostApprovalsForRun(runId: string) {
+    for (const approval of [...this.hostApprovals.values()]) {
+      if (approval.runId === runId) this.settleHostApproval(approval, false);
+    }
+  }
+
   private finish(run: OwnedRun, feed: Feed, result?: AskResult, code?: string) {
     if (run.status !== 'running') return;
+    this.denyHostApprovalsForRun(run.id);
     const status: RunStatus =
       result?.status === 'review' ? 'done' : result?.status === 'cancelled' ? 'cancelled' : 'failed';
     run.status = status;

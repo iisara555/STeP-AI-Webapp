@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-09 · Security Hardening P0 (PR 1): Gateway Human Approval, Immediate Revocation, Policy Wiring & Indirect Prompt Injection Defense
+
+- **Gateway-enforced human approval (`SEC-001`)**: ย้ายการยืนยัน `googleWrite` จาก runtime มาบังคับที่ Gateway (`RunService.confirmHostAction` + `http.ts`) ผูกแบบ single-use กับ `(ownerId, workspaceId, sessionId, runId, canonical digest)` และขยายรายละเอียดกล่องยืนยัน (`cc`, `bcc`, target IDs, batch count, truncation indicator)
+- **Live `receiptVision` policy (`SEC-004`)**: เชื่อม `allowVision: () => adminPolicy.readSync().tools.receiptVision` และ per-email daily quota เข้าสู่ `ReceiptService` ใน `server/src/gateway/main.ts`
+- **Cascading revocation (`SEC-005`)**: เมื่อถอนสิทธิ์ผ่าน `DELETE /api/admin/invites/:email` (หรือตรวจพบใน session) ระบบจะเพิกถอน session, ปิด SSE streams ที่เปิดอยู่, ยกเลิกรันและ pending approvals, หยุด Workspace runtimes, ยกเลิกงาน Meeting ASR และล้างแคช Google token ทันที พร้อมลด default TTL ของ internal AI token จาก 7 วันเป็น 4 ชั่วโมง (max 12 ชั่วโมง)
+- **Active Assistant prompt injection defense (`SEC-007`)**: แก้บั๊ก regex `/\s+/gu`, ล้าง control chars, ครอบข้อมูลภายนอก (Gmail/Calendar/Tasks) ด้วย `<untrusted_external_data>` พร้อมปิด `autoSubmit` สำหรับรายการจากแหล่งภายนอก
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-authz-approval-revocation.test.ts`
+
 ## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
 
 - ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง

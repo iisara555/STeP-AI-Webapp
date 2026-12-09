@@ -714,7 +714,22 @@ test('a confirmed Calendar write from a run reaches Google; scheduled and finish
     const write = (sessionId: string, request: Record<string, unknown> = event) =>
       runtime.host('googleWrite', { sessionId, ...request });
 
-    assert.deepEqual(await write(run.sessionId), {
+    // SEC-001: Gateway enforces human confirmation before executing any external Google write.
+    const pendingWrite = write(run.sessionId);
+    let questions: { id: string; sessionId: string; question: string; options: string[] }[] = [];
+    for (let i = 0; i < 40 && questions.length === 0; i++) {
+      questions = await (await call('alice', 'GET', `/api/workspaces/${ws.id}/questions`)).json();
+      if (!questions.length) await new Promise((done) => setTimeout(done, 5));
+    }
+    assert.equal(questions.length, 1);
+    assert.match(questions[0].question, /แผนงานสังเคราะห์/);
+    assert.match(questions[0].question, /ta@step\.example/);
+    const confirmRes = await call('alice', 'POST', `/api/workspaces/${ws.id}/questions/${questions[0].id}`, {
+      sessionId: run.sessionId,
+      answer: 'ยืนยันดำเนินการ',
+    });
+    assert.equal(confirmRes.status, 200);
+    assert.deepEqual(await pendingWrite, {
       id: 'event_demo_1',
       htmlLink: 'https://calendar.example/event_demo_1',
     });
@@ -925,7 +940,10 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
     const mailItem = state.suggestions.find((s: any) => s.kind === 'email-reply');
     assert.equal(mailItem.priority, 'high');
     assert.ok(mailItem.preparedDraft.includes('ด่วน: ขออนุมัติกำหนดการแถลงข่าว'));
-    assert.ok(mailItem.actions.some((a: any) => a.autoSubmit === true));
+    assert.ok(mailItem.actions.every((a: any) => a.autoSubmit === false));
+    assert.ok(
+      mailItem.actions.every((a: any) => a.prompt.includes('<untrusted_external_data source="gmail">')),
+    );
 
     // Dismissing non-calendar suggestion hides it immediately and expires after 2 days.
     await active.dismiss('alice', email, mailItem.id);

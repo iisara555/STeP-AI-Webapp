@@ -18,6 +18,10 @@ export class Presence {
     this.last.set(who.userId, { userId: who.userId, email: who.email, name, at: this.now() });
   }
 
+  forget(userId: string): void {
+    this.last.delete(userId);
+  }
+
   /** Everyone seen within the window; older entries are dropped. */
   online(): OnlinePerson[] {
     const since = this.now() - this.windowMs;

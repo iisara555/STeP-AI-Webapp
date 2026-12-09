@@ -126,6 +126,13 @@ export class SessionStore {
     this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(digest(token));
   }
 
+  userIdsForEmail(email: string): string[] {
+    const rows = this.db
+      .prepare('SELECT DISTINCT user_id FROM sessions WHERE email = ?')
+      .all(email.trim().toLowerCase()) as { user_id: string }[];
+    return rows.map((r) => String(r.user_id));
+  }
+
   revokeEmail(email: string): void {
     this.db.prepare('DELETE FROM sessions WHERE email = ?').run(email.trim().toLowerCase());
   }
