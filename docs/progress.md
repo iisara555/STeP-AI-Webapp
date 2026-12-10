@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · B8/A5 revoke queued runtime admission (draft)
+
+- Runtime queue entries now carry owner identity. Revocation invalidates the owner's in-flight admission epoch and rejects queued work before waiting for run cancellation, including requests woken but not dispatched. Shutdown refuses new admission. Other users keep their slots and queue entries. Added synthetic queue/revocation regression. Fresh requests after re-invitation still rely on Gateway authentication. Durable queue, full FIFO fairness, and cancellation of a single queued run remain separate. Full CI/integration pending; no deploy.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
