@@ -14,7 +14,7 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 - [ ] Deploy clean release code to `/opt/step-ai/releases/<tag>` (owned by `root:root`, `0755`), symlink `/opt/step-ai/current`, with **zero** `.env`, `.local/`, or key files inside the release directory.
 - [ ] Store secrets in `/etc/step-ai/gateway.env`, `/etc/step-ai/ai-gateway.env`, `/etc/step-ai/sidecars.env` owned by `root:<service-group>`, mode `0640`.
 - [ ] Verify `STEP_DATA_ROOT` is owned by `step-gateway:step-gateway`, mode `0700`, on an encrypted disk/volume.
-- [ ] Verify `STEP_RUNTIME_SANDBOX=systemd` with `STEP_RUNTIME_MEMORY_MAX=1G`, `STEP_RUNTIME_CPU_QUOTA=200%`, `STEP_RUNTIME_TASKS_MAX=256`.
+- [ ] Set `STEP_REQUIRE_RUNTIME_SANDBOX=1` and verify `STEP_RUNTIME_SANDBOX=systemd` with `STEP_RUNTIME_MEMORY_MAX=1G`, `STEP_RUNTIME_CPU_QUOTA=200%`, `STEP_RUNTIME_TASKS_MAX=256`.
 
 ### B. Secrets & Authentication
 
@@ -111,3 +111,7 @@ If a regression or outage occurs after cutover:
 3. **Post-Rollback Audit:**
    - Record incident timestamp, failing release SHA, and root cause in `docs/progress.md` before attempting a new rollout.
    - Never roll back security fixes by disabling authentication, CSRF, or `STEP_RUNTIME_SANDBOX=systemd`.
+
+### MIS readiness blocker
+
+- [ ] Complete the real-runtime network migration in [runtime-sandbox.md](runtime-sandbox.md). Resource scopes do not prevent runtime access to the Host network. Do not enable MIS connectivity while the real runtime uses shared networking.
