@@ -40,7 +40,7 @@ import {
 import { openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
-import { answeredStatus } from './ask-outcome.ts';
+import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
@@ -345,6 +345,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       engine.store.save(session);
     }
     const proposalsBefore = engine.store.session(id).proposals?.length ?? 0;
+    let executedPlan = false;
     // Official-document work runs on the organization's document model for this run only, as on Desktop.
     const runModel = documentModelForRun(grant, {
       central: connectionId === 'central',
@@ -367,12 +368,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
       const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
       // An approved plan is carried out as Desktop's "ลงมือทำตามแผน" with auto-continue: up to 3 rounds, 50,000
       // tokens and 10 minutes, each round picking up the open tasks, without a new message in the conversation.
-      const carryOutPlan = () =>
-        engine.work.run(id, 'ต่อจากแผนเดิมที่ยังไม่เสร็จ', '', true, undefined, 'chat', undefined, [], {
+      const carryOutPlan = () => {
+        executedPlan = true;
+        return engine.work.run(id, 'ต่อจากแผนเดิมที่ยังไม่เสร็จ', '', true, undefined, 'chat', undefined, [], {
           workflow: 'execute',
           autoContinue: true,
           internalContinuation: true,
         });
+      };
       const afterAnswer = async () => {
         const now = engine.store.session(id);
         // A plan approved in this answer goes on by itself; an older plan waits for the employee's "ทำต่อ".
@@ -456,12 +459,15 @@ const methods: Record<string, (params: unknown) => unknown> = {
     const proposal =
       (done.proposals?.length ?? 0) > proposalsBefore ? proposalReply(done.proposals.at(-1)) : undefined;
     const answer = proposal ?? done.messages.filter((m) => m.role === 'assistant').at(-1)?.text;
-    const status = answeredStatus(done);
+    const outcome = answeredStatus(done);
+    // A partial answer can still be useful, but an executed plan is not complete until its checklist is complete.
+    const completionCode = outcome === 'review' ? planCompletionCode(done, executedPlan) : undefined;
+    const status = completionCode ? 'error' : outcome;
     return {
       sessionId: id,
       status,
       ...(answer ? { answer } : {}),
-      ...(status === 'review' ? {} : { code: done.runs?.at(-1)?.code || 'RUN_FAILED' }),
+      ...(status === 'review' ? {} : { code: completionCode || done.runs?.at(-1)?.code || 'RUN_FAILED' }),
       sources: done.loadedContext ?? [],
     };
   },
