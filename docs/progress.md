@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · A3 interactive HTML trusted-wrapper messaging (draft)
+
+- Correct the opaque outer iframe origin mismatch without wildcard artifact messages. Only the dedicated trusted wrapper retains its origin; the untrusted inner document stays opaque, with scripts only. Parent sends on iframe load and content changes; wrapper checks parent WindowProxy and configured origin. Added real Chromium regression fixture for exact-origin delivery and inner isolation. Static preview unchanged. CSP is not a complete egress barrier (including self-navigation); deployment and browser egress acceptance remain blockers. CI pending; no deploy.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1

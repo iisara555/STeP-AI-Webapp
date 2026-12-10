@@ -33,16 +33,25 @@
       (function () {
         var MAX_CHARS = 260000;
         var stage = document.getElementById('stage');
+        var parentOrigin;
+        try {
+          var configured = new URLSearchParams(window.location.search).get('parentOrigin');
+          var parsed = new URL(configured);
+          if (parsed.origin !== configured || parsed.origin === window.location.origin) return;
+          if (parsed.protocol !== 'https:' &&
+              !(parsed.protocol === 'http:' && /^(127\.0\.0\.1|localhost)$/.test(parsed.hostname))) return;
+          parentOrigin = parsed.origin;
+        } catch (_) {
+          return;
+        }
         window.addEventListener('message', function (event) {
+          if (event.source !== window.parent || event.origin !== parentOrigin) return;
           if (!event.data || event.data.type !== 'step-render-html') return;
           if (typeof event.data.html !== 'string' || event.data.html.length > MAX_CHARS) return;
           // Double-sandbox: inner iframe has allow-scripts ONLY (opaque null origin, no cookies, no storage, no network).
           stage.setAttribute('sandbox', 'allow-scripts');
           stage.srcdoc = event.data.html;
         });
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({ type: 'step-sandbox-ready' }, '*');
-        }
       })();
     </script>
   </body>
