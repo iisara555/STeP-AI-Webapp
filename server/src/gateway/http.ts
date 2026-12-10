@@ -1,3 +1,4 @@
+import { executeJournaledAction, type ExternalActionJournal } from './external-action-journal.ts';
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
@@ -77,6 +78,8 @@ export type GatewayOptions = {
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
+  /** Durable production journal; synthetic Gateway fixtures may omit it. */
+  externalActionJournal?: ExternalActionJournal;
   morningBrief?: MorningBriefService;
   assistant?: ActiveAssistant;
   authenticateAssistantDesktop?: Authenticator;
@@ -279,6 +282,8 @@ const STATUS: Record<string, number> = {
   GOOGLE_NOT_ALLOWED: 403,
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
+  EXTERNAL_ACTION_REVIEW_REQUIRED: 409,
+  EXTERNAL_ACTION_JOURNAL_UNAVAILABLE: 503,
   DRAFT_CONFLICT: 409,
   INVALID_DOCUMENT: 400,
   DOCUMENT_IMAGE_INVALID: 400,
@@ -537,7 +542,13 @@ export function createGateway(options: GatewayOptions) {
     const rechecked = cloudGoogleInvocation(request);
     if (rechecked.digest !== invocation.digest) throw new GatewayError('INVALID_GOOGLE_INPUT');
     try {
-      const data = await googleService().write(ownerId, request);
+      const data = options.externalActionJournal
+        ? await executeJournaledAction(
+            options.externalActionJournal,
+            { ownerId, workspaceId, sessionId: write.data.sessionId, runId, digest: rechecked.digest },
+            () => googleService().write(ownerId, request),
+          )
+        : await googleService().write(ownerId, request);
       audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
       return data;
     } catch (error) {

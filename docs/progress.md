@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · A4/B2 external-action journal (draft)
+
+- Persist Google write reservations in the existing Gateway RunStore before dispatch and record confirmed/uncertain outcomes. Exact invocation digest is scoped by owner/workspace/conversation; repeated payloads in that conversation are refused even after restart, without storing body, tokens or provider results. Pending writes become uncertain on restart; errors stop for human review. Production Gateway wires the journal; legacy synthetic fixtures without it retain their existing behavior. Same-session suppression is intentionally conservative (including intentional repeats); cross-session/changed payloads and manual reconciliation are not covered. Added synthetic SQLite restart, duplicate, owner isolation and failure tests. CI, end-to-end and operator reconciliation UI pending. No automatic restart or replay, no deploy.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
