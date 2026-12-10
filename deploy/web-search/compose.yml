@@ -42,7 +42,8 @@ services:
       STEP_WEB_SEARCH_HOST: 0.0.0.0
       STEP_WEB_SEARCH_PORT: '8890'
       # Shared bearer token (set in host .env, chmod 600) required on GET /search (SEC-002).
-      STEP_WEB_SEARCH_TOKEN:
+      NODE_ENV: production
+      STEP_WEB_SEARCH_TOKEN: ${STEP_WEB_SEARCH_TOKEN:?configure the search sidecar token}
     depends_on: [searxng]
     read_only: true
     tmpfs:
