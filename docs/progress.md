@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · B4 provider recovery compatibility (draft)
+
+- Retry the new Harness `PROVIDER_EMPTY_RESPONSE` and legacy `PROVIDER_STREAM_INCOMPLETE` only when no text was ever emitted. Do not silently replay partial streams even when a discard hook exists. Preserve cancellation, attempt limit and cumulative usage reporting. Tests cover both error codes, cancellation and partial output with/without discard. This is provider-call recovery only, not durable task resume or external action reconciliation. CI and end-to-end acceptance pending; no pin or deployment change.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
