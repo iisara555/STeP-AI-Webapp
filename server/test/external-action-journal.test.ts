@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { RunStore } from '../src/gateway/run-store.ts';
 import { executeJournaledAction } from '../src/gateway/external-action-journal.ts';
 
+const reviewRequired = /EXTERNAL_ACTION_REVIEW_REQUIRED/;
+const unavailable = /EXTERNAL_ACTION_JOURNAL_UNAVAILABLE/;
+
 const key = {
   ownerId: 'synthetic-alice',
   workspaceId: 'synthetic-ws',
@@ -21,7 +24,7 @@ test('A4: restart blocks confirmed and ambiguous writes without crossing tenants
   const send = async () => ++calls;
   try {
     assert.equal(await executeJournaledAction(store, key, send), 1);
-    await assert.rejects(executeJournaledAction(store, key, send), /EXTERNAL_ACTION_REVIEW_REQUIRED/);
+    await assert.rejects(executeJournaledAction(store, key, send), reviewRequired);
     const pending = { ...key, digest: 'b'.repeat(64) };
     assert.equal(store.reserveExternalAction(pending), true);
     const failed = { ...key, digest: 'c'.repeat(64) };
@@ -30,20 +33,18 @@ test('A4: restart blocks confirmed and ambiguous writes without crossing tenants
         calls++;
         throw new Error('synthetic provider timeout');
       }),
-      /EXTERNAL_ACTION_REVIEW_REQUIRED/,
+      reviewRequired,
     );
     store.close();
     store = new RunStore(join(root, 'runs.sqlite'));
     for (const action of [key, pending, failed]) {
-      await assert.rejects(
-        executeJournaledAction(store, { ...action, runId: 'resumed-run' }, send),
-        /EXTERNAL_ACTION_REVIEW_REQUIRED/,
-      );
+      const resumed = { ...action, runId: 'resumed-run' };
+      await assert.rejects(executeJournaledAction(store, resumed, send), reviewRequired);
     }
     assert.equal(calls, 2);
     assert.equal(await executeJournaledAction(store, { ...key, ownerId: 'synthetic-bob' }, send), 3);
     store.close();
-    await assert.rejects(executeJournaledAction(store, key, send), /EXTERNAL_ACTION_JOURNAL_UNAVAILABLE/);
+    await assert.rejects(executeJournaledAction(store, key, send), unavailable);
     assert.equal(calls, 3);
   } finally {
     store.close();
@@ -58,7 +59,7 @@ test('A4: concurrent identical dispatch is reserved once', async () => {
   try {
     const held = () => new Promise<void>((resolve) => (release = resolve));
     const first = executeJournaledAction(store, key, held);
-    await assert.rejects(executeJournaledAction(store, key, async () => {}), /EXTERNAL_ACTION_REVIEW_REQUIRED/);
+    await assert.rejects(executeJournaledAction(store, key, async () => {}), reviewRequired);
     release();
     await first;
   } finally {
