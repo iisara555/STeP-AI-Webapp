@@ -725,7 +725,10 @@ export function workspaceToolsHost(
           // Writes always require explicit per-action confirmation from the employee in chat (ADR 0002).
           if (!google) throw new Error('TOOL_DENIED');
           if (a.action === 'list')
-            return { account: google.grant.account, operations: googleOperations(google.grant, !google.write) };
+            return {
+              account: google.grant.account,
+              operations: googleOperations(google.grant, !google.write),
+            };
           if (
             (a.params !== undefined &&
               (typeof a.params !== 'object' || a.params === null || Array.isArray(a.params))) ||
