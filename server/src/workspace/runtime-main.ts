@@ -370,11 +370,21 @@ const methods: Record<string, (params: unknown) => unknown> = {
       // tokens and 10 minutes, each round picking up the open tasks, without a new message in the conversation.
       const carryOutPlan = () => {
         executedPlan = true;
-        return engine.work.run(id, 'ต่อจากแผนเดิมที่ยังไม่เสร็จ', '', true, undefined, 'chat', undefined, [], {
-          workflow: 'execute',
-          autoContinue: true,
-          internalContinuation: true,
-        });
+        return engine.work.run(
+          id,
+          'ต่อจากแผนเดิมที่ยังไม่เสร็จ',
+          '',
+          true,
+          undefined,
+          'chat',
+          undefined,
+          [],
+          {
+            workflow: 'execute',
+            autoContinue: true,
+            internalContinuation: true,
+          },
+        );
       };
       const afterAnswer = async () => {
         const now = engine.store.session(id);
