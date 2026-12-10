@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-10 · Pure Motion mascot V.05 (draft)
+
+- เปลี่ยนภาพสลับเฟรมเป็น SVG สีเหลืองทึบตามต้นแบบที่เจ้าของเลือก มีแววตา สะบัดหู ยืดหด และเปลี่ยนท่าต่อเนื่อง ไม่มีอุปกรณ์ตกแต่ง คงการเชื่อมสถานะผู้ช่วยและ UI เดิม
+- หยุด animation เมื่อซ่อนหน้า/offscreen และรองรับ reduced motion; ปรับ E2E ให้ตรวจ single SVG และท่านิ่ง ยังไม่ได้รัน build, CI หรือ Playwright ใน checkout จริง และยังไม่ deploy
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1

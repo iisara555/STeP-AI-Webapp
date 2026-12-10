@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type {
   ActiveAssistantAutomationId,
   ActiveAssistantSource,
@@ -6,15 +6,9 @@ import type {
 } from '@step/harness-core/contracts';
 import { onForeground } from './foreground.ts';
 import type { Host } from './host.ts';
-import mascot from './assets/step-assistant-mascot.webp';
-import greetingSprite from './assets/step-assistant-greeting.webp';
-import thinkingSprite from './assets/step-assistant-thinking.webp';
-import workingSprite from './assets/step-assistant-working.webp';
-import successSprite from './assets/step-assistant-success.webp';
-import sleepSprite from './assets/step-assistant-sleep.webp';
-import alertSprite from './assets/step-assistant-alert.webp';
-import earWiggle from './assets/step-assistant-ear-wiggle.webp';
 import './assistant-mascot.css';
+import { LiveMascotStage, type MascotActivity } from './pure-mascot';
+export type { MascotActivity } from './pure-mascot';
 import './morning-brief.css';
 
 const day = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium' });
@@ -139,17 +133,6 @@ export function useActiveAssistant(
   return { state: account && owner === account ? state : undefined, busy, update };
 }
 
-export type MascotActivity = 'idle' | 'greeting' | 'thinking' | 'working' | 'success' | 'sleep' | 'alert';
-
-const MOOD_SPRITES: Record<Exclude<MascotActivity, 'idle'>, string> = {
-  greeting: greetingSprite,
-  thinking: thinkingSprite,
-  working: workingSprite,
-  success: successSprite,
-  sleep: sleepSprite,
-  alert: alertSprite,
-};
-
 export function useMascotActivityMood({
   assistantState,
   assistantBusy,
@@ -221,257 +204,31 @@ export function useMascotActivityMood({
   return 'idle';
 }
 
-type MoodSpriteKey = Exclude<MascotActivity, 'idle'>;
-
-type StopMotionFrame = {
-  sprite: MoodSpriteKey;
-  flip?: boolean;
-  tilt?: number;
-  y?: number;
-  scale?: number;
-  ms: number;
-};
-
-const STOP_MOTION_LOOPS: Record<MascotActivity, StopMotionFrame[]> = {
-  idle: [
-    { sprite: 'alert', ms: 1650 },
-    { sprite: 'greeting', tilt: -2, ms: 1150 },
-    { sprite: 'alert', ms: 900 },
-    { sprite: 'sleep', ms: 190 }, // quick stop-motion blink
-    { sprite: 'alert', ms: 1400 },
-    { sprite: 'greeting', flip: true, tilt: 2, ms: 1150 },
-    { sprite: 'thinking', tilt: 2, ms: 1250 },
-    { sprite: 'sleep', ms: 180 }, // quick stop-motion blink
-    { sprite: 'success', y: -1.5, ms: 950 },
-  ],
-  greeting: [
-    { sprite: 'greeting', tilt: -3, y: -1.5, ms: 480 },
-    { sprite: 'greeting', flip: true, tilt: 3, y: -2, ms: 480 },
-    { sprite: 'success', y: -2.5, scale: 1.04, ms: 560 },
-    { sprite: 'greeting', tilt: -2, ms: 520 },
-  ],
-  thinking: [
-    { sprite: 'thinking', tilt: 2, ms: 950 },
-    { sprite: 'thinking', tilt: 4, y: -1.5, ms: 850 },
-    { sprite: 'thinking', flip: true, tilt: -2, ms: 950 },
-    { sprite: 'thinking', flip: true, tilt: -4, y: -1.5, ms: 850 },
-  ],
-  working: [
-    { sprite: 'working', tilt: -2, y: 0, ms: 520 },
-    { sprite: 'working', tilt: 1, y: 1.5, ms: 480 },
-    { sprite: 'working', flip: true, tilt: 2, y: 0, ms: 520 },
-    { sprite: 'working', flip: true, tilt: -1, y: 1.5, ms: 480 },
-  ],
-  success: [
-    { sprite: 'success', y: 0, scale: 1, ms: 340 },
-    { sprite: 'success', y: -3, scale: 1.05, ms: 340 },
-    { sprite: 'greeting', tilt: -3, y: -1.5, ms: 380 },
-    { sprite: 'success', y: -2.5, scale: 1.04, ms: 380 },
-  ],
-  sleep: [
-    { sprite: 'sleep', y: 0, scale: 1, ms: 1550 },
-    { sprite: 'sleep', y: 1.5, scale: 0.96, ms: 1550 },
-  ],
-  alert: [
-    { sprite: 'alert', y: 0, ms: 520 },
-    { sprite: 'alert', tilt: -3, y: -2.5, scale: 1.04, ms: 340 },
-    { sprite: 'alert', tilt: 3, y: -2.5, scale: 1.04, ms: 340 },
-    { sprite: 'alert', y: 0, ms: 820 },
-  ],
-};
-
-let spritesPreloaded = false;
-function preloadStopMotionSprites() {
-  if (spritesPreloaded || typeof window === 'undefined') return;
-  spritesPreloaded = true;
-  Object.values(MOOD_SPRITES).forEach((src) => {
-    const img = new window.Image();
-    img.src = src;
-  });
-}
-
-function reducedMotionEnabled() {
-  return (
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-  );
-}
-
-function useMascotLife({
-  active = true,
-  busy = false,
-  activity = 'idle',
-  allowWebpWiggle = false,
-  pulseKey = '',
-}: {
-  active?: boolean;
-  busy?: boolean;
-  activity?: MascotActivity;
-  allowWebpWiggle?: boolean;
-  pulseKey?: string;
-}) {
-  const stageRef = useRef<HTMLSpanElement>(null);
-  const [wiggling, setWiggling] = useState(allowWebpWiggle);
-  const [tick, setTick] = useState(0);
-  const [happy, setHappy] = useState(false);
-  const [frameIndex, setFrameIndex] = useState(0);
-
-  const effectiveMood: MascotActivity = happy
-    ? 'success'
-    : activity !== 'idle'
-      ? activity
-      : busy
-        ? 'working'
-        : !active
-          ? 'sleep'
-          : 'idle';
-
-  const frames = STOP_MOTION_LOOPS[effectiveMood];
-  const frame = frames[frameIndex % frames.length] ?? frames[0];
-
-  useEffect(() => {
-    preloadStopMotionSprites();
-  }, []);
-
-  const playWiggle = (ms = 2400) => {
-    if (!allowWebpWiggle || reducedMotionEnabled()) return;
-    setWiggling(true);
-    setTick((n) => n + 1);
-    window.setTimeout(() => setWiggling(false), ms);
-  };
-
-  useEffect(() => {
-    if (!allowWebpWiggle) return;
-    setWiggling(true);
-    setTick((n) => n + 1);
-    const timer = window.setTimeout(() => setWiggling(false), 2400);
-    return () => window.clearTimeout(timer);
-  }, [allowWebpWiggle, pulseKey]);
-
-  // Reset to first frame smoothly whenever mood switches
-  useEffect(() => {
-    setFrameIndex(0);
-  }, [effectiveMood]);
-
-  // Step frame-by-frame like stop-motion photography
-  useEffect(() => {
-    if (reducedMotionEnabled()) return;
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState === 'visible') {
-        setFrameIndex((n) => (n + 1) % frames.length);
-      }
-    }, frame.ms);
-    return () => window.clearTimeout(timer);
-  }, [frameIndex, frame.ms, frames.length, effectiveMood]);
-
-  const triggerReaction = () => {
-    setHappy(true);
-    window.setTimeout(() => setHappy(false), 1800);
-    if (allowWebpWiggle) {
-      playWiggle(2400);
-    }
-  };
-
-  return { stageRef, wiggling, tick, effectiveMood, frame, triggerReaction };
-}
-
-function LiveMascotStage({
-  width,
-  height,
-  active = true,
-  busy = false,
-  activity = 'idle',
-  allowWebpWiggle = false,
-  pulseKey = '',
-  life: externalLife,
-}: {
-  width: number;
-  height: number;
-  active?: boolean;
-  busy?: boolean;
-  activity?: MascotActivity;
-  allowWebpWiggle?: boolean;
-  pulseKey?: string;
-  life?: ReturnType<typeof useMascotLife>;
-}) {
-  const internalLife = useMascotLife({ active, busy, activity, allowWebpWiggle, pulseKey });
-  const { stageRef, wiggling, tick, effectiveMood, frame } = externalLife ?? internalLife;
-  const transforms: string[] = [];
-  if (frame.y) transforms.push(`translateY(${frame.y}px)`);
-  if (frame.tilt) transforms.push(`rotate(${frame.tilt}deg)`);
-  if (frame.flip) transforms.push('scaleX(-1)');
-  if (frame.scale && frame.scale !== 1) transforms.push(`scale(${frame.scale})`);
-  const frameTransform = transforms.length ? transforms.join(' ') : undefined;
-
-  return (
-    <span
-      ref={stageRef}
-      className="assistant-mascot-stage"
-      data-mood={effectiveMood}
-      style={{ width, height }}
-      aria-hidden="true"
-    >
-      <span className={`assistant-mascot-rig mood-${effectiveMood}`} hidden={allowWebpWiggle && wiggling}>
-        <img
-          className="assistant-mascot-frame"
-          src={MOOD_SPRITES[frame.sprite]}
-          alt=""
-          width={width}
-          height={height}
-          style={frameTransform ? { transform: frameTransform } : undefined}
-        />
-        <img
-          className="assistant-mascot-still"
-          src={mascot}
-          alt=""
-          width={width}
-          height={height}
-          hidden={allowWebpWiggle && wiggling}
-        />
-      </span>
-      {allowWebpWiggle && wiggling && (
-        <img
-          key={tick}
-          className="assistant-mascot-motion"
-          src={earWiggle}
-          alt=""
-          width={width}
-          height={height}
-        />
-      )}
-    </span>
-  );
-}
-
 function AssistantMascot({
   active,
   busy,
   activity = 'idle',
-  pulseKey,
 }: {
   active: boolean;
   busy: boolean;
   activity?: MascotActivity;
-  pulseKey: string;
 }) {
-  const life = useMascotLife({ active, busy, activity, allowWebpWiggle: true, pulseKey });
-
+  const [greeting, setGreeting] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const mood = busy ? 'thinking' : activity !== 'idle' ? activity : !active ? 'sleep' : greeting ? 'greeting' : 'idle';
   return (
     <button
       type="button"
       className="assistant-mascot assistant-mascot-hit"
       aria-label="ทักทายผู้ช่วย"
-      onClick={life.triggerReaction}
+      onClick={() => {
+        window.clearTimeout(timer.current);
+        setGreeting(true);
+        timer.current = window.setTimeout(() => setGreeting(false), 1800);
+      }}
     >
-      <LiveMascotStage
-        width={80}
-        height={58}
-        active={active}
-        busy={busy}
-        activity={activity}
-        allowWebpWiggle
-        pulseKey={pulseKey}
-        life={life}
-      />
+      <LiveMascotStage width={80} height={58} activity={mood} />
     </button>
   );
 }
@@ -562,10 +319,6 @@ export function ActiveAssistantCard({
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const headingId = useId();
-  const pulseKey = useMemo(
-    () => `${state.enabled}-${state.lastCheck?.at ?? 'none'}-${state.suggestions.length}`,
-    [state.enabled, state.lastCheck?.at, state.suggestions.length],
-  );
   const runOrDraft = (prompt: string, title?: string) => {
     if (onRun) onRun(prompt, title);
     else onDraft(prompt);
@@ -575,7 +328,7 @@ export function ActiveAssistantCard({
     <section className="morning-brief active-assistant" aria-labelledby={headingId}>
       <header className="assistant-inbox-header">
         <div className="assistant-inbox-identity">
-          <AssistantMascot active={state.enabled} busy={busy} activity={activity} pulseKey={pulseKey} />
+          <AssistantMascot active={state.enabled} busy={busy} activity={activity} />
           <div className="assistant-inbox-meta">
             <div className="assistant-inbox-status-row">
               <strong id={headingId} className="sr-only">
