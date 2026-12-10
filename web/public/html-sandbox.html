@@ -38,8 +38,11 @@
           var configured = new URLSearchParams(window.location.search).get('parentOrigin');
           var parsed = new URL(configured);
           if (parsed.origin !== configured || parsed.origin === window.location.origin) return;
-          if (parsed.protocol !== 'https:' &&
-              !(parsed.protocol === 'http:' && /^(127\.0\.0\.1|localhost)$/.test(parsed.hostname))) return;
+          if (
+            parsed.protocol !== 'https:' &&
+            !(parsed.protocol === 'http:' && /^(127\.0\.0\.1|localhost)$/.test(parsed.hostname))
+          )
+            return;
           parentOrigin = parsed.origin;
         } catch (_) {
           return;
@@ -48,7 +51,7 @@
           if (event.source !== window.parent || event.origin !== parentOrigin) return;
           if (!event.data || event.data.type !== 'step-render-html') return;
           if (typeof event.data.html !== 'string' || event.data.html.length > MAX_CHARS) return;
-          // Double-sandbox: inner iframe has allow-scripts ONLY (opaque null origin, no cookies, no storage, no network).
+          // Inner iframe has an opaque origin; CSP restricts resource loading but is not full network isolation.
           stage.setAttribute('sandbox', 'allow-scripts');
           stage.srcdoc = event.data.html;
         });

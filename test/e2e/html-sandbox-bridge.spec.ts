@@ -44,7 +44,10 @@ test('A3: trusted separate-origin wrapper receives HTML and keeps artifact opaqu
   await expect(page.frameLocator('#outer').locator('#stage')).toHaveAttribute('sandbox', 'allow-scripts');
   // A message from the artifact itself must not replace its parent's content.
   await inner.locator('#action').evaluate((el) => {
-    el.ownerDocument.defaultView?.parent.postMessage({ type: 'step-render-html', html: '<p>wrong source</p>' }, '*');
+    el.ownerDocument.defaultView?.parent.postMessage(
+      { type: 'step-render-html', html: '<p>wrong source</p>' },
+      '*',
+    );
   });
   await expect(inner.locator('#result')).toHaveText('isolated');
 });
