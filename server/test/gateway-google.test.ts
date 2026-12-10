@@ -753,6 +753,19 @@ test('a confirmed Calendar write from a run reaches Google; scheduled and finish
     // Writes are tied to a running conversation.
     await assert.rejects(write(run.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
 
+    // Continuing a previous plan is read-only externally, even with a previously connected write scope.
+    const continuation = await runs.start('alice', ws.id, {
+      text: 'ทำต่อตามแผน',
+      sessionId: run.sessionId,
+      google: { account: 'alice@step.example', services: ['calendar'] },
+      continuePlan: true,
+    });
+    assert.ok(runs.googleRun('alice', ws.id, continuation.sessionId));
+    await assert.rejects(write(continuation.sessionId), { code: 'GOOGLE_NOT_ALLOWED' });
+    runtime.answer(continuation.sessionId, 'ตรวจข้อมูลแล้ว');
+    while (runs.googleRun('alice', ws.id, continuation.sessionId))
+      await new Promise((done) => setTimeout(done, 5));
+
     // A scheduled run may read but never write: nobody is there to confirm.
     const scheduled = await runs.start('alice', ws.id, {
       text: 'สรุปนัดเช้านี้',

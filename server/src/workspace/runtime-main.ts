@@ -425,7 +425,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
             google,
             {
               read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-              ...(scheduled
+              ...(scheduled || continuePlan
                 ? {}
                 : {
                     gatewayConfirmed: true,
