@@ -14,7 +14,7 @@ const key = {
   digest: 'a'.repeat(64),
 };
 
-test('A4: confirmed and ambiguous writes cannot replay after restart; tenant scope stays separate', async () => {
+test('A4: restart blocks confirmed and ambiguous writes without crossing tenants', async () => {
   const root = await mkdtemp(join(tmpdir(), 'step-action-journal-'));
   let store = new RunStore(join(root, 'runs.sqlite'));
   let calls = 0;
@@ -56,7 +56,8 @@ test('A4: concurrent identical dispatch is reserved once', async () => {
   const store = new RunStore(join(root, 'runs.sqlite'));
   let release!: () => void;
   try {
-    const first = executeJournaledAction(store, key, () => new Promise<void>((resolve) => (release = resolve)));
+    const held = () => new Promise<void>((resolve) => (release = resolve));
+    const first = executeJournaledAction(store, key, held);
     await assert.rejects(executeJournaledAction(store, key, async () => {}), /EXTERNAL_ACTION_REVIEW_REQUIRED/);
     release();
     await first;
