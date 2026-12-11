@@ -7,6 +7,7 @@ import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
 import { workspaceInstructions, workspaceToolsHost } from '../src/workspace-tools.ts';
 import { runtimeEnv } from '../src/workspace/process-driver.ts';
 import { withGoogle } from '../src/google-tool.ts';
+import { verifyWorkbookStructure } from '../src/workbook-verification.ts';
 
 const tool = (name: string, input: string, args?: Record<string, unknown>) =>
   '```step-tool\n' + JSON.stringify({ tool: name, input, ...(args ? { args } : {}) }) + '\n```';
@@ -33,7 +34,7 @@ test('an Excel request recovers from malformed tool JSON and saves a usable work
       run: async (prompt: string, _connection: unknown, context: any) => {
         if (!context.system?.includes('Tools in this Cloud Workspace')) return 'คำตอบทั่วไป';
         if (!prompt.includes('<tool_results>')) return '```step-tool\n{"tool":"sheet_create",\n```';
-        if (!prompt.includes('required-in-spreadsheet-application'))
+        if (!prompt.includes('required-in-spreadsheet-application') || !prompt.includes('readable'))
           return tool('sheet_create', 'งบทดสอบ.xlsx', { spec });
         return 'สร้างไฟล์ งบทดสอบ.xlsx แล้ว';
       },
@@ -442,5 +443,22 @@ test('Excel and CSV files come with Desktop’s host totals, without counting th
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('B3: workbook structure verification rejects missing, reordered or extra sheets', () => {
+  const spec = { sheets: [{ name: 'A' }, { name: 'B' }] };
+  assert.deepEqual(verifyWorkbookStructure(spec, { sheets: ['A', 'B'], sheetCount: 2 }), {
+    readable: true,
+    sheetCount: 2,
+  });
+  for (const readback of [
+    null,
+    { sheets: ['A'], sheetCount: 1 },
+    { sheets: ['B', 'A'], sheetCount: 2 },
+    { sheets: ['A', 'B', 'C'], sheetCount: 3 },
+    { sheets: ['A', 'B'], sheetCount: 3 },
+  ]) {
+    assert.throws(() => verifyWorkbookStructure(spec, readback), /ARTIFACT_VERIFICATION_FAILED/);
   }
 });

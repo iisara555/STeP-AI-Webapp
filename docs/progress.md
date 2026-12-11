@@ -45,6 +45,10 @@
 
 - Managed systemd service opts into strict runtime startup requiring systemd/Bubblewrap; malformed flags and plain/unbounded runtime modes fail closed. Existing development defaults unchanged. Added configuration regression and a migration/acceptance contract for a fixed-service IPC/stream broker, isolated real runtime and staging network checks. Shared networking remains in the existing launcher; MIS stays blocked. No firewall/server changes. CI and staging pending.
 
+## 2026-12-10 · B3 workbook artifact readback gate (draft)
+
+- Before publishing an Excel created by the Webapp tool, reopen its bytes using the existing bounded sheet worker and verify the ordered sheet names/count against the validated spec. Failure/cancellation refuses publication. Success returns narrow structural verification evidence, not a claim about formula calculation, cell values or factual accuracy. Added structure-negative tests and updated synthetic Excel creation test to require verification evidence. Extra worker latency must be benchmarked. Full CI pending; no deployment.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1

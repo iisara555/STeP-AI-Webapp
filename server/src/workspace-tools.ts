@@ -35,6 +35,7 @@ import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
+import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
@@ -700,6 +701,16 @@ export function workspaceToolsHost(
           );
           await check();
           const bytes = Buffer.from(value.binary, 'base64');
+          // Reopen in the same bounded worker before publishing a downloadable file.
+          let verification;
+          try {
+            const readback = await sheetWorker(bytes, { range: 'A1' }, signal, SHEET_WORKER);
+            verification = verifyWorkbookStructure(spec, readback);
+          } catch {
+            if (signal.aborted) throw new Error('CANCELLED');
+            throw new Error('ARTIFACT_VERIFICATION_FAILED');
+          }
+          await check();
           const dir = await realpath(options.filesDir);
           const tmp = resolve(dir, `.artifact-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
           const handle = await open(tmp, 'wx', 0o600);
@@ -719,7 +730,13 @@ export function workspaceToolsHost(
           } finally {
             await unlink(tmp).catch(() => {});
           }
-          return { path: name, saved: true, bytes: bytes.length, recalculation: value.recalculation };
+          return {
+            path: name,
+            saved: true,
+            bytes: bytes.length,
+            recalculation: value.recalculation,
+            verification,
+          };
         }
         case 'google_workspace': {
           // The Gateway checks the owner's active run, saved connection and service scope before running.
