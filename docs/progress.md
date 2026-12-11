@@ -6,6 +6,21 @@
 - The web shows a Thai reason for each of the three codes and points to "ทำต่อตามแผน" on the checklist; it no longer offers "ลองอีกครั้ง" for them, since resending the request would start over instead of continuing. A plan whose remaining tasks are only `blocked` (waiting for the employee or an approver) still shows "ทำต่อตามแผน", and the runtime accepts that continuation, so the employee can answer in chat or do their part and carry on, as on Desktop; these three outcomes show in the neutral style, not as a red failure.
 - Added focused checklist tests. Full engine/HTTP/UI integration and CI pending. This is a status accounting gate, not proof of artifact correctness, automatic resume, expanded budget, or full Definition of Done. No release/deploy.
 
+## 2026-12-10 · A2 follow-up: fail-closed browser/search sidecar startup (draft)
+
+- Enforce token presence/format in production entrypoints and all non-loopback listeners, require tokens for configured services in the strict Gateway profile, and require Compose token configuration. Keep local loopback dev compatible. Do not log token values. Update production checklist with configuration and matching-token smoke requirements.
+- Added focused pure config tests. Source inspection only so far; full repo check/build/engine CI, deployed token matching and production acceptance pending. This does not remove `--share-net`, isolate the OS network or cover OCR/ASR/local model services.
+
+## 2026-12-10 · ตรวจใบเสร็จช้า: คำตอบ Haiku ถูกตัดที่ 4,096 token และ OCR ตายที่ 5 นาที
+
+- ประวัติการตรวจบน ik-node-01 (5 ธ.ค.): ใบที่ Haiku 5.5 อ่านจบใช้ราว 20 วินาที แต่ใบหนึ่งใช้ output ครบ 4,096/4,096 token ผล JSON
+  ขาดกลางคันจึงตกไป Typhoon OCR และคำขอ OCR ถูกตัดที่ 300 วินาทีพอดี (`fetch` ของ Node เลิกรอ header หลัง 5 นาที) ผลคือรอ 5 นาทีแล้วล้มเหลว
+- `server/src/gateway/receipts.ts`: คำขออ่านภาพใช้ `RECEIPT_IMAGE_MAX_TOKENS` = 12,000, คำตอบที่ `finish_reason: length` บันทึกเหตุผล
+  `image-answer-cut-off` ก่อนไป OCR, OCR เรียกผ่าน `postWithoutHeaderLimit()` (`node:http`) ที่จบด้วย `ocrTimeoutMs` เท่านั้น
+- หน้าเว็บแสดงเหตุผล "ผลอ่านภาพยาวเกินจึงถูกตัด" เพิ่มเทสต์สองข้อใน `server/test/gateway-receipts.test.ts`
+- AI gateway ตัด `max_tokens` ลงเหลือ `maxOutputTokens` ของโมเดลอ่านภาพ (`routes.images`) ค่าเริ่มต้น 8,192 ถ้าไม่ตั้ง: ก่อน deploy ต้องตรวจว่า
+  `step-read` ใน `~/step-ai-gateway/ai-gateway.json` ตั้งไว้ไม่ต่ำกว่า 12,000 (บันทึกเมื่อ 4 ธ.ค. ว่า 32,000 ยังไม่ได้ตรวจซ้ำ) คำสั่งตรวจอยู่ใน `docs/receipts.md` และตัวอย่าง config มี `step-read` + `routes.images` แล้ว
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
@@ -104,6 +119,14 @@
 - **Model Routing และ Tool Policy (`ai`)**: เพิ่มการตั้งค่า `step-chat`, `step-long`, `routes.images` (`ai-routing.json`) และการเปิด/ปิด `webBrowser`, `googleWrite`, `receiptVision` สดพร้อมกล่องยืนยันก่อนบันทึกและลง Audit
 - **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
 - ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
+
+## 2026-12-11 · VISAI OpenSpeech และพิมพ์ด้วยเสียงในแชต
+
+- เจ้าของเปลี่ยนจาก OpenThai เป็น VISAI OpenSpeech (beam 4): ตัวถอดเสียงขององค์กรใช้ VISAI เป็นค่าเริ่มต้น Typhoon เลือกได้ใน `STEP_ASR_MODEL`
+- วัดบน FLEURS ไทย 100 ประโยค: CER 7.6% เทียบ Typhoon 13.6% ความเร็วใกล้กัน ใช้ RAM ราว 4 GB (รายละเอียดใน `docs/meeting-audio.md`)
+- โมเดลโหลดค้างไว้ระหว่างมีงาน ชิ้นที่ decoder วนซ้ำอ่านใหม่ด้วยหัว CTC
+- ปุ่มไมค์อยู่ข้างปุ่มส่ง คืนข้อความให้แก้ในร่างก่อนส่ง ใช้คิวและสิทธิ์เจ้าของงานเดิม
+- รอ: วัดความเร็วบน ik-node-01 และเจ้าของพิมพ์อนุมัติก่อน deploy (`docker compose build` + `run --rm install` + `up -d asr`)
 
 ## 2026-12-07 · แถบบน iPad และรายชื่อคนออนไลน์
 
