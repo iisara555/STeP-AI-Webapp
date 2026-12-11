@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-11 · Load test ของ Gateway โดยไม่ใช้เครดิต AI
+
+- `server/src/load-test.ts` (`npm run gateway:load-test`): Gateway แยกบน loopback + ข้อมูลชั่วคราว + บัญชีสังเคราะห์ + AI จำลองที่ stream ตามความเร็วที่ตั้ง, ผู้ใช้เพิ่มทีละขั้น, รายงานต่อขั้น (error ตาม code, เวลาตอบ p50/p95, runtime, RAM, CPU), หยุดด้วยไฟล์/Ctrl+C/RAM เหลือน้อย วิธีใช้ใน [load-test.md](load-test.md)
+- ทดลองในเครื่อง cloud (bwrap, เพดาน 4): 2 คนผ่านหมด, 6 คนได้ `RUNTIME_CAPACITY` ตามเพดาน
+
 ## 2026-12-11 · เข้าเว็บได้ทั้งโดเมนโดยไม่ต้องเชิญ
 
 - เจ้าของขอให้บัญชี @step.ac.th ใช้เว็บได้โดยไม่ต้องเชิญ เพิ่ม `STEP_JOIN_DOMAINS` ใน Gateway (`server/src/gateway/domain-join.ts`): ตรวจเฉพาะ claim ที่ Google ลงชื่อ (`email_verified` จริง, โดเมนอีเมล = `hd` = โดเมนในรายการ ตรงตัว) แล้วเพิ่มอีเมลในรายชื่อเชิญครั้งแรกที่เข้า ได้สิทธิ์เท่าคนที่ถูกเชิญ ไม่ใช่ผู้ดูแล บันทึก audit `invite.auto_join` คนที่ผู้ดูแลเอาออกไปอยู่ใน `invites-removed.txt` และเข้าเองไม่ได้อีกจนกว่าจะเชิญใหม่
