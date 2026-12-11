@@ -1000,6 +1000,7 @@ const ocrReasons: Record<string, string> = {
   'model-list-unavailable': 'ตรวจความสามารถของโมเดลไม่ได้',
   'image-service-error': 'บริการ AI อ่านภาพขัดข้อง',
   'image-result-invalid': 'ผลอ่านภาพไม่อยู่ในรูปแบบที่ใช้ตรวจได้',
+  'image-answer-cut-off': 'ผลอ่านภาพยาวเกินจึงถูกตัด',
 };
 
 function receiptReadingLabel(info: ReceiptReading) {

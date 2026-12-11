@@ -25,3 +25,6 @@ export function planView(session: Pick<Session, 'workPlan' | 'longTask'>): PlanV
 /** Whether the plan still has tasks to do (not started or in progress). */
 export const openTasks = (session: Pick<Session, 'workPlan'>) =>
   (session.workPlan?.tasks || []).some((t) => t.status === 'todo' || t.status === 'doing');
+/** Whether "ทำต่อตามแผน" may run: open tasks, or blocked ones the employee may have answered since (as on Desktop). */
+export const continuableTasks = (session: Pick<Session, 'workPlan'>) =>
+  openTasks(session) || (session.workPlan?.tasks || []).some((t) => t.status === 'blocked');

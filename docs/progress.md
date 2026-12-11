@@ -4,6 +4,47 @@
 
 - Managed systemd service opts into strict runtime startup requiring systemd/Bubblewrap; malformed flags and plain/unbounded runtime modes fail closed. Existing development defaults unchanged. Added configuration regression and a migration/acceptance contract for a fixed-service IPC/stream broker, isolated real runtime and staging network checks. Shared networking remains in the existing launcher; MIS stays blocked. No firewall/server changes. CI and staging pending.
 
+## 2026-12-10 · B2 safe manual plan continuation (draft)
+
+- Existing manual continuePlan resumes persisted checklist/history; restrict Google writes at Gateway and runtime for this continuation (including normal manual continuation, not only crashes). Read grants remain scoped and the model sees only read operations; external write tasks must stay blocked until a fresh explicit request. New interactive requests retain normal per-action confirmation. This is a conservative behavior change, not automatic task resume, complete checkpointing, or verification of all tool effects. Added synthetic host and capability tests; CI pending. No deployment.
+
+## 2026-12-10 · B8/A5 revoke queued runtime admission (draft)
+
+- Runtime queue entries now carry owner identity. Revocation invalidates the owner's in-flight admission epoch and rejects queued work before waiting for run cancellation, including requests woken but not dispatched. Shutdown refuses new admission. Other users keep their slots and queue entries. Added synthetic queue/revocation regression. Fresh requests after re-invitation still rely on Gateway authentication. Durable queue, full FIFO fairness, and cancellation of a single queued run remain separate. Full CI/integration pending; no deploy.
+
+## 2026-12-10 · A4/B2 external-action journal (draft)
+
+- Persist Google write reservations in the existing Gateway RunStore before dispatch and record confirmed/uncertain outcomes. Exact invocation digest is scoped by owner/workspace/conversation; repeated payloads in that conversation are refused even after restart, without storing body, tokens or provider results. Pending writes become uncertain on restart; ambiguous errors (timeouts, 5xx/400 from Google) stop for human review, while refusals that provably wrote nothing (not connected, paused, re-login, missing scope, 401/403/429, invalid input) release the reservation and keep their own error so the same action can be retried after the fix. The journal is checked before the confirmation card: an exact action already done (or of unknown outcome) in this conversation gets a card that says so ("ทำสำเร็จไปแล้วในแชตนี้" / "ไม่แน่ใจผล ตรวจใน Google ก่อน") with "ทำซ้ำอีกครั้ง" / "ยกเลิก", so the employee can deliberately repeat it; one still in flight is refused (`EXTERNAL_ACTION_IN_PROGRESS`). The runtime turns both hold codes into a Thai note for the AI to pass on. Production Gateway wires the journal; legacy synthetic fixtures without it retain their existing behavior. Same-session suppression is intentionally conservative (including intentional repeats); cross-session/changed payloads and manual reconciliation are not covered. Added synthetic SQLite restart, duplicate, owner isolation and failure tests. CI, end-to-end and operator reconciliation UI pending. No automatic restart or replay, no deploy.
+
+## 2026-12-10 · A3 interactive HTML trusted-wrapper messaging (draft)
+
+- Correct the opaque outer iframe origin mismatch without wildcard artifact messages. Only the dedicated trusted wrapper retains its origin; the untrusted inner document stays opaque, with scripts only. Parent sends on iframe load and content changes; wrapper checks parent WindowProxy and configured origin. Added real Chromium regression fixture for exact-origin delivery and inner isolation. Static preview unchanged. CSP is not a complete egress barrier (including self-navigation); deployment and browser egress acceptance remain blockers. CI pending; no deploy.
+
+## 2026-12-10 · B4 provider recovery compatibility (draft)
+
+- Retry the new Harness `PROVIDER_EMPTY_RESPONSE` and legacy `PROVIDER_STREAM_INCOMPLETE` only when no text was ever emitted. Do not silently replay partial streams even when a discard hook exists. Preserve cancellation, attempt limit and cumulative usage reporting. Tests cover both error codes, cancellation and partial output with/without discard. This is provider-call recovery only, not durable task resume or external action reconciliation. CI and end-to-end acceptance pending; no pin or deployment change.
+
+## 2026-12-10 · B3 follow-up: truthful approved-plan outcome (draft)
+
+- Gateway previously mapped every engine `review` outcome to a successful run even if the plan still had open/blocked tasks or exhausted its continuation budget. The runtime now gates review outcomes only for plans actually executed in this request, preserves partial answers and stored checklist, and reports `PLAN_INCOMPLETE`, `PLAN_BLOCKED` or `LONG_TASK_BUDGET` through existing failure status. Unrelated chat and clarification retain their existing contract.
+- The web shows a Thai reason for each of the three codes and points to "ทำต่อตามแผน" on the checklist; it no longer offers "ลองอีกครั้ง" for them, since resending the request would start over instead of continuing. A plan whose remaining tasks are only `blocked` (waiting for the employee or an approver) still shows "ทำต่อตามแผน", and the runtime accepts that continuation, so the employee can answer in chat or do their part and carry on, as on Desktop; these three outcomes show in the neutral style, not as a red failure.
+- Added focused checklist tests. Full engine/HTTP/UI integration and CI pending. This is a status accounting gate, not proof of artifact correctness, automatic resume, expanded budget, or full Definition of Done. No release/deploy.
+
+## 2026-12-10 · A2 follow-up: fail-closed browser/search sidecar startup (draft)
+
+- Enforce token presence/format in production entrypoints and all non-loopback listeners, require tokens for configured services in the strict Gateway profile, and require Compose token configuration. Keep local loopback dev compatible. Do not log token values. Update production checklist with configuration and matching-token smoke requirements.
+- Added focused pure config tests. Source inspection only so far; full repo check/build/engine CI, deployed token matching and production acceptance pending. This does not remove `--share-net`, isolate the OS network or cover OCR/ASR/local model services.
+
+## 2026-12-10 · ตรวจใบเสร็จช้า: คำตอบ Haiku ถูกตัดที่ 4,096 token และ OCR ตายที่ 5 นาที
+
+- ประวัติการตรวจบน ik-node-01 (5 ธ.ค.): ใบที่ Haiku 5.5 อ่านจบใช้ราว 20 วินาที แต่ใบหนึ่งใช้ output ครบ 4,096/4,096 token ผล JSON
+  ขาดกลางคันจึงตกไป Typhoon OCR และคำขอ OCR ถูกตัดที่ 300 วินาทีพอดี (`fetch` ของ Node เลิกรอ header หลัง 5 นาที) ผลคือรอ 5 นาทีแล้วล้มเหลว
+- `server/src/gateway/receipts.ts`: คำขออ่านภาพใช้ `RECEIPT_IMAGE_MAX_TOKENS` = 12,000, คำตอบที่ `finish_reason: length` บันทึกเหตุผล
+  `image-answer-cut-off` ก่อนไป OCR, OCR เรียกผ่าน `postWithoutHeaderLimit()` (`node:http`) ที่จบด้วย `ocrTimeoutMs` เท่านั้น
+- หน้าเว็บแสดงเหตุผล "ผลอ่านภาพยาวเกินจึงถูกตัด" เพิ่มเทสต์สองข้อใน `server/test/gateway-receipts.test.ts`
+- AI gateway ตัด `max_tokens` ลงเหลือ `maxOutputTokens` ของโมเดลอ่านภาพ (`routes.images`) ค่าเริ่มต้น 8,192 ถ้าไม่ตั้ง: ก่อน deploy ต้องตรวจว่า
+  `step-read` ใน `~/step-ai-gateway/ai-gateway.json` ตั้งไว้ไม่ต่ำกว่า 12,000 (บันทึกเมื่อ 4 ธ.ค. ว่า 32,000 ยังไม่ได้ตรวจซ้ำ) คำสั่งตรวจอยู่ใน `docs/receipts.md` และตัวอย่าง config มี `step-read` + `routes.images` แล้ว
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
@@ -102,6 +143,14 @@
 - **Model Routing และ Tool Policy (`ai`)**: เพิ่มการตั้งค่า `step-chat`, `step-long`, `routes.images` (`ai-routing.json`) และการเปิด/ปิด `webBrowser`, `googleWrite`, `receiptVision` สดพร้อมกล่องยืนยันก่อนบันทึกและลง Audit
 - **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
 - ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
+
+## 2026-12-11 · VISAI OpenSpeech และพิมพ์ด้วยเสียงในแชต
+
+- เจ้าของเปลี่ยนจาก OpenThai เป็น VISAI OpenSpeech (beam 4): ตัวถอดเสียงขององค์กรใช้ VISAI เป็นค่าเริ่มต้น Typhoon เลือกได้ใน `STEP_ASR_MODEL`
+- วัดบน FLEURS ไทย 100 ประโยค: CER 7.6% เทียบ Typhoon 13.6% ความเร็วใกล้กัน ใช้ RAM ราว 4 GB (รายละเอียดใน `docs/meeting-audio.md`)
+- โมเดลโหลดค้างไว้ระหว่างมีงาน ชิ้นที่ decoder วนซ้ำอ่านใหม่ด้วยหัว CTC
+- ปุ่มไมค์อยู่ข้างปุ่มส่ง คืนข้อความให้แก้ในร่างก่อนส่ง ใช้คิวและสิทธิ์เจ้าของงานเดิม
+- รอ: วัดความเร็วบน ik-node-01 และเจ้าของพิมพ์อนุมัติก่อน deploy (`docker compose build` + `run --rm install` + `up -d asr`)
 
 ## 2026-12-07 · แถบบน iPad และรายชื่อคนออนไลน์
 
