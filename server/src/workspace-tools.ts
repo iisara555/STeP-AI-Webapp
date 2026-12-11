@@ -729,7 +729,13 @@ export function workspaceToolsHost(
           } finally {
             await unlink(tmp).catch(() => {});
           }
-          return { path: name, saved: true, bytes: bytes.length, recalculation: value.recalculation, verification };
+          return {
+            path: name,
+            saved: true,
+            bytes: bytes.length,
+            recalculation: value.recalculation,
+            verification,
+          };
         }
         case 'google_workspace': {
           // The Gateway checks the owner's active run, saved connection and service scope before running.

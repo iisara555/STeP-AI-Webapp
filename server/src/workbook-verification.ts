@@ -4,14 +4,15 @@
 export function verifyWorkbookStructure(spec: unknown, readback: unknown) {
   const expected = (spec as { sheets?: { name?: unknown }[] } | null)?.sheets;
   const actual = readback as { sheets?: unknown; sheetCount?: unknown } | null;
+  const names: unknown[] | undefined = Array.isArray(actual?.sheets) ? actual.sheets : undefined;
   if (
     !Array.isArray(expected) ||
     expected.length === 0 ||
     !actual ||
-    !Array.isArray(actual.sheets) ||
+    !names ||
     actual.sheetCount !== expected.length ||
-    actual.sheets.length !== expected.length ||
-    expected.some((sheet, i) => typeof sheet?.name !== 'string' || sheet.name !== actual.sheets[i])
+    names.length !== expected.length ||
+    expected.some((sheet, i) => typeof sheet?.name !== 'string' || sheet.name !== names[i])
   )
     throw new Error('ARTIFACT_VERIFICATION_FAILED');
   return { readable: true, sheetCount: expected.length };
