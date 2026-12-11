@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-11 · พิมพ์ด้วยเสียงขึ้น NETWORK_ERROR
+
+- 06:16 UTC เจ้าของกดไมค์บนเว็บแล้วขึ้น `NETWORK_ERROR` บน ik-node-01 ไม่มีงานถอดเสียงถูกสร้าง ASR/socket/nginx/Funnel ปกติ (route ตอบ 401 เมื่อไม่ login) จึงเป็นฝั่งส่งไฟล์จากเบราว์เซอร์ ซึ่ง client ตัดที่ 30 วินาทีแบบตายตัว และเซิร์ฟเวอร์ไม่บันทึกอะไรเมื่อ upload ถูกปฏิเสธหรือขาด
+- `web/src/gateway.ts`: เวลารอส่งคลิปเสียงเพิ่มตามขนาด (30 วินาที + 1 วินาทีต่อ 50 KB สูงสุด 120 วินาที) `server/src/gateway/http.ts`: log `meeting audio upload failed <code> dictation|meeting declared=<bytes> aborted=<bool>` (ไม่มีเสียงหรือชื่อผู้ใช้) ยังไม่รู้สาเหตุแน่ชัด log นี้จะบอกครั้งหน้า
+
 ## 2026-12-11 · Browser sidecar pids limit
 
 - ตัวเปิดหน้าเว็บ (browser sidecar) ตอบ 502 "Target crashed" ทุกหน้า เพราะ `pids_limit: 128` น้อยกว่าที่ Chromium ใช้จริง (~120 process/thread แล้วล่ม) วัดบน ik-node-01: 128 → 502, 512 → 200 จึงตั้งเป็น 512 (ยังเป็นเพดานกัน fork bomb) ต้องสร้าง container ใหม่ถึงจะมีผล บน ik-node-01 ใช้ `docker compose --env-file ~/step-gateway-trial/browser-sidecar.env up -d --force-recreate` ใน `deploy/browser`

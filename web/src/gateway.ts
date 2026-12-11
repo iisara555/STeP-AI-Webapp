@@ -1170,7 +1170,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               'POST',
               `/api/workspaces/${workspaceId}/meeting-audio?${query}`,
               { file: input.file },
-              input.dictation === true ? 30_000 : 10 * 60_000,
+              // A dictation clip is at most ~1.9 MB; on a slow phone uplink (~50 KB/s) that alone takes ~40 s, so the
+              // wait grows with the clip instead of cutting the upload off at a flat 30 s (seen as NETWORK_ERROR).
+              input.dictation === true
+                ? Math.min(120_000, 30_000 + Math.ceil(input.file.size / 50_000) * 1000)
+                : 10 * 60_000,
             );
             return response.json();
           }
