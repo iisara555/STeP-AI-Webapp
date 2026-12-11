@@ -133,12 +133,29 @@ export class RunStore {
     return rows.map(toRun);
   }
 
-  reserveExternalAction(key: ExternalActionKey): boolean {
+  externalActionState(key: Omit<ExternalActionKey, 'runId'>): ExternalActionState | undefined {
     if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    const row = this.db
+      .prepare(
+        `SELECT state FROM external_actions
+         WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?`,
+      )
+      .get(key.ownerId, key.workspaceId, key.sessionId, key.digest) as
+      { state: ExternalActionState } | undefined;
+    return row?.state;
+  }
+
+  reserveExternalAction(key: ExternalActionKey, repeat = false): boolean {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    // A repeat the employee confirmed replaces a settled attempt; an attempt still in flight is never replaced.
     const result = this.db
       .prepare(
         `INSERT INTO external_actions (owner_id, workspace_id, session_id, digest, run_id, state)
-         VALUES (?, ?, ?, ?, ?, 'pending') ON CONFLICT DO NOTHING`,
+         VALUES (?, ?, ?, ?, ?, 'pending') ON CONFLICT DO ${
+           repeat
+             ? "UPDATE SET run_id = excluded.run_id, state = 'pending' WHERE external_actions.state != 'pending'"
+             : 'NOTHING'
+         }`,
       )
       .run(key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
     return Number(result.changes) === 1;

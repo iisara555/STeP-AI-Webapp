@@ -100,3 +100,41 @@ test('A4: a write refused before reaching the provider keeps its error and may b
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('A4: the state is known before asking, and a repeat the employee confirmed runs once more', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-action-repeat-'));
+  const store = new RunStore(join(root, 'runs.sqlite'));
+  let calls = 0;
+  let release!: () => void;
+  try {
+    assert.equal(store.externalActionState(key), undefined);
+    assert.equal(await executeJournaledAction(store, key, async () => ++calls), 1);
+    assert.equal(store.externalActionState({ ...key, runId: 'other-run' } as never), 'confirmed');
+    assert.equal(store.externalActionState({ ...key, sessionId: 'other-chat' }), undefined);
+    const again = { ...key, runId: 'next-run' };
+    await assert.rejects(
+      executeJournaledAction(store, again, async () => ++calls),
+      reviewRequired,
+    );
+    assert.equal(await executeJournaledAction(store, again, async () => ++calls, undefined, true), 2);
+    // An attempt still in flight is never replaced, even by a confirmed repeat.
+    const inFlight = executeJournaledAction(
+      store,
+      { ...key, runId: 'third-run' },
+      () => new Promise<number>((resolve) => (release = () => resolve(++calls))),
+      undefined,
+      true,
+    );
+    assert.equal(store.externalActionState(key), 'pending');
+    await assert.rejects(
+      executeJournaledAction(store, { ...key, runId: 'fourth-run' }, async () => ++calls, undefined, true),
+      reviewRequired,
+    );
+    release();
+    assert.equal(await inFlight, 3);
+    assert.equal(calls, 3);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
