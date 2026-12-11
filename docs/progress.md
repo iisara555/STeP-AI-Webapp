@@ -15,6 +15,12 @@
 - Enforce token presence/format in production entrypoints and all non-loopback listeners, require tokens for configured services in the strict Gateway profile, and require Compose token configuration. Keep local loopback dev compatible. Do not log token values. Update production checklist with configuration and matching-token smoke requirements.
 - Added focused pure config tests. Source inspection only so far; full repo check/build/engine CI, deployed token matching and production acceptance pending. This does not remove `--share-net`, isolate the OS network or cover OCR/ASR/local model services.
 
+## 2026-12-10 · B3 follow-up: truthful approved-plan outcome (draft)
+
+- Gateway previously mapped every engine `review` outcome to a successful run even if the plan still had open/blocked tasks or exhausted its continuation budget. The runtime now gates review outcomes only for plans actually executed in this request, preserves partial answers and stored checklist, and reports `PLAN_INCOMPLETE`, `PLAN_BLOCKED` or `LONG_TASK_BUDGET` through existing failure status. Unrelated chat and clarification retain their existing contract.
+- The web shows a Thai reason for each of the three codes and points to "ทำต่อตามแผน" on the checklist; it no longer offers "ลองอีกครั้ง" for them, since resending the request would start over instead of continuing. A plan whose remaining tasks are only `blocked` (waiting for the employee or an approver) still shows "ทำต่อตามแผน", and the runtime accepts that continuation, so the employee can answer in chat or do their part and carry on, as on Desktop; these three outcomes show in the neutral style, not as a red failure.
+- Added focused checklist tests. Full engine/HTTP/UI integration and CI pending. This is a status accounting gate, not proof of artifact correctness, automatic resume, expanded budget, or full Definition of Done. No release/deploy.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1

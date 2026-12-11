@@ -85,6 +85,10 @@ import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
+
+/** Run codes for a plan that stopped part-way; the checklist's "ทำต่อตามแผน" continues it. */
+const PLAN_STOP_CODES = new Set(['PLAN_INCOMPLETE', 'PLAN_BLOCKED', 'LONG_TASK_BUDGET']);
+
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 /** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
@@ -1153,7 +1157,13 @@ export function Chat({
               </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
-              <div className={'run-status ' + (run.status === 'cancelled' ? 'neutral' : '')} role="status">
+              <div
+                className={
+                  'run-status ' +
+                  (run.status === 'cancelled' || PLAN_STOP_CODES.has(run.error_code || '') ? 'neutral' : '')
+                }
+                role="status"
+              >
                 <strong>
                   {run.status === 'cancelled'
                     ? 'หยุดงานแล้ว'
@@ -1167,29 +1177,33 @@ export function Chat({
                 <small>รหัสปัญหา: {run.error_code || run.status}</small>
               </div>
             )}
-            {run && ['failed', 'interrupted'].includes(run.status) && lastRequest && (
-              // As on Desktop: try the same request again, or put it back in the box to edit.
-              <div className="retry-row">
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    setText(lastRequest);
-                    void preview(session?.id, lastRequest);
-                  }}
-                >
-                  ลองอีกครั้ง
-                </button>
-                <button
-                  className="quiet"
-                  onClick={() => {
-                    setText(lastRequest);
-                    setTimeout(() => composer.current?.focus(), 0);
-                  }}
-                >
-                  แก้คำขอ
-                </button>
-              </div>
-            )}
+            {run &&
+              ['failed', 'interrupted'].includes(run.status) &&
+              lastRequest &&
+              // A plan that stopped part-way goes on from its checklist, not by sending the request again.
+              !PLAN_STOP_CODES.has(run.error_code || '') && (
+                // As on Desktop: try the same request again, or put it back in the box to edit.
+                <div className="retry-row">
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setText(lastRequest);
+                      void preview(session?.id, lastRequest);
+                    }}
+                  >
+                    ลองอีกครั้ง
+                  </button>
+                  <button
+                    className="quiet"
+                    onClick={() => {
+                      setText(lastRequest);
+                      setTimeout(() => composer.current?.focus(), 0);
+                    }}
+                  >
+                    แก้คำขอ
+                  </button>
+                </div>
+              )}
             <div ref={bottom} />
           </div>
           <div className="composer-area">
