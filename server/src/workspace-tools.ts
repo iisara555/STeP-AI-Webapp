@@ -34,6 +34,7 @@ import { fetchPublic, publicUrl } from '../../harness/desktop/electron/web-fetch
 import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
+import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
@@ -762,11 +763,19 @@ export function workspaceToolsHost(
             if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
               throw new Error('GOOGLE_WRITE_CANCELLED');
           }
-          return {
-            operation: target,
-            confirmed: true,
-            data: await google.write(target, params, body),
-          };
+          try {
+            return {
+              operation: target,
+              confirmed: true,
+              data: await google.write(target, params, body),
+            };
+          } catch (error) {
+            // Held back by the Gateway's action journal: tell the AI plainly, so it can tell the employee what to do.
+            const held = error instanceof Error ? EXTERNAL_ACTION_NOTES[error.message] : undefined;
+            if (held)
+              return { operation: target, written: false, code: (error as Error).message, note: held };
+            throw error;
+          }
         }
         case 'doc_outline':
         case 'doc_section': {

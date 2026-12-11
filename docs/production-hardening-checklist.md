@@ -18,6 +18,8 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 
 ### B. Secrets & Authentication
 
+- [ ] Set `STEP_REQUIRE_SIDECAR_AUTH=1` in the Production Gateway environment (or `NODE_ENV=production`). Configure matching distinct randomly generated tokens on both sides before starting any configured browser/search service. New sidecar entrypoints refuse production or non-loopback startup without a printable 32–512 character token; Compose refuses missing tokens. Length/format validation is not proof of entropy or a matching remote token: verify authenticated requests and rejection of missing/wrong tokens before accepting deployment. Local development on literal loopback may still omit tokens. OCR, ASR and local LLM remain separate review items. Rollback must not disable this production requirement.
+
 - [ ] Generate fresh, unique 32+ byte random secrets for Production (never reuse Pilot/Dev keys):
   - `STEP_GOOGLE_TOKEN_KEY=$(openssl rand -base64 32)`
   - `STEP_AI_INTERNAL_SECRET=$(openssl rand -hex 32)`
@@ -32,6 +34,7 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 
 - [ ] Issue valid TLS certificates for `ai.step.cmu.ac.th` AND `sandbox.ai.step.cmu.ac.th`.
 - [ ] Install [`deploy/production/nginx.conf`](../deploy/production/nginx.conf) and [`deploy/production/sandbox-nginx.conf`](../deploy/production/sandbox-nginx.conf).
+- [ ] Verify the dedicated sandbox origin serves only the trusted wrapper, no user content, cookies, credentials, redirects or API. Test exact-origin parent/child messaging, opaque inner isolation and browser egress with synthetic data. Do not enable interactive rendering for confidential artifacts or claim full network isolation from CSP alone.
 - [ ] Build `web/dist` with `VITE_HTML_SANDBOX_ORIGIN=https://sandbox.ai.step.cmu.ac.th` (or omit to keep Static-only Preview fail-closed).
 - [ ] Verify `https://ai.step.cmu.ac.th/html-sandbox.html` returns `404` and `https://sandbox.ai.step.cmu.ac.th/html-sandbox.html` returns `200` with `connect-src 'none'`.
 - [ ] **Lock down Port 10000:** Remove Tailscale Serve/Funnel or firewall rules exposing `:10000` directly; allow only `443/tcp` (and `80/tcp` redirect to HTTPS) on external/Tailscale interfaces.

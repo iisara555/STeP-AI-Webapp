@@ -1,6 +1,6 @@
 // Meeting transcription on the web, as Desktop's "อัดเสียงประชุม" (docs/meeting-audio.md). The recorder itself is
 // Desktop's (harness/desktop/src/meeting-recorder.tsx); this file gives it what Desktop's main process gives it:
-// the recording goes once to the Gateway, the organization's Typhoon ASR reads it on its own machine, and the
+// the recording goes once to the Gateway, the organization's ASR reads it on its own machine, and the
 // transcript comes back as a file in the person's Workspace, attached to the next request like any other file.
 import type { Attachment, DesktopAPI } from '../../harness/desktop/src/types.ts';
 import { ApiError, saveBlob, type Host } from './host.ts';
@@ -12,6 +12,7 @@ export type MeetingJob = {
   ahead?: number;
   progress?: { chunk: number; totalChunks: number; percent: number };
   file?: { name: string };
+  text?: string;
   code?: string;
 };
 
@@ -29,35 +30,53 @@ function desktopCode(code: string) {
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (signal?.aborted) finish();
+    else signal?.addEventListener('abort', finish, { once: true });
   });
+
+type AudioInput = {
+  workspace: string | null;
+  file: Blob;
+  type: string;
+  name?: string;
+  signal?: AbortSignal;
+  onUpdate?: (job: MeetingJob) => void;
+};
 
 /**
  * Sends one recording or audio file and waits for its transcript; resolves with the saved file as the chat attaches
  * files (`<workspace>/<name>`). Aborting cancels it on the server too.
  */
-export async function transcribeAudio(
-  host: Host,
-  input: {
-    workspace: string | null;
-    file: Blob;
-    type: string;
-    name?: string;
-    signal?: AbortSignal;
-    onUpdate?: (job: MeetingJob) => void;
-  },
-): Promise<{ id: string; name: string }> {
+export async function transcribeAudio(host: Host, input: AudioInput): Promise<{ id: string; name: string }> {
+  const job = await readAudio(host, input);
+  if (!job.file) throw new ApiError('AUDIO_TRANSCRIPTION_FAILED');
+  return { id: `${job.workspaceId}/${encodeURIComponent(job.file.name)}`, name: job.file.name };
+}
+
+export async function transcribeDictation(host: Host, input: AudioInput): Promise<string> {
+  const job = await readAudio(host, input, true);
+  if (!job.text) throw new ApiError('AUDIO_TRANSCRIPTION_FAILED');
+  return job.text;
+}
+
+async function readAudio(host: Host, input: AudioInput, dictation = false): Promise<MeetingJob> {
   let job = await host.call<MeetingJob>('meeting.start', {
     workspace: input.workspace,
     file: input.file,
     type: input.type,
     name: input.name,
+    dictation,
   });
   input.onUpdate?.(job);
   let misses = 0;
   while (job.status === 'queued' || job.status === 'running') {
-    await sleep(2000, input.signal);
+    await sleep(dictation ? 750 : 2000, input.signal);
     if (input.signal?.aborted) {
       await host.call('meeting.cancel', { id: job.id }).catch(() => {});
       throw new ApiError('CANCELLED');
@@ -72,8 +91,9 @@ export async function transcribeAudio(
     }
     input.onUpdate?.(job);
   }
-  if (job.status !== 'done' || !job.file) throw new ApiError(job.code ?? 'AUDIO_TRANSCRIPTION_FAILED');
-  return { id: `${job.workspaceId}/${encodeURIComponent(job.file.name)}`, name: job.file.name };
+  if (input.signal?.aborted) throw new ApiError('CANCELLED');
+  if (job.status !== 'done') throw new ApiError(job.code ?? 'AUDIO_TRANSCRIPTION_FAILED');
+  return job;
 }
 
 /** What Desktop's useMeetingRecorder calls on `api`, answered by the Gateway instead of Desktop's main process. */

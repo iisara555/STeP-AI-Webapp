@@ -1,3 +1,9 @@
+import {
+  executeJournaledAction,
+  NOT_APPLIED_GOOGLE_WRITE_CODES,
+  repeatWarning,
+  type ExternalActionJournal,
+} from './external-action-journal.ts';
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
@@ -77,6 +83,8 @@ export type GatewayOptions = {
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
   google?: GoogleService;
+  /** Durable production journal; synthetic Gateway fixtures may omit it. */
+  externalActionJournal?: ExternalActionJournal;
   morningBrief?: MorningBriefService;
   assistant?: ActiveAssistant;
   authenticateAssistantDesktop?: Authenticator;
@@ -279,6 +287,9 @@ const STATUS: Record<string, number> = {
   GOOGLE_NOT_ALLOWED: 403,
   GOOGLE_SERVICE_ERROR: 502,
   GOOGLE_RESULT_TOO_LARGE: 502,
+  EXTERNAL_ACTION_REVIEW_REQUIRED: 409,
+  EXTERNAL_ACTION_IN_PROGRESS: 409,
+  EXTERNAL_ACTION_JOURNAL_UNAVAILABLE: 503,
   DRAFT_CONFLICT: 409,
   INVALID_DOCUMENT: 400,
   DOCUMENT_IMAGE_INVALID: 400,
@@ -500,11 +511,23 @@ export function createGateway(options: GatewayOptions) {
       });
       throw new GatewayError('UNAUTHENTICATED');
     }
+    // Checked before the card, so the employee is never asked to confirm something that would then be refused: an
+    // exact action already done (or of unknown outcome) in this conversation gets a card that says so instead.
+    const actionKey = {
+      ownerId,
+      workspaceId,
+      sessionId: write.data.sessionId,
+      runId,
+      digest: invocation.digest,
+    };
+    const prior = options.externalActionJournal?.externalActionState(actionKey);
+    if (prior === 'pending') throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
     const confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
+    const approveValue = prior ? 'ทำซ้ำอีกครั้ง' : 'ยืนยันดำเนินการ';
     const approved = await runs.confirmHostAction(ownerId, workspaceId, write.data.sessionId, runId, {
-      question: confirmPrompt,
-      options: ['ยืนยันดำเนินการ', 'ยกเลิก'],
-      approveValue: 'ยืนยันดำเนินการ',
+      question: prior ? `${repeatWarning(prior)}\n${confirmPrompt}` : confirmPrompt,
+      options: [approveValue, 'ยกเลิก'],
+      approveValue,
       digest: invocation.digest,
     });
     if (!approved) {
@@ -538,7 +561,15 @@ export function createGateway(options: GatewayOptions) {
     const rechecked = cloudGoogleInvocation(request);
     if (rechecked.digest !== invocation.digest) throw new GatewayError('INVALID_GOOGLE_INPUT');
     try {
-      const data = await googleService().write(ownerId, request);
+      const data = options.externalActionJournal
+        ? await executeJournaledAction(
+            options.externalActionJournal,
+            actionKey,
+            () => googleService().write(ownerId, request),
+            (error) => error instanceof GatewayError && NOT_APPLIED_GOOGLE_WRITE_CODES.has(error.code),
+            Boolean(prior),
+          )
+        : await googleService().write(ownerId, request);
       audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
       return data;
     } catch (error) {
@@ -1649,7 +1680,11 @@ export function createGateway(options: GatewayOptions) {
         const type = query.get('type') ?? '';
         const name = query.get('name') ?? undefined;
         if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
-        const job = await meetingAudio.start(who.userId, params[0], req, { type, name });
+        const job = await meetingAudio.start(who.userId, params[0], req, {
+          type,
+          name,
+          dictation: query.get('mode') === 'dictation',
+        });
         res.statusCode = 202;
         return job;
       },

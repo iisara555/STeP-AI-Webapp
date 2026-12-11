@@ -16,8 +16,18 @@
       "price": { "input": 2, "output": 10 },
       "maxOutputTokens": 32000,
       "contextWindow": 128000
+    },
+    {
+      "id": "step-read",
+      "label": "อ่านภาพและใบเสร็จ",
+      "upstream": "anthropic/claude-haiku-5.5",
+      "price": { "input": 0.1, "output": 0.5 },
+      "maxOutputTokens": 32000,
+      "contextWindow": 128000,
+      "vision": true
     }
   ],
+  "routes": { "images": "step-read" },
   "imageModels": [],
   "providers": ["google-vertex", "amazon-bedrock"],
   "budget": {
