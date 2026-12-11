@@ -5,6 +5,7 @@
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Run, RunStatus } from './runs.ts';
+import type { ExternalActionKey, ExternalActionState } from './external-action-journal.ts';
 
 type RunRow = {
   id: string;
@@ -41,7 +42,18 @@ export class RunStore {
       );
       CREATE INDEX IF NOT EXISTS idx_runs_owner_ws ON runs (owner_id, workspace_id, started_at DESC);
       CREATE INDEX IF NOT EXISTS idx_runs_status ON runs (status);
+      CREATE TABLE IF NOT EXISTS external_actions (
+        owner_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'confirmed', 'uncertain')),
+        PRIMARY KEY (owner_id, workspace_id, session_id, digest)
+      );
     `);
+    // A crash may occur after the provider accepted a write but before we recorded its result.
+    this.db.exec("UPDATE external_actions SET state = 'uncertain' WHERE state = 'pending'");
     // Any run still marked `running` when the Gateway starts was interrupted by a restart or crash.
     this.db
       .prepare(
@@ -119,6 +131,57 @@ export class RunStore {
       )
       .all(ownerId, workspaceId, limit) as RunRow[];
     return rows.map(toRun);
+  }
+
+  externalActionState(key: Omit<ExternalActionKey, 'runId'>): ExternalActionState | undefined {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    const row = this.db
+      .prepare(
+        `SELECT state FROM external_actions
+         WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?`,
+      )
+      .get(key.ownerId, key.workspaceId, key.sessionId, key.digest) as
+      { state: ExternalActionState } | undefined;
+    return row?.state;
+  }
+
+  reserveExternalAction(key: ExternalActionKey, repeat = false): boolean {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    // A repeat the employee confirmed replaces a settled attempt; an attempt still in flight is never replaced.
+    const result = this.db
+      .prepare(
+        `INSERT INTO external_actions (owner_id, workspace_id, session_id, digest, run_id, state)
+         VALUES (?, ?, ?, ?, ?, 'pending') ON CONFLICT DO ${
+           repeat
+             ? "UPDATE SET run_id = excluded.run_id, state = 'pending' WHERE external_actions.state != 'pending'"
+             : 'NOTHING'
+         }`,
+      )
+      .run(key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
+    return Number(result.changes) === 1;
+  }
+
+  settleExternalAction(key: ExternalActionKey, state: Exclude<ExternalActionState, 'pending'>): void {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    const result = this.db
+      .prepare(
+        `UPDATE external_actions SET state = ?
+         WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?
+           AND run_id = ? AND state = 'pending'`,
+      )
+      .run(state, key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
+    if (Number(result.changes) !== 1) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+  }
+
+  releaseExternalAction(key: ExternalActionKey): void {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    this.db
+      .prepare(
+        `DELETE FROM external_actions
+         WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?
+           AND run_id = ? AND state = 'pending'`,
+      )
+      .run(key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
   }
 
   close(): void {

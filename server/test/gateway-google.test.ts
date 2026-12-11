@@ -13,6 +13,7 @@ import { createGateway } from '../src/gateway/http.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
 import { RunService } from '../src/gateway/runs.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
+import { RunStore } from '../src/gateway/run-store.ts';
 import { heldDriver } from './support/held-driver.ts';
 
 const CLIENT = 'synthetic-client.apps.googleusercontent.com';
@@ -988,6 +989,90 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
     server.closeAllConnections();
     server.close();
     await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('A4: the same Google write again in a chat says it was done before, and runs only if the employee repeats it', async () => {
+  const scope =
+    'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events';
+  const { dataRoot, service, audit, google } = await setup(fakeGoogle({ scope }));
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const journal = new RunStore(join(dataRoot, 'runs.sqlite'));
+  const server = createGateway({
+    manager,
+    runs,
+    authenticate,
+    audit: (e) => audit.push(e),
+    google: service,
+    externalActionJournal: journal,
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(base + path, {
+      method,
+      headers: { authorization: 'Bearer alice', 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const event = {
+    operation: 'calendar.createEvent',
+    params: { calendarId: 'primary' },
+    body: {
+      summary: 'นัดซ้ำสังเคราะห์',
+      start: '2026-12-08T14:00:00+07:00',
+      end: '2026-12-08T15:00:00+07:00',
+    },
+  };
+  const posts = () => google.calls.filter((c) => c.url.includes('/events') && c.body).length;
+  try {
+    await connect(service, ['calendar']);
+    const ws = await (await call('POST', '/api/workspaces', { name: 'งาน' })).json();
+    const run = await (await call('POST', `/api/workspaces/${ws.id}/runs`, { text: 'ลงนัดให้หน่อย' })).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    const confirm = async (answer: string) => {
+      // Settled into a value at once, so a refusal is never an unhandled rejection while the card is answered.
+      const pending = runtime.host('googleWrite', { sessionId: run.sessionId, ...event }).then(
+        () => 'written',
+        (error: { code?: string }) => error.code,
+      );
+      let questions: { id: string; question: string; options: string[] }[] = [];
+      for (let i = 0; i < 40 && questions.length === 0; i++) {
+        questions = await (await call('GET', `/api/workspaces/${ws.id}/questions`)).json();
+        if (!questions.length) await new Promise((done) => setTimeout(done, 5));
+      }
+      assert.equal(questions.length, 1);
+      await call('POST', `/api/workspaces/${ws.id}/questions/${questions[0].id}`, {
+        sessionId: run.sessionId,
+        answer,
+      });
+      return { question: questions[0], result: pending };
+    };
+    const first = await confirm('ยืนยันดำเนินการ');
+    assert.deepEqual(first.question.options, ['ยืนยันดำเนินการ', 'ยกเลิก']);
+    assert.equal(await first.result, 'written');
+    assert.equal(posts(), 1);
+
+    const declined = await confirm('ยกเลิก');
+    assert.match(declined.question.question, /ทำสำเร็จไปแล้วในแชตนี้/);
+    assert.deepEqual(declined.question.options, ['ทำซ้ำอีกครั้ง', 'ยกเลิก']);
+    assert.equal(await declined.result, 'GOOGLE_WRITE_CANCELLED');
+    assert.equal(posts(), 1);
+
+    const repeated = await confirm('ทำซ้ำอีกครั้ง');
+    assert.equal(await repeated.result, 'written');
+    assert.equal(posts(), 2);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    journal.close();
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
