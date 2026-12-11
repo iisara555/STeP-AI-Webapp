@@ -6,6 +6,11 @@
 - เจ้าของ (คอม Chrome Wi-Fi) บอกว่า error เด้งทันทีที่กดไมค์ จึงเป็น `getUserMedia` ปฏิเสธ (ไม่ได้อนุญาตไมค์ ไม่มีไมค์ หรือไมค์ถูกโปรแกรมอื่นใช้) แต่ `ErrorNotice` แสดง error ที่ไม่ใช่รหัสทุกตัวเป็น `NETWORK_ERROR` แม้แต่ข้อความไทยที่ `DictationButton` ตั้งไว้ แก้: `micError()` แปลงเป็น `AUDIO_MIC_DENIED` / `AUDIO_MIC_UNAVAILABLE` / `AUDIO_MIC_BUSY` / `AUDIO_RECORD_FAILED` พร้อมคำอธิบายไทยใน `errorView`
 - `web/src/gateway.ts`: เวลารอส่งคลิปเสียงเพิ่มตามขนาด (30 วินาที + 1 วินาทีต่อ 50 KB สูงสุด 120 วินาที) `server/src/gateway/http.ts`: log `meeting audio upload failed <code> dictation|meeting declared=<bytes> aborted=<bool>` (ไม่มีเสียงหรือชื่อผู้ใช้) ยังไม่รู้สาเหตุแน่ชัด log นี้จะบอกครั้งหน้า
 
+## 2026-12-11 · AI gateway ถามซ้ำเมื่อผู้ให้บริการพังกลาง stream
+
+- เว็บ :10000 ขึ้น `PROVIDER_REQUEST_FAILED` 06:09 UTC: log บน ik-node-01 แสดงว่า step-chat (DeepSeek V4.1 Flash) ตอบ 200 แล้วส่ง event error กลาง stream หลัง ~46 วินาที ไม่ใช่ key เครดิต sandbox หรือ deploy วันนี้ เดิม gateway ส่ง error ต่อเฉย ๆ บันทึกเป็น `ok` และไม่มี log
+- `server/src/ai-proxy/proxy.ts`: error ที่มาก่อนข้อความคำตอบถูกเก็บไว้แล้วถามซ้ำหลัง response เดิม (โมเดลเดิม 1 รอบ แล้ว `fallback`/`emptyAnswerFallback`) บันทึก `error` และ log `ai stream error …` ทดสอบด้วย OpenRouter ปลอมใน `server/test/ai-proxy.test.ts` deploy ต้องให้เจ้าของอนุมัติ (checkout + restart step-ai-gateway ไม่ต้องแก้ config)
+
 ## 2026-12-11 · Browser sidecar pids limit
 
 - ตัวเปิดหน้าเว็บ (browser sidecar) ตอบ 502 "Target crashed" ทุกหน้า เพราะ `pids_limit: 128` น้อยกว่าที่ Chromium ใช้จริง (~120 process/thread แล้วล่ม) วัดบน ik-node-01: 128 → 502, 512 → 200 จึงตั้งเป็น 512 (ยังเป็นเพดานกัน fork bomb) ต้องสร้าง container ใหม่ถึงจะมีผล บน ik-node-01 ใช้ `docker compose --env-file ~/step-gateway-trial/browser-sidecar.env up -d --force-recreate` ใน `deploy/browser`
