@@ -16,6 +16,14 @@ ik-node-01 สำรองเมื่อ AI อ่านไม่ได้ (ก
   หาก listing ขัดข้อง ระบบจะตรวจใหม่ในคำขอถัดไป
 - AI ล้ม (`AI_SERVICE_ERROR`) หรือคำตอบผิดรูป (`RECEIPT_AI_INVALID`) และมี `STEP_OCR_URL` อยู่ ใบนั้นอ่านด้วย OCR ต่อทันที
   ส่วนโควตา AI หมด (`AI_QUOTA`) จบที่นั่น เพราะทางข้อความก็ใช้โควตาเดียวกัน
+- คำขออ่านภาพให้ AI ตอบได้ถึง 12,000 token (`RECEIPT_IMAGE_MAX_TOKENS`): ผลภาษาไทย 13 หัวข้อเคยเกิน 4,096 จน JSON
+  ขาดกลางคันแล้วตกไป OCR คำตอบที่หยุดเพราะเพดาน (`finish_reason: length`) ไปอ่านด้วย OCR ต่อ เหตุผลแสดงว่า "ผลอ่านภาพยาวเกินจึงถูกตัด"
+  AI gateway ตัดคำขอลงเหลือ `maxOutputTokens` ของโมเดลที่อ่านภาพจริง (`routes.images` เช่น `step-read`) ถ้าไม่ได้ตั้งค่าไว้
+  จะเป็น 8,192 (`server/src/ai-proxy/config.ts`) จึงต้องตั้ง `maxOutputTokens` ของโมเดลนั้นใน `ai-gateway.json` ให้ไม่ต่ำกว่า
+  12,000 (ตัวอย่างใน `deploy/ai-gateway/ai-gateway.example.json` ใช้ 32,000) ไม่อย่างนั้นใบยาวจะยังถูกตัดที่ 8,192 แล้วตกไป OCR
+  ตรวจก่อน deploy: `node -e 'const c=require(process.argv[1]);const id=c.routes?.images;console.log(id,c.models.find(m=>m.id===id)?.maxOutputTokens??8192)' ~/step-ai-gateway/ai-gateway.json`
+- Gateway เรียก OCR ด้วย `node:http` ไม่ใช่ `fetch` ของ Node ซึ่งเลิกรอเมื่อ 5 นาทียังไม่ได้ header ตอบกลับ (OCR ส่ง header
+  ตอนอ่านเสร็จ) จึงรอได้ถึงเพดานของ OCR เอง 16 นาที
 - ภาพไปที่ AI แบบ ZDR (gateway บังคับ `zdr:true`, `data_collection:'deny'`) ชื่อไฟล์จริงไม่ออกจาก Gateway (ใช้
   `receipt.<นามสกุล>`) ชนิดไฟล์ดูจาก byte แรก ไม่เชื่อชื่อหรือ header ปิดทางภาพด้วย `STEP_RECEIPT_VISION=off`
 - ใบเสร็จต้องเป็นไฟล์ในเอกสารของคนนั้น (Workspace `files/`) เว็บส่งสำเนาที่ปรับภาพแล้วมากับคำขอ ต้นฉบับไม่ถูกแก้

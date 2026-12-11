@@ -529,3 +529,18 @@ test('overlapping updates of one Workspace record do not fail each other', async
     assert.equal((await manager.get('alice', w.id)).name, 'พร้อมกัน');
   });
 });
+
+test('A1: explicitly managed production refuses plain and unbounded sandbox runtimes', () => {
+  for (const sandbox of [undefined, 'none', 'bwrap']) {
+    assert.throws(
+      () => runtimeSandboxConfig({ STEP_RUNTIME_SANDBOX: sandbox, STEP_REQUIRE_RUNTIME_SANDBOX: '1' }),
+      /PRODUCTION_RUNTIME_SANDBOX_REQUIRED/,
+    );
+  }
+  assert.equal(
+    runtimeSandboxConfig({ STEP_RUNTIME_SANDBOX: 'systemd', STEP_REQUIRE_RUNTIME_SANDBOX: '1' }).sandbox,
+    'systemd',
+  );
+  assert.throws(() => runtimeSandboxConfig({ STEP_REQUIRE_RUNTIME_SANDBOX: 'yes' }));
+  assert.equal(runtimeSandboxConfig({}).sandbox, 'none');
+});

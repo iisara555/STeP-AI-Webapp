@@ -238,3 +238,48 @@ test('PERF-001: RunStore persists runs across Gateway restart and marks in-fligh
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('B8/A5: revocation rejects queued work before it can acquire a freed runtime slot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-perf-revoke-queue-'));
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  let calls = 0;
+  const manager = new RuntimeManager({
+    dataRoot: root,
+    maxRunning: 1,
+    queueTimeoutMs: 5000,
+    driver: fakeDriver({
+      onCall: async () => {
+        if (++calls === 1) await hold;
+        return { sessionId: 'synthetic' };
+      },
+    }),
+  });
+  try {
+    const a = await manager.create('alice', { name: 'A' });
+    const b = await manager.create('bob', { name: 'B' });
+    const c = await manager.create('carol', { name: 'C' });
+    const first = manager.newConversation('alice', a.id);
+    for (let i = 0; i < 100 && manager.stats().busy < 1; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(manager.stats().busy, 1);
+    const revoked = assert.rejects(manager.newConversation('bob', b.id), { code: 'UNAUTHENTICATED' });
+    const allowed = manager.newConversation('carol', c.id);
+    for (let i = 0; i < 100 && manager.stats().queued < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(manager.stats().queued, 2);
+    manager.cancelQueuedUser('bob');
+    await revoked;
+    assert.equal(manager.stats().queued, 1);
+    release();
+    await Promise.all([first, allowed]);
+    assert.equal(calls, 2);
+    assert.equal(manager.stats().queued, 0);
+  } finally {
+    release();
+    await manager.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});

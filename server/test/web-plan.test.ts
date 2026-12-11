@@ -7,7 +7,7 @@ import { Store } from '../../harness/desktop/electron/store.ts';
 import type { Harness } from '../../harness/desktop/electron/service.ts';
 import type { WorkPlan } from '../../harness/desktop/src/types.ts';
 import { PLAN_APPROVE, PLAN_REVISE, planQuestion, workspaceToolsHost } from '../src/workspace-tools.ts';
-import { openTasks, planView } from '../src/workspace/plan-view.ts';
+import { continuableTasks, openTasks, planView } from '../src/workspace/plan-view.ts';
 
 // Phase 4 of the long-chat plan: on the web, an AI plan is approved on a question card, kept on the conversation as
 // Desktop keeps session.workPlan, and its progress reaches the web's checklist; open tasks are carried on later.
@@ -109,4 +109,14 @@ test('the approval question fits the question card and a conversation without a 
     })!.run,
     { status: 'budget', rounds: 3, maxRounds: 3, reason: 'budget' },
   );
+});
+
+test('a plan whose only open tasks are blocked can still be continued after the employee answers', () => {
+  const plan = (statuses: string[]) => ({
+    workPlan: { goal: 'g', approvedAt: 'x', tasks: statuses.map((status) => ({ title: 't', status })) },
+  });
+  assert.equal(openTasks(plan(['done', 'blocked']) as never), false);
+  assert.equal(continuableTasks(plan(['done', 'blocked']) as never), true);
+  assert.equal(continuableTasks(plan(['done', 'todo']) as never), true);
+  assert.equal(continuableTasks(plan(['done', 'done']) as never), false);
 });

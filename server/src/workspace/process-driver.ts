@@ -91,6 +91,11 @@ export function runtimeSandboxConfig(env: Record<string, string | undefined>) {
   const sandbox = (env.STEP_RUNTIME_SANDBOX || 'none').trim();
   if (sandbox !== 'none' && sandbox !== 'bwrap' && sandbox !== 'systemd')
     throw new Error('STEP_RUNTIME_SANDBOX ต้องเป็น none, bwrap หรือ systemd');
+  // Explicit production contract: never silently start an unsandboxed workspace.
+  const required = env.STEP_REQUIRE_RUNTIME_SANDBOX;
+  if (required !== undefined && required !== '0' && required !== '1')
+    throw new Error('STEP_REQUIRE_RUNTIME_SANDBOX ต้องเป็น 0 หรือ 1');
+  if (required === '1' && sandbox !== 'systemd') throw new Error('PRODUCTION_RUNTIME_SANDBOX_REQUIRED');
   const memoryMax = (env.STEP_RUNTIME_MEMORY_MAX || DEFAULT_RUNTIME_LIMITS.memoryMax).trim();
   const cpuQuota = (env.STEP_RUNTIME_CPU_QUOTA || DEFAULT_RUNTIME_LIMITS.cpuQuota).trim();
   const tasksMax = Number(env.STEP_RUNTIME_TASKS_MAX || DEFAULT_RUNTIME_LIMITS.tasksMax);

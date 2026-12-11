@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { Document, Packer, Paragraph } from 'docx';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
@@ -492,8 +492,7 @@ test('a personal Skill can be imported and selected only from the composer slash
   await expect(page.locator('.skill-chip')).toHaveCount(0);
 });
 
-test('records through the browser and saves the transcript to the signed-in workspace', async ({ page }) => {
-  await signInCloud(page);
+async function syntheticMic(page: Page) {
   await page.addInitScript(() => {
     // Give the native MediaRecorder a real audio track without depending on a runner's capture device.
     navigator.mediaDevices.getUserMedia = async () => {
@@ -506,28 +505,65 @@ test('records through the browser and saves the transcript to the signed-in work
       return capture.stream;
     };
   });
-  await page.goto(APP);
-  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
-  await composer.fill('/meeting-summary');
-  await page.getByRole('option', { name: /สรุป.*ประชุม/ }).click();
-  await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
-  await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
+}
 
-  const completed = page.waitForResponse(async (response) => {
-    if (!response.ok() || !/\/api\/meeting-audio\/aud_[a-f0-9]+$/.test(response.url())) return false;
-    return (await response.json()).status === 'done';
-  });
-  await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
-  const job = await (await completed).json();
-  await expect(page.getByRole('button', { name: /นำไฟล์ออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+test(
+  'records through the browser and saves the transcript to the signed-in workspace',
+  { tag: '@all-viewports' },
+  async ({ page }, info) => {
+    await signInCloud(page, `e2e-meeting-${info.project.name}`);
+    await syntheticMic(page);
+    await page.goto(APP);
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await composer.fill('/meeting-summary');
+    await page.getByRole('option', { name: /สรุป.*ประชุม/ }).click();
+    await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
+    await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
 
-  const transcript = await page.request.get(
-    `${GATEWAY}/api/workspaces/${job.workspaceId}/files/${encodeURIComponent(job.file.name)}`,
-    { headers: { Origin: APP, 'X-Step-Request': '1' } },
-  );
-  expect(transcript.ok()).toBe(true);
-  expect(await transcript.text()).toContain('ทดสอบบันทึกการประชุม');
-});
+    const completed = page.waitForResponse(async (response) => {
+      if (!response.ok() || !/\/api\/meeting-audio\/aud_[a-f0-9]+$/.test(response.url())) return false;
+      return (await response.json()).status === 'done';
+    });
+    await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
+    const job = await (await completed).json();
+    await expect(page.getByRole('button', { name: /นำไฟล์ออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+
+    const transcript = await page.request.get(
+      `${GATEWAY}/api/workspaces/${job.workspaceId}/files/${encodeURIComponent(job.file.name)}`,
+      { headers: { Origin: APP, 'X-Step-Request': '1' } },
+    );
+    expect(transcript.ok()).toBe(true);
+    expect(await transcript.text()).toContain('ทดสอบบันทึกการประชุม');
+  },
+);
+
+test(
+  'dictates from the send controls into the existing draft without sending',
+  { tag: '@all-viewports' },
+  async ({ page }, info) => {
+    await signInCloud(page, `e2e-dictation-${info.project.name}`);
+    await syntheticMic(page);
+    await page.goto(APP);
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await composer.fill('ข้อความเดิม');
+    const sendControls = page.locator('.composer-submit');
+    const mic = sendControls.getByRole('button', { name: 'พิมพ์ด้วยเสียง' });
+    let sent = false;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/runs')) sent = true;
+    });
+    await mic.click();
+    const stop = sendControls.getByRole('button', { name: 'หยุดบันทึกเสียง' });
+    await expect(stop).toHaveAttribute('aria-pressed', 'true');
+    await expect(sendControls.getByRole('button', { name: 'ส่งคำขอ' })).toBeDisabled();
+    await page.waitForTimeout(350);
+    await stop.click();
+    await expect(composer).toHaveValue('ข้อความเดิม\nทดสอบบันทึกการประชุม');
+    await expect(sendControls.getByRole('button', { name: 'ส่งคำขอ' })).toBeEnabled();
+    await expect(page.locator('.composer-files')).toHaveCount(0);
+    expect(sent).toBe(false);
+  },
+);
 
 test(
   'receipt history on mobile shows the actual reader, model and elapsed time',

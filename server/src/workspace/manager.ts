@@ -81,6 +81,7 @@ type Live = {
 };
 
 type SlotWaiter = {
+  ownerId: string;
   wake: () => void;
   fail: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -99,6 +100,8 @@ export class RuntimeManager {
   private readonly live = new Map<string, Live>();
   private readonly activeCalls = new Map<string, number>();
   private readonly waiters: SlotWaiter[] = [];
+  private readonly admissionEpochs = new Map<string, number>();
+  private closing = false;
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
   private readonly listeners = new Map<string, Set<(event: RuntimeEvent) => void>>();
   private readonly dataRoot: string;
@@ -167,16 +170,27 @@ export class RuntimeManager {
 
   /** Starts the runtime, or resumes it from its folder after a stop, idle stop or crash. */
   async start(actor: string, workspaceId: string): Promise<Workspace> {
+    const epoch = this.admissionEpoch(actor);
     const record = await readRecord(this.dataRoot, actor, workspaceId);
-    return this.withActivity(this.key(record), () => this.startRecord(record));
+    return this.withActivity(this.key(record), () => this.startRecord(record, epoch));
   }
 
-  private async startRecord(record: WorkspaceRecord, deadline?: number): Promise<Workspace> {
+  private admissionEpoch(actor: string) {
+    return this.admissionEpochs.get(actor) ?? 0;
+  }
+
+  private checkAdmission(actor: string, epoch: number) {
+    if (this.closing) throw new WorkspaceError('RUNTIME_CAPACITY');
+    if (epoch !== this.admissionEpoch(actor)) throw new WorkspaceError('UNAUTHENTICATED');
+  }
+
+  private async startRecord(record: WorkspaceRecord, epoch: number, deadline?: number): Promise<Workspace> {
+    this.checkAdmission(record.ownerId, epoch);
     const key = this.key(record);
     const current = this.live.get(key);
     if (current?.stopping) {
       await current.stopping;
-      return this.startRecord(record, deadline);
+      return this.startRecord(record, epoch, deadline);
     }
     if (current?.state === 'running') return this.touchRecord(record, current);
     if (current?.starting) {
@@ -198,11 +212,11 @@ export class RuntimeManager {
           if (remaining <= 0 || this.waiters.length >= this.maxQueued) {
             throw new WorkspaceError('RUNTIME_CAPACITY');
           }
-          await this.waitForSlot(remaining);
-          return this.startRecord(record, until);
+          await this.waitForSlot(record.ownerId, remaining);
+          return this.startRecord(record, epoch, until);
         }
       }
-      return this.startRecord(record, deadline);
+      return this.startRecord(record, epoch, deadline);
     }
     const entry: Live = { state: 'starting', lastActive: this.now(), lastSavedAt: 0, busy: 0 };
     this.live.set(key, entry);
@@ -254,8 +268,21 @@ export class RuntimeManager {
     return this.view(record);
   }
 
+  /** Invalidate all pending admissions before waiting for cancellation of already dispatched runs. */
+  cancelQueuedUser(actor: string): void {
+    this.admissionEpochs.set(actor, this.admissionEpoch(actor) + 1);
+    for (let i = this.waiters.length - 1; i >= 0; i--) {
+      const waiter = this.waiters[i];
+      if (waiter.ownerId !== actor) continue;
+      this.waiters.splice(i, 1);
+      waiter.fail(new WorkspaceError('UNAUTHENTICATED'));
+    }
+    this.notifyWaiters();
+  }
+
   /** Stops every running or starting Workspace runtime owned by a revoked user. */
   async stopUser(actor: string): Promise<number> {
+    this.cancelQueuedUser(actor);
     const prefix = `${actor}/`;
     const keys = [...this.live.keys()].filter((key) => key.startsWith(prefix));
     await Promise.all(keys.map((key) => this.stopKey(key).catch(() => {})));
@@ -437,6 +464,7 @@ export class RuntimeManager {
   }
 
   async shutdown() {
+    this.closing = true;
     while (this.waiters.length) {
       const waiter = this.waiters.shift()!;
       clearTimeout(waiter.timer);
@@ -445,9 +473,10 @@ export class RuntimeManager {
     await Promise.all([...this.live.keys()].map((key) => this.stopKey(key)));
   }
 
-  private waitForSlot(timeoutMs: number): Promise<void> {
+  private waitForSlot(ownerId: string, timeoutMs: number): Promise<void> {
     return new Promise((resolve, reject) => {
       const waiter: SlotWaiter = {
+        ownerId,
         wake: () => {
           clearTimeout(waiter.timer);
           resolve();
@@ -477,9 +506,11 @@ export class RuntimeManager {
   }
 
   private async call<T>(actor: string, workspaceId: string, fn: (handle: RuntimeHandle) => Promise<T>) {
+    const epoch = this.admissionEpoch(actor);
     const record = await readRecord(this.dataRoot, actor, workspaceId);
     return this.withActivity(this.key(record), async () => {
-      await this.startRecord(record);
+      await this.startRecord(record, epoch);
+      this.checkAdmission(actor, epoch);
       const entry = this.live.get(this.key(record));
       if (!entry?.handle || entry.state !== 'running') throw new WorkspaceError('RUNTIME_NOT_RUNNING');
       entry.busy++;
