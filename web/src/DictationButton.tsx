@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { audioWav } from '../../harness/desktop/src/voice.tsx';
 import { LoaderCircle, Mic, Square } from './icons.tsx';
-import type { Host } from './host.ts';
+import { ApiError, type Host } from './host.ts';
 import { transcribeDictation } from './meeting-audio.ts';
 
 export function DictationButton({
@@ -78,7 +78,7 @@ export function DictationButton({
         if (size <= 8_000_000 && data.size) parts.push(data);
       };
       recorder.onerror = () => {
-        onError(new Error('บันทึกเสียงไม่สำเร็จ กรุณาลองใหม่'));
+        onError(new ApiError('AUDIO_RECORD_FAILED'));
         finish();
       };
       recorder.onstop = () =>
@@ -87,7 +87,8 @@ export function DictationButton({
           if (signal.aborted) return;
           setPhase('working');
           try {
-            if (!size || size > 8_000_000) throw new Error('ไฟล์เสียงว่างหรือยาวเกินกำหนด');
+            if (!size) throw new ApiError('AUDIO_EMPTY');
+            if (size > 8_000_000) throw new ApiError('AUDIO_TOO_LARGE');
             const wav = await audioWav(new Blob(parts, { type: recorder.mimeType }));
             signal.throwIfAborted();
             const type = 'audio/wav';
@@ -99,7 +100,10 @@ export function DictationButton({
             });
             if (!signal.aborted) onText(text);
           } catch (error) {
-            if (!signal.aborted) onError(error);
+            // A browser decode error is not a network problem; codes from the Gateway pass through.
+            const coded =
+              error instanceof ApiError || (error instanceof Error && /^[A-Z_]+$/.test(error.message));
+            if (!signal.aborted) onError(coded ? error : new ApiError('AUDIO_RECORD_FAILED'));
           } finally {
             finish();
           }
@@ -110,13 +114,7 @@ export function DictationButton({
         if (recorder.state === 'recording') recorder.stop();
       }, 59_000);
     } catch (error) {
-      if (!signal.aborted) {
-        onError(
-          error instanceof DOMException && error.name === 'NotAllowedError'
-            ? new Error('กรุณาอนุญาตให้เว็บใช้ไมโครโฟนในการตั้งค่าเบราว์เซอร์')
-            : error,
-        );
-      }
+      if (!signal.aborted) onError(micError(error));
       finish();
     }
   }
@@ -141,4 +139,19 @@ export function DictationButton({
       <Icon size={18} aria-hidden="true" className={phase === 'working' ? 'spin' : undefined} />
     </button>
   );
+}
+
+/**
+ * Why the browser would not open the microphone, as a code the error notice explains. Without this a plain browser
+ * error (no microphone, permission blocked, microphone in use) was shown as "เชื่อมต่อไม่สำเร็จ · NETWORK_ERROR".
+ */
+export function micError(error: unknown) {
+  const name = error instanceof Error ? error.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError')
+    return new ApiError('AUDIO_MIC_DENIED');
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError')
+    return new ApiError('AUDIO_MIC_UNAVAILABLE');
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError')
+    return new ApiError('AUDIO_MIC_BUSY');
+  return error instanceof ApiError ? error : new ApiError('AUDIO_RECORD_FAILED');
 }

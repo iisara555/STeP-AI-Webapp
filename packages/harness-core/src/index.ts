@@ -712,6 +712,30 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    AUDIO_MIC_DENIED: {
+      title: 'เบราว์เซอร์ไม่ให้ใช้ไมโครโฟน',
+      detail: 'กดไอคอนแม่กุญแจหน้าที่อยู่เว็บ เปิดสิทธิ์ไมโครโฟน แล้วกดไมค์อีกครั้ง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AUDIO_MIC_UNAVAILABLE: {
+      title: 'ไม่พบไมโครโฟน',
+      detail: 'เสียบไมโครโฟนหรือหูฟังที่มีไมค์ แล้วกดไมค์อีกครั้ง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AUDIO_MIC_BUSY: {
+      title: 'ไมโครโฟนถูกใช้อยู่',
+      detail: 'ปิดโปรแกรมอื่นที่ใช้ไมค์ (เช่น Zoom, Teams) แล้วกดไมค์อีกครั้ง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AUDIO_RECORD_FAILED: {
+      title: 'บันทึกเสียงไม่สำเร็จ',
+      detail: 'ลองกดไมค์แล้วพูดใหม่อีกครั้ง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     NETWORK_ERROR: {
       title: 'เชื่อมต่อไม่สำเร็จ',
       detail: 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',

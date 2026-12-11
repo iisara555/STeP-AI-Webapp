@@ -1680,11 +1680,21 @@ export function createGateway(options: GatewayOptions) {
         const type = query.get('type') ?? '';
         const name = query.get('name') ?? undefined;
         if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
-        const job = await meetingAudio.start(who.userId, params[0], req, {
-          type,
-          name,
-          dictation: query.get('mode') === 'dictation',
-        });
+        const dictation = query.get('mode') === 'dictation';
+        const job = await meetingAudio
+          .start(who.userId, params[0], req, { type, name, dictation })
+          .catch((error: unknown) => {
+            // Codes and sizes only, never the audio or who sent it: a refused or broken upload otherwise leaves no
+            // trace, and the browser may show it only as NETWORK_ERROR.
+            console.error(
+              'meeting audio upload failed',
+              error instanceof GatewayError ? error.code : 'UPLOAD_FAILED',
+              dictation ? 'dictation' : 'meeting',
+              `declared=${Number(req.headers['content-length'] ?? -1)}`,
+              `aborted=${req.destroyed && !req.complete}`,
+            );
+            throw error;
+          });
         res.statusCode = 202;
         return job;
       },

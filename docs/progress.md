@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-11 · พิมพ์ด้วยเสียงขึ้น NETWORK_ERROR
+
+- 06:16 UTC เจ้าของกดไมค์บนเว็บแล้วขึ้น `NETWORK_ERROR` บน ik-node-01 ไม่มีงานถอดเสียงถูกสร้าง ASR/socket/nginx/Funnel ปกติ (route ตอบ 401 เมื่อไม่ login) จึงเป็นฝั่งส่งไฟล์จากเบราว์เซอร์ ซึ่ง client ตัดที่ 30 วินาทีแบบตายตัว และเซิร์ฟเวอร์ไม่บันทึกอะไรเมื่อ upload ถูกปฏิเสธหรือขาด
+- เจ้าของ (คอม Chrome Wi-Fi) บอกว่า error เด้งทันทีที่กดไมค์ จึงเป็น `getUserMedia` ปฏิเสธ (ไม่ได้อนุญาตไมค์ ไม่มีไมค์ หรือไมค์ถูกโปรแกรมอื่นใช้) แต่ `ErrorNotice` แสดง error ที่ไม่ใช่รหัสทุกตัวเป็น `NETWORK_ERROR` แม้แต่ข้อความไทยที่ `DictationButton` ตั้งไว้ แก้: `micError()` แปลงเป็น `AUDIO_MIC_DENIED` / `AUDIO_MIC_UNAVAILABLE` / `AUDIO_MIC_BUSY` / `AUDIO_RECORD_FAILED` พร้อมคำอธิบายไทยใน `errorView`
+- `web/src/gateway.ts`: เวลารอส่งคลิปเสียงเพิ่มตามขนาด (30 วินาที + 1 วินาทีต่อ 50 KB สูงสุด 120 วินาที) `server/src/gateway/http.ts`: log `meeting audio upload failed <code> dictation|meeting declared=<bytes> aborted=<bool>` (ไม่มีเสียงหรือชื่อผู้ใช้) ยังไม่รู้สาเหตุแน่ชัด log นี้จะบอกครั้งหน้า
+
 ## 2026-12-11 · AI gateway ถามซ้ำเมื่อผู้ให้บริการพังกลาง stream
 
 - เว็บ :10000 ขึ้น `PROVIDER_REQUEST_FAILED` 06:09 UTC: log บน ik-node-01 แสดงว่า step-chat (DeepSeek V4.1 Flash) ตอบ 200 แล้วส่ง event error กลาง stream หลัง ~46 วินาที ไม่ใช่ key เครดิต sandbox หรือ deploy วันนี้ เดิม gateway ส่ง error ต่อเฉย ๆ บันทึกเป็น `ok` และไม่มี log
