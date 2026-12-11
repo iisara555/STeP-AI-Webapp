@@ -13,6 +13,7 @@ WorkingDirectory=%h/step-gateway-host
 EnvironmentFile=%h/step-gateway-trial/gateway-host.env
 Environment=PATH=%h/.local/node-v24/bin:/usr/local/bin:/usr/bin:/bin
 Environment=STEP_RUNTIME_SANDBOX=systemd
+Environment=STEP_REQUIRE_RUNTIME_SANDBOX=1
 ExecStart=%h/.local/node-v24/bin/node --import tsx --import ./server/src/register.mjs server/src/gateway/main.ts
 Restart=on-failure
 RestartSec=5

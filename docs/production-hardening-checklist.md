@@ -14,9 +14,11 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 - [ ] Deploy clean release code to `/opt/step-ai/releases/<tag>` (owned by `root:root`, `0755`), symlink `/opt/step-ai/current`, with **zero** `.env`, `.local/`, or key files inside the release directory.
 - [ ] Store secrets in `/etc/step-ai/gateway.env`, `/etc/step-ai/ai-gateway.env`, `/etc/step-ai/sidecars.env` owned by `root:<service-group>`, mode `0640`.
 - [ ] Verify `STEP_DATA_ROOT` is owned by `step-gateway:step-gateway`, mode `0700`, on an encrypted disk/volume.
-- [ ] Verify `STEP_RUNTIME_SANDBOX=systemd` with `STEP_RUNTIME_MEMORY_MAX=1G`, `STEP_RUNTIME_CPU_QUOTA=200%`, `STEP_RUNTIME_TASKS_MAX=256`.
+- [ ] Set `STEP_REQUIRE_RUNTIME_SANDBOX=1` and verify `STEP_RUNTIME_SANDBOX=systemd` with `STEP_RUNTIME_MEMORY_MAX=1G`, `STEP_RUNTIME_CPU_QUOTA=200%`, `STEP_RUNTIME_TASKS_MAX=256`.
 
 ### B. Secrets & Authentication
+
+- [ ] Set `STEP_REQUIRE_SIDECAR_AUTH=1` in the Production Gateway environment (or `NODE_ENV=production`). Configure matching distinct randomly generated tokens on both sides before starting any configured browser/search service. New sidecar entrypoints refuse production or non-loopback startup without a printable 32–512 character token; Compose refuses missing tokens. Length/format validation is not proof of entropy or a matching remote token: verify authenticated requests and rejection of missing/wrong tokens before accepting deployment. Local development on literal loopback may still omit tokens. OCR, ASR and local LLM remain separate review items. Rollback must not disable this production requirement.
 
 - [ ] Generate fresh, unique 32+ byte random secrets for Production (never reuse Pilot/Dev keys):
   - `STEP_GOOGLE_TOKEN_KEY=$(openssl rand -base64 32)`
@@ -32,6 +34,7 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 
 - [ ] Issue valid TLS certificates for `ai.step.cmu.ac.th` AND `sandbox.ai.step.cmu.ac.th`.
 - [ ] Install [`deploy/production/nginx.conf`](../deploy/production/nginx.conf) and [`deploy/production/sandbox-nginx.conf`](../deploy/production/sandbox-nginx.conf).
+- [ ] Verify the dedicated sandbox origin serves only the trusted wrapper, no user content, cookies, credentials, redirects or API. Test exact-origin parent/child messaging, opaque inner isolation and browser egress with synthetic data. Do not enable interactive rendering for confidential artifacts or claim full network isolation from CSP alone.
 - [ ] Build `web/dist` with `VITE_HTML_SANDBOX_ORIGIN=https://sandbox.ai.step.cmu.ac.th` (or omit to keep Static-only Preview fail-closed).
 - [ ] Verify `https://ai.step.cmu.ac.th/html-sandbox.html` returns `404` and `https://sandbox.ai.step.cmu.ac.th/html-sandbox.html` returns `200` with `connect-src 'none'`.
 - [ ] **Lock down Port 10000:** Remove Tailscale Serve/Funnel or firewall rules exposing `:10000` directly; allow only `443/tcp` (and `80/tcp` redirect to HTTPS) on external/Tailscale interfaces.
@@ -111,3 +114,7 @@ If a regression or outage occurs after cutover:
 3. **Post-Rollback Audit:**
    - Record incident timestamp, failing release SHA, and root cause in `docs/progress.md` before attempting a new rollout.
    - Never roll back security fixes by disabling authentication, CSRF, or `STEP_RUNTIME_SANDBOX=systemd`.
+
+### MIS readiness blocker
+
+- [ ] Complete the real-runtime network migration in [runtime-sandbox.md](runtime-sandbox.md). Resource scopes do not prevent runtime access to the Host network. Do not enable MIS connectivity while the real runtime uses shared networking.

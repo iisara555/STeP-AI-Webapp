@@ -61,6 +61,7 @@ import {
 import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
+import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock, useElapsed } from './run-clock.ts';
 import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
@@ -84,6 +85,10 @@ import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
+
+/** Run codes for a plan that stopped part-way; the checklist's "ทำต่อตามแผน" continues it. */
+const PLAN_STOP_CODES = new Set(['PLAN_INCOMPLETE', 'PLAN_BLOCKED', 'LONG_TASK_BUDGET']);
+
 const cloud = cloudMode();
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 /** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
@@ -270,7 +275,7 @@ export function Chat({
   const filePicker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const uploadGeneration = useRef<number | null>(null);
-  // Meeting transcription with the organization's Typhoon ASR (docs/meeting-audio.md), Desktop's recorder and bar.
+  // Meeting transcription on the organization's ASR, with Desktop's recorder and bar.
   const [meeting, setMeeting] = useState<{ available: boolean; minutesLeft: number } | null>(null);
   const [transcribing, setTranscribing] = useState<{ name: string; percent?: number; ahead?: number } | null>(
     null,
@@ -295,7 +300,9 @@ export function Chat({
       refreshMeeting();
     },
   });
-  const recordingBusy = recorder.state !== 'idle' || Boolean(transcribing);
+  const [dictating, setDictating] = useState(false);
+  const meetingBusy = recorder.state !== 'idle' || Boolean(transcribing);
+  const recordingBusy = meetingBusy || dictating;
   useEffect(() => {
     const off = host.watchQuestions?.(setQuestions);
     return () => off?.();
@@ -1150,7 +1157,13 @@ export function Chat({
               </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
-              <div className={'run-status ' + (run.status === 'cancelled' ? 'neutral' : '')} role="status">
+              <div
+                className={
+                  'run-status ' +
+                  (run.status === 'cancelled' || PLAN_STOP_CODES.has(run.error_code || '') ? 'neutral' : '')
+                }
+                role="status"
+              >
                 <strong>
                   {run.status === 'cancelled'
                     ? 'หยุดงานแล้ว'
@@ -1164,29 +1177,33 @@ export function Chat({
                 <small>รหัสปัญหา: {run.error_code || run.status}</small>
               </div>
             )}
-            {run && ['failed', 'interrupted'].includes(run.status) && lastRequest && (
-              // As on Desktop: try the same request again, or put it back in the box to edit.
-              <div className="retry-row">
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    setText(lastRequest);
-                    void preview(session?.id, lastRequest);
-                  }}
-                >
-                  ลองอีกครั้ง
-                </button>
-                <button
-                  className="quiet"
-                  onClick={() => {
-                    setText(lastRequest);
-                    setTimeout(() => composer.current?.focus(), 0);
-                  }}
-                >
-                  แก้คำขอ
-                </button>
-              </div>
-            )}
+            {run &&
+              ['failed', 'interrupted'].includes(run.status) &&
+              lastRequest &&
+              // A plan that stopped part-way goes on from its checklist, not by sending the request again.
+              !PLAN_STOP_CODES.has(run.error_code || '') && (
+                // As on Desktop: try the same request again, or put it back in the box to edit.
+                <div className="retry-row">
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setText(lastRequest);
+                      void preview(session?.id, lastRequest);
+                    }}
+                  >
+                    ลองอีกครั้ง
+                  </button>
+                  <button
+                    className="quiet"
+                    onClick={() => {
+                      setText(lastRequest);
+                      setTimeout(() => composer.current?.focus(), 0);
+                    }}
+                  >
+                    แก้คำขอ
+                  </button>
+                </div>
+              )}
             <div ref={bottom} />
           </div>
           <div className="composer-area">
@@ -1224,7 +1241,7 @@ export function Chat({
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
-                void send();
+                if (!dictating) void send();
               }}
             >
               {draggingFiles && canAttach && (
@@ -1396,7 +1413,7 @@ export function Chat({
                   }
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    void send();
+                    if (!dictating) void send();
                   }
                 }}
                 rows={1}
@@ -1497,6 +1514,24 @@ export function Chat({
                   )}
                 </div>
                 <div className="composer-submit">
+                  {cloud &&
+                    meeting?.available &&
+                    typeof MediaRecorder !== 'undefined' &&
+                    typeof navigator.mediaDevices?.getUserMedia === 'function' && (
+                      <DictationButton
+                        key={session?.id ?? workspace?.id ?? 'home'}
+                        host={host}
+                        workspace={meetingWorkspace.current}
+                        disabled={active || busy || attaching || meetingBusy || meeting.minutesLeft <= 0}
+                        onBusy={setDictating}
+                        onError={fail}
+                        onText={(draft) => {
+                          setText((current) => (current ? `${current}\n${draft}` : draft));
+                          refreshMeeting();
+                          composer.current?.focus();
+                        }}
+                      />
+                    )}
                   {active ? (
                     <button
                       type="button"

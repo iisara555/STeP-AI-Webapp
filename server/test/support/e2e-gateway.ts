@@ -308,6 +308,14 @@ const authenticate: Authenticator = async (header) => {
     return { userId: 'g90000000000000000001', email: 'admin@step.example', admin: true };
   if (claims.sub === 'e2e-cross-device')
     return { userId: 'g90000000000000000003', email: 'e2e@step.example', admin: false };
+  const audioActor = [
+    'e2e-meeting-desktop',
+    'e2e-meeting-mobile',
+    'e2e-dictation-desktop',
+    'e2e-dictation-mobile',
+  ].indexOf(claims.sub);
+  if (audioActor >= 0)
+    return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
