@@ -3,6 +3,7 @@
 ## 2026-12-10 · B3 follow-up: truthful approved-plan outcome (draft)
 
 - Gateway previously mapped every engine `review` outcome to a successful run even if the plan still had open/blocked tasks or exhausted its continuation budget. The runtime now gates review outcomes only for plans actually executed in this request, preserves partial answers and stored checklist, and reports `PLAN_INCOMPLETE`, `PLAN_BLOCKED` or `LONG_TASK_BUDGET` through existing failure status. Unrelated chat and clarification retain their existing contract.
+- The web shows a Thai reason for each of the three codes and points to "ทำต่อตามแผน" on the checklist; it no longer offers "ลองอีกครั้ง" for them, since resending the request would start over instead of continuing.
 - Added focused checklist tests. Full engine/HTTP/UI integration and CI pending. This is a status accounting gate, not proof of artifact correctness, automatic resume, expanded budget, or full Definition of Done. No release/deploy.
 
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals

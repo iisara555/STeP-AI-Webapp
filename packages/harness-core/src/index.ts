@@ -693,6 +693,25 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    // An executed plan whose checklist is not finished: the answer so far stays, and "ทำต่อตามแผน" picks up the open tasks.
+    PLAN_INCOMPLETE: {
+      title: 'ทำตามแผนยังไม่ครบทุกข้อ',
+      detail: 'งานที่ทำแล้วยังอยู่ ตรวจรายการในแผนแล้วกด "ทำต่อตามแผน" เพื่อทำข้อที่เหลือ',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    PLAN_BLOCKED: {
+      title: 'แผนติดอยู่ที่ข้อที่ต้องตัดสินใจ',
+      detail: 'ดูข้อที่ติดในแผน ตอบหรือแก้ข้อมูลที่ขาด แล้วกด "ทำต่อตามแผน"',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    LONG_TASK_BUDGET: {
+      title: 'ถึงขอบเขตงานต่อเนื่องแล้ว',
+      detail: 'ตรวจผลงานแล้วกด "ทำต่อตามแผน" ได้ งานที่เสร็จแล้วจะไม่เริ่มซ้ำ',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     NETWORK_ERROR: {
       title: 'เชื่อมต่อไม่สำเร็จ',
       detail: 'ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',
