@@ -10,6 +10,11 @@
 - AI gateway ตัด `max_tokens` ลงเหลือ `maxOutputTokens` ของโมเดลอ่านภาพ (`routes.images`) ค่าเริ่มต้น 8,192 ถ้าไม่ตั้ง: ก่อน deploy ต้องตรวจว่า
   `step-read` ใน `~/step-ai-gateway/ai-gateway.json` ตั้งไว้ไม่ต่ำกว่า 12,000 (บันทึกเมื่อ 4 ธ.ค. ว่า 32,000 ยังไม่ได้ตรวจซ้ำ) คำสั่งตรวจอยู่ใน `docs/receipts.md` และตัวอย่าง config มี `step-read` + `routes.images` แล้ว
 
+## 2026-12-10 · A2 follow-up: fail-closed browser/search sidecar startup (draft)
+
+- Enforce token presence/format in production entrypoints and all non-loopback listeners, require tokens for configured services in the strict Gateway profile, and require Compose token configuration. Keep local loopback dev compatible. Do not log token values. Update production checklist with configuration and matching-token smoke requirements.
+- Added focused pure config tests. Source inspection only so far; full repo check/build/engine CI, deployed token matching and production acceptance pending. This does not remove `--share-net`, isolate the OS network or cover OCR/ASR/local model services.
+
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
 - **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
