@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · B2 safe manual plan continuation (draft)
+
+- Existing manual continuePlan resumes persisted checklist/history; restrict Google writes at Gateway and runtime for this continuation (including normal manual continuation, not only crashes). Read grants remain scoped and the model sees only read operations; external write tasks must stay blocked until a fresh explicit request. New interactive requests retain normal per-action confirmation. This is a conservative behavior change, not automatic task resume, complete checkpointing, or verification of all tool effects. Added synthetic host and capability tests; CI pending. No deployment.
+
 ## 2026-12-10 · B8/A5 revoke queued runtime admission (draft)
 
 - Runtime queue entries now carry owner identity. Revocation invalidates the owner's in-flight admission epoch and rejects queued work before waiting for run cancellation, including requests woken but not dispatched. Shutdown refuses new admission. Other users keep their slots and queue entries. Added synthetic queue/revocation regression. Fresh requests after re-invitation still rely on Gateway authentication. Durable queue, full FIFO fairness, and cancellation of a single queued run remain separate. Full CI/integration pending; no deploy.

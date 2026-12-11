@@ -201,7 +201,7 @@ export function workspaceInstructions(
       ? '\nPublic web tools (web_search, browser, browser_control, web_extract, web_fetch) are LIVE: when the employee asks for live news, announcements, or a public website (such as https://www.step.cmu.ac.th), actively call web_search or browser/web_extract (and follow relevant section links like /activities or /content) rather than saying web access is unavailable.'
       : "\nPublic web access is unavailable in this run; for current public facts (this year's dates, news, prices) say that this Workspace cannot look them up now, and never answer them from memory as if current.") +
     (google
-      ? googleInstructions(google.grant)
+      ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
     (names.length
       ? `\nFiles in this Workspace (read them with files): ${names.join(', ')}.`
@@ -726,7 +726,10 @@ export function workspaceToolsHost(
           // Writes always require explicit per-action confirmation from the employee in chat (ADR 0002).
           if (!google) throw new Error('TOOL_DENIED');
           if (a.action === 'list')
-            return { account: google.grant.account, operations: googleOperations(google.grant) };
+            return {
+              account: google.grant.account,
+              operations: googleOperations(google.grant, !google.write),
+            };
           if (
             (a.params !== undefined &&
               (typeof a.params !== 'object' || a.params === null || Array.isArray(a.params))) ||
