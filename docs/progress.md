@@ -99,12 +99,13 @@
 - **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
 - ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
 
-## 2026-12-07 · OpenThai และพิมพ์ด้วยเสียงในแชต
+## 2026-12-11 · VISAI OpenSpeech และพิมพ์ด้วยเสียงในแชต
 
-- ตัวถอดเสียงขององค์กรใช้ OpenThai 2.1 ASR Edge หัว TDT เป็นค่าเริ่มต้น พร้อมตัวเลือก Typhoon เดิมใน `STEP_ASR_MODEL`
+- เจ้าของเปลี่ยนจาก OpenThai เป็น VISAI OpenSpeech (beam 4): ตัวถอดเสียงขององค์กรใช้ VISAI เป็นค่าเริ่มต้น Typhoon เลือกได้ใน `STEP_ASR_MODEL`
+- วัดบน FLEURS ไทย 100 ประโยค: CER 7.6% เทียบ Typhoon 13.6% ความเร็วใกล้กัน ใช้ RAM ราว 4 GB (รายละเอียดใน `docs/meeting-audio.md`)
+- โมเดลโหลดค้างไว้ระหว่างมีงาน ชิ้นที่ decoder วนซ้ำอ่านใหม่ด้วยหัว CTC
 - ปุ่มไมค์อยู่ข้างปุ่มส่ง คืนข้อความให้แก้ในร่างก่อนส่ง ใช้คิวและสิทธิ์เจ้าของงานเดิม
-- แก้ SHA-256 ของ runner ให้ตรงกับ Git blob ของต้นทาง ตรวจติดตั้งและถอดเสียงไทย FLEURS 3 คลิปบน ik-node-01 ใน container ทดสอบ
-- การสลับโมเดลและตรวจรับไมค์บน `:10000` รอยืนยันสิทธิ์ใช้งานจริงขององค์กรตามสัญญา OpenThai
+- รอ: วัดความเร็วบน ik-node-01 และเจ้าของพิมพ์อนุมัติก่อน deploy (`docker compose build` + `run --rm install` + `up -d asr`)
 
 ## 2026-12-07 · แถบบน iPad และรายชื่อคนออนไลน์
 

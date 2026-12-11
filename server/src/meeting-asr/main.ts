@@ -1,5 +1,7 @@
 // The meeting transcription service (service.ts, docs/meeting-audio.md), run in deploy/thai-asr.
 //   --install            install the selected model in STEP_ASR_ENGINE (SHA-256 checked); needs the network once
+//   STEP_ASR_MODEL       visai-openspeech-beam4 (default, visai.ts) or typhoon-asr-realtime (Desktop's installer)
+//   STEP_ASR_PYTHON      the Python with onnxruntime for VISAI (default /opt/visai-venv/bin/python, from the image)
 //   (no argument)        serve on the Unix socket STEP_ASR_SOCKET; the engine folder may be read-only
 //   STEP_ASR_ENGINE      the installed engine (default /opt/asr)
 //   STEP_ASR_SOCKET      the socket the Gateway calls (default /run/asr/asr.sock)
@@ -16,11 +18,11 @@ import {
   normalizeThaiAsrText,
 } from '../../../harness/desktop/electron/local-whisper.ts';
 import { asrServer, resultsOf, type Reader } from './service.ts';
-import { installOpenThai, OPENTHAI_MODEL, openThaiReader } from './openthai.ts';
+import { installVisai, VISAI_MODEL, visaiReader } from './visai.ts';
 
 const MODEL = 'typhoon-asr-realtime' as const;
-const selectedModel = process.env.STEP_ASR_MODEL || OPENTHAI_MODEL;
-if (selectedModel !== OPENTHAI_MODEL && selectedModel !== MODEL) throw new Error('INVALID_ASR_MODEL');
+const selectedModel = process.env.STEP_ASR_MODEL || VISAI_MODEL;
+if (selectedModel !== VISAI_MODEL && selectedModel !== MODEL) throw new Error('INVALID_ASR_MODEL');
 const root = process.env.STEP_ASR_ENGINE || '/opt/asr';
 const socket = process.env.STEP_ASR_SOCKET || '/run/asr/asr.sock';
 const threads = Math.max(1, Math.min(16, Number(process.env.STEP_ASR_THREADS) || 4));
@@ -30,7 +32,7 @@ const runtime = join(root, 'runtime-sherpa');
 const binary = join(runtime, 'bin', 'sherpa-onnx-offline');
 
 if (process.argv.includes('--install')) {
-  if (selectedModel === OPENTHAI_MODEL) await installOpenThai(root);
+  if (selectedModel === VISAI_MODEL) await installVisai(root, console.log);
   else {
     const manager = new LocalWhisperManager(root, () => ({ features: { localWhisper: true } }) as never);
     await manager.install(MODEL, (p) => console.log(`${p.phase} ${p.percent ?? ''}`.trim()));
@@ -111,8 +113,8 @@ async function typhoonReader(): Promise<Reader> {
 }
 
 const read =
-  selectedModel === OPENTHAI_MODEL
-    ? await openThaiReader(root, process.env.STEP_ASR_PYTHON || '/opt/openthai-venv/bin/python', threads)
+  selectedModel === VISAI_MODEL
+    ? await visaiReader(root, process.env.STEP_ASR_PYTHON || '/opt/visai-venv/bin/python', threads)
     : await typhoonReader();
 
 await unlink(socket).catch(() => {});

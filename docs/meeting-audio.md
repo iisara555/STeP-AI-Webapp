@@ -6,18 +6,33 @@
 
 ```
 เว็บ (ตัวอัดเสียงของ Desktop) ──► Gateway: ไฟล์เสียงรอคิวใน data/meeting-audio (0600) ──unix socket──►
-ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → OpenThai 2.1 ASR Edge (TDT ONNX)
+ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → VISAI OpenSpeech (beam 4)
 ──► บทถอดความ ──► Gateway บันทึกเป็นไฟล์ใน Workspace แล้วลบไฟล์เสียงทันที
 ```
 
-- ค่าเริ่มต้นคือ OpenThai 2.1 ASR Edge รุ่น `20261205` หัว TDT รันบน CPU ตรวจ SHA-256 ตอนติดตั้งและเริ่มตัวบริการ
-  [โมเดลและสัญญาอนุญาตของ iApp](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205)
-- ตรวจสิทธิ์ OpenThai สำหรับการใช้งานจริงในนามองค์กรก่อนสลับโมเดล สัญญาอนุญาตนับผู้รับสิทธิ์และหน่วยงานในกลุ่ม
-  โดยใช้เกณฑ์งบประมาณหรือรายจ่ายสำหรับหน่วยงานที่มีงบเป็นแหล่งหลัก
-- เลือก Typhoon ASR Real-Time ได้ผ่าน `STEP_ASR_MODEL=typhoon-asr-realtime` ผลเดิมบน ik-node-01 (4 เธรด) คือราว 17 เท่าของเวลาจริงและ RAM ราว 2 GB
-- OpenThai ผ่านการติดตั้งและถอดเสียงไทย FLEURS 3 คลิปใน container ทดสอบบน ik-node-01 โดยปิดเครือข่าย
-  คลิปสั้น 5–6 วินาทีใช้เวลา 0.74–0.76 วินาทีต่อคำขอ และหน่วยความจำสูงสุดราว 415 MiB ในการทดสอบนี้
-  [ชุดข้อมูล FLEURS](https://huggingface.co/datasets/google/fleurs)
+- ค่าเริ่มต้นคือ [VISAI OpenSpeech](https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview)
+  (VISAI AI, สัญญาอนุญาต CC BY-SA 4.0) โหมด Performance: decoder แบบ beam 4 ใส่วรรคตอนและเขียนตัวเลขเป็นตัวเลข
+  รันบน CPU ผ่าน runtime ของ VISAI ([Apache-2.0](https://github.com/visai-ai/visai-openspeech-inference-server))
+  ตรึง revision ของโมเดลและ commit ของ runtime ไฟล์ละ SHA-256 ตรวจตอนติดตั้งและตอนเริ่มตัวบริการ
+  ติดตั้งเฉพาะกราฟที่ beam ใช้ ราว 1.75 GB
+- การใช้งานในบริการต้องให้เครดิต "VISAI OpenSpeech by VISAI AI" พร้อมลิงก์หน้าโมเดล (เงื่อนไข attribution ของ CC BY-SA)
+  เราไม่ได้แก้หรือแจกจ่ายตัวโมเดล ShareAlike จึงไม่บังคับโค้ดของเรา
+- decoder แบบ attention อาจวนซ้ำคำเมื่อเจอเสียงรบกวน เพลง หรือเงียบนาน ตัว runner ตรวจชิ้นที่ชนเพดาน token
+  มีวลีซ้ำติดกัน หรือมีตัวอักษรมากเกินกว่าที่พูดได้ แล้วอ่านชิ้นนั้นใหม่ด้วยหัว CTC บน encoder เดียวกัน ซึ่งวนซ้ำไม่ได้
+  (ข้อความชิ้นนั้นจะไม่มีวรรคตอน)
+- โมเดลโหลดครั้งเดียวราว 5 วินาทีและค้างไว้ราว 3.5 GB ระหว่างมีงาน ว่าง 10 นาทีแล้วปล่อย (`mem_limit` 6g)
+- ผลวัด 2026-12-11 บน FLEURS ไทยชุด test 100 ประโยค (ประโยคละผู้พูด, เครื่อง cloud 4 เธรด):
+
+  | ตัวถอดเสียง                   | CER ทั้ง 100 | CER 70 ประโยคที่ไม่มีตัวเลข | ความเร็ว               | RAM สูงสุด |
+  | ----------------------------- | ------------ | --------------------------- | ---------------------- | ---------- |
+  | VISAI beam 4 + วรรคตอน/ตัวเลข | 7.6%         | 5.5%                        | ราว 18–20 เท่าเวลาจริง | 3.6–4.2 GB |
+  | Typhoon ASR Real-Time         | 13.6%        | 7.5%                        | ราว 18 เท่าเวลาจริง    | 2.3 GB     |
+
+  CER นับตัวอักษรหลังตัดช่องว่างและวรรคตอน คำตอบอ้างอิงของ FLEURS เขียนตัวเลขเป็นตัวเลข Typhoon เขียนเป็นคำ
+  จึงเทียบ 70 ประโยคที่ไม่มีตัวเลขแยกไว้ด้วย ผ่านทั้งท่อ (webm 32 kbps → ffmpeg → ตัดช่วงเงียบ) เสียง 3 นาทีได้ CER 7.2%
+  ใช้ 16 วินาทีรวมโหลดโมเดล และ 9 วินาทีเมื่อโมเดลโหลดค้างอยู่ ความเร็วบน ik-node-01 ยังต้องวัดซ้ำก่อนเปิดใช้
+
+- เลือก Typhoon ASR Real-Time ได้ผ่าน `STEP_ASR_MODEL=typhoon-asr-realtime` (ไฟล์อยู่ใน `engine/` คนละโฟลเดอร์ จึงสลับกลับได้ทันที)
 - บทถอดความประชุมขึ้นย่อหน้าใหม่พร้อมเวลา `[mm:ss]` ทุกราว 2 นาที
 - ถอดทีละไฟล์ทั้งเครื่อง (คิวสูงสุด 10 รวมไฟล์ที่กำลังอัปโหลด) แต่ละคนส่งได้ทีละไฟล์ เมื่อยกเลิกงาน
   คิวถัดไปรอให้ตัวถอดเสียงคืนช่องได้สูงสุด 15 วินาที งานถอดเสียงมีเวลาสูงสุด 15 นาที
@@ -42,7 +57,7 @@
 
 1. คัดลอก `deploy/thai-asr/` ไปที่ `~/step-thai-asr` ใส่ `STEP_REPO=<checkout ของ Webapp ที่ Gateway ใช้>` ใน `.env`
    แล้ว `mkdir -p engine run`
-2. `docker compose build` แล้ว `docker compose run --rm install` เพื่อติดตั้ง OpenThai ก่อน restart (ไฟล์โมเดลราว 141 MB)
+2. `docker compose build` แล้ว `docker compose run --rm install` เพื่อติดตั้ง VISAI ก่อน restart (ไฟล์โมเดลราว 1.75 GB)
 3. `docker compose up -d asr` แล้วตรวจ `curl -s --unix-socket run/asr.sock http://asr/health` ได้ `{"ok":true,...}`
 4. ตั้ง `STEP_ASR_SOCKET=/home/<user>/step-thai-asr/run/asr.sock` ในไฟล์ environment ที่ Gateway ใช้ สำหรับ Docker ให้ mount
    `~/step-thai-asr/run` เข้า container ที่ path เดียวกัน สำหรับ systemd ให้คง path บน host ใน `gateway-host.env`
@@ -61,6 +76,10 @@
   กดหยุด และเปิดไฟล์ `.md` ที่แนบเข้าช่องแชต ทดสอบแยกอีกครั้งด้วยการเลือกไฟล์เสียง
 - Browser test ใช้บัญชีสังเคราะห์และเสียงจาก Web Audio ผ่าน `MediaRecorder` จริงของเบราว์เซอร์ จนอ่านไฟล์ `.md` จาก Gateway ได้
 - กดไมค์ข้างปุ่มส่งในแชตทั่วไป พูดแล้วกดหยุด ตรวจว่าข้อความต่อท้ายร่างเดิมและยังแก้ได้ก่อนส่ง
+
+## ย้อนกลับเป็น Typhoon
+
+ใส่ `STEP_ASR_MODEL=typhoon-asr-realtime` ใน `.env` ของ `~/step-thai-asr` แล้ว `docker compose up -d asr` (ไม่ต้องติดตั้งใหม่ถ้า `engine/` ยังมี Typhoon อยู่)
 
 ## ปิด
 

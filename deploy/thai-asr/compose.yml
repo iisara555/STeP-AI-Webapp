@@ -2,7 +2,7 @@
 # through the socket in ./run, and checks who is signed in. Copy this folder to the server (for example
 # ~/step-thai-asr), set STEP_REPO in .env, `mkdir -p engine run`, then:
 #   docker compose build
-#   docker compose run --rm install        (before restarting asr; files checked by SHA-256)
+#   docker compose run --rm install        (before restarting asr; VISAI is about 1.75 GB, every file checked by SHA-256)
 #   docker compose up -d asr
 name: step-thai-asr
 x-common: &common
@@ -27,7 +27,7 @@ services:
       STEP_ASR_ENGINE: /opt/asr
       STEP_ASR_SOCKET: /run/asr/asr.sock
       STEP_ASR_THREADS: ${STEP_ASR_THREADS:-4}
-      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-openthai-2.1-asr-edge}
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-visai-openspeech-beam4}
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
       - ./engine:/opt/asr:ro
@@ -37,7 +37,8 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=768m,uid=${STEP_ASR_UID:-1000},gid=${STEP_ASR_GID:-1000}
     pids_limit: 64
-    mem_limit: 4g
+    # VISAI keeps its model loaded (about 3.5 GB) while readings come in and lets it go after 10 idle minutes.
+    mem_limit: 6g
     cpus: ${STEP_ASR_THREADS:-4}
 
   # The only service with network access to fetch the selected model.
@@ -47,7 +48,7 @@ services:
     command: ['node', '--import', 'tsx', 'server/src/meeting-asr/main.ts', '--install']
     environment:
       STEP_ASR_ENGINE: /opt/asr
-      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-openthai-2.1-asr-edge}
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-visai-openspeech-beam4}
       HOME: /tmp
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
