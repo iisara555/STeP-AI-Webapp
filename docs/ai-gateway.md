@@ -29,6 +29,11 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
   stream เดียวที่จบด้วยคำตอบ ทุกรอบบันทึกค่าใช้จ่ายแยกกัน หมดทางแล้วส่งท้ายเดิมออกไป (client ขึ้น `PROVIDER_STREAM_INCOMPLETE`
   เหมือนเดิม) log `ai stream empty answer <model> <finish_reason> reasoning=<chars>` ทุกครั้ง
+- **error กลาง stream**: OpenRouter แจ้งผู้ให้บริการล่มหลังเริ่มตอบแล้วเป็น event `{"error": …}` ใน response 200 (client
+  ขึ้น `PROVIDER_REQUEST_FAILED`) ถ้ายังไม่มีข้อความคำตอบหรือ tool call ออกไป gateway เก็บ error ไว้แล้วถามซ้ำหลัง response
+  เดิม: รอบแรกคำขอเดิมกับโมเดลเดิม ยังพังจึงส่งให้ `fallback` (หรือ `emptyAnswerFallback` ถ้าไม่มี `fallback`) ที่เปิดให้คนนั้น
+  หมดทางแล้วส่ง error สุดท้ายออกไปตามเดิม error ที่มาหลังคำตอบเริ่มแล้วส่งต่อทันที (ถามซ้ำไม่ได้เพราะผู้ใช้เห็นข้อความไปแล้ว)
+  ทุกกรณีบันทึกในสมุดค่าใช้จ่ายเป็น `error` (เดิมเป็น `ok`) และ log `ai stream error <model> <code> before-answer|after-answer reasoning=<chars>`
 - **ข้อมูล**: คำขอแชตผ่าน OpenRouter ส่ง `provider: { zdr: true, data_collection: "deny" }` และรายชื่อผู้ให้บริการที่อนุญาต (`providers`)
   ส่งชื่อผู้ใช้ไป OpenRouter เป็นรหัสแฮชเท่านั้น ไม่มีอีเมล ไม่มีการเก็บหรือ log ข้อความคำถาม/คำตอบที่ไหนเลย
 - **เงิน**: เพดานรายเดือน (ตามเวลาไทย) ต่อคน ต่อหน่วยงาน และทั้งองค์กร ถึงเพดานแล้วได้ 429 `quota_exceeded`

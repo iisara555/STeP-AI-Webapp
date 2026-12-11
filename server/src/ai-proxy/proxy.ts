@@ -587,15 +587,22 @@ export function createAiProxy(options: AiProxyOptions) {
             false,
           );
           // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
-          // reasoning off, then on the model's emptyAnswerFallback. The client sees one stream that ends in an answer.
-          for (const next of emptyAnswerPlan(input, model, config)) {
-            if (!result.empty || abort.signal.aborted) break;
+          // reasoning off, then on the model's emptyAnswerFallback. A provider error inside the stream before any
+          // answer text (OpenRouter sends it as an event in a 200 stream) is asked again as it was, then on the
+          // model's stand-in. Either way the client sees one stream that ends in an answer.
+          const plan = result.empty
+            ? emptyAnswerPlan(input, model, config)
+            : result.failed
+              ? streamErrorPlan(input, model, config, who.email)
+              : [];
+          for (const next of plan) {
+            if (!(result.empty || result.failed) || abort.signal.aborted) break;
             const again = await callUpstream(next.input, next.model, config, who, abort.signal);
             if (!again) break;
             const recordAgain = recorder(who, department, next.model);
             if (!again.ok) {
               const reason = await upstreamError(again);
-              console.error('ai upstream', again.status, reason.code, next.model.id, 'empty-answer retry');
+              console.error('ai upstream', again.status, reason.code, next.model.id, 'retry');
               await recordAgain('error', costOf(next.model, {}));
               continue;
             }
@@ -614,7 +621,7 @@ export function createAiProxy(options: AiProxyOptions) {
             );
           }
           // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
-          if (result.empty) for (const event of result.tail) res.write(event);
+          if (result.empty || result.failed) for (const event of result.tail) res.write(event);
           res.end();
         } else {
           const text = await readLimited(response, RESPONSE_LIMIT);
@@ -1059,7 +1066,9 @@ export function createAiProxy(options: AiProxyOptions) {
 /**
  * Pass one upstream stream to the client, event by event, watching for the final usage figure and for an empty answer.
  * When the stream ends normally with no answer text and no tool call, its end (the finish event and [DONE]) is held
- * back and returned, so the caller can ask again behind the same response. The caller ends the response.
+ * back and returned, so the caller can ask again behind the same response. A provider error event that arrives before
+ * any answer text or tool call is held back the same way (`failed`); one after the answer has started goes through, as
+ * the client has already shown part of it. The caller ends the response.
  */
 async function stream(
   response: Response,
@@ -1070,7 +1079,7 @@ async function stream(
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
   started: boolean,
-): Promise<{ empty: boolean; tail: string[] }> {
+): Promise<{ empty: boolean; failed: boolean; tail: string[] }> {
   if (!started)
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -1085,6 +1094,8 @@ async function stream(
   let toolCalls = false;
   let finishReason = '';
   let ended = false;
+  // A provider failure reported inside the stream: OpenRouter keeps HTTP 200 and sends {"error": {...}}.
+  let streamError: { code: string; afterAnswer: boolean } | undefined;
   let holding = false;
   const tail: string[] = [];
   let pending = '';
@@ -1111,6 +1122,10 @@ async function stream(
       try {
         const parsed = JSON.parse(data);
         if (typeof parsed.id === 'string') generationId ??= parsed.id;
+        if ((parsed.error || parsed.type === 'error') && !streamError) {
+          streamError = { code: streamErrorCode(parsed.error), afterAnswer: answerChars > 0 || toolCalls };
+          if (!streamError.afterAnswer) holding = true;
+        }
         if (parsed.usage) usage = parsed.usage;
         for (const choice of Array.isArray(parsed.choices) ? parsed.choices : []) {
           const delta = choice?.delta;
@@ -1155,9 +1170,20 @@ async function stream(
     await reader.cancel().catch(() => {});
   }
   // Recording happens after the stream has ended so a slow cost lookup never holds the client.
-  const outcome = signal.aborted ? 'cancelled' : finished ? 'ok' : 'error';
+  const outcome = signal.aborted ? 'cancelled' : finished && !streamError ? 'ok' : 'error';
+  const failed = !signal.aborted && !!streamError && !streamError.afterAnswer;
   const empty = outcome === 'ok' && holding;
-  if (empty)
+  if (streamError)
+    console.error(
+      'ai stream error',
+      model.id,
+      streamError.code,
+      streamError.afterAnswer ? 'after-answer' : 'before-answer',
+      `reasoning=${reasoningChars}`,
+    );
+  if (failed) {
+    // held for the caller's retry
+  } else if (empty)
     console.error(
       'ai stream empty answer',
       model.id,
@@ -1168,7 +1194,14 @@ async function stream(
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
     (cost) => record(outcome, cost),
   );
-  return { empty, tail };
+  return { empty, failed, tail };
+}
+
+/** The provider's error code (or HTTP-like status) from an in-stream error, short and safe for the log. */
+function streamErrorCode(error: unknown) {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  const text = typeof code === 'number' || typeof code === 'string' ? String(code) : 'unknown';
+  return text.replace(/[^\w.-]/g, '').slice(0, 40) || 'unknown';
 }
 
 /**
@@ -1207,6 +1240,24 @@ function emptyAnswerPlan(input: Record<string, unknown>, model: AiModel, config:
   ];
   const fallback = config.models.find((m) => m.id === model.emptyAnswerFallback);
   if (fallback) plan.push({ input, model: fallback });
+  return plan;
+}
+
+/**
+ * The tries after a provider error inside the stream, before any answer text: the same request once more (these are
+ * usually a provider hiccup), then the model's stand-in for outages, or its emptyAnswerFallback, if open to the person.
+ */
+function streamErrorPlan(
+  input: Record<string, unknown>,
+  model: AiModel,
+  config: AiGatewayConfig,
+  email: string,
+) {
+  const plan: { input: Record<string, unknown>; model: AiModel }[] = [{ input, model }];
+  const standIn = config.models.find(
+    (m) => m.id === (model.fallback ?? model.emptyAnswerFallback) && openTo(m, email),
+  );
+  if (standIn) plan.push({ input, model: standIn });
   return plan;
 }
 
