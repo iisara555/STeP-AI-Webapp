@@ -1,5 +1,96 @@
 # Progress
 
+## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
+
+- **Prompt & context efficiency (`PERF-004`)**: กรอง Skill ที่ใช้ไม่ได้บนเว็บ (`browser-form-assistant`, `ai-admin`, `developer`) ออกจาก `harness.catalog` ใน `server/src/engine.ts` และตั้งค่า default `STEP_AI_CONTEXT_WINDOW` เป็น `128,000` เมื่อเปิดใช้งาน organization AI Gateway (`server/src/gateway/main.ts`) ป้องกันงานเอกสาร/TOR ชนเพดาน 48k ตั้งแต่ Turn 1
+- **Memory & cost telemetry fixes (`PERF-005`, `PERF-007`)**: แก้ ternary operator precedence bug ใน `selectMemories()` (`packages/harness-core/src/index.ts`) ให้ `preference` รวมคะแนน term hits และ `feedback` ได้ base score 1 เท่า Desktop พร้อมรองรับส่วนลด `cachedInput` ใน `costOf()` (`server/src/ai-proxy/config.ts`, `proxy.ts`)
+- **Performance Audit Docs & Reproducible Benchmark Suite**: เพิ่มรายงานฉบับสมบูรณ์ `docs/performance-audit/README.md`, พิมพ์เขียวสถาปัตยกรรม `docs/long-task-architecture/README.md` และชุดทดสอบจำลองทำซ้ำได้ 3 ชุดใน `evals/real-world-workloads/`
+- เพิ่มชุดทดสอบ `test/perf-p1-memory-prompt-cost.test.ts`
+
+## 2026-12-09 · Long Task Reliability & Performance P0 (PR 1): Runtime FIFO Queue, Durable RunStore, Workspace Tools & Browser Crash Recovery
+
+- **Fair FIFO runtime admission queue & write coalescing (`PERF-003`)**: เพิ่ม FIFO waiting queue (`STEP_RUNTIME_QUEUE_TIMEOUT_MS` default 30s, `STEP_RUNTIME_QUEUE_MAX` default 64, แสดง `queued` ใน `RuntimeStats`) ใน `server/src/workspace/manager.ts` แทนการปฏิเสธ `503 RUNTIME_CAPACITY` ทันทีเมื่อครบ `STEP_MAX_RUNNING` พร้อม coalesce การเขียน `workspace.json` (`touchFlushMs`)
+- **Workspace tool concurrency & document size fixes (`PERF-003`)**: แก้ `readOnly` ใน `server/src/workspace-tools.ts` ให้จำกัดเฉพาะ read-only tools จริง (ป้องกัน `artifact_save`, `plan`, `plan_update`, `ask_user`, `google_workspace` writes ถูกรันขนานผ่าน `Promise.all`) และขยายเพดานไฟล์ `doc_outline`/`doc_section` จาก 1 MB เป็น 8 MB ให้สอดคล้องกับ `MAX_SHEET_FILE` และ Desktop
+- **Durable run metadata across restart (`PERF-001`)**: เพิ่ม `server/src/gateway/run-store.ts` (`gateway-runs.sqlite`, เก็บเฉพาะ metadata ไม่มีข้อความหรือความลับ) เชื่อมเข้า `RunService` และ `gateway/main.ts` ให้บันทึกสถานะ run และทำเครื่องหมายงานที่ค้างตอน restart เป็น `RUN_INTERRUPTED` แทนการหายจากหน่วยความจำ
+- **Browser sidecar crash recovery (`PERF-006`)**: เพิ่ม `browser.once('disconnected')` และ `isConnected()` guard ใน `server/src/browser/service.ts` เพื่อ relaunch Chromium อัตโนมัติหลัง crash
+- เพิ่มชุดทดสอบ `server/test/perf-p0-runtime-tools-recovery.test.ts`
+
+## 2026-12-09 · Security Hardening P1/P2 (PR 4): Supply Chain, Production Infra Templates, Encrypted Backups & Security Docs
+
+- **Supply chain & CI hardening (`SEC-009`)**: เพิ่ม `overrides` (`unzipper@0.12.5`, `katex@0.19.1`) ใน `package.json` และอัปเดต `package-lock.json` ลดช่องโหว่ระดับ High/Critical ใน production dependencies เป็น 0 (`npm audit --omit=dev --audit-level=high` ผ่าน), ปักหมุด `node:24-alpine@sha256:c20202e3...` ใน Docker และปักหมุด GitHub Actions ทุกตัวด้วย commit SHA พร้อมเพิ่มขั้น `npm audit` ใน `.github/workflows/ci.yml`
+- **Production infrastructure templates (`SEC-008`, `SEC-012`)**: เพิ่ม `deploy/production/nginx.conf` (HTTPS, HSTS, CSP, rate limit, ปิด `/html-sandbox.html` บน origin หลัก) และ `deploy/production/sandbox-nginx.conf` (origin แยกสำหรับ Interactive HTML Sandbox), แทนที่ `network_mode: host` ใน `deploy/web-search/compose.yml` ด้วย `network_mode: 'service:searxng'` (ไม่เปิด `:8888` สู่ host), เพิ่ม `pids_limit`/`cpus` ให้ sidecars และเพิ่มคำสั่ง systemd sandboxing ใน `deploy/gateway-host/step-gateway.service`
+- **Encrypted backups (`SEC-013`)**: เพิ่มการเข้ารหัส AES-256-GCM (`--encrypt-key-file`) และตัดไฟล์ความลับ (`.env`, `*.key`/`*.pem`, `gateway-sessions.sqlite`) ออกจาก `scripts/backup-workspace-data.mjs` พร้อมชุดทดสอบใน `test/backup-workspace-data.test.ts`
+- **Phase 5 Security Deliverables**: จัดทำรายงานและคู่มือสำหรับทีม IT ของ STeP ครบ 3 ฉบับ (`docs/security-audit.md`, `docs/production-security-architecture.md`, `docs/production-hardening-checklist.md`) รวมข้อเสนอแก้ไขแยกสำหรับ `STeP-AI-Harness`
+
+## 2026-12-09 · Security Hardening P1 (PR 3): Sidecar Auth, Session Bounds, Rate Limiting, FFmpeg & OAuth/Input Validation
+
+- **Sidecar authentication (`SEC-002`)**: เพิ่มการตรวจ Bearer token แบบ constant-time (`STEP_BROWSER_TOKEN`, `STEP_WEB_SEARCH_TOKEN`) ให้ browser sidecar (`server/src/browser/service.ts`) และ web-search front (`server/src/web-search/service.ts`) พร้อมส่ง token ผ่าน memory-only `ProviderGrant` (ไม่วางใน `process.env` ของ runtime) และเปลี่ยนค่า bind เริ่มต้นของ browser sidecar เป็น `127.0.0.1`
+- **Session bounds, rate limiting & security headers (`SEC-011`)**: จำกัด absolute max lifetime (30 วัน) และจำนวน session พร้อมกันต่อผู้ใช้ (10) ใน `SessionStore`, หมุนเวียน session เดิมเมื่อ login ซ้ำ, เพิ่ม rate limit ให้ `/api/auth/session`, จำกัด SSE streams ต่อผู้ใช้ (สูงสุด 6) และ export พร้อมกัน (สูงสุด 2), เพิ่ม `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` และลดอายุ `recentGoogleToken` ในหน่วยความจำเบราว์เซอร์เหลือ 10 นาที + ล้างเมื่อ `pagehide`
+- **Medium/Low hardening (`SEC-014`, `SEC-015`)**: เพิ่ม `-protocol_whitelist file` ใน `ffmpegConvert` (`meeting-asr/service.ts`), เพิ่ม Zod validation + ป้องกัน prototype pollution บน `PUT /api/receipt-packets/:id`, sanitize ชื่อไฟล์ใน `Content-Disposition`, ตรวจ `iss`/`sub`/`exp` ใน `GoogleService.callback` และปิดช่องทาง `..` ใน `EDITABLE_PATH` ของ `knowledge-editor.ts`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-runtime-sessions-dos.test.ts`
+
+## 2026-12-09 · Security Hardening P0 (PR 2): File Upload Magic Bytes, ZIP-Bomb Isolated Preview Worker & Separated HTML/SVG Sandbox
+
+- **Upload validation & TOCTOU defense (`SEC-010`)**: เพิ่ม `validateUploadBytes` ตรวจ magic bytes ของ `.pdf`/`.png`/`.jpg`/`.webp`/`.docx`/`.xlsx`/`.pptx` และปฏิเสธไฟล์ PHP/HTML/SVG/executable ปลอมแปลงใน `server/src/gateway/files.ts`, ปิดช่องโหว่ concurrent-upload storage quota race ด้วย `inFlightBytes` + per-user lock และเปิดไฟล์อ่านด้วย `O_NOFOLLOW` + `fstat()`
+- **ZIP-bomb defense & isolated preview worker (`SEC-003`)**: แทนที่การเรียก `ExcelJS`/`JSZip` ใน main process ของ Gateway ด้วย `office-preview-safe.mjs` + `preview-worker.mjs` (ตรวจ ZIP Central Directory ก่อนแตกไฟล์, นับไบต์แตกไฟล์แบบ streaming, ปฏิเสธ Zip Slip / `<!DOCTYPE`/`<!ENTITY`, รันใน child process แยกจำกัด `--max-old-space-size=256`, timeout 10 วินาที, สูงสุด 2 งานพร้อมกัน)
+- **Separated Static & Interactive HTML/SVG Preview (`SEC-006`)**: เพิ่ม `web/src/html-sandbox.ts`, `web/src/HtmlPreviewFrame.tsx` และ `web/public/html-sandbox.html` แยก Static Preview (`sandbox=""`, ตัด comment/script/event/external URL และวาง CSP ที่ราก `<head>` จริง ป้องกัน `<!-- <head> -->` bypass) จาก Interactive Preview (เปิดได้เฉพาะเมื่อตั้งค่า `VITE_HTML_SANDBOX_ORIGIN` เป็นโดเมนแยก พร้อม `sandbox="allow-scripts"` ไม่มี `allow-same-origin` และ `connect-src 'none'`) พร้อมโหมด `untrusted` สำหรับ `.md` ใน `FilePreviewPane`
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-upload-preview.test.ts` และ `test/security-html-sandbox.test.ts`
+
+## 2026-12-09 · Security Hardening P0 (PR 1): Gateway Human Approval, Immediate Revocation, Policy Wiring & Indirect Prompt Injection Defense
+
+- **Gateway-enforced human approval (`SEC-001`)**: ย้ายการยืนยัน `googleWrite` จาก runtime มาบังคับที่ Gateway (`RunService.confirmHostAction` + `http.ts`) ผูกแบบ single-use กับ `(ownerId, workspaceId, sessionId, runId, canonical digest)` และขยายรายละเอียดกล่องยืนยัน (`cc`, `bcc`, target IDs, batch count, truncation indicator)
+- **Live `receiptVision` policy (`SEC-004`)**: เชื่อม `allowVision: () => adminPolicy.readSync().tools.receiptVision` และ per-email daily quota เข้าสู่ `ReceiptService` ใน `server/src/gateway/main.ts`
+- **Cascading revocation (`SEC-005`)**: เมื่อถอนสิทธิ์ผ่าน `DELETE /api/admin/invites/:email` (หรือตรวจพบใน session) ระบบจะเพิกถอน session, ปิด SSE streams ที่เปิดอยู่, ยกเลิกรันและ pending approvals, หยุด Workspace runtimes, ยกเลิกงาน Meeting ASR และล้างแคช Google token ทันที พร้อมลด default TTL ของ internal AI token จาก 7 วันเป็น 4 ชั่วโมง (max 12 ชั่วโมง)
+- **Active Assistant prompt injection defense (`SEC-007`)**: แก้บั๊ก regex `/\s+/gu`, ล้าง control chars, ครอบข้อมูลภายนอก (Gmail/Calendar/Tasks) ด้วย `<untrusted_external_data>` พร้อมปิด `autoSubmit` สำหรับรายการจากแหล่งภายนอก
+- เพิ่มชุดทดสอบความปลอดภัย `server/test/security-authz-approval-revocation.test.ts`
+
+## 2026-12-09 · อัปเดต submodule `harness` เป็นรุ่น `desktop-v0.6.61`
+
+- ปักหมุด `harness` ไปยัง release tag `desktop-v0.6.61` (`0306ab49`) เพื่อนำ STeP Desktop Stop-Motion Mascot parity และ Skill `underdog-creative-ops` v4.3 เข้าสู่ Cloud Workspace บนเครื่องจริง
+
+## 2026-12-08 · เปลี่ยนมาสคอตเป็นแอนิเมชันสไตล์ Stop Motion จากภาพขนนุ่ม 6 ท่าจริง
+
+- ถอด rig 3 ชิ้นแยกหูและตา SVG ออกทั้งหมด (`head`/`ear-left`/`ear-right`) แล้วใช้ภาพขนนุ่มจริง 6 ท่า (`greeting`, `thinking`, `working`, `success`, `sleep`, `alert`) สลับเฟรมสไตล์ Stop Motion ทีละภาพแบบไร้รอยต่อและไม่มีภาพซ้อนทั้ง Light และ Dark theme
+
+## 2026-12-08 · แก้บั๊กมาสคอตซ้อนสองตัวในแถบข้าง และเพิ่มอริยาบถตามสถานะจริง 6 แบบ
+
+- ถอดกฎ CSS `.assistant-shortcut img { display: block; }` ที่ชนกับ `.assistant-mascot-still { display: none; }` ทำให้ไม่มีมาสคอตซ้อนกันสองตัวในแถบงาน (พร้อมเพิ่ม E2E regression guard ตรวจ `getComputedStyle(.assistant-mascot-still).display === 'none'`)
+- เพิ่มสไปรท์มาสคอตไร้ขอบขาวสำหรับ Dark/Light 6 อริยาบถตามสถานะจริง (`greeting`, `thinking`, `working`, `success`, `sleep`, `alert`) ผ่าน `useMascotActivityMood` โดยแสดงทีละหนึ่งชั้นเสมอไม่ซ้อนกับ rig ปกติ และยังเคารพ `prefers-reduced-motion`
+
+## 2026-12-08 · ปรับมาสคอต 3 ชิ้นไร้รอยต่อทุกอริยาบถ และถอดปุ่มมาสคอตมุมขวาบน
+
+- แยก sprite มาสคอตจริง 3 ชิ้น (`step-assistant-head.webp`, `step-assistant-ear-left.webp`, `step-assistant-ear-right.webp`) ด้วยการเติมพื้นขนรอบดวงตาและโคนหูแบบ feather ซ้อนหลังศีรษะ แทนการตัด `clip-path` ทำให้ยกหู เอียงหัว และกะพริบตาได้เนียนไร้รอยขาดทั้ง Light และ Dark theme
+- ถอดปุ่มมาสคอตมุมขวาบน (`AssistantHeaderButton` ใน `TitleBar`) ตามคำแนะนำผู้ใช้ คงทางเข้า `ผู้ช่วยของฉัน` ไว้ในแถบงาน (รวมถึงเมนูด้านข้างบนมือถือ) และแถบหน้าหลัก พร้อมอัปเดต E2E verification (`cloud-workspace.spec.ts`)
+
+## 2026-12-08 · มาสคอตผู้ช่วยขยับเป็นธรรมชาติและโต้ตอบตลอดเวลา (Live Animated Mascot)
+
+- เพิ่ม `LiveMascotStage` และ `useMascotLife` ใน `web/src/ActiveAssistant.tsx` + `web/src/assistant-mascot.css` สำหรับจุดแสดงมาสคอตทุกตำแหน่ง (`AssistantMascot`, `AssistantHeaderButton`, `AssistantShortcut`, `AssistantHomeStrip`)
+- รองรับการขยับสายตาตามเมาส์และกวาดสายตาอัตโนมัติ, กระพริบตา/กระพริบซ้ำ, ยกหูข้างเดียว, เอียงคอ, กระดิกหู, และการหายใจต่อเนื่อง โดยยังคง `earWiggle` และเคารพ `prefers-reduced-motion: reduce`
+
+## 2026-12-08 · ปรับหมุด `harness` เป็น `desktop-v0.6.59` และเปิดใช้งาน Skill `underdog-creative-ops` บน Webapp
+
+- ปรับหมุด `harness` เป็นแท็ก `desktop-v0.6.59` (`83324e66`) ซึ่งเพิ่ม Skill `underdog-creative-ops` (Standard v3, v4.2 Complete Edition) พร้อมชุดวิธีคิดแคมเปญ Underdog Unlock SME, ปาด–ชง–ตบ, แตกข่าว PR 3 มุม, ล้างกลิ่น AI ภาษาไทย, ตรวจร่าง 2 โทน, แม่แบบใบส่งงานกราฟิกใน `templates/` และสคริปต์ `audit_output.py`
+- เปิด `underdog-creative-ops` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และเพิ่มชื่อแสดงผลภาษาไทยใน `packages/harness-core/src/skill-labels.ts` พร้อมทดสอบบน `skillLibrary`
+
+## 2026-12-08 · ปรับหมุด `harness` เป็น `desktop-v0.6.58` และเปิดใช้งาน Skill `creative-unit-lead` บน Webapp
+
+- ปรับหมุด `harness` เป็นแท็ก `desktop-v0.6.58` (`e97fd69`) ซึ่งเพิ่มการสแกนไฟล์อ้างอิงซ้อนชั้น `references/leadership/*.md` (9 วิธีภาวะผู้นำ + คลังบริหารหน่วยสร้างสรรค์), ชื่อภาษาไทย และ trigger `creative operation` / `designops` / `ภาวะผู้นำงานสร้างสรรค์`
+- เปิด `creative-unit-lead` ใน `WEB_DRAFT_SKILLS` (`server/src/gateway/skills.ts`) และเพิ่มชื่อแสดงผลภาษาไทยใน `packages/harness-core/src/skill-labels.ts` พร้อมทดสอบบน `skillLibrary`
+
+## 2026-12-08 · ยกระดับผู้ช่วยของฉัน (Active Assistant v2 — มาสคอตขยับเอง, กล่องงาน Codex & หลายแหล่งข้อมูล)
+
+- **UI และมาสคอต**: ถอดปุ่ม "กระดิกหู" ออก แล้วให้ตัวมาสคอตขยับหูอัตโนมัติตามบริบท (ตอนเปิดดู, เมื่อตรวจพบข้อมูลใหม่, เป็นระยะระหว่างทำงาน และเมื่อแตะที่ตัวมาสคอต โดยยังเคารพ `prefers-reduced-motion`); ถอดแถบล่างมือถือ 2 ปุ่มออก แล้วย้ายทางเข้าพร้อมตัวเลขแจ้งเตือนขึ้น `TitleBar` รวมถึงเพิ่มแถบสรุป `AssistantHomeStrip` บนหน้าหลัก
+- **หลายแหล่งข้อมูลและกล่องงานแบบ Codex**: `ActiveAssistant` อ่าน Calendar + Gmail + Google Tasks (ตามสิทธิ์ที่ผู้ใช้เชื่อมต่อแบบอ่านอย่างเดียว) สร้าง `brief` ประจำวัน, การ์ดเตรียมประชุม (`meeting-prep`), คัดกรองอีเมลรอตอบ (`email-reply`), และติดตามงานใกล้ครบกำหนด (`task-due`) พร้อมโครงร่างที่เตรียมไว้, ปุ่ม **ตรวจตอนนี้เลย** (`POST /api/assistant/run`), และแท็บ **งานอัตโนมัติ** สำหรับเปิด/ปิดงานรายตัว
+
+## 2026-12-08 · อัปเดต submodule `harness` เป็น `desktop-v0.6.57`
+
+- ปรับหมุด `harness` จาก `109f169` เป็นแท็ก `desktop-v0.6.57` (`7009dcf`) เพื่อรวมความสามารถผู้ช่วยงานส่วนตัว (Active Assistant) บน Desktop และ Skill ใหม่ `creative-unit-lead` (พร้อมทะเบียน 59 Skills และเกณฑ์ routing benchmark ล่าสุด)
+
+## 2026-12-08 · ปรับหมุด engine (`harness`) เป็น `desktop-v0.6.56`
+
+- เลื่อน submodule `harness` จาก `desktop-v0.6.55` (`558f614`) เป็น `desktop-v0.6.56` (`109f169`) เพื่อรวมงานใน Harness PR #475 (สารบัญคลังความรู้และค้นหาภาษาไทย), #492 (Shared Creative Methods 11 Skills), #493 (ข้อเสนอ Creative Unit Lead), และ #476/#477/#488/#489
+- ตรวจ `check:engine-pin`, type checks (`web` + `server`), `harness:reference` และ `build` ผ่านครบ
+
 ## 2026-12-07 · แผงผู้ดูแลระบบ ระยะที่ 1 (System Health, Usage/Quotas, Routing/Policy, Audit CSV)
 
 - **ภาพรวมและสถานะเครื่อง (`overview`)**: เพิ่มการตรวจ SearXNG Web Search, Chromium Browser sidecar (พร้อมจำนวนหน้าที่เปิดอยู่) และสถานะคลังความรู้องค์กร (แหล่งที่มา รุ่น และจำนวนเอกสาร)
@@ -22,6 +113,13 @@
   รายชื่อแสดงสถานะในช่วง 3 นาทีล่าสุดและรีเฟรชทุกนาทีในแท็บที่เปิดใช้งาน
 - Gateway ส่งเฉพาะชื่อที่ใช้แสดงและเครื่องหมายบัญชีของตัวเอง สมาชิกที่ถอนสิทธิ์จะหายจากรายชื่อเมื่อรีเฟรช
 - ทดสอบสิทธิ์และหมดอายุด้วยบัญชีสังเคราะห์ ทดสอบปุ่มข้าง Feedback ทั้ง Chromium และ WebKit จำลอง iPad
+
+## 2026-12-06 · ผู้ช่วยตรวจปฏิทินแบบ Active
+
+- Gateway ตรวจ Google Calendar หลักด้วยความยินยอมของเจ้าของบัญชีวันละครั้งหลัง 08:30 เวลาไทย
+  และเสนอรายการนัดซ้อนกับคำเชิญที่ยังไม่ได้ตอบใน 7 วันข้างหน้า
+- ผู้ช่วยหูตูบสีเหลืองอยู่ใต้ปุ่มเริ่มงานใหม่บนจอใหญ่และในแถบนำทางด้านล่างบนมือถือ เปิดดูสถานะ พักหรือซ่อนข้อเสนอ และเตรียมร่างแชตให้ตรวจแก้ก่อนส่ง
+- รอเปิดใช้กับบัญชีทดสอบบนเครื่ององค์กรและยืนยันผลทั้ง Webapp และ Desktop
 
 ## 2026-12-06 · ทดลอง OpenRouter รุ่นฟรีโดยผู้ดูแล
 

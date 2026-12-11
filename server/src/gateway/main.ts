@@ -16,6 +16,7 @@ import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
+import { RunStore } from './run-store.ts';
 import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
@@ -29,6 +30,7 @@ import { ScheduleService } from './schedules.ts';
 import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
+import { ActiveAssistant } from './active-assistant.ts';
 import { fileInvites } from './invites.ts';
 import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
@@ -62,6 +64,7 @@ const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
 const quotaStore = new QuotaStore(join(dataRoot, 'gateway-quotas.sqlite'));
+const runStore = new RunStore(join(dataRoot, 'gateway-runs.sqlite'));
 const sessionTtlDays = number('STEP_SESSION_TTL_DAYS', DEFAULT_SESSION_TTL_DAYS);
 if (sessionTtlDays > 90) {
   console.error('STEP_SESSION_TTL_DAYS ต้องอยู่ระหว่าง 1 ถึง 90');
@@ -95,16 +98,23 @@ const aiMaxOutputTokens = process.env.STEP_AI_MAX_OUTPUT_TOKENS
   ? Math.min(Math.max(number('STEP_AI_MAX_OUTPUT_TOKENS', 8192), 256), 65_536)
   : undefined;
 // The context window of the organization's models (their contextWindow in ai-gateway.json; with two models, the smaller).
-// Unset keeps the engine's 48,000-token budget for a model it does not know, which shortens long chats early.
+// When the organization AI gateway is active and STEP_AI_CONTEXT_WINDOW is unset, default to 128,000 tokens so long
+// drafts and TOR tasks are not cut early at the engine's unknown-model 48,000 fallback (PERF-004).
 const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
   ? Math.min(Math.max(number('STEP_AI_CONTEXT_WINDOW', 128_000), 16_384), 2_000_000)
-  : undefined;
+  : tokens
+    ? 128_000
+    : undefined;
+const browserToken = process.env.STEP_BROWSER_TOKEN?.trim() || undefined;
+const webSearchToken = process.env.STEP_WEB_SEARCH_TOKEN?.trim() || undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
   ...(documentModel ? { documentModel } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
+  ...(browserToken ? { browserToken } : {}),
+  ...(webSearchToken ? { webSearchToken } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -144,6 +154,8 @@ const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(runtimeSandbox),
   maxRunning: number('STEP_MAX_RUNNING', 8),
+  queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
+  maxQueued: number('STEP_RUNTIME_QUEUE_MAX', 64),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
   grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
@@ -188,8 +200,14 @@ function remember(authenticate: Authenticator): Authenticator {
   };
 }
 
-const runs = new RunService(manager, audit, quotas, Date.now, quotaStore, (_actor, email) =>
-  adminPolicy.effectiveQuotas(email, quotas),
+const runs = new RunService(
+  manager,
+  audit,
+  quotas,
+  Date.now,
+  quotaStore,
+  (_actor, email) => adminPolicy.effectiveQuotas(email, quotas),
+  runStore,
 );
 // The organization's Thai OCR on this machine (docs/receipts.md); unset means receipts cannot be checked here.
 const ocrUrl = process.env.STEP_OCR_URL || undefined;
@@ -245,6 +263,11 @@ const google = googleClientId
       audit,
     })
   : undefined;
+const assistant =
+  google && process.env.STEP_ASSISTANT_ACTIVE === 'on'
+    ? new ActiveAssistant({ dataRoot, google, invited: async (email) => (await invited()).has(email), audit })
+    : undefined;
+const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
 const files = new FileStore(manager, {
   fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
@@ -259,8 +282,9 @@ const server = createGateway({
     ocrUrl,
     // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
     vision: process.env.STEP_RECEIPT_VISION !== 'off',
+    allowVision: () => adminPolicy.readSync().tools.receiptVision,
     ai: grant,
-    reserve: (ownerId) => runs.reserveDaily(ownerId),
+    reserve: (ownerId) => runs.reserveDaily(ownerId, emails.get(ownerId)),
   }),
   receiptPackets: new ReceiptPacketService({
     dataRoot,
@@ -292,6 +316,16 @@ const server = createGateway({
       }),
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
+  ...(assistant ? { assistant } : {}),
+  ...(assistant && desktopAssistantClient
+    ? {
+        authenticateAssistantDesktop: googleIdTokenAuth({
+          clientId: desktopAssistantClient,
+          domains: [...domains],
+          invited,
+        }),
+      }
+    : {}),
   files,
   ...(asrSocket
     ? {
@@ -314,6 +348,11 @@ const server = createGateway({
     }),
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },
+  onUserRevoked: (userId) => {
+    emails.delete(userId);
+    lastSeen.delete(userId);
+    googleProfiles.delete(userId);
+  },
   accounts: quotaStore,
   presence: new Presence(),
   photos: new PhotoCache(),
@@ -346,12 +385,17 @@ const server = createGateway({
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
+const checkAssistant = () =>
+  void assistant?.sweep().catch(() => console.error('ตรวจปฏิทินให้ผู้ช่วย Active ไม่สำเร็จ'));
+const assistantSweep = assistant ? setInterval(checkAssistant, 60_000) : undefined;
+checkAssistant();
 const host = process.env.STEP_GATEWAY_HOST ?? '127.0.0.1';
 const port = number('STEP_GATEWAY_PORT', 8787);
 server.listen(port, host, () => console.log(`STeP Gateway: http://${host}:${port}`));
 
 const shutdown = () => {
   clearInterval(sweep);
+  clearInterval(assistantSweep);
   server.close();
   void schedules
     .stop()
@@ -359,6 +403,7 @@ const shutdown = () => {
     .finally(() => {
       sessionStore.close();
       quotaStore.close();
+      runStore.close();
       feedbackStore.close();
       process.exit(0);
     });

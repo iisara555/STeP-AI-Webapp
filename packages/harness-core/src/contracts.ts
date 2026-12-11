@@ -193,3 +193,64 @@ export interface ErrorView {
   action: string;
   retry: boolean;
 }
+export type ActiveAssistantSource = 'calendar' | 'gmail' | 'tasks';
+export type ActiveAssistantAutomationId =
+  'calendar-conflicts' | 'morning-brief' | 'gmail-triage' | 'tasks-due';
+export type ActiveAssistantSuggestionKind =
+  'overlap' | 'invitation' | 'meeting-prep' | 'email-reply' | 'task-due';
+export type ActiveAssistantAction = {
+  id: string;
+  label: string;
+  prompt: string;
+  autoSubmit?: boolean;
+};
+export type ActiveAssistantSuggestion = {
+  id: string;
+  kind: ActiveAssistantSuggestionKind;
+  source?: ActiveAssistantSource;
+  priority?: 'high' | 'normal';
+  title?: string;
+  summary?: string;
+  preparedDraft?: string;
+  events: { title: string; start: string; end: string; allDay: boolean }[];
+  meta?: {
+    from?: string;
+    subject?: string;
+    receivedAt?: string;
+    dueAt?: string;
+    listTitle?: string;
+    threadId?: string;
+  };
+  actions?: ActiveAssistantAction[];
+};
+export type ActiveAssistantBrief = {
+  generatedAt: string;
+  dateLabel: string;
+  headline: string;
+  meetingsToday: { title: string; start: string; end: string; allDay: boolean; waiting?: boolean }[];
+  unreadImportantEmails: {
+    id: string;
+    subject: string;
+    from: string;
+    snippet: string;
+    receivedAt: string;
+  }[];
+  dueTasks: { id: string; title: string; due?: string; listTitle?: string; overdue?: boolean }[];
+  sourcesUsed: ActiveAssistantSource[];
+};
+export type ActiveAssistantAutomation = {
+  id: ActiveAssistantAutomationId;
+  enabled: boolean;
+  available: boolean;
+  requiredService: ActiveAssistantSource;
+  scheduleLabel: string;
+};
+export type ActiveAssistantState = {
+  available: boolean;
+  enabled: boolean;
+  connectedSources?: ActiveAssistantSource[];
+  automations?: ActiveAssistantAutomation[];
+  lastCheck: { at: string; outcome: 'complete' | 'partial' | 'failed' } | null;
+  brief?: ActiveAssistantBrief | null;
+  suggestions: ActiveAssistantSuggestion[];
+};

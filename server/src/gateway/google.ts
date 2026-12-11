@@ -3,7 +3,7 @@
 // organization's OAuth client. The refresh token is kept encrypted in that person's own file, outside every
 // Workspace, and never reaches a browser, a runtime or a prompt. Reads are Desktop's own operations
 // (desktop/electron/google-operations.ts), limited to the read-only ones of the services the person granted.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hasGoogleScope } from '../../../harness/desktop/src/google-services.ts';
 import type { Audit } from './audit.ts';
@@ -35,6 +35,7 @@ const Stored = z.object({
   email: z.string(),
   services: z.array(z.string()),
   connectedAt: z.string(),
+  activeReadGeneration: z.string().optional(),
   /** The refresh token, AES-256-GCM: base64 of iv (12) | tag (16) | ciphertext. */
   secret: z.string(),
 });
@@ -143,7 +144,21 @@ export class GoogleService {
       throw new GatewayError('GOOGLE_LOGIN_FAILED');
     // The ID token came straight from Google's token endpoint over TLS, so its claims need no signature check here.
     const claims = idClaims(tokens.id_token);
+    const validIssuer =
+      claims?.iss === undefined ||
+      claims.iss === 'https://accounts.google.com' ||
+      claims.iss === 'accounts.google.com';
+    const validSub =
+      claims?.sub === undefined ||
+      !/^g[0-9]{1,40}$/.test(pending.userId) ||
+      `g${String(claims.sub)}` === pending.userId;
+    const validExp =
+      claims?.exp === undefined ||
+      (typeof claims.exp === 'number' && claims.exp * 1000 > this.now() - 60_000);
     if (
+      !validIssuer ||
+      !validSub ||
+      !validExp ||
       claims?.aud !== this.options.clientId ||
       claims.email_verified !== true ||
       String(claims.email ?? '').toLowerCase() !== pending.email.toLowerCase()
@@ -172,6 +187,7 @@ export class GoogleService {
       email: pending.email.toLowerCase(),
       services,
       connectedAt,
+      activeReadGeneration: randomUUID(),
       secret: this.seal(pending.userId, tokens.refresh_token),
     });
     // Connecting again replaces the old grant; Google is told to forget it.
@@ -195,10 +211,23 @@ export class GoogleService {
       await this.revoke(this.open(userId, stored.secret));
     } else {
       if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
-      await this.file.put(userId, { ...stored, status: state });
+      await this.file.change(userId, (grant) => {
+        if (!grant) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+        if (grant.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
+        grant.status = state;
+        if (state === 'paused') grant.activeReadGeneration = randomUUID();
+      });
     }
     this.options.audit({ actor: userId, action: 'google.' + state, outcome: 'saved' });
     return this.state(userId);
+  }
+
+  /** Clears cached access tokens and pending OAuth flows for a revoked user without touching stored grants. */
+  invalidate(userId: string): void {
+    this.tokens.delete(userId);
+    for (const [key, value] of this.pending) {
+      if (value.userId === userId) this.pending.delete(key);
+    }
   }
 
   /** When the current connection was made, so a remembered OK is tied to it. */
@@ -207,6 +236,7 @@ export class GoogleService {
     return stored?.status === 'ready'
       ? {
           connectedAt: stored.connectedAt,
+          activeReadGeneration: stored.activeReadGeneration ?? stored.connectedAt,
           services: stored.services as CloudGoogleService[],
           email: stored.email,
         }
@@ -214,7 +244,7 @@ export class GoogleService {
   }
 
   /** One of the supported Google read operations on this person's account. */
-  async read(userId: string, request: CloudGoogleRequest): Promise<unknown> {
+  async read(userId: string, request: CloudGoogleRequest, activeReadGeneration?: string): Promise<unknown> {
     const allowed = GOOGLE_OPERATION_SERVICES[request.operation];
     if (!allowed || !(request.operation in READS)) throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
     let invocation;
@@ -227,6 +257,8 @@ export class GoogleService {
       throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
     const stored = await this.file.read(userId);
     if (!stored) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+    if (activeReadGeneration && activeReadGeneration !== (stored.activeReadGeneration ?? stored.connectedAt))
+      throw new GatewayError('GOOGLE_NOT_CONNECTED');
     if (stored.status === 'paused') throw new GatewayError('GOOGLE_PAUSED');
     if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
     if (!allowed.some((service) => stored.services.includes(service)))

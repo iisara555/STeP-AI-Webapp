@@ -47,13 +47,13 @@ export function selectMemories(rows: Memory[], query: string, visibility: Visibi
         return false;
       }
     })
-    .map((m) => ({
-      m,
-      score:
-        m.kind === 'preference'
-          ? 2
-          : 0 + words.filter((t) => (m.title + m.body).toLowerCase().includes(t)).length,
-    }))
+    .map((m) => {
+      const text = `${m.title} ${m.body}`.toLowerCase();
+      const memTerms = new Set(terms(text));
+      const hits = words.filter((t) => memTerms.has(t) || text.includes(t)).length;
+      const base = m.kind === 'preference' ? 2 : m.kind === 'feedback' ? 1 : 0;
+      return { m, score: base + hits };
+    })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, LIMITS.memoriesPerContext)

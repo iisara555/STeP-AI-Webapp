@@ -136,7 +136,19 @@ export async function createEngine({
       }
       return found;
     },
-    catalog: skillCatalog.createSkillCatalog(root),
+    catalog: workspaceTools
+      ? (() => {
+          const base = skillCatalog.createSkillCatalog(root);
+          const desktopOnly = new Set(['browser-form-assistant']);
+          const hiddenOwners = new Set(['ai-admin', 'developer']);
+          return async () =>
+            ((await base()) || []).filter(
+              (entry: any) =>
+                !desktopOnly.has(String(entry.name || '')) &&
+                !hiddenOwners.has(String(entry.owner || '').toLowerCase()),
+            );
+        })()
+      : skillCatalog.createSkillCatalog(root),
     ...(knowledgePack ? { knowledgeRoot: () => knowledgePack.activeRoot() } : {}),
     ...(ask ? { ask } : {}),
     documentMetadata: knowledgePack

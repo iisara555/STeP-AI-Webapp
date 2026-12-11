@@ -140,3 +140,53 @@ test('refuses a backup folder inside the data folder', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('SEC-013: supports AES-256-GCM encrypted backups, verifies tampering, and excludes .env/keys/session DBs', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-backup-enc-'));
+  try {
+    const data = join(root, 'data');
+    const out = join(root, 'backups');
+    await mkdir(join(data, 'users', 'g1', 'files'), { recursive: true });
+    await writeFile(join(data, 'users', 'g1', 'files', 'memo.md'), 'ข้อความความลับสังเคราะห์');
+    await writeFile(join(data, '.env'), 'STEP_AI_KEY=must-never-be-backed-up\n');
+    await writeFile(join(data, 'gateway-host.env'), 'STEP_GOOGLE_TOKEN_KEY=secret\n');
+    await writeFile(join(data, 'gateway-sessions.sqlite'), 'ephemeral-sessions');
+    await writeFile(join(data, 'private.key'), 'private-key');
+
+    const keyFile = join(root, 'backup.key');
+    await writeFile(keyFile, Buffer.alloc(32, 0x42).toString('base64') + '\n');
+
+    const res = JSON.parse(
+      (await node('backup', '--data', data, '--out', out, '--encrypt-key-file', keyFile)).stdout,
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.encrypted, true);
+    assert.equal(res.files, 1);
+
+    const folder = join(out, res.backup);
+    const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.encrypted, true);
+    assert.deepEqual(
+      manifest.files.map((f: { path: string }) => f.path),
+      ['users/g1/files/memo.md'],
+    );
+    const encBytes = await readFile(join(folder, 'data', 'users', 'g1', 'files', 'memo.md.enc'));
+    assert.ok(
+      !encBytes.toString('utf8').includes('ข้อความความลับสังเคราะห์'),
+      'Backup file must be ciphertext',
+    );
+
+    // Verify succeeds with the right key and fails without a key or with a wrong key
+    const verified = JSON.parse(
+      (await node('verify', '--backup', folder, '--encrypt-key-file', keyFile)).stdout,
+    );
+    assert.equal(verified.ok, true);
+    assert.equal(verified.encrypted, true);
+    await assert.rejects(node('verify', '--backup', folder));
+    const wrongKeyFile = join(root, 'wrong.key');
+    await writeFile(wrongKeyFile, Buffer.alloc(32, 0x99).toString('base64') + '\n');
+    await assert.rejects(node('verify', '--backup', folder, '--encrypt-key-file', wrongKeyFile));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

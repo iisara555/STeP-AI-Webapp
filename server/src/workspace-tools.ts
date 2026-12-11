@@ -34,7 +34,7 @@ import { fetchPublic, publicUrl } from '../../harness/desktop/electron/web-fetch
 import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
-import { cloudGoogleInvocation } from './google-reads.ts';
+import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
   formatGoogleWriteConfirmation,
@@ -61,6 +61,8 @@ export type WorkspaceToolsOptions = {
   proxyUrl?: string;
   /** Optional loopback URL of the isolated Chromium rendering sidecar (e.g. http://127.0.0.1:8895). */
   browserUrl?: string;
+  /** Optional bearer token provider for authenticated browser sidecar requests (SEC-002). */
+  browserToken?: () => string | undefined;
   /** Test seam for public web fetch without touching the external network. */
   fetchPage?: typeof fetchPublic;
   /** Test seam for headless Chromium browser rendering without hitting external network. */
@@ -264,8 +266,25 @@ const MAX_SEARCH_FILES = 500;
 const MAX_SEARCH_BYTES = 256_000;
 const MAX_WEB_SEARCHES = 5;
 const MAX_WEB_FETCHES = 8;
-/** Desktop reads Excel files up to this size (main.ts), in a bounded worker. */
+/** Desktop reads Excel and PDF/DOCX files up to this size (main.ts), in a bounded worker. */
 const MAX_SHEET_FILE = 8_000_000;
+const MAX_DOC_FILE = 8_000_000;
+const READ_ONLY_WORKSPACE_TOOLS = new Set([
+  'skill',
+  'reference',
+  'files',
+  'search_files',
+  'sheet_read',
+  'doc_outline',
+  'doc_section',
+  'web_search',
+  'web_fetch',
+  'browser',
+  'browser_control',
+  'web_extract',
+  'session_search',
+  'artifact_read',
+]);
 const SHEET_WORKER = fileURLToPath(
   new URL('../../harness/desktop/electron/sheet-worker.cjs', import.meta.url),
 );
@@ -450,7 +469,13 @@ export function workspaceToolsHost(
   return {
     enabled: () => true,
     check,
-    readOnly: (request) => request.tool !== 'sheet_create',
+    readOnly: (request) => {
+      if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
+      if (request.tool === 'google_workspace') {
+        return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
+      }
+      return false;
+    },
     async execute(request, signal) {
       await check();
       if (signal.aborted) throw new Error('CANCELLED');
@@ -720,18 +745,23 @@ export function workspaceToolsHost(
               return { operation: target, data: await readCalendarEvents(google.read, params, signal) };
             return { operation: target, data: await google.read(target, params) };
           }
-          if (!google.write || !harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+          if (!google.write) throw new Error('GOOGLE_WRITE_DISABLED');
           // Validate payload shape before bothering the user with a confirmation card.
           cloudGoogleInvocation({ operation: target, params, body });
-          const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
-          const answer = await harness.ask(
-            scope.sessionId,
-            confirmPrompt,
-            ['ยืนยันดำเนินการ', 'ยกเลิก'],
-            signal,
-          );
-          if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
-            throw new Error('GOOGLE_WRITE_CANCELLED');
+          // When running behind the Cloud Gateway, the Gateway itself enforces human confirmation bound to the
+          // canonical invocation digest (zero trust in runtime). Standalone/unit engine runs still confirm locally.
+          if (!google.gatewayConfirmed) {
+            if (!harness.ask) throw new Error('GOOGLE_WRITE_DISABLED');
+            const confirmPrompt = formatGoogleWriteConfirmation(target, params, body);
+            const answer = await harness.ask(
+              scope.sessionId,
+              confirmPrompt,
+              ['ยืนยันดำเนินการ', 'ยกเลิก'],
+              signal,
+            );
+            if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
+              throw new Error('GOOGLE_WRITE_CANCELLED');
+          }
           return {
             operation: target,
             confirmed: true,
@@ -740,7 +770,13 @@ export function workspaceToolsHost(
         }
         case 'doc_outline':
         case 'doc_section': {
-          const { actual, within } = await inside(options.filesDir, target);
+          const { actual, within } = await inside(
+            options.filesDir,
+            target,
+            'file',
+            '/workspace/',
+            MAX_DOC_FILE,
+          );
           if (!['.docx', '.pdf'].includes(extname(actual).toLowerCase()))
             throw new Error('ATTACH_UNSUPPORTED');
           const report = await harness.documentPrivacy(actual, { includeRedacted: true });
@@ -821,9 +857,13 @@ export function workspaceToolsHost(
               const rendered = options.renderBrowser
                 ? await options.renderBrowser(renderReq, signal)
                 : await (async () => {
+                    const browserToken = options.browserToken?.();
                     const res = await fetch(`${options.browserUrl!.replace(/\/$/, '')}/render`, {
                       method: 'POST',
-                      headers: { 'content-type': 'application/json' },
+                      headers: {
+                        'content-type': 'application/json',
+                        ...(browserToken ? { authorization: `Bearer ${browserToken}` } : {}),
+                      },
                       body: JSON.stringify(renderReq),
                       signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
                     });

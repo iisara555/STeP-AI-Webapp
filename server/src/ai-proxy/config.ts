@@ -54,7 +54,7 @@ const Model = z
     /** Only these people see and may use the model (e.g. a trial); unset = everyone invited. */
     allowUsers: z.array(Email).min(1).max(500).optional(),
     /** USD per million tokens; used only when OpenRouter reports no cost for a request. */
-    price: z.object({ input: Usd, output: Usd }).strict(),
+    price: z.object({ input: Usd, output: Usd, cachedInput: Usd.optional() }).strict(),
     maxOutputTokens: z.number().int().min(256).max(128_000).default(8192),
     /**
      * The context window staff apps may fill, in tokens (at most the upstream model's own). Listed to Desktop as

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ForwardRefExoticComponent, type RefAttributes } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ForwardRefExoticComponent,
+  type ReactNode,
+  type RefAttributes,
+} from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   Blocks,
@@ -157,6 +164,7 @@ export function Sidebar({
   onTask,
   onNew,
   onUpdate,
+  assistantShortcut,
 }: {
   page: Page;
   sessions: Conversation[];
@@ -178,6 +186,7 @@ export function Sidebar({
   };
   onNew: () => void;
   onUpdate: () => void;
+  assistantShortcut?: ReactNode;
 }) {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [actionRow, setActionRow] = useState('');
@@ -244,6 +253,7 @@ export function Sidebar({
         <Plus size={18} />
         เริ่มงานใหม่
       </button>
+      {assistantShortcut}
       <Segmented
         className="session-filter"
         label="กรองงาน"
@@ -495,6 +505,7 @@ export function SidebarRail({
   onNew,
   onPalette,
   onExpand,
+  assistantShortcut,
 }: {
   page: Page;
   profile: { initial: string; avatar: string; picture?: string; name: string };
@@ -502,6 +513,7 @@ export function SidebarRail({
   onNew: () => void;
   onPalette: () => void;
   onExpand: () => void;
+  assistantShortcut?: ReactNode;
 }) {
   return (
     // Animations follow the computer's "reduce motion" setting.
@@ -518,6 +530,7 @@ export function SidebarRail({
           label="เริ่มงานใหม่"
           onClick={onNew}
         />
+        {assistantShortcut}
         <RailButton icon={SearchIcon} still={Search} label="ค้นหางาน" onClick={onPalette} />
         <RailButton icon={MessageSquareIcon} still={MessageSquare} label="งานทั้งหมด" onClick={onExpand} />
         <span className="rail-divider" aria-hidden="true" />

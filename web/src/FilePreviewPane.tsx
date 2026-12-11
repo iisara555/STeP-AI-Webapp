@@ -241,7 +241,7 @@ export function FilePreviewPane({
       ) : data.kind === 'text' ? (
         <div className="file-preview-body text">
           {data.markdown && !rawMarkdown ? (
-            <ChatAnswer text={data.text} />
+            <ChatAnswer text={data.text} untrusted />
           ) : (
             <pre className="file-preview-raw">{data.text}</pre>
           )}

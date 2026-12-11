@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
 } from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
@@ -192,6 +193,9 @@ export function Chat({
   aiSource,
   onAiSourceChange,
   consumePrepared,
+  assistantDraft,
+  consumeAssistantDraft,
+  assistantHome,
   onPrepare,
   artifactSlot,
   drafts,
@@ -210,6 +214,9 @@ export function Chat({
   aiSource: AiSource;
   onAiSourceChange: (source: AiSource) => void;
   consumePrepared: () => void;
+  assistantDraft?: string;
+  consumeAssistantDraft: () => void;
+  assistantHome?: ReactNode;
   onPrepare: (
     work: PreparedWork,
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
@@ -413,6 +420,13 @@ export function Chat({
     },
     [drafts, setSession],
   );
+  useEffect(() => {
+    if (!assistantDraft || session) return;
+    setText((current) => [current, assistantDraft].filter(Boolean).join('\n\n'));
+    consumeAssistantDraft();
+    requestAnimationFrame(() => composer.current?.focus());
+  }, [assistantDraft, consumeAssistantDraft, session]);
+
   const navigation = useRef(0);
   useEffect(() => {
     const generation = ++navigation.current;
@@ -1557,6 +1571,7 @@ export function Chat({
                     </button>
                   ))}
                 </div>
+                {assistantHome}
                 <details className="welcome-tools">
                   <summary>ตัวช่วยเริ่มงาน</summary>
                   {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}

@@ -86,6 +86,9 @@ export const ProviderGrant = EndpointGrant.extend({
   local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),
+  /** Optional memory-only shared bearer tokens for authenticated local sidecars (SEC-002). */
+  browserToken: z.string().max(512).optional(),
+  webSearchToken: z.string().max(512).optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 

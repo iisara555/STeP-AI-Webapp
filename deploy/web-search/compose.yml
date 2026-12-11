@@ -8,7 +8,8 @@ services:
     image: searxng/searxng@sha256:fc1d81d7e9d04d3c8b3e23c7162feddf5c3d6aecd32e67a56eaabcb8d8747f79
     restart: unless-stopped
     ports:
-      - '127.0.0.1:8888:8080'
+      # Publish ONLY the authenticated web-search front on host loopback (never expose raw SearXNG :8888).
+      - '127.0.0.1:8890:8890'
     volumes:
       - ./searxng:/etc/searxng
     environment:
@@ -24,21 +25,31 @@ services:
       driver: json-file
       options: { max-size: '1m', max-file: '3' }
 
-  # The shared front: one cache and one pace for every runtime, official domains first (server/src/web-search).
+  # The shared front: shares ONLY SearXNG's isolated container netns (never network_mode: host, SEC-008).
   front:
-    image: node:24-alpine
+    # Pinned multi-arch node:24-alpine digest (SEC-009).
+    image: node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
     restart: unless-stopped
-    network_mode: host
+    network_mode: 'service:searxng'
     user: '1000:1000'
     working_dir: /app
     command: ['node', '--import', 'tsx', 'server/src/web-search/main.ts']
     volumes:
-      - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
+      # Mount a clean, dedicated release checkout only (never a directory containing .env or host secrets).
+      - ${STEP_REPO:?set STEP_REPO to the clean Webapp release checkout}:/app:ro
     environment:
-      STEP_SEARXNG_URL: http://127.0.0.1:8888
+      STEP_SEARXNG_URL: http://127.0.0.1:8080
+      STEP_WEB_SEARCH_HOST: 0.0.0.0
       STEP_WEB_SEARCH_PORT: '8890'
+      # Shared bearer token (set in host .env, chmod 600) required on GET /search (SEC-002).
+      STEP_WEB_SEARCH_TOKEN:
     depends_on: [searxng]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    pids_limit: 64
     mem_limit: 256m
+    cpus: '0.5'
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     logging:

@@ -8,6 +8,13 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import {
+  ActiveAssistantCard,
+  AssistantHomeStrip,
+  AssistantShortcut,
+  useActiveAssistant,
+  useMascotActivityMood,
+} from './ActiveAssistant.tsx';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
@@ -159,6 +166,9 @@ export function App() {
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const [aiSource, setAiSource] = useState<AiSource>('organization');
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<{ text: string; scope: DraftBook } | null>(null);
+  const consumeAssistantDraft = useCallback(() => setAssistantDraft(null), []);
   const consumePrepared = useCallback(() => setPrepared(null), []);
   const activeTenant = useRef(tenant);
   activeTenant.current = tenant;
@@ -435,6 +445,28 @@ export function App() {
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
   };
   const fail = useCallback((e: unknown) => setError(e), []);
+  const account = gateway && !demo && signedIn && data ? data.user.id + ':' + authGeneration : undefined;
+  const assistant = useActiveAssistant(host, account, fail);
+  useEffect(() => {
+    setAssistantOpen(false);
+    consumeAssistantDraft();
+  }, [account, consumeAssistantDraft]);
+  const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
+  const mascotActivity = useMascotActivityMood({
+    assistantState: assistant.state,
+    assistantBusy: assistant.busy,
+    sessions: data?.sessions,
+  });
+  const assistantShortcut = assistant.state ? (
+    <AssistantShortcut
+      count={assistantCount}
+      activity={mascotActivity}
+      onOpen={() => {
+        setMobile(false);
+        setAssistantOpen(true);
+      }}
+    />
+  ) : null;
   const useSkill = (selected: Skill) => {
     if (selected.metadata.personal === true) return;
     if (selected.skill_key === 'receipt-audit') changePage('receipt');
@@ -794,6 +826,7 @@ export function App() {
             onNew={newTask}
             onPalette={() => setPalette(true)}
             onExpand={toggleSidebar}
+            assistantShortcut={assistantShortcut}
           />
         ) : (
           <Sidebar
@@ -814,6 +847,7 @@ export function App() {
             onTask={gateway ? taskActions : undefined}
             onNew={newTask}
             onUpdate={() => setDialog('update')}
+            assistantShortcut={assistantShortcut}
           />
         )}
         <main className="main-pane">
@@ -832,6 +866,22 @@ export function App() {
                   aiSource={aiSource}
                   onAiSourceChange={setAiSource}
                   consumePrepared={consumePrepared}
+                  assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
+                  consumeAssistantDraft={consumeAssistantDraft}
+                  assistantHome={
+                    <AssistantHomeStrip
+                      state={assistant.state}
+                      activity={mascotActivity}
+                      onOpen={() => setAssistantOpen(true)}
+                      onRun={(prompt, title) => {
+                        changePage('chat');
+                        void prepareWork(
+                          { title: title || 'ข้อเสนอจากผู้ช่วย', draft: '', message: prompt },
+                          { submit: true },
+                        ).catch(fail);
+                      }}
+                    />
+                  }
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
@@ -917,6 +967,29 @@ export function App() {
         </main>
         <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
+      {assistantOpen && assistant.state && (
+        <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
+          <ActiveAssistantCard
+            state={assistant.state}
+            busy={assistant.busy}
+            activity={mascotActivity}
+            update={assistant.update}
+            onRun={(prompt, title) => {
+              setAssistantOpen(false);
+              changePage('chat');
+              void prepareWork(
+                { title: title || 'ข้อเสนอจากผู้ช่วย', draft: '', message: prompt },
+                { submit: true },
+              ).catch(fail);
+            }}
+            onDraft={(text) => {
+              setAssistantOpen(false);
+              if (page === 'chat' && !session) setAssistantDraft({ text, scope: drafts });
+              else void prepareWork({ title: 'ข้อเสนอจากผู้ช่วย', draft: '', message: text }).catch(fail);
+            }}
+          />
+        </Modal>
+      )}
       {Boolean(error) && (
         <div className="toast-region">
           <ErrorNotice

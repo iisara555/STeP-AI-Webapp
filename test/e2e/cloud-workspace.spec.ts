@@ -67,6 +67,189 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
+  'Active assistant lives in sidebar drawer without top-right header button, auto-wiggles seamlessly, supports Inbox/Run Now/Automations, and drafts safely',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }) => {
+    await signInCloud(page);
+    let enabled = false;
+    let dismissed = false;
+    let ran = false;
+    let gmailTriage = true;
+    const id = 'a'.repeat(32);
+    let modelRequests = 0;
+    const putPayloads: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
+    });
+    await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.continue();
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON();
+        putPayloads.push(body);
+        enabled = body.enabled;
+        if (body.automations && 'gmail-triage' in body.automations) {
+          gmailTriage = body.automations['gmail-triage'];
+        }
+      }
+      if (request.method() === 'POST' && request.url().endsWith('/api/assistant/run')) {
+        ran = true;
+      }
+      if (request.url().endsWith(`/${id}/dismiss`)) dismissed = true;
+      await route.fulfill({
+        headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+        json: {
+          available: true,
+          enabled,
+          ...(enabled
+            ? {
+                connectedSources: ['calendar', 'gmail', 'tasks'],
+                automations: [
+                  {
+                    id: 'morning-brief',
+                    enabled: true,
+                    available: true,
+                    requiredService: 'calendar',
+                    scheduleLabel: 'ทุกวัน 08:30 น.',
+                  },
+                  {
+                    id: 'calendar-conflicts',
+                    enabled: true,
+                    available: true,
+                    requiredService: 'calendar',
+                    scheduleLabel: 'ทุกวัน 08:30 น.',
+                  },
+                  {
+                    id: 'gmail-triage',
+                    enabled: gmailTriage,
+                    available: true,
+                    requiredService: 'gmail',
+                    scheduleLabel: 'ทุกวัน 08:30 น.',
+                  },
+                  {
+                    id: 'tasks-due',
+                    enabled: true,
+                    available: true,
+                    requiredService: 'tasks',
+                    scheduleLabel: 'ทุกวัน 08:30 น.',
+                  },
+                ],
+                brief: ran
+                  ? {
+                      generatedAt: '2026-12-08T01:30:00Z',
+                      dateLabel: 'อ. 8 ธ.ค.',
+                      headline: 'สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ · อีเมลรออ่าน 1 ฉบับ',
+                      meetingsToday: [],
+                      unreadImportantEmails: [],
+                      dueTasks: [],
+                      sourcesUsed: ['calendar', 'gmail'],
+                    }
+                  : null,
+              }
+            : {}),
+          lastCheck: enabled ? { at: '2026-12-05T01:30:00Z', outcome: 'partial' } : null,
+          suggestions:
+            enabled && !dismissed
+              ? [
+                  {
+                    id,
+                    kind: 'invitation',
+                    source: 'calendar',
+                    title: 'ประชุมสังเคราะห์',
+                    summary: '6 ธ.ค. 2569 12:00–12:30 น.',
+                    preparedDraft: 'โครงร่างเตรียมประชุมสังเคราะห์',
+                    events: [
+                      {
+                        title: 'ประชุมสังเคราะห์',
+                        start: '2026-12-06T05:00:00Z',
+                        end: '2026-12-06T05:30:00Z',
+                        allDay: false,
+                      },
+                    ],
+                    actions: [
+                      {
+                        id: 'reply-invite',
+                        label: 'ช่วยพิจารณาและร่างคำตอบ',
+                        prompt: 'ช่วยพิจารณาคำเชิญ ประชุมสังเคราะห์',
+                        autoSubmit: true,
+                      },
+                      {
+                        id: 'draft',
+                        label: 'ร่างคำขอให้ช่วยต่อ',
+                        prompt: 'ช่วยเสนอทางเลือกสำหรับ ประชุมสังเคราะห์',
+                        autoSubmit: false,
+                      },
+                    ],
+                  },
+                ]
+              : [],
+        },
+      });
+    });
+    await page.goto(APP);
+    // Top header never shows the corner mascot button; sidebar drawer holds the shortcut cleanly on desktop & mobile.
+    await expect(page.getByRole('navigation', { name: 'เมนูหลัก' })).toHaveCount(0);
+    await expect(
+      page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' }).getByRole('button', { name: /ผู้ช่วยของฉัน/ }),
+    ).toHaveCount(0);
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    }
+    const shortcut = page
+      .getByRole('complementary', { name: 'แถบงาน' })
+      .getByRole('button', { name: /ผู้ช่วยของฉัน/ });
+    await expect(shortcut).toBeVisible();
+    const shortcutBox = await shortcut.locator('.assistant-mascot-rig').boundingBox();
+    expect(shortcutBox && shortcutBox.width >= 20 && shortcutBox.height >= 14).toBe(true);
+    // Never stack the static fallback image over the animated rig (prevents double mascot overlap).
+    expect(
+      await shortcut.locator('.assistant-mascot-still').evaluate((el) => getComputedStyle(el).display),
+    ).toBe('none');
+    expect(await shortcut.evaluate((button) => button.previousElementSibling?.textContent?.trim())).toBe(
+      'เริ่มงานใหม่',
+    );
+    const composer = page.locator('textarea').first();
+    await composer.fill('ร่างเดิม');
+    await shortcut.click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    // Ear wiggle is automatic (no manual "กระดิกหู" button) and pauses cleanly on reduced motion.
+    await expect(assistant.getByRole('button', { name: 'กระดิกหู' })).toHaveCount(0);
+    await expect(assistant.locator('.assistant-mascot-motion')).toHaveJSProperty('complete', true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(assistant.locator('.assistant-mascot-motion')).toBeHidden();
+    await expect(assistant.locator('.assistant-mascot-still')).toBeVisible();
+
+    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
+    await assistant.getByRole('button', { name: 'ตรวจตอนนี้เลย' }).click();
+    await expect(assistant.getByText('สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ')).toBeVisible();
+    await expect(assistant.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
+
+    await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
+    await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
+    expect(modelRequests).toBe(0);
+
+    await expect(page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' })).toBeVisible();
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    }
+    await shortcut.click();
+    await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
+    const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
+    await mailSwitch.click();
+    expect(putPayloads.some((p: any) => p.automations?.['gmail-triage'] === false)).toBe(true);
+
+    await assistant.getByRole('tab', { name: /กล่องงาน/ }).click();
+    await assistant.getByRole('button', { name: 'ซ่อน' }).click();
+    await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
+    await assistant.getByRole('button', { name: 'พักการตรวจ' }).click();
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
+  },
+);
+
+test(
   'the phone refreshes open chat, task history, and workspace files when returning from another device',
   { tag: '@mobile' },
   async ({ page, browser }) => {
@@ -229,7 +412,10 @@ test('the right-hand files tab previews PDF, Word, PowerPoint, images and text',
     ['pixel.png', png],
     ['table.csv', Buffer.from('ชื่อ,จำนวน\nโครงการ,3')],
     ['notes.md', Buffer.from('# หัวข้อจาก Markdown')],
-    ['broken.docx', Buffer.from('invalid office file')],
+    [
+      'broken.docx',
+      Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('corrupt office zip')]),
+    ],
   ] as const) {
     const upload = await page.request.post(root + '/files?name=' + name, {
       headers: { ...headers, 'Content-Type': 'application/octet-stream' },

@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
+import { ActiveAssistant } from '../src/gateway/active-assistant.ts';
 import { GoogleService, type CloudGoogleService } from '../src/gateway/google.ts';
+import { GatewayError } from '../src/gateway/runs.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { MorningBriefService } from '../src/gateway/morning-brief.ts';
 import { RunService } from '../src/gateway/runs.ts';
@@ -20,7 +22,14 @@ const jwt = (claims: object) =>
   ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
 
 /** Google, as far as the Gateway talks to it: token, revoke, Calendar and Tasks. All synthetic. */
-function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[] } = {}) {
+function fakeGoogle(
+  options: {
+    email?: string;
+    scope?: string;
+    events?: unknown[];
+    eventPages?: (query: URLSearchParams) => unknown;
+  } = {},
+) {
   const calls: { url: string; body?: string; authorization?: string }[] = [];
   const revoked: string[] = [];
   let refreshFails = false;
@@ -58,7 +67,7 @@ function fakeGoogle(options: { email?: string; scope?: string; events?: unknown[
     if (init?.method === 'POST' && url.startsWith('https://www.googleapis.com/calendar/v3/calendars/'))
       return json(200, { id: 'event_demo_1', htmlLink: 'https://calendar.example/event_demo_1' });
     if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events'))
-      return json(200, { items: options.events ?? [] });
+      return json(200, options.eventPages?.(new URL(url).searchParams) ?? { items: options.events ?? [] });
     if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists'))
       return json(200, { items: [{ id: 'list1', title: 'งานของฉัน' }] });
     if (url.startsWith('https://tasks.googleapis.com/tasks/v1/lists/list1/tasks'))
@@ -107,6 +116,142 @@ async function connect(
   await service.callback(new URLSearchParams({ state, code: 'synthetic-code' }));
   return url;
 }
+
+test('Active checks this week without a client, catches conflicts across pages, and keeps choices on restart', async () => {
+  const event = (id: string, from: string, to: string, extra = {}) => ({
+    id,
+    summary: `นัดทดสอบ ${id}`,
+    description: 'synthetic calendar notes that must never be saved',
+    start: { dateTime: `2026-12-01T${from}:00+07:00` },
+    end: { dateTime: `2026-12-01T${to}:00+07:00` },
+    ...extra,
+  });
+  const { dataRoot, service, google, now, audit } = await setup(
+    fakeGoogle({
+      eventPages: (query) =>
+        query.get('pageToken')
+          ? {
+              items: [
+                event('b', '10:30', '11:30', { attendees: [{ self: true, responseStatus: 'needsAction' }] }),
+                event('touching', '11:30', '12:00'),
+                event('transparent', '10:00', '11:30', { transparency: 'transparent' }),
+                event('declined', '10:00', '11:30', {
+                  attendees: [{ self: true, responseStatus: 'declined' }],
+                }),
+              ],
+            }
+          : { items: [event('a', '10:00', '11:00')], nextPageToken: 'page-2' },
+    }),
+    { value: Date.parse('2026-11-30T08:29:00+07:00') },
+  );
+  let invited = true;
+  const options = {
+    dataRoot,
+    google: service,
+    now: () => now.value,
+    invited: async () => invited,
+    audit: (e: AuditEntry) => audit.push(e),
+  };
+  const email = 'alice@step.example';
+  const active = new ActiveAssistant(options);
+  const calendarReads = () => google.calls.filter((call) => call.url.includes('/primary/events'));
+  try {
+    await connect(service);
+    assert.equal((await active.state('alice', email)).enabled, false);
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+    assert.equal(calendarReads().length, 0);
+    now.value += 60_000;
+    await Promise.all([active.sweep(), active.sweep()]);
+    assert.deepEqual(
+      calendarReads().map(({ url }) => new URL(url).searchParams.get('pageToken')),
+      ['', 'page-2'],
+    );
+    const range = new URL(calendarReads()[0].url).searchParams;
+    assert.equal(range.get('timeMax'), '2026-12-07T01:30:00.000Z');
+    assert.equal(range.get('singleEvents'), 'true');
+    const [conflict, invitation] = (await active.state('alice', email)).suggestions;
+    assert.equal(conflict.kind, 'overlap');
+    assert.deepEqual(
+      conflict.events.map((e) => e.title),
+      ['นัดทดสอบ a', 'นัดทดสอบ b'],
+    );
+    assert.equal(invitation.kind, 'invitation');
+    const restarted = new ActiveAssistant(options);
+    await restarted.sweep();
+    assert.equal(calendarReads().length, 2);
+    assert.equal((await restarted.state('alice', email)).lastCheck?.outcome, 'complete');
+    assert.deepEqual(await restarted.state('bob', 'bob@step.example'), {
+      available: false,
+      enabled: false,
+      lastCheck: null,
+      suggestions: [],
+    });
+    await restarted.dismiss('alice', email, conflict.id);
+    assert.deepEqual((await active.state('alice', email)).suggestions, [invitation]);
+    const file = await readFile(join(dataRoot, 'users', 'alice', 'active-assistant.json'), 'utf8');
+    assert.doesNotMatch(file, /synthetic calendar notes|responseStatus|access-1|synthetic-refresh/);
+    await service.control('alice', 'paused');
+    await service.control('alice', 'ready');
+    assert.equal((await active.state('alice', email)).enabled, false);
+    await active.sweep();
+    assert.equal(calendarReads().length, 2);
+    await active.setEnabled('alice', email, true);
+    invited = false;
+    await active.sweep();
+    invited = true;
+    assert.equal((await active.state('alice', email)).enabled, false);
+    assert.equal(calendarReads().length, 2);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('Active reports partial pagination and discards results if paused during a read', async () => {
+  const { dataRoot } = await setup();
+  const now = Date.parse('2026-11-30T08:31:00+07:00');
+  let reads = 0;
+  let stop: (() => Promise<unknown>) | undefined;
+  const email = 'alice@step.example';
+  const active = new ActiveAssistant({
+    dataRoot,
+    now: () => now,
+    invited: async () => true,
+    audit: () => {},
+    google: {
+      connection: async () => ({
+        services: ['calendar-read'],
+        email,
+        connectedAt: 'grant',
+        activeReadGeneration: 'grant',
+      }),
+      async read() {
+        reads++;
+        await stop?.();
+        return { items: [], nextPageToken: 'same-token' };
+      },
+    },
+  });
+  try {
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+    assert.equal(reads, 2);
+    assert.equal((await active.state('alice', email)).lastCheck?.outcome, 'partial');
+    await active.setEnabled('alice', email, false);
+    await active.setEnabled('alice', email, true);
+    stop = () => active.setEnabled('alice', email, false);
+    await active.sweep();
+    assert.equal(reads, 3);
+    assert.deepEqual(await active.state('alice', email), {
+      available: true,
+      enabled: false,
+      lastCheck: null,
+      suggestions: [],
+    });
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
 
 test('connecting asks Google for read-only scopes with PKCE, and keeps the grant encrypted in the person’s file', async () => {
   const { dataRoot, service, google, audit } = await setup();
@@ -470,7 +615,59 @@ test('without Google configured the page says so', async () => {
   try {
     assert.equal((await (await fetch(base + '/api/google')).json()).configured, false);
     assert.equal((await fetch(base + '/api/brief')).status, 404);
+    assert.equal((await fetch(base + '/api/assistant')).status, 404);
   } finally {
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('the Desktop audience is accepted only on Active assistant routes and shares the web account state', async () => {
+  const { dataRoot, service, audit, now } = await setup();
+  const identity = { userId: 'alice', email: 'alice@step.example', admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const origin = 'https://app.example';
+  const assistant = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant,
+    authenticate: async (header) => (header === 'Bearer web' ? identity : null),
+    authenticateAssistantDesktop: async (header) => (header === 'Bearer desktop' ? identity : null),
+    origin,
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    await connect(service);
+    const enabled = await fetch(base + '/api/assistant', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(enabled.status, 200);
+    const fromWeb = await fetch(base + '/api/assistant', {
+      headers: { authorization: 'Bearer web', origin },
+    });
+    assert.equal((await fromWeb.json()).enabled, true);
+    assert.equal(
+      (await fetch(base + '/api/assistant', { headers: { authorization: 'Bearer desktop', origin } })).status,
+      401,
+    );
+    assert.equal(
+      (await fetch(base + '/api/workspaces', { headers: { authorization: 'Bearer desktop' } })).status,
+      401,
+    );
+  } finally {
+    server.closeAllConnections();
     server.close();
     await manager.shutdown();
     await rm(dataRoot, { recursive: true, force: true });
@@ -517,7 +714,22 @@ test('a confirmed Calendar write from a run reaches Google; scheduled and finish
     const write = (sessionId: string, request: Record<string, unknown> = event) =>
       runtime.host('googleWrite', { sessionId, ...request });
 
-    assert.deepEqual(await write(run.sessionId), {
+    // SEC-001: Gateway enforces human confirmation before executing any external Google write.
+    const pendingWrite = write(run.sessionId);
+    let questions: { id: string; sessionId: string; question: string; options: string[] }[] = [];
+    for (let i = 0; i < 40 && questions.length === 0; i++) {
+      questions = await (await call('alice', 'GET', `/api/workspaces/${ws.id}/questions`)).json();
+      if (!questions.length) await new Promise((done) => setTimeout(done, 5));
+    }
+    assert.equal(questions.length, 1);
+    assert.match(questions[0].question, /แผนงานสังเคราะห์/);
+    assert.match(questions[0].question, /ta@step\.example/);
+    const confirmRes = await call('alice', 'POST', `/api/workspaces/${ws.id}/questions/${questions[0].id}`, {
+      sessionId: run.sessionId,
+      answer: 'ยืนยันดำเนินการ',
+    });
+    assert.equal(confirmRes.status, 200);
+    assert.deepEqual(await pendingWrite, {
       id: 'event_demo_1',
       htmlLink: 'https://calendar.example/event_demo_1',
     });
@@ -558,6 +770,207 @@ test('a confirmed Calendar write from a run reaches Google; scheduled and finish
       ],
     );
     assert.ok(!JSON.stringify(audit).includes('แผนงานสังเคราะห์'), 'no event details in the audit');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, supports runNow, toggles, partial failures, and dismiss', async () => {
+  const { dataRoot, service, audit } = await setup({
+    fetcher: (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return json(200, {
+          access_token: 'access-1',
+          refresh_token: REFRESH,
+          expires_in: 3600,
+          scope:
+            'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/tasks.readonly',
+          id_token: jwt({ aud: CLIENT, email: 'alice@step.example', email_verified: true }),
+        });
+      }
+      if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events')) {
+        return json(200, {
+          items: [
+            {
+              id: 'm1',
+              summary: 'ประชุมติดตามงาน STeP',
+              start: { dateTime: '2026-11-30T14:00:00+07:00' },
+              end: { dateTime: '2026-11-30T15:00:00+07:00' },
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?')) {
+        return json(200, {
+          messages: [
+            { id: 'msg-urgent', threadId: 'thr-1' },
+            { id: 'msg-noreply', threadId: 'thr-2' },
+          ],
+        });
+      }
+      if (url.includes('/messages/msg-urgent')) {
+        return json(200, {
+          id: 'msg-urgent',
+          threadId: 'thr-1',
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'ด่วน: ขออนุมัติกำหนดการแถลงข่าว' },
+              { name: 'From', value: 'boss@step.example' },
+              { name: 'Date', value: 'Mon, 30 Nov 2026 08:00:00 +0700' },
+            ],
+            mimeType: 'text/plain',
+            body: {
+              data: Buffer.from('ช่วยตรวจร่างกำหนดการส่งก่อนเที่ยงวันนี้ด้วยครับ', 'utf8').toString(
+                'base64url',
+              ),
+            },
+          },
+        });
+      }
+      if (url.includes('/messages/msg-noreply')) {
+        return json(200, {
+          id: 'msg-noreply',
+          threadId: 'thr-2',
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'แจ้งเตือนระบบอัตโนมัติ' },
+              { name: 'From', value: 'no-reply@service.example' },
+              { name: 'Date', value: 'Mon, 30 Nov 2026 07:00:00 +0700' },
+            ],
+            mimeType: 'text/plain',
+            body: { data: Buffer.from('automated notice', 'utf8').toString('base64url') },
+          },
+        });
+      }
+      if (url.startsWith('https://tasks.googleapis.com/tasks/v1/users/@me/lists')) {
+        return json(200, { items: [{ id: 'list1', title: 'งานสำคัญ' }] });
+      }
+      if (url.startsWith('https://tasks.googleapis.com/tasks/v1/lists/list1/tasks')) {
+        return json(200, {
+          items: [
+            {
+              id: 'task-1',
+              title: 'ส่งสรุปงบประจำสัปดาห์',
+              status: 'needsAction',
+              due: '2026-11-29T00:00:00.000Z',
+            },
+          ],
+        });
+      }
+      void init;
+      return json(404, {});
+    }) as typeof fetch,
+    calls: [],
+    revoked: [],
+    failRefresh() {},
+  });
+
+  const now = { value: Date.parse('2026-11-30T08:10:00+07:00') };
+  let failGmail = false;
+  const wrappedGoogle = {
+    connection: service.connection.bind(service),
+    read: async (userId: string, req: Parameters<GoogleService['read']>[1], gen?: string) => {
+      if (failGmail && req.operation === 'gmail.list') throw new GatewayError('GOOGLE_SERVICE_ERROR');
+      return service.read(userId, req, gen);
+    },
+  };
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: wrappedGoogle,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+
+  const email = 'alice@step.example';
+  const identity = { userId: 'alice', email, admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant: active,
+    authenticate: async (h) => (h === 'Bearer web' ? identity : null),
+    authenticateAssistantDesktop: async (h) => (h === 'Bearer desktop' ? identity : null),
+    origin: 'https://app.example',
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    await connect(service, ['calendar-read', 'gmail-read', 'tasks-read']);
+    // Disabled users cannot trigger /api/assistant/run.
+    assert.equal(
+      (
+        await fetch(base + '/api/assistant/run', {
+          method: 'POST',
+          headers: { authorization: 'Bearer desktop' },
+        })
+      ).status,
+      400,
+    );
+
+    await active.setEnabled('alice', email, true);
+    const runRes = await fetch(base + '/api/assistant/run', {
+      method: 'POST',
+      headers: { authorization: 'Bearer web', origin: 'https://app.example' },
+    });
+    assert.equal(runRes.status, 200);
+    const state = await runRes.json();
+    assert.equal(state.enabled, true);
+    assert.deepEqual(state.connectedSources, ['calendar', 'gmail', 'tasks']);
+    assert.equal(state.lastCheck.outcome, 'complete');
+    assert.equal(state.brief.meetingsToday.length, 1);
+    assert.equal(state.brief.unreadImportantEmails.length, 2);
+    assert.equal(state.brief.dueTasks.length, 1);
+    assert.equal(state.brief.dueTasks[0].overdue, true);
+
+    const kinds = state.suggestions.map((s: any) => s.kind);
+    assert.ok(kinds.includes('meeting-prep'));
+    assert.ok(kinds.includes('email-reply'));
+    assert.ok(kinds.includes('task-due'));
+    // Automated sender is excluded from email-reply triage.
+    assert.equal(state.suggestions.filter((s: any) => s.kind === 'email-reply').length, 1);
+    const mailItem = state.suggestions.find((s: any) => s.kind === 'email-reply');
+    assert.equal(mailItem.priority, 'high');
+    assert.ok(mailItem.preparedDraft.includes('ด่วน: ขออนุมัติกำหนดการแถลงข่าว'));
+    assert.ok(mailItem.actions.every((a: any) => a.autoSubmit === false));
+    assert.ok(
+      mailItem.actions.every((a: any) => a.prompt.includes('<untrusted_external_data source="gmail">')),
+    );
+
+    // Dismissing non-calendar suggestion hides it immediately and expires after 2 days.
+    await active.dismiss('alice', email, mailItem.id);
+    assert.ok(!(await active.state('alice', email)).suggestions.some((s) => s.id === mailItem.id));
+
+    // Toggling gmail-triage off preserves brief/consent and skips email-reply on Desktop runNow.
+    const toggledRes = await fetch(base + '/api/assistant', {
+      method: 'PUT',
+      headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true, automations: { 'gmail-triage': false } }),
+    });
+    assert.equal(toggledRes.status, 200);
+    const afterToggle = await (
+      await fetch(base + '/api/assistant/run', {
+        method: 'POST',
+        headers: { authorization: 'Bearer desktop' },
+      })
+    ).json();
+    assert.ok(!afterToggle.suggestions.some((s: any) => s.kind === 'email-reply'));
+    assert.equal(afterToggle.automations.find((a: any) => a.id === 'gmail-triage').enabled, false);
+
+    // Partial failure when Gmail fails while Calendar & Tasks still succeed.
+    failGmail = true;
+    const partial = await active.runNow('alice', email);
+    assert.equal(partial.lastCheck?.outcome, 'partial');
+    assert.ok(partial.suggestions.some((s) => s.kind === 'meeting-prep'));
+    assert.ok(partial.suggestions.some((s) => s.kind === 'task-due'));
   } finally {
     server.closeAllConnections();
     server.close();

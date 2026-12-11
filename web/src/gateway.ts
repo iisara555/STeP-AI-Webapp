@@ -77,8 +77,14 @@ export const CLOUD_TENANT = 'cloud';
 
 const LEGACY_CREDENTIAL_KEY = 'step-gateway-credential';
 const HOME_NAME = 'งานของฉัน';
-/** Kept only in this tab's memory for ~1 hour so "แจ้งปัญหา / เสนอแนะ" can forward a fresh Google ID token. */
-let recentGoogleToken: string | null = null;
+/** Kept only briefly in tab memory (max 10 min) so "แจ้งปัญหา / เสนอแนะ" can forward a fresh Google ID token (SEC-011). */
+const MAX_RECENT_GOOGLE_TOKEN_MS = 10 * 60_000;
+let recentGoogleToken: { value: string; storedAt: number } | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    recentGoogleToken = null;
+  });
+}
 
 function removeLegacyStoredCredential() {
   try {
@@ -90,12 +96,16 @@ function removeLegacyStoredCredential() {
 
 function validRecentGoogleToken(now = Date.now()): string | null {
   if (!recentGoogleToken) return null;
-  const claims = credentialClaims(recentGoogleToken);
+  if (now - recentGoogleToken.storedAt > MAX_RECENT_GOOGLE_TOKEN_MS) {
+    recentGoogleToken = null;
+    return null;
+  }
+  const claims = credentialClaims(recentGoogleToken.value);
   if (!claims || claims.exp * 1000 < now + 60_000) {
     recentGoogleToken = null;
     return null;
   }
-  return recentGoogleToken;
+  return recentGoogleToken.value;
 }
 
 export async function exchangeGatewaySession(
@@ -122,7 +132,7 @@ export async function exchangeGatewaySession(
     const code = typeof result.code === 'string' ? result.code : 'GOOGLE_LOGIN_FAILED';
     throw new ApiError(code === 'UNAUTHENTICATED' ? 'GOOGLE_LOGIN_FAILED' : code);
   }
-  recentGoogleToken = credential;
+  recentGoogleToken = { value: credential, storedAt: Date.now() };
   removeLegacyStoredCredential();
   return (await response.json()) as { userId: string; email: string; admin: boolean; expiresAt: string };
 }
@@ -1085,6 +1095,18 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             });
           case 'google.control':
             return request('PUT', '/api/google', { state: input.state });
+          case 'assistant.state':
+            return request('GET', '/api/assistant');
+          case 'assistant.setEnabled':
+            return request('PUT', '/api/assistant', {
+              enabled: input.enabled,
+              ...(input.automations ? { automations: input.automations } : {}),
+            });
+          case 'assistant.run':
+            return request('POST', '/api/assistant/run');
+          case 'assistant.dismiss':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
           case 'brief.state':
             return request('GET', '/api/brief');
           case 'brief.run':
