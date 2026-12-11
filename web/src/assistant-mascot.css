@@ -67,7 +67,7 @@
   background: var(--hover);
 }
 
-/* Stop-motion plush mascot stage: single crisp frame switched per activity without rig tearing */
+/* V.05 — one flat vector; transforms are interpolated by the renderer. */
 .assistant-mascot-stage {
   position: relative;
   display: inline-block;
@@ -75,48 +75,12 @@
   overflow: visible;
   pointer-events: none;
 }
-.assistant-mascot-motion {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
 .assistant-mascot-rig {
-  position: relative;
   display: block;
   width: 100%;
   height: 100%;
-}
-.assistant-mascot-rig[hidden] {
-  display: none;
-}
-.assistant-mascot-frame,
-.assistant-mascot-still {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  transform-origin: 50% 62%;
+  overflow: visible;
   user-select: none;
-  -webkit-user-drag: none;
-}
-.assistant-mascot-stage .assistant-mascot-still {
-  display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .assistant-mascot-rig[hidden] {
-    display: block !important;
-  }
-  .assistant-mascot-stage .assistant-mascot-still {
-    display: block !important;
-  }
-  .assistant-mascot-frame,
-  .assistant-mascot-motion {
-    display: none !important;
-  }
 }
 
 .active-assistant {

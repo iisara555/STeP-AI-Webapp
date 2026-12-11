@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-10 · Pure Motion mascot V.05 (draft)
+
+- เปลี่ยนภาพสลับเฟรมเป็น SVG สีเหลืองทึบตามต้นแบบที่เจ้าของเลือก มีแววตา สะบัดหู ยืดหด และเปลี่ยนท่าต่อเนื่อง ไม่มีอุปกรณ์ตกแต่ง คงการเชื่อมสถานะผู้ช่วยและ UI เดิม
+- หยุด animation เมื่อซ่อนหน้า/offscreen และรองรับ reduced motion; ปรับ E2E ให้ตรวจ single SVG และท่านิ่ง ยังไม่ได้รัน build, CI หรือ Playwright ใน checkout จริง และยังไม่ deploy
+
 ## 2026-12-10 · B3 workbook artifact readback gate (draft)
 
 - Before publishing an Excel created by the Webapp tool, reopen its bytes using the existing bounded sheet worker and verify the ordered sheet names/count against the validated spec. Failure/cancellation refuses publication. Success returns narrow structural verification evidence, not a claim about formula calculation, cell values or factual accuracy. Added structure-negative tests and updated synthetic Excel creation test to require verification evidence. Extra worker latency must be benchmarked. Full CI pending; no deployment.
