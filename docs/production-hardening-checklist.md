@@ -18,6 +18,8 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 
 ### B. Secrets & Authentication
 
+- [ ] Set `STEP_REQUIRE_SIDECAR_AUTH=1` in the Production Gateway environment (or `NODE_ENV=production`). Configure matching distinct randomly generated tokens on both sides before starting any configured browser/search service. New sidecar entrypoints refuse production or non-loopback startup without a printable 32–512 character token; Compose refuses missing tokens. Length/format validation is not proof of entropy or a matching remote token: verify authenticated requests and rejection of missing/wrong tokens before accepting deployment. Local development on literal loopback may still omit tokens. OCR, ASR and local LLM remain separate review items. Rollback must not disable this production requirement.
+
 - [ ] Generate fresh, unique 32+ byte random secrets for Production (never reuse Pilot/Dev keys):
   - `STEP_GOOGLE_TOKEN_KEY=$(openssl rand -base64 32)`
   - `STEP_AI_INTERNAL_SECRET=$(openssl rand -hex 32)`

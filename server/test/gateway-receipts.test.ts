@@ -10,6 +10,8 @@ import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { FileStore } from '../src/gateway/files.ts';
 import {
+  postWithoutHeaderLimit,
+  RECEIPT_IMAGE_MAX_TOKENS,
   ReceiptService,
   receiptExtension,
   receiptFromAnswer,
@@ -83,6 +85,8 @@ async function services(
     pictures?: boolean;
     /** HTTP status of each AI answer in turn; 200 once they run out. */
     aiStatus?: number[];
+    /** finish_reason of each AI answer in turn; "stop" once they run out. */
+    aiFinish?: string[];
     modelsStatus?: number[];
   } = {},
 ) {
@@ -134,7 +138,10 @@ async function services(
           ? 'synthetic/receipt-vision'
           : 'synthetic/text',
         choices: [
-          { message: { content: options.aiAnswer ?? '```json\n' + JSON.stringify(AI_ANSWER) + '\n```' } },
+          {
+            message: { content: options.aiAnswer ?? '```json\n' + JSON.stringify(AI_ANSWER) + '\n```' },
+            finish_reason: options.aiFinish?.shift() ?? 'stop',
+          },
         ],
       }),
     );
@@ -537,6 +544,58 @@ test('when the AI fails on the picture the OCR reads it, but a used-up AI limit 
     );
   } finally {
     await fake.close();
+  }
+});
+
+test('a picture answer cut off at its length limit is read again from the OCR text, and says why', async () => {
+  const fake = await services({ pictures: true, aiFinish: ['length'] });
+  try {
+    await withGateway(
+      async (g) => {
+        const done = await checkReceipt(g, 'long.jpg', JPEG);
+        assert.equal(done.status, 'done', done.code);
+        assert.deepEqual(done.reading, { model: 'synthetic/text', ocrReason: 'image-answer-cut-off' });
+        assert.equal(fake.seen.ocr.length, 1);
+        // Room for a whole Thai answer, which 4096 tokens was not.
+        assert.equal(fake.seen.ai[0].body.max_tokens, RECEIPT_IMAGE_MAX_TOKENS);
+        assert.ok(RECEIPT_IMAGE_MAX_TOKENS >= 12_000);
+      },
+      { ocrUrl: fake.ocrUrl, aiUrl: fake.aiUrl, vision: true },
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
+test('the OCR call waits past a slow first byte and still stops at its own limit', async () => {
+  const server = createServer(async (req, res) => {
+    const sent = await body(req);
+    if (req.url === '/hang') return; // never answers
+    await new Promise((done) => setTimeout(done, 200));
+    res.writeHead(201, { 'content-type': 'application/json', 'x-two': ['a', 'b'] });
+    res.end(JSON.stringify({ bytes: sent.length }));
+  });
+  const base = await listen(server);
+  try {
+    const answer = await postWithoutHeaderLimit(`${base}/api/ocr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new Uint8Array([1, 2, 3]),
+      signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal(answer.status, 201);
+    assert.equal(answer.headers.get('x-two'), 'a, b');
+    assert.deepEqual(await answer.json(), { bytes: 3 });
+    await assert.rejects(
+      postWithoutHeaderLimit(`${base}/hang`, {
+        method: 'POST',
+        body: new Uint8Array([1]),
+        signal: AbortSignal.timeout(100),
+      }),
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
   }
 });
 

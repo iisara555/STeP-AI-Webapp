@@ -327,6 +327,32 @@ test('a picked audio file keeps its own name for the transcript', async () => {
   });
 });
 
+test('chat dictation returns text only to its owner and removes the recording', async () => {
+  await withService(async ({ call, send, workspace, dataRoot, audit }) => {
+    const ws = await workspace('alice');
+    const query = 'type=audio%2Fwav&mode=dictation';
+    const oversized = await send('alice', ws, Buffer.alloc(1_920_045), query);
+    assert.equal((await oversized.json()).code, 'AUDIO_TOO_LARGE');
+    const invalid = await send('alice', ws, Buffer.alloc(100), query);
+    assert.equal((await invalid.json()).code, 'AUDIO_FORMAT_INVALID');
+
+    const start = await send('alice', ws, wavOf(tones([[2, true]])), query);
+    assert.equal(start.status, 202);
+    const job = await start.json();
+    const url = `/api/meeting-audio/${job.id}`;
+    const done = await until(
+      async () => (await call('alice', url)).json(),
+      (current) => current.status !== 'queued' && current.status !== 'running',
+    );
+    assert.equal(done.status, 'done');
+    assert.equal(done.text, 'ข้อความ 1 (2 วินาที)');
+    assert.equal(done.file, undefined);
+    assert.equal((await call('bob', url)).status, 404);
+    assert.deepEqual(await readdir(join(dataRoot, 'meeting-audio')), []);
+    assert.doesNotMatch(JSON.stringify(audit), /ข้อความ 1/);
+  });
+});
+
 test('only the owner can see or cancel a recording, and one waits behind another', async () => {
   await withService(
     async ({ call, send, workspace, release, dataRoot }) => {
