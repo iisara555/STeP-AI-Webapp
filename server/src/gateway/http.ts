@@ -1679,7 +1679,11 @@ export function createGateway(options: GatewayOptions) {
         const type = query.get('type') ?? '';
         const name = query.get('name') ?? undefined;
         if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
-        const job = await meetingAudio.start(who.userId, params[0], req, { type, name });
+        const job = await meetingAudio.start(who.userId, params[0], req, {
+          type,
+          name,
+          dictation: query.get('mode') === 'dictation',
+        });
         res.statusCode = 202;
         return job;
       },

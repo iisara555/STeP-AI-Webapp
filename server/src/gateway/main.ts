@@ -1,6 +1,7 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
 import { mkdir } from 'node:fs/promises';
+import { gatewaySidecarTokens } from '../sidecar-auth-config.ts';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
@@ -60,6 +61,8 @@ const number = (name: string, fallback: number) => {
   return value;
 };
 
+// Fail before creating stores or starting listeners when production credentials are missing.
+const { browserToken, webSearchToken } = gatewaySidecarTokens(process.env);
 const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
@@ -105,8 +108,6 @@ const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
   : tokens
     ? 128_000
     : undefined;
-const browserToken = process.env.STEP_BROWSER_TOKEN?.trim() || undefined;
-const webSearchToken = process.env.STEP_WEB_SEARCH_TOKEN?.trim() || undefined;
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
