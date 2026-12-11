@@ -7,6 +7,8 @@
 - `server/src/gateway/receipts.ts`: คำขออ่านภาพใช้ `RECEIPT_IMAGE_MAX_TOKENS` = 12,000, คำตอบที่ `finish_reason: length` บันทึกเหตุผล
   `image-answer-cut-off` ก่อนไป OCR, OCR เรียกผ่าน `postWithoutHeaderLimit()` (`node:http`) ที่จบด้วย `ocrTimeoutMs` เท่านั้น
 - หน้าเว็บแสดงเหตุผล "ผลอ่านภาพยาวเกินจึงถูกตัด" เพิ่มเทสต์สองข้อใน `server/test/gateway-receipts.test.ts`
+- AI gateway ตัด `max_tokens` ลงเหลือ `maxOutputTokens` ของโมเดลอ่านภาพ (`routes.images`) ค่าเริ่มต้น 8,192 ถ้าไม่ตั้ง: ก่อน deploy ต้องตรวจว่า
+  `step-read` ใน `~/step-ai-gateway/ai-gateway.json` ตั้งไว้ไม่ต่ำกว่า 12,000 (บันทึกเมื่อ 4 ธ.ค. ว่า 32,000 ยังไม่ได้ตรวจซ้ำ) คำสั่งตรวจอยู่ใน `docs/receipts.md` และตัวอย่าง config มี `step-read` + `routes.images` แล้ว
 
 ## 2026-12-09 · Long Task Performance P1 & Benchmark Deliverables (PR 2): Prompt/Memory/Cost Efficiency, Audit Docs & Reproducible Evals
 
