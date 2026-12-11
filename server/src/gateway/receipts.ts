@@ -5,6 +5,8 @@
 // it and the AI sorts only that text into the receipt checks. Results stay in one file per person, outside every
 // Workspace, and only the person who started a check can read or review it.
 import { randomUUID } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -34,6 +36,7 @@ const receiptReading = z.object({
       'model-list-unavailable',
       'image-service-error',
       'image-result-invalid',
+      'image-answer-cut-off',
     ])
     .optional(),
 });
@@ -88,6 +91,11 @@ const MIME: Record<string, string> = {
   webp: 'image/webp',
   pdf: 'application/pdf',
 };
+/**
+ * Longest answer asked of the AI that reads the picture. Thai values and evidence for 13 checks take several thousand
+ * tokens; at 4096 a full receipt was cut off mid-JSON, so the check fell back to the minute-long OCR.
+ */
+export const RECEIPT_IMAGE_MAX_TOKENS = 12_000;
 /** How long a model's listed input kinds are trusted before asking again. */
 const MODALITIES_TTL_MS = 10 * 60_000;
 
@@ -324,7 +332,7 @@ export class ReceiptService {
           model: grant.model,
           stream: false,
           temperature: 0,
-          max_tokens: 4096,
+          max_tokens: RECEIPT_IMAGE_MAX_TOKENS,
           messages: [
             { role: 'system', content: SYSTEM_RULES },
             {
@@ -338,7 +346,12 @@ export class ReceiptService {
         const code = codeOf(error);
         // A used-up AI limit applies to the text reading too.
         if (!this.options.ocrUrl || !['AI_SERVICE_ERROR', 'RECEIPT_AI_INVALID'].includes(code)) throw error;
-        ocrReason = code === 'AI_SERVICE_ERROR' ? 'image-service-error' : 'image-result-invalid';
+        ocrReason =
+          code === 'AI_SERVICE_ERROR'
+            ? 'image-service-error'
+            : error instanceof CutOffAnswer
+              ? 'image-answer-cut-off'
+              : 'image-result-invalid';
       }
     }
     if (!this.options.ocrUrl) throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
@@ -383,8 +396,10 @@ export class ReceiptService {
     if (!response.ok) throw new GatewayError('AI_SERVICE_ERROR');
     const data = (await response.json().catch(() => null)) as {
       model?: unknown;
-      choices?: { message?: { content?: unknown } }[];
+      choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
     } | null;
+    // An answer that hit the length limit is a cut-off JSON: say so rather than "unreadable".
+    if (data?.choices?.[0]?.finish_reason === 'length') throw new CutOffAnswer();
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string') throw new GatewayError('RECEIPT_AI_INVALID');
     const metadata = receiptReading.safeParse({ model: data?.model });
@@ -426,12 +441,17 @@ export class ReceiptService {
     let response: Response;
     try {
       // A fixed name: the person's own file name never leaves the Gateway.
-      response = await this.http(`${base}/api/ocr?filename=receipt.${extension}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes as Uint8Array<ArrayBuffer>,
-        signal: AbortSignal.timeout(this.options.ocrTimeoutMs ?? 16 * 60_000),
-      });
+      // Node's fetch gives up when no response headers arrive in 5 minutes, and the OCR sends them only once a long
+      // receipt is read: without a fetch of its own, the Gateway waits with node:http up to the OCR's own limit.
+      response = await (this.options.fetch ? this.http : postWithoutHeaderLimit)(
+        `${base}/api/ocr?filename=receipt.${extension}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: bytes as Uint8Array<ArrayBuffer>,
+          signal: AbortSignal.timeout(this.options.ocrTimeoutMs ?? 16 * 60_000),
+        },
+      );
     } catch {
       throw new GatewayError('RECEIPT_OCR_UNAVAILABLE');
     }
@@ -489,4 +509,48 @@ export class ReceiptService {
       .catch(() => {});
     return next;
   }
+}
+
+/** An AI answer that stopped at its length limit; to the person it is an invalid result like any other. */
+class CutOffAnswer extends GatewayError {
+  constructor() {
+    super('RECEIPT_AI_INVALID');
+  }
+}
+
+/**
+ * One POST with node:http(s), answered as a fetch Response. Unlike Node's fetch it has no 5-minute wait for response
+ * headers; only `init.signal` ends the wait.
+ */
+export function postWithoutHeaderLimit(url: string, init: RequestInit): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    const body = init.body as Uint8Array;
+    const request = send(
+      target,
+      {
+        method: init.method ?? 'POST',
+        headers: { ...(init.headers as Record<string, string>), 'Content-Length': String(body.byteLength) },
+        signal: init.signal ?? undefined,
+      },
+      (reply) => {
+        const chunks: Buffer[] = [];
+        reply.on('data', (chunk: Buffer) => chunks.push(chunk));
+        reply.on('error', reject);
+        reply.on('end', () => {
+          const headers = new Headers();
+          for (const [name, value] of Object.entries(reply.headers)) {
+            if (typeof value === 'string') headers.set(name, value);
+            else if (Array.isArray(value)) for (const item of value) headers.append(name, item);
+          }
+          const status = reply.statusCode ?? 502;
+          const empty = status === 204 || status === 304;
+          resolve(new Response(empty ? null : Buffer.concat(chunks), { status, headers }));
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  });
 }
