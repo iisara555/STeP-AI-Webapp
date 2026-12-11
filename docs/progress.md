@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · B3 workbook artifact readback gate (draft)
+
+- Before publishing an Excel created by the Webapp tool, reopen its bytes using the existing bounded sheet worker and verify the ordered sheet names/count against the validated spec. Failure/cancellation refuses publication. Success returns narrow structural verification evidence, not a claim about formula calculation, cell values or factual accuracy. Added structure-negative tests and updated synthetic Excel creation test to require verification evidence. Extra worker latency must be benchmarked. Full CI pending; no deployment.
+
 ## 2026-12-10 · A1 managed runtime guard and network migration design (draft)
 
 - Managed systemd service opts into strict runtime startup requiring systemd/Bubblewrap; malformed flags and plain/unbounded runtime modes fail closed. Existing development defaults unchanged. Added configuration regression and a migration/acceptance contract for a fixed-service IPC/stream broker, isolated real runtime and staging network checks. Shared networking remains in the existing launcher; MIS stays blocked. No firewall/server changes. CI and staging pending.
