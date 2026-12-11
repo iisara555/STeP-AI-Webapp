@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-11 · AI gateway ถามซ้ำเมื่อผู้ให้บริการพังกลาง stream
+
+- เว็บ :10000 ขึ้น `PROVIDER_REQUEST_FAILED` 06:09 UTC: log บน ik-node-01 แสดงว่า step-chat (DeepSeek V4.1 Flash) ตอบ 200 แล้วส่ง event error กลาง stream หลัง ~46 วินาที ไม่ใช่ key เครดิต sandbox หรือ deploy วันนี้ เดิม gateway ส่ง error ต่อเฉย ๆ บันทึกเป็น `ok` และไม่มี log
+- `server/src/ai-proxy/proxy.ts`: error ที่มาก่อนข้อความคำตอบถูกเก็บไว้แล้วถามซ้ำหลัง response เดิม (โมเดลเดิม 1 รอบ แล้ว `fallback`/`emptyAnswerFallback`) บันทึก `error` และ log `ai stream error …` ทดสอบด้วย OpenRouter ปลอมใน `server/test/ai-proxy.test.ts` deploy ต้องให้เจ้าของอนุมัติ (checkout + restart step-ai-gateway ไม่ต้องแก้ config)
+
 ## 2026-12-11 · Browser sidecar pids limit
 
 - ตัวเปิดหน้าเว็บ (browser sidecar) ตอบ 502 "Target crashed" ทุกหน้า เพราะ `pids_limit: 128` น้อยกว่าที่ Chromium ใช้จริง (~120 process/thread แล้วล่ม) วัดบน ik-node-01: 128 → 502, 512 → 200 จึงตั้งเป็น 512 (ยังเป็นเพดานกัน fork bomb) ต้องสร้าง container ใหม่ถึงจะมีผล บน ik-node-01 ใช้ `docker compose --env-file ~/step-gateway-trial/browser-sidecar.env up -d --force-recreate` ใน `deploy/browser`

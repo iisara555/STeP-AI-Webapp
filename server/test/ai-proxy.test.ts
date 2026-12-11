@@ -1199,3 +1199,126 @@ test('the engine reads the recovered stream as one answer', async () => {
     await t.close();
   }
 });
+
+/**
+ * A fake OpenRouter whose first `failing` chat streams break inside a 200 response with an error event, the way
+ * OpenRouter reports a provider failure after streaming has started. `afterText` sends some answer text first.
+ */
+const errorThenAnswer =
+  (failing: number, afterText = false) =>
+  (seen: Seen, res: import('node:http').ServerResponse) => {
+    if (seen.path.startsWith('/generation')) {
+      res.writeHead(404);
+      return res.end();
+    }
+    const port = res.req.socket.localPort ?? 0;
+    const chats = errorCalls.get(port) ?? 0;
+    errorCalls.set(port, chats + 1);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const id = `gen-${chats + 1}`;
+    if (chats < failing) {
+      res.write(`data: ${JSON.stringify({ id, choices: [{ delta: { reasoning: 'คิดอยู่' } }] })}\n\n`);
+      if (afterText)
+        res.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: 'ระยะ' } }] })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({ id, error: { code: 502, message: 'Provider returned error' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })}\n\n`,
+      );
+      return res.end('data: [DONE]\n\n');
+    }
+    res.write(`data: ${JSON.stringify({ id, choices: [{ delta: { content: 'ระยะทาง ' } }] })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({ id, choices: [{ delta: { content: '5 กม.' }, finish_reason: 'stop' }] })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({ id, choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50, cost: 0.001 } })}\n\n`,
+    );
+    res.end('data: [DONE]\n\n');
+  };
+const errorCalls = new Map<number, number>();
+
+test('a provider error inside the stream before any answer is asked again behind the same stream and logged', async () => {
+  const t = await setup(errorThenAnswer(1));
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions');
+    assert.equal(chats.length, 2);
+    assert.equal(chats[1].body.model, chats[0].body.model);
+    assert.equal(chats[1].body.reasoning, undefined, 'asked again as the client asked');
+    assert.doesNotMatch(text, /"error":\{/, 'the held error never reaches the client');
+    assert.match(text, /5 กม\./);
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+    assert.ok(logged.some((l) => l[0] === 'ai stream error' && l[2] === '502' && l[3] === 'before-answer'));
+    const entries = await until(
+      async () =>
+        (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => JSON.parse(l)),
+      (v) => v.length === 2,
+    );
+    assert.deepEqual(entries.map((e) => e.outcome).sort(), ['error', 'ok']);
+  } finally {
+    console.error = original;
+    await t.close();
+  }
+});
+
+test('a provider error that keeps coming goes to the stand-in, then reaches the client as it came', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.models.find((m: any) => m.id === 'step-chat').fallback = 'step-long';
+  const t = await setup(errorThenAnswer(2), { settings });
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions');
+    assert.deepEqual(
+      chats.map((c) => c.body.model),
+      ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'],
+    );
+    assert.match(text, /5 กม\./);
+  } finally {
+    await t.close();
+  }
+  const u = await setup(errorThenAnswer(5));
+  try {
+    const text = await (await u.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    assert.equal(u.upstream.seen.filter((s) => s.path === '/chat/completions').length, 2);
+    assert.equal(text.match(/"error":\{/g)?.length, 1, 'only the last error goes out');
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+  } finally {
+    await u.close();
+  }
+});
+
+test('a provider error after the answer has started is passed on, not retried', async () => {
+  const t = await setup(errorThenAnswer(1, true));
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask('step-chat'))).text();
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/chat/completions').length, 1);
+    assert.match(text, /"error":\{/);
+    assert.doesNotMatch(text, /5 กม\./);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the engine reads a stream recovered from a provider error as one answer', async () => {
+  const t = await setup(errorThenAnswer(1));
+  try {
+    const answer = await compatibleRun(
+      'จาก step ไปหอประชุม',
+      { baseUrl: 'http://127.0.0.1/v1', model: 'step-chat' },
+      { key: 'staff', emit: () => {} },
+      (async (_url: string, init: RequestInit) =>
+        t.call('/v1/chat/completions', 'staff', JSON.parse(String(init.body)), {
+          signal: init.signal ?? null,
+        })) as unknown as typeof fetch,
+    );
+    assert.equal(answer, 'ระยะทาง 5 กม.');
+  } finally {
+    await t.close();
+  }
+});
