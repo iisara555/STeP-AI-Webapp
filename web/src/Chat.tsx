@@ -1154,7 +1154,13 @@ export function Chat({
               </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
-              <div className={'run-status ' + (run.status === 'cancelled' ? 'neutral' : '')} role="status">
+              <div
+                className={
+                  'run-status ' +
+                  (run.status === 'cancelled' || PLAN_STOP_CODES.has(run.error_code || '') ? 'neutral' : '')
+                }
+                role="status"
+              >
                 <strong>
                   {run.status === 'cancelled'
                     ? 'หยุดงานแล้ว'

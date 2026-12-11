@@ -26,8 +26,11 @@ export function WorkPlanChecklist({
 }) {
   const done = plan.tasks.filter((task) => task.status === 'done').length;
   const open = plan.tasks.some((task) => task.status === 'todo' || task.status === 'doing');
-  const [expanded, setExpanded] = useState(open);
-  useEffect(() => setExpanded(open), [open, plan.approvedAt]);
+  // A blocked task waits for the employee (an answer, an approval); once given, "ทำต่อตามแผน" picks it up again.
+  const blocked = plan.tasks.some((task) => task.status === 'blocked');
+  const continuable = open || blocked;
+  const [expanded, setExpanded] = useState(continuable);
+  useEffect(() => setExpanded(continuable), [continuable, plan.approvedAt]);
   const working = running || plan.run?.status === 'running';
   return (
     <details className="work-plan" open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
@@ -63,7 +66,7 @@ export function WorkPlanChecklist({
           {RUN_STATUS[plan.run.status]} · รอบ {plan.run.rounds}/{plan.run.maxRounds}
         </p>
       )}
-      {open && !working && (
+      {continuable && !working && (
         <div className="work-plan-actions">
           <button type="button" className="work-plan-run" onClick={onContinue}>
             <Play size={14} aria-hidden="true" />
@@ -71,7 +74,13 @@ export function WorkPlanChecklist({
           </button>
         </div>
       )}
-      {open && <p className="work-plan-hint small muted">ทำต่อได้ครั้งละไม่เกิน 3 รอบ / 10 นาที</p>}
+      {continuable && (
+        <p className="work-plan-hint small muted">
+          {open
+            ? 'ทำต่อได้ครั้งละไม่เกิน 3 รอบ / 10 นาที'
+            : 'ข้อที่ติดรอคุณ: ตอบในแชตหรือทำส่วนของคุณก่อน แล้วกดทำต่อ'}
+        </p>
+      )}
     </details>
   );
 }

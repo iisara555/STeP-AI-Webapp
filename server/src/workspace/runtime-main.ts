@@ -37,7 +37,7 @@ import {
   type PlanView,
   type RuntimeEvent,
 } from './contract.ts';
-import { openTasks, planView } from './plan-view.ts';
+import { continuableTasks, openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
@@ -324,7 +324,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
     if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
     const current = engine.store.session(id);
-    if (continuePlan && (!current.workPlan?.approvedAt || !openTasks(current) || scheduled || images))
+    if (continuePlan && (!current.workPlan?.approvedAt || !continuableTasks(current) || scheduled || images))
       throw new Error('PLAN_REQUIRED');
     const planApprovedBefore = current.workPlan?.approvedAt;
     if (claimPacketId && !current.claimPacketId) {
