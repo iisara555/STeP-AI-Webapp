@@ -276,6 +276,7 @@ const files = new FileStore(manager, {
 });
 const knowledge = new KnowledgeService({ dataRoot });
 const server = createGateway({
+  externalActionJournal: runStore,
   manager,
   runs,
   receipts: new ReceiptService({
