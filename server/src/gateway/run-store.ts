@@ -156,6 +156,17 @@ export class RunStore {
     if (Number(result.changes) !== 1) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
   }
 
+  releaseExternalAction(key: ExternalActionKey): void {
+    if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
+    this.db
+      .prepare(
+        `DELETE FROM external_actions
+         WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?
+           AND run_id = ? AND state = 'pending'`,
+      )
+      .run(key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

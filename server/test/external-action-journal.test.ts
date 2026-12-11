@@ -59,9 +59,42 @@ test('A4: concurrent identical dispatch is reserved once', async () => {
   try {
     const held = () => new Promise<void>((resolve) => (release = resolve));
     const first = executeJournaledAction(store, key, held);
-    await assert.rejects(executeJournaledAction(store, key, async () => {}), reviewRequired);
+    await assert.rejects(
+      executeJournaledAction(store, key, async () => {}),
+      reviewRequired,
+    );
     release();
     await first;
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('A4: a write refused before reaching the provider keeps its error and may be tried again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-action-refused-'));
+  const store = new RunStore(join(root, 'runs.sqlite'));
+  const refused = (error: unknown) => error instanceof Error && error.message === 'GOOGLE_NOT_CONNECTED';
+  let calls = 0;
+  try {
+    await assert.rejects(
+      executeJournaledAction(
+        store,
+        key,
+        async () => {
+          calls++;
+          throw new Error('GOOGLE_NOT_CONNECTED');
+        },
+        refused,
+      ),
+      /GOOGLE_NOT_CONNECTED/,
+    );
+    assert.equal(await executeJournaledAction(store, key, async () => ++calls, refused), 2);
+    await assert.rejects(
+      executeJournaledAction(store, key, async () => ++calls, refused),
+      reviewRequired,
+    );
+    assert.equal(calls, 2);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });

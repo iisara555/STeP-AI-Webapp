@@ -1,4 +1,8 @@
-import { executeJournaledAction, type ExternalActionJournal } from './external-action-journal.ts';
+import {
+  executeJournaledAction,
+  NOT_APPLIED_GOOGLE_WRITE_CODES,
+  type ExternalActionJournal,
+} from './external-action-journal.ts';
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
@@ -547,6 +551,7 @@ export function createGateway(options: GatewayOptions) {
             options.externalActionJournal,
             { ownerId, workspaceId, sessionId: write.data.sessionId, runId, digest: rechecked.digest },
             () => googleService().write(ownerId, request),
+            (error) => error instanceof GatewayError && NOT_APPLIED_GOOGLE_WRITE_CODES.has(error.code),
           )
         : await googleService().write(ownerId, request);
       audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
