@@ -33,6 +33,7 @@ import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
 import { ActiveAssistant } from './active-assistant.ts';
 import { fileInvites } from './invites.ts';
+import { domainJoin, parseJoinDomains } from './domain-join.ts';
 import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
@@ -227,6 +228,16 @@ if (asrSocket && !asrSocket.startsWith('/')) {
 const domains = list(env('STEP_ALLOWED_DOMAINS'));
 const invites = fileInvites(invitesFile, domains);
 const invited = () => invites.list();
+// Organization domains whose staff may sign in to the web without an invite (domain-join.ts); unset = invites only.
+const joinDomains = (() => {
+  try {
+    return parseJoinDomains(process.env.STEP_JOIN_DOMAINS, domains);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(', ')}`);
 const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
@@ -347,6 +358,8 @@ const server = createGateway({
       // One email per line; read on every request so removing a line revokes access without a restart.
       invited,
       admins,
+      // Web sign-in only; Desktop's assistant sign-in above still needs an invite.
+      ...(joinDomains.size ? { join: domainJoin({ domains: joinDomains, invites, audit }) } : {}),
     }),
   ),
   sessions: { store: sessionStore, invited, admins, onAuthenticated: recordIdentity },

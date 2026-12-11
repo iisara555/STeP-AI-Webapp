@@ -146,7 +146,9 @@ async function setup(
   const close = async () => {
     await new Promise((resolve) => proxy.close(resolve));
     await new Promise((resolve) => (upstream.server as Server).close(resolve));
-    await rm(dir, { recursive: true, force: true });
+    // Usage is recorded after the answer has reached the client (and after settleDelaysMs for cost), so a write into
+    // ai-usage can still land while the folder is removed: retry instead of failing on ENOTEMPTY.
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   };
   return { dir, settingsPath, upstream, ledger, invited, internal, call, close };
 }

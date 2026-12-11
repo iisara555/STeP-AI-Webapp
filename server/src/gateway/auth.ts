@@ -2,6 +2,7 @@
 // The bearer is a Google ID token; the Gateway keeps no password and no Google access to the user's data.
 import { createPublicKey, verify, type webcrypto } from 'node:crypto';
 import { googlePhotoUrl } from './photos.ts';
+import type { DomainJoin } from './domain-join.ts';
 
 export type Identity = {
   /** Stable id from Google's `sub`; the folder name under users/ (UserId in workspace/contract.ts). */
@@ -29,6 +30,11 @@ export type GoogleAuthOptions = {
   /** Invited emails (lowercase), read on every request so a removal takes effect at once. */
   invited: () => Set<string> | Promise<Set<string>>;
   admins?: Set<string>;
+  /**
+   * Asked only after every check above has passed, for a verified organization account that is not invited: true lets
+   * it in (domain-join.ts adds it to the invite list). Unset = an invite is required.
+   */
+  join?: DomainJoin;
   /** Google's signing keys; tests pass their own. */
   keys?: () => Promise<Jwk[]>;
   now?: () => number;
@@ -80,7 +86,16 @@ export function googleIdTokenAuth(options: GoogleAuthOptions): Authenticator {
       !domains.has(email.split('@')[1] ?? '')
     )
       return null;
-    if (!(await options.invited()).has(email)) return null;
+    if (
+      !(await options.invited()).has(email) &&
+      !(await options.join?.({
+        userId: `g${claims.sub}`,
+        email,
+        hd: claims.hd,
+        emailVerified: claims.email_verified,
+      }))
+    )
+      return null;
     const name = typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '';
     const picture = googlePhotoUrl(claims.picture);
     return {
