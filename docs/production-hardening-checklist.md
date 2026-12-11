@@ -34,6 +34,7 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
 
 - [ ] Issue valid TLS certificates for `ai.step.cmu.ac.th` AND `sandbox.ai.step.cmu.ac.th`.
 - [ ] Install [`deploy/production/nginx.conf`](../deploy/production/nginx.conf) and [`deploy/production/sandbox-nginx.conf`](../deploy/production/sandbox-nginx.conf).
+- [ ] Verify the dedicated sandbox origin serves only the trusted wrapper, no user content, cookies, credentials, redirects or API. Test exact-origin parent/child messaging, opaque inner isolation and browser egress with synthetic data. Do not enable interactive rendering for confidential artifacts or claim full network isolation from CSP alone.
 - [ ] Build `web/dist` with `VITE_HTML_SANDBOX_ORIGIN=https://sandbox.ai.step.cmu.ac.th` (or omit to keep Static-only Preview fail-closed).
 - [ ] Verify `https://ai.step.cmu.ac.th/html-sandbox.html` returns `404` and `https://sandbox.ai.step.cmu.ac.th/html-sandbox.html` returns `200` with `connect-src 'none'`.
 - [ ] **Lock down Port 10000:** Remove Tailscale Serve/Funnel or firewall rules exposing `:10000` directly; allow only `443/tcp` (and `80/tcp` redirect to HTTPS) on external/Tailscale interfaces.

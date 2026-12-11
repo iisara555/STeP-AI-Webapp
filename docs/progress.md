@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · A3 interactive HTML trusted-wrapper messaging (draft)
+
+- Correct the opaque outer iframe origin mismatch without wildcard artifact messages. Only the dedicated trusted wrapper retains its origin; the untrusted inner document stays opaque, with scripts only. Parent sends on iframe load and content changes; wrapper checks parent WindowProxy and configured origin. Added real Chromium regression fixture for exact-origin delivery and inner isolation. Static preview unchanged. CSP is not a complete egress barrier (including self-navigation); deployment and browser egress acceptance remain blockers. CI pending; no deploy.
+
 ## 2026-12-10 · B4 provider recovery compatibility (draft)
 
 - Retry the new Harness `PROVIDER_EMPTY_RESPONSE` and legacy `PROVIDER_STREAM_INCOMPLETE` only when no text was ever emitted. Do not silently replay partial streams even when a discard hook exists. Preserve cancellation, attempt limit and cumulative usage reporting. Tests cover both error codes, cancellation and partial output with/without discard. This is provider-call recovery only, not durable task resume or external action reconciliation. CI and end-to-end acceptance pending; no pin or deployment change.
