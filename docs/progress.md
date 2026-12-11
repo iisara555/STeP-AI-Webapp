@@ -99,6 +99,14 @@
 - **Audit Log (`audit`)**: ค้นหาเมตาดาตาย้อนหลัง กรองวันที่/actor/action/ความล้มเหลว และส่งออก CSV UTF-8 BOM พร้อมป้องกัน formula injection
 - ทดสอบครบทั้ง unit + HTTP integration ใน `server/test/admin-panel-phase1.test.ts`, ชุดทดสอบเดิมทั้งหมด และ build
 
+## 2026-12-11 · VISAI OpenSpeech และพิมพ์ด้วยเสียงในแชต
+
+- เจ้าของเปลี่ยนจาก OpenThai เป็น VISAI OpenSpeech (beam 4): ตัวถอดเสียงขององค์กรใช้ VISAI เป็นค่าเริ่มต้น Typhoon เลือกได้ใน `STEP_ASR_MODEL`
+- วัดบน FLEURS ไทย 100 ประโยค: CER 7.6% เทียบ Typhoon 13.6% ความเร็วใกล้กัน ใช้ RAM ราว 4 GB (รายละเอียดใน `docs/meeting-audio.md`)
+- โมเดลโหลดค้างไว้ระหว่างมีงาน ชิ้นที่ decoder วนซ้ำอ่านใหม่ด้วยหัว CTC
+- ปุ่มไมค์อยู่ข้างปุ่มส่ง คืนข้อความให้แก้ในร่างก่อนส่ง ใช้คิวและสิทธิ์เจ้าของงานเดิม
+- รอ: วัดความเร็วบน ik-node-01 และเจ้าของพิมพ์อนุมัติก่อน deploy (`docker compose build` + `run --rm install` + `up -d asr`)
+
 ## 2026-12-07 · แถบบน iPad และรายชื่อคนออนไลน์
 
 - ใช้พื้นทึบของแถบบนต่อเนื่องถึงพื้นที่สถานะของอุปกรณ์ และเผื่อพื้นที่ safe area ทั้ง iPad แนวตั้งและแนวนอน
