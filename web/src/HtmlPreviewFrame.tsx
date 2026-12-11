@@ -1,8 +1,8 @@
 // Hardened HTML / SVG preview frame (SEC-006):
 // Defaults to Static Preview (sandbox="", script-src 'none', connect-src 'none').
 // Optional Interactive Preview runs ONLY when VITE_HTML_SANDBOX_ORIGIN points to a distinct origin,
-// inside <iframe sandbox="allow-scripts"> (NO allow-same-origin) with strict no-network CSP.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// Trusted wrapper has its dedicated origin; only its opaque child runs untrusted HTML.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildInteractiveHtmlDocument,
   buildStaticHtmlDocument,
@@ -42,24 +42,17 @@ export function HtmlPreviewFrame({
     [code, mode, sandboxOrigin],
   );
 
-  useEffect(() => {
+  const send = useCallback(() => {
     if (mode !== 'interactive' || !sandboxOrigin || !interactiveDoc) return;
-    const frame = iframeRef.current;
-    if (!frame) return;
-    const send = () => {
-      frame.contentWindow?.postMessage({ type: 'step-render-html', html: interactiveDoc }, sandboxOrigin);
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== sandboxOrigin || event.source !== frame.contentWindow) return;
-      if (event.data?.type === 'step-sandbox-ready') send();
-    };
-    window.addEventListener('message', onMessage);
-    const timer = window.setTimeout(send, 150);
-    return () => {
-      window.removeEventListener('message', onMessage);
-      window.clearTimeout(timer);
-    };
+    // Target the trusted wrapper's exact origin. Never send artifact contents with a wildcard.
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'step-render-html', html: interactiveDoc },
+      sandboxOrigin,
+    );
   }, [interactiveDoc, mode, sandboxOrigin]);
+  useEffect(() => {
+    send();
+  }, [send]);
 
   const label = language === 'svg' ? 'SVG (Static Preview)' : 'HTML Preview';
 
@@ -109,9 +102,10 @@ export function HtmlPreviewFrame({
           ref={iframeRef}
           title="Interactive HTML Sandbox"
           className="html-sandbox-iframe"
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-same-origin"
           referrerPolicy="no-referrer"
-          src={`${sandboxOrigin}/html-sandbox.html`}
+          src={`${sandboxOrigin}/html-sandbox.html?parentOrigin=${encodeURIComponent(window.location.origin)}`}
+          onLoad={send}
         />
       ) : (
         <iframe
