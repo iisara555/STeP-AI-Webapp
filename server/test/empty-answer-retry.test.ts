@@ -26,7 +26,7 @@ function context(extra: Partial<ProviderContext> = {}) {
   };
 }
 
-test('an empty answer is asked once more and the second answer is returned', async () => {
+test('a legacy empty answer is asked once more and the second answer is returned', async () => {
   let calls = 0;
   const { ctx, shown, usage } = context();
   const adapter = emptyAnswerRetryAdapter({
@@ -85,28 +85,36 @@ test('other failures and cancelled runs are not retried', async () => {
   assert.equal(calls, 1);
 });
 
-test('a cut-off answer is taken back before the retry, and never repeated where it cannot be', async () => {
+test('new Harness empty-response code retries once', async () => {
   let calls = 0;
-  const inner = {
-    async run(_p: string, _c: Connection, c: ProviderContext) {
-      calls++;
-      if (calls === 1) {
-        c.emit('ครึ่งคำ');
-        throw new Error('PROVIDER_STREAM_INCOMPLETE');
-      }
-      c.emit('คำตอบเต็ม');
-      return 'คำตอบเต็ม';
+  const { ctx } = context();
+  const adapter = emptyAnswerRetryAdapter({
+    async run() {
+      if (++calls === 1) throw new Error('PROVIDER_EMPTY_RESPONSE');
+      return 'ok';
     },
-  };
-  const t = context();
-  const ctx = t.withDiscard(t.ctx);
-  assert.equal(await emptyAnswerRetryAdapter(inner).run('q', connection, ctx), 'คำตอบเต็ม');
-  assert.equal(t.discarded(), 'ครึ่งคำ'.length);
+  });
+  assert.equal(await adapter.run('q', connection, ctx), 'ok');
+  assert.equal(calls, 2);
+});
 
-  calls = 0;
-  await assert.rejects(
-    emptyAnswerRetryAdapter(inner).run('q', connection, context().ctx),
-    /PROVIDER_STREAM_INCOMPLETE/,
-  );
-  assert.equal(calls, 1);
+test('a partial stream is never silently replayed, even when discard is available', async () => {
+  for (const discardAvailable of [false, true]) {
+    for (const alreadyDiscarded of [false, true]) {
+      let calls = 0;
+      const t = context();
+      const ctx = discardAvailable ? t.withDiscard(t.ctx) : t.ctx;
+      const adapter = emptyAnswerRetryAdapter({
+        async run(_p, _c, c) {
+          calls++;
+          c.emit('ครึ่งคำ');
+          if (alreadyDiscarded) c.discard?.('ครึ่งคำ'.length);
+          throw new Error('PROVIDER_STREAM_INCOMPLETE');
+        },
+      });
+      await assert.rejects(adapter.run('q', connection, ctx), /PROVIDER_STREAM_INCOMPLETE/);
+      assert.equal(calls, 1);
+      assert.equal(t.discarded(), discardAvailable && alreadyDiscarded ? 'ครึ่งคำ'.length : 0);
+    }
+  }
 });
