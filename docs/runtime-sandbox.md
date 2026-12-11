@@ -79,3 +79,18 @@ node --import tsx --import ./server/src/register.mjs server/test/support/workspa
 - Gateway service ยังอ่าน `gateway-host.env` ได้ทั้งไฟล์ตามปกติ runtime อ่านไม่ได้แล้ว
 - โหมด `systemd` ทดสอบอัตโนมัติไม่ได้บน CI ที่ไม่มี systemd --user (test ข้ามพร้อมเหตุผล) จึงตรวจด้วย probe ตอน
   Gateway เริ่มทุกครั้ง และ acceptance บน ik-node-01
+
+## A1 — Migration to isolated runtime networking (draft)
+
+**Current safety boundary:** the managed service sets `STEP_REQUIRE_RUNTIME_SANDBOX=1` and refuses anything except systemd resource scopes plus Bubblewrap. This is filesystem/PID/resource isolation, NOT network isolation. The current real-runtime launcher still requires `--share-net`. Do not approve MIS integration on this basis.
+
+### Migration contract
+
+1. Inventory the exact configured AI gateway, local model, browser and search API paths, transports, streaming behavior, and authorization. OCR and ASR belong to the Gateway; do not grant the runtime access merely because they share a machine. Never copy live credentials or network topology into Git.
+2. Implement a fixed-service transport broker owned by the Gateway. Reuse the existing host-call IPC where bounded responses suffice; for provider SSE use a bounded, backpressured streaming channel (or a dedicated per-runtime Unix socket). The runtime may request only registered service/operation IDs; the host constructs the destination from trusted config. No generic URL forwarding, CONNECT, arbitrary socket mounts, redirects or runtime-supplied credentials. Bind every request to current workspace/run ownership, policy and quotas, including cancellation and revocation.
+3. Move AI/search/browser/local model calls one at a time behind the broker, preserving stream framing, usage, error codes and cancellation. Test on synthetic loopback services first. Do not remove shared networking before all required routes work.
+4. In the isolated candidate remove `--share-net`, launch a fresh network namespace, and expose only narrowly scoped broker channels. Prove that unrelated host loopback, LAN, DNS, metadata, IPv6 and external destinations cannot be reached; the existing `isolatedRuntimeArgs(spec)` test is a starting point, not real-runtime acceptance. Check filesystem and PID isolation again. Do not share broker credentials or mounts across workspaces.
+5. On a staging Linux host with systemd user scopes and Bubblewrap, test all authorized provider streams, browser/search, local model, crash, quota and cancel paths. Run baseline and candidate with the same configuration and measure time-to-first-token, total task duration, RSS, throughput and errors. Preserve fail-closed behavior: if broker/probe fails, stop the candidate. Never fall back to host network for an isolated deployment.
+6. Before MIS integration, require IT/owner sign-off on actual packet/connection tests, network segmentation, credential boundaries, operational rollback and backup restore. Roll back only to the non-MIS pilot with external/MIS access disabled; never silently weaken isolation.
+
+This PR adds only the managed sandbox startup requirement and migration design. Broker, isolated real runtime, staging and production verification are still open.
