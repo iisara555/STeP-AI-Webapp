@@ -430,6 +430,7 @@ export type RuntimeDriver = {
 };
 
 export type WorkspaceErrorCode =
+  | 'UNAUTHENTICATED'
   | 'INVALID_ID'
   | 'INVALID_NAME'
   | 'WORKSPACE_NOT_FOUND'

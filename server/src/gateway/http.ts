@@ -412,6 +412,7 @@ export function createGateway(options: GatewayOptions) {
         knownEmailByUserId.delete(userId);
         for (const close of [...(activeStreams.get(userId) ?? [])]) close();
         activeStreams.delete(userId);
+        manager.cancelQueuedUser(userId);
         await runs.cancelUser(userId).catch(() => {});
         await manager.stopUser(userId).catch(() => {});
         await meetingAudio?.cancelUser(userId).catch(() => {});
