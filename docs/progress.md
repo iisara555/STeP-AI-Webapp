@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-11 · Browser sidecar pids limit
+
+- ตัวเปิดหน้าเว็บ (browser sidecar) ตอบ 502 "Target crashed" ทุกหน้า เพราะ `pids_limit: 128` น้อยกว่าที่ Chromium ใช้จริง (~120 process/thread แล้วล่ม) วัดบน ik-node-01: 128 → 502, 512 → 200 จึงตั้งเป็น 512 (ยังเป็นเพดานกัน fork bomb) ต้องสร้าง container ใหม่ถึงจะมีผล บน ik-node-01 ใช้ `docker compose --env-file ~/step-gateway-trial/browser-sidecar.env up -d --force-recreate` ใน `deploy/browser`
+
 ## 2026-12-10 · Pure Motion mascot V.05 (draft)
 
 - เปลี่ยนภาพสลับเฟรมเป็น SVG สีเหลืองทึบตามต้นแบบที่เจ้าของเลือก มีแววตา สะบัดหู ยืดหด และเปลี่ยนท่าต่อเนื่อง ไม่มีอุปกรณ์ตกแต่ง คงการเชื่อมสถานะผู้ช่วยและ UI เดิม

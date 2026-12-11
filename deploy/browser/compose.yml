@@ -36,6 +36,7 @@ services:
       - /dev/shm:rw,nosuid,size=256m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    pids_limit: 128
+    # Headless Chromium alone runs ~120 processes and threads; 128 crashed every page ("Target crashed").
+    pids_limit: 512
     mem_limit: 1g
     cpus: '1.5'

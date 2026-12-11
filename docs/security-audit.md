@@ -190,7 +190,7 @@ flowchart LR
 - **Source:** `server/src/browser/service.ts:81`, `deploy/browser/compose.yml`
 - **Evidence:** Headless Chromium runs with `--no-sandbox` inside Docker without `pids_limit` or `cpus` cap.
 - **Impact:** A Chromium renderer bug inside the container could fork-bomb or exhaust host CPU.
-- **Remediation:** Added `pids_limit: 128` and `cpus: '1.5'` to `deploy/browser/compose.yml` (alongside existing `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges`, `mem_limit: 1g`, and egress proxy). Documented dedicated Docker egress network / seccomp profile for Chromium sandbox re-enablement in [`docs/production-security-architecture.md`](./production-security-architecture.md).
+- **Remediation:** Added `pids_limit` (512; 128 crashed Chromium on every page, measured 2026-12-11) and `cpus: '1.5'` to `deploy/browser/compose.yml` (alongside existing `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges`, `mem_limit: 1g`, and egress proxy). Documented dedicated Docker egress network / seccomp profile for Chromium sandbox re-enablement in [`docs/production-security-architecture.md`](./production-security-architecture.md).
 - **Regression Test:** Compose config review.
 - **Residual Risk:** Low–Medium (Chromium `--no-sandbox` remains until container host runs custom seccomp/userns profile).
 - **Status:** **Mitigated** (PR #168)
