@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · B4 provider recovery compatibility (draft)
+
+- Retry the new Harness `PROVIDER_EMPTY_RESPONSE` and legacy `PROVIDER_STREAM_INCOMPLETE` only when no text was ever emitted. Do not silently replay partial streams even when a discard hook exists. Preserve cancellation, attempt limit and cumulative usage reporting. Tests cover both error codes, cancellation and partial output with/without discard. This is provider-call recovery only, not durable task resume or external action reconciliation. CI and end-to-end acceptance pending; no pin or deployment change.
+
 ## 2026-12-10 · B3 follow-up: truthful approved-plan outcome (draft)
 
 - Gateway previously mapped every engine `review` outcome to a successful run even if the plan still had open/blocked tasks or exhausted its continuation budget. The runtime now gates review outcomes only for plans actually executed in this request, preserves partial answers and stored checklist, and reports `PLAN_INCOMPLETE`, `PLAN_BLOCKED` or `LONG_TASK_BUDGET` through existing failure status. Unrelated chat and clarification retain their existing contract.
