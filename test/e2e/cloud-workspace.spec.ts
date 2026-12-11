@@ -218,7 +218,10 @@ test(
     await expect(assistant.locator('svg.assistant-mascot-rig')).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const body = assistant.locator('[data-part="body"]');
-    await expect(body).toHaveAttribute('transform', 'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)');
+    await expect(body).toHaveAttribute(
+      'transform',
+      'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)',
+    );
     await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
 
     await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();

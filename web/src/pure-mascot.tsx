@@ -130,19 +130,29 @@ export function LiveMascotStage({
     if (!stage || !svg) return;
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const part = (name: string) => svg.querySelector<SVGGElement>('[data-part="' + name + '"]')!;
-    const jump = part('jump'), body = part('body'), leftEar = part('left-ear'), rightEar = part('right-ear');
-    const face = part('face'), leftEye = part('left-eye'), rightEye = part('right-eye');
-    const happy = part('happy'), closed = part('closed');
+    const jump = part('jump'),
+      body = part('body'),
+      leftEar = part('left-ear'),
+      rightEar = part('right-ear');
+    const face = part('face'),
+      leftEye = part('left-eye'),
+      rightEye = part('right-eye');
+    const happy = part('happy'),
+      closed = part('closed');
     let frame = 0;
     let mood = activityRef.current;
     let changed = performance.now();
     let previous = changed;
-    let px = 0, py = 0;
+    let px = 0,
+      py = 0;
     let visible = true;
     const q = poseRef.current;
     const draw = () => {
       jump.setAttribute('transform', `translate(${q.x} ${q.y})`);
-      body.setAttribute('transform', `translate(130 199) rotate(${q.r}) scale(${q.sx} ${q.sy}) translate(-130 -199)`);
+      body.setAttribute(
+        'transform',
+        `translate(130 199) rotate(${q.r}) scale(${q.sx} ${q.sy}) translate(-130 -199)`,
+      );
       leftEar.setAttribute('transform', `rotate(${q.l} 94 66)`);
       rightEar.setAttribute('transform', `rotate(${q.e} 166 66)`);
       face.setAttribute('transform', `translate(${q.gx} ${q.gy})`);
@@ -185,10 +195,13 @@ export function LiveMascotStage({
       if (media.matches) sync();
     });
     moodObserver.observe(stage, { attributes: true, attributeFilter: ['data-mood'] });
-    const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      sync();
-    });
+    const observer =
+      typeof IntersectionObserver === 'undefined'
+        ? undefined
+        : new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting;
+            sync();
+          });
     observer?.observe(stage);
     const pointer = (event: PointerEvent) => {
       if (!visible || document.hidden || media.matches || event.pointerType === 'touch') return;
@@ -196,7 +209,10 @@ export function LiveMascotStage({
       px = clamp((event.clientX - r.left - r.width / 2) / 12, 13);
       py = clamp((event.clientY - r.top - r.height / 2) / 12, 9);
     };
-    const reset = () => { px = 0; py = 0; };
+    const reset = () => {
+      px = 0;
+      py = 0;
+    };
     window.addEventListener('pointermove', pointer, { passive: true });
     window.addEventListener('blur', reset);
     document.addEventListener('visibilitychange', sync);
@@ -214,13 +230,23 @@ export function LiveMascotStage({
   }, []);
 
   return (
-    <span ref={stageRef} className="assistant-mascot-stage" data-mood={activity} style={{ width, height }} aria-hidden="true">
+    <span
+      ref={stageRef}
+      className="assistant-mascot-stage"
+      data-mood={activity}
+      style={{ width, height }}
+      aria-hidden="true"
+    >
       <svg ref={svgRef} className="assistant-mascot-rig" viewBox="0 26 260 210" focusable="false">
         <g data-part="jump">
           <g data-part="body">
             <g fill="#FFC600">
-              <g data-part="left-ear"><path d="M123 48 C85 38 60 65 32 102 C9 132 3 153 20 167 C39 183 64 167 79 141 L109 82Z" /></g>
-              <g data-part="right-ear"><path d="M137 48 C175 38 200 65 228 102 C251 132 257 153 240 167 C221 183 196 167 181 141 L151 82Z" /></g>
+              <g data-part="left-ear">
+                <path d="M123 48 C85 38 60 65 32 102 C9 132 3 153 20 167 C39 183 64 167 79 141 L109 82Z" />
+              </g>
+              <g data-part="right-ear">
+                <path d="M137 48 C175 38 200 65 228 102 C251 132 257 153 240 167 C221 183 196 167 181 141 L151 82Z" />
+              </g>
               <path d="M130 43 C87 43 53 77 57 132 L58 153 C58 174 67 185 80 192 C83 215 114 219 123 196 L137 196 C146 219 177 215 180 192 C193 185 202 174 202 153 L203 132 C207 77 173 43 130 43Z" />
             </g>
             <g data-part="face">
@@ -234,10 +260,24 @@ export function LiveMascotStage({
                 <circle cx="-4.4" cy="-8" r="4.5" fill="#fff" />
                 <circle cx="4.5" cy="6" r="1.7" fill="#fff" />
               </g>
-              <g data-part="happy" opacity="0" stroke="#202020" strokeWidth="8" fill="none" strokeLinecap="round">
+              <g
+                data-part="happy"
+                opacity="0"
+                stroke="#202020"
+                strokeWidth="8"
+                fill="none"
+                strokeLinecap="round"
+              >
                 <path d="M89 128 Q102 103 115 128 M145 128 Q158 103 171 128" />
               </g>
-              <g data-part="closed" opacity="0" stroke="#202020" strokeWidth="7" fill="none" strokeLinecap="round">
+              <g
+                data-part="closed"
+                opacity="0"
+                stroke="#202020"
+                strokeWidth="7"
+                fill="none"
+                strokeLinecap="round"
+              >
                 <path d="M90 119 Q102 136 114 119 M146 119 Q158 136 170 119" />
               </g>
             </g>

@@ -216,7 +216,15 @@ function AssistantMascot({
   const [greeting, setGreeting] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const mood = busy ? 'thinking' : activity !== 'idle' ? activity : !active ? 'sleep' : greeting ? 'greeting' : 'idle';
+  const mood = busy
+    ? 'thinking'
+    : activity !== 'idle'
+      ? activity
+      : !active
+        ? 'sleep'
+        : greeting
+          ? 'greeting'
+          : 'idle';
   return (
     <button
       type="button"
