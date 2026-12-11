@@ -1107,6 +1107,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
+          case 'onboarding.state':
+            return request('GET', '/api/onboarding');
+          case 'onboarding.seen':
+            return request('PUT', '/api/onboarding', { tour: input.tour });
           case 'brief.state':
             return request('GET', '/api/brief');
           case 'brief.run':

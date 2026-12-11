@@ -3647,6 +3647,19 @@ summary {
 .rail-button > div {
   display: flex;
 }
+/* The first-time tour (rules from Desktop in desktop-ui.css) covers the title bar and dialogs here; errors stay on top. */
+.shell .tour {
+  z-index: 58;
+}
+.tour-card p {
+  text-wrap: pretty;
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
 .theme-field {
   margin: var(--space-4) 0 var(--space-1);
   font-size: var(--text-sm);

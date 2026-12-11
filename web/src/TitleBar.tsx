@@ -57,11 +57,17 @@ export function TitleBar({
   return (
     <header className="titlebar" aria-label="แถบหัวหน้าต่าง">
       <div className="titlebar-start">
-        <button className="titlebar-icon mobile-only" aria-label="เปิดเมนู" onClick={onMobileMenu}>
+        <button
+          className="titlebar-icon mobile-only"
+          data-tour="menu"
+          aria-label="เปิดเมนู"
+          onClick={onMobileMenu}
+        >
           <Menu size={18} />
         </button>
         <div className="titlebar-menu">
           <button
+            data-tour="help"
             className="titlebar-app"
             aria-haspopup="menu"
             aria-expanded={open}

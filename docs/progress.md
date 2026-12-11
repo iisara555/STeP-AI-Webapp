@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-11 · ทัวร์แนะนำครั้งแรกสำหรับคนใหม่ (draft)
+
+- เจ้าของขอ first-time tour บนเว็บ เพราะพนักงาน @step.cmu.ac.th เข้าได้เองแล้ว `web/src/Tour.tsx` ใช้รูปแบบ spotlight เดียวกับทัวร์ของ Desktop (`harness/desktop/src/tour.tsx`) และ CSS ของ Desktop ผ่าน `scripts/sync-chat-styles.mjs` (เพิ่ม `onboarding.css` + `.tour*` ใน `desktop-ui.css`) 6 ขั้น: ต้อนรับ + ความเป็นส่วนตัว, กล่องพิมพ์, แนบไฟล์, Skill, ผู้ช่วยเบิกจ่าย (เฉพาะคนที่เปิดหน้านี้ได้), เมนู STeP บนมือถือขั้นที่ชี้เครื่องมือในแถบข้างจะชี้ปุ่มเมนูแทน คำแนะนำคีย์บอร์ดแสดงเฉพาะเครื่องที่มีคีย์บอร์ด
+- เปิดเองครั้งเดียวต่อบัญชี: Gateway เก็บ `users/<id>/onboarding.json` (0600) ผ่าน `GET/PUT /api/onboarding` (`server/src/gateway/onboarding.ts`) ข้ามหรือดูจบนับว่าเห็นแล้ว เวอร์ชันเก่าไม่ทับเวอร์ชันใหม่ (`TOUR_VERSION`) Gateway ที่ไม่มี store ตอบ `tour: null` แล้วเว็บไม่เปิดเอง โหมด Supabase/ตัวอย่างไม่เปิดเอง ดูอีกครั้งได้ที่ การตั้งค่า › บัญชีและองค์กร และ Ctrl+K
+- คีย์บอร์ด ← → Esc, Tab วนในการ์ด, focus กลับที่เดิมเมื่อปิด, `role=dialog` + `aria-live` อ่านขั้นที่เปลี่ยน, axe ไม่พบปัญหา ทดสอบ `server/test/gateway-onboarding.test.ts` และ `test/e2e/first-time-tour.spec.ts` (คอม + มือถือ) บัญชีทดสอบเดิมใน e2e Gateway ถูกตั้งว่าเห็นทัวร์แล้ว ยังไม่ deploy ยังไม่ได้ลองบนมือถือจริง
+
 ## 2026-12-11 · เข้าเว็บได้ทั้งโดเมนโดยไม่ต้องเชิญ
 
 - เจ้าของขอให้บัญชี @step.ac.th ใช้เว็บได้โดยไม่ต้องเชิญ เพิ่ม `STEP_JOIN_DOMAINS` ใน Gateway (`server/src/gateway/domain-join.ts`): ตรวจเฉพาะ claim ที่ Google ลงชื่อ (`email_verified` จริง, โดเมนอีเมล = `hd` = โดเมนในรายการ ตรงตัว) แล้วเพิ่มอีเมลในรายชื่อเชิญครั้งแรกที่เข้า ได้สิทธิ์เท่าคนที่ถูกเชิญ ไม่ใช่ผู้ดูแล บันทึก audit `invite.auto_join` คนที่ผู้ดูแลเอาออกไปอยู่ใน `invites-removed.txt` และเข้าเองไม่ได้อีกจนกว่าจะเชิญใหม่

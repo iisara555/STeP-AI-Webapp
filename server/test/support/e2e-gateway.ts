@@ -17,6 +17,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { OnboardingStore } from '../../src/gateway/onboarding.ts';
 import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
@@ -316,6 +317,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  // A brand-new person each, for the first-time tour (no one else uses these accounts).
+  const tourActor = /^e2e-tour-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
+  if (tourActor) return { userId: `g9tour-${tourActor}`, email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
@@ -382,6 +386,16 @@ const schedules = new ScheduleService({
 });
 await schedules.start();
 const profiles = new ProfileStore(dataRoot);
+// Every fixed test account has already seen the first-time tour, so it does not cover the screens other checks use;
+// the tour's own checks sign in as e2e-tour-* accounts, which start fresh.
+const onboarding = new OnboardingStore(dataRoot);
+for (const userId of [
+  'g90000000000000000001',
+  'g90000000000000000002',
+  'g90000000000000000003',
+  ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
+])
+  await onboarding.seeTour(userId, 1000);
 // The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
 const accounts = new QuotaStore(':memory:');
 const signedInAt = new Date().toISOString();
@@ -416,6 +430,7 @@ createGateway({
   skills: skillLibrary(),
   personalSkills: new PersonalSkillStore(dataRoot),
   files,
+  onboarding,
   meetingAudio: new MeetingAudioService({
     dataRoot,
     files,

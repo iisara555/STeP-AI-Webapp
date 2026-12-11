@@ -1238,6 +1238,7 @@ export function Chat({
               />
             )}
             <form
+              data-tour="composer"
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1424,6 +1425,7 @@ export function Chat({
                     <>
                       <button
                         type="button"
+                        data-tour="attach"
                         className="icon-button composer-add composer-attach"
                         aria-label="แนบไฟล์"
                         title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
