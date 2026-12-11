@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-10 · A2 follow-up: fail-closed browser/search sidecar startup (draft)
+
+- Enforce token presence/format in production entrypoints and all non-loopback listeners, require tokens for configured services in the strict Gateway profile, and require Compose token configuration. Keep local loopback dev compatible. Do not log token values. Update production checklist with configuration and matching-token smoke requirements.
+- Added focused pure config tests. Source inspection only so far; full repo check/build/engine CI, deployed token matching and production acceptance pending. This does not remove `--share-net`, isolate the OS network or cover OCR/ASR/local model services.
+
 ## 2026-12-10 · ตรวจใบเสร็จช้า: คำตอบ Haiku ถูกตัดที่ 4,096 token และ OCR ตายที่ 5 นาที
 
 - ประวัติการตรวจบน ik-node-01 (5 ธ.ค.): ใบที่ Haiku 5.5 อ่านจบใช้ราว 20 วินาที แต่ใบหนึ่งใช้ output ครบ 4,096/4,096 token ผล JSON
