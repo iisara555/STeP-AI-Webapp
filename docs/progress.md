@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-10 · A1 managed runtime guard and network migration design (draft)
+
+- Managed systemd service opts into strict runtime startup requiring systemd/Bubblewrap; malformed flags and plain/unbounded runtime modes fail closed. Existing development defaults unchanged. Added configuration regression and a migration/acceptance contract for a fixed-service IPC/stream broker, isolated real runtime and staging network checks. Shared networking remains in the existing launcher; MIS stays blocked. No firewall/server changes. CI and staging pending.
+
 ## 2026-12-10 · B2 safe manual plan continuation (draft)
 
 - Existing manual continuePlan resumes persisted checklist/history; restrict Google writes at Gateway and runtime for this continuation (including normal manual continuation, not only crashes). Read grants remain scoped and the model sees only read operations; external write tasks must stay blocked until a fresh explicit request. New interactive requests retain normal per-action confirmation. This is a conservative behavior change, not automatic task resume, complete checkpointing, or verification of all tool effects. Added synthetic host and capability tests; CI pending. No deployment.
