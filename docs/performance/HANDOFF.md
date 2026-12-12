@@ -61,6 +61,8 @@ npm run test:perf
 | prewarm Workspace แรกตอนเปิดแอป                         | `http.ts`, `manager.ts`, `main.ts`            | `POST conversations` P50 697 → 10 ms (เมื่อมีช่องว่าง)        |
 | log สถิติ runtime รายนาที                               | `server/src/gateway/main.ts`                  | `runtimes running=… starts= evictions= …` ใน journal          |
 | stream คำตอบยาววาดห่างขึ้น                              | `web/src/Chat.tsx`                            | phone long task รวม 1.32 → 0.89–1.05 s                        |
+| ร่างเอกสาร/แผนของแชตเก่าอ่านจากไฟล์ด้วย                 | `manager.ts`, `runtime-main.ts`, `storage.ts` | ik-node-01 100 คน: `GET draft` P95 1,461 → 28 ms              |
+| client ทดสอบส่ง GET ซ้ำบน connection ใหม่               | `tests/load/client.ts`                        | ECONNRESET 13 → 0 (เหมือน browser, ไม่กระทบ production)       |
 | nginx template                                          | `deploy/production/nginx.conf`                | gzip, limit ต่อ session, cache header                         |
 
 ## Deploy (ต้องให้เจ้าของพิมพ์อนุมัติ)
@@ -71,7 +73,8 @@ npm run test:perf
    ใน `/gateway/` (เหมือน template; backup ก่อน, `nginx -t`, reload) Gateway ใช้ address ที่ไม่ใช่ loopback ตัวสุดท้าย
    ในหัวนี้ จึงต้องตรวจก่อนว่า Funnel เติม IP ผู้ใช้ไว้ใน `X-Forwarded-For` จริง (ยังไม่ยืนยัน) ถ้าไม่มี limiter จะกลับไป
    นับรวมเหมือนเดิมแต่ไม่ล็อกคนที่ sign-in ถูกต้องแล้ว
-3. `STEP_MAX_RUNNING` ใน `~/step-gateway-trial/gateway-host.env` → 100 (backup + restart) rollback = คืนไฟล์ + restart
+3. ~~`STEP_MAX_RUNNING` → 100~~ ทำแล้ว 2026-12-12 08:54:27 UTC (เจ้าของพิมพ์อนุมัติ) backup
+   `gateway-host.env.bak-20261212-cap100`, healthz 8787/8090/:10000 = 200
 
 ## ข้อจำกัดของ Harness ที่พบ (ไม่ได้แก้ตามขอบเขต)
 
@@ -82,7 +85,6 @@ npm run test:perf
 ## งานต่อ
 
 1. เจ้าของอนุมัติ deploy ตามลำดับข้างบน
-2. stress 100 คนที่เพดาน 100 บน instance ทดสอบ (ยืนยัน CAPACITY_PLAN)
-3. ทดลอง AI จริงแบบจำกัดงบ + วัด token ต่อคำถามจาก ledger ของ AI gateway
-4. P2: virtualization แชตยาว, ย่อแถบปุ่ม composer บนมือถือ (ต้องตัดสินใจเรื่องหน้าตา)
-5. ลบสคริปต์ v1 (`server/src/load-test.ts`, `npm run gateway:load-test`) เมื่อไม่ต้องเทียบผลเดิมแล้ว
+2. ทดลอง AI จริงแบบจำกัดงบ + วัด token ต่อคำถามจาก ledger ของ AI gateway
+3. P2: virtualization แชตยาว, ย่อแถบปุ่ม composer บนมือถือ (ต้องตัดสินใจเรื่องหน้าตา)
+4. ลบสคริปต์ v1 (`server/src/load-test.ts`, `npm run gateway:load-test`) เมื่อไม่ต้องเทียบผลเดิมแล้ว
