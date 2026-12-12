@@ -257,7 +257,7 @@ test(
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
 
-    await page.getByRole('button', { name: 'เตรียมประชุม', exact: true }).click();
+    await page.getByRole('button', { name: isMobile ? /ประชุม.*เตรียมประชุม$/ : /^เตรียมประชุม$/ }).click();
     const meetingDialog = page.getByRole('dialog', { name: /นัดวันนี้/ });
     await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน', { exact: true })).toBeVisible();
     await expect(meetingDialog.getByText(/เวลาซ้อนกัน/)).toBeVisible();

@@ -91,19 +91,13 @@ export function HomeIntro({
       {(!compact || next) && (
         <div className="staff-invite">
           {next && (
-            <button
-              type="button"
-              className="staff-meeting-label"
-              aria-label={compact ? 'เตรียมประชุม' : undefined}
-              aria-description={compact ? timing(next, now) : undefined}
-              onClick={() => select(next.meetingKey!)}
-            >
+            <button type="button" className="staff-meeting-label" onClick={() => select(next.meetingKey!)}>
               {timing(next, now)}
+              {compact && <span className="sr-only"> เตรียมประชุม</span>}
             </button>
           )}
           {!compact && (
             <>
-              {' '}
               <button
                 type="button"
                 className="staff-companion"

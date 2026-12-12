@@ -240,7 +240,11 @@ export function TitleBar({
         )}
       </div>
       {/* As on Desktop: the same quiet search field on every page; the page names itself in its own title bar. */}
-      <button className="titlebar-command" onClick={onPalette} aria-label="ค้นหางานหรือเนื้อหา">
+      <button
+        className="titlebar-command"
+        onClick={onPalette}
+        aria-label={compact ? 'ค้นหางานหรือเนื้อหา' : undefined}
+      >
         <Search size={compact ? 19 : 13} aria-hidden="true" />
         <span>ค้นหางานหรือเนื้อหา</span>
         <kbd>{mod}K</kbd>
