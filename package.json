@@ -24,6 +24,7 @@
     "engine:bench": "tsx --import ./server/src/register.mjs server/src/bench.ts",
     "gateway": "tsx --import ./server/src/register.mjs server/src/gateway/main.ts",
     "gateway:load-test": "tsx --import ./server/src/register.mjs server/src/load-test.ts",
+    "load": "tsx --import ./server/src/register.mjs tests/load/run.ts",
     "gateway:import-memories": "tsx server/src/gateway/import-memories.ts",
     "ai-gateway": "tsx server/src/ai-proxy/main.ts",
     "web-search": "tsx server/src/web-search/main.ts",
