@@ -148,6 +148,13 @@ const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
 };
+/**
+ * How long to gather tokens before drawing again. Each draw parses the whole answer as Markdown, so a long answer
+ * waits a little longer between draws (80 ms for a short one, at most 320 ms from about 12,000 characters). On a
+ * phone this keeps the main thread free for typing; the words shown are the same, only fewer intermediate frames.
+ */
+export const streamBatchMs = (length: number) => Math.min(320, 80 + Math.floor(length / 50));
+
 /** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
 function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
   const [streamed, setStreamed] = useState<string>();
@@ -159,7 +166,7 @@ function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
       timer ??= setTimeout(() => {
         timer = undefined;
         setStreamed(latest);
-      }, 80);
+      }, streamBatchMs(text.length));
     });
     return () => {
       detach?.();

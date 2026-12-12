@@ -406,7 +406,16 @@ const server = createGateway({
     /^(127\.|::1$|localhost$)/.test(process.env.STEP_GATEWAY_HOST ?? '127.0.0.1'),
 });
 
-const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
+// Once a minute, when anything changed: runtime counts only (no names, ids or content), for journalctl and capacity
+// planning (docs/performance/CAPACITY_PLAN.md: evictions every minute in working hours = STEP_MAX_RUNNING too low).
+let lastStats = '';
+const sweep = setInterval(() => {
+  void manager.sweepIdle().catch(() => {});
+  const { running, max, busy, queued, starts, evictions, historyReads, prewarms } = manager.stats();
+  const line = `runtimes running=${running}/${max} busy=${busy} queued=${queued} starts=${starts} evictions=${evictions} history-reads=${historyReads} prewarms=${prewarms}`;
+  if (line !== lastStats) console.log(line);
+  lastStats = line;
+}, 60_000);
 const checkAssistant = () =>
   void assistant?.sweep().catch(() => console.error('ตรวจปฏิทินให้ผู้ช่วย Active ไม่สำเร็จ'));
 const assistantSweep = assistant ? setInterval(checkAssistant, 60_000) : undefined;

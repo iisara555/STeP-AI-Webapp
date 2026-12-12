@@ -48,16 +48,20 @@ npm run test:perf
 
 ## สิ่งที่แก้ (PR #189, ยังไม่ deploy)
 
-| แก้                                                     | ไฟล์                                       | ก่อน → หลัง                                                   |
-| ------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------- |
-| React แยก chunk                                         | `web/vite.config.ts`                       | หน้าแรก 477 → 327 KB gzip                                     |
-| รูปจองขนาด                                              | `web/src/components.tsx`                   | CLS sign-in มือถือ 0.085 → 0.001                              |
-| แชตยาวแสดงทีละชุด                                       | `web/src/ChatTranscript.tsx`               | มือถือเปิด 300 ข้อความ 4.8 → 2.2 s, CLS 0.58 → 0.02           |
-| preload ตัว render, คำถามแรกขึ้นทันที, top bar สูงคงที่ | `ChatAnswer.tsx`, `Chat.tsx`, `styles.css` | CLS ถามบนมือถือ 0.118 → 0.049                                 |
-| ใช้สถานะ run ซ้ำขณะ SSE ต่ออยู่                         | `web/src/gateway.ts`                       | API ต่อคำถาม 45.7 → 35                                        |
-| sign-in limiter                                         | `server/src/gateway/http.ts`, `main.ts`    | ไม่ล็อกทั้งองค์กรอีก, ใช้ `X-Forwarded-For` เมื่อฟัง loopback |
-| ตัวนับ churn                                            | `server/src/workspace/manager.ts`          | `stats()` มี `starts`, `evictions`                            |
-| nginx template                                          | `deploy/production/nginx.conf`             | gzip, limit ต่อ session, cache header                         |
+| แก้                                                     | ไฟล์                                          | ก่อน → หลัง                                                   |
+| ------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
+| React แยก chunk                                         | `web/vite.config.ts`                          | หน้าแรก 477 → 327 KB gzip                                     |
+| รูปจองขนาด                                              | `web/src/components.tsx`                      | CLS sign-in มือถือ 0.085 → 0.001                              |
+| แชตยาวแสดงทีละชุด                                       | `web/src/ChatTranscript.tsx`                  | มือถือเปิด 300 ข้อความ 4.8 → 2.2 s, CLS 0.58 → 0.02           |
+| preload ตัว render, คำถามแรกขึ้นทันที, top bar สูงคงที่ | `ChatAnswer.tsx`, `Chat.tsx`, `styles.css`    | CLS ถามบนมือถือ 0.118 → 0.049                                 |
+| ใช้สถานะ run ซ้ำขณะ SSE ต่ออยู่                         | `web/src/gateway.ts`                          | API ต่อคำถาม 45.7 → 35                                        |
+| sign-in limiter                                         | `server/src/gateway/http.ts`, `main.ts`       | ไม่ล็อกทั้งองค์กรอีก, ใช้ `X-Forwarded-For` เมื่อฟัง loopback |
+| ตัวนับ churn                                            | `server/src/workspace/manager.ts`             | `stats()` มี `starts`, `evictions`                            |
+| แชตเก่าเปิดจากไฟล์ ไม่ปลุก runtime                      | `manager.ts`, `runtime-main.ts`, `storage.ts` | cloud เพดาน 3: `GET messages` P95 4,711 → 4 ms                |
+| prewarm Workspace แรกตอนเปิดแอป                         | `http.ts`, `manager.ts`, `main.ts`            | `POST conversations` P50 697 → 10 ms (เมื่อมีช่องว่าง)        |
+| log สถิติ runtime รายนาที                               | `server/src/gateway/main.ts`                  | `runtimes running=… starts= evictions= …` ใน journal          |
+| stream คำตอบยาววาดห่างขึ้น                              | `web/src/Chat.tsx`                            | phone long task รวม 1.32 → 0.89–1.05 s                        |
+| nginx template                                          | `deploy/production/nginx.conf`                | gzip, limit ต่อ session, cache header                         |
 
 ## Deploy (ต้องให้เจ้าของพิมพ์อนุมัติ)
 
@@ -80,6 +84,5 @@ npm run test:perf
 1. เจ้าของอนุมัติ deploy ตามลำดับข้างบน
 2. stress 100 คนที่เพดาน 100 บน instance ทดสอบ (ยืนยัน CAPACITY_PLAN)
 3. ทดลอง AI จริงแบบจำกัดงบ + วัด token ต่อคำถามจาก ledger ของ AI gateway
-4. P2: อ่าน history โดยไม่ปลุก runtime, refresh เฉพาะรายการงาน, render markdown ระหว่าง stream เฉพาะ block สุดท้าย,
-   virtualization แชตยาว, ย่อแถบปุ่ม composer บนมือถือ
+4. P2: virtualization แชตยาว, ย่อแถบปุ่ม composer บนมือถือ (ต้องตัดสินใจเรื่องหน้าตา)
 5. ลบสคริปต์ v1 (`server/src/load-test.ts`, `npm run gateway:load-test`) เมื่อไม่ต้องเทียบผลเดิมแล้ว
