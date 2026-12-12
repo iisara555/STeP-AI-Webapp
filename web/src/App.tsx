@@ -953,19 +953,7 @@ export function App() {
                   }}
                   tasks={sessions}
                   assistantHome={
-                    <AssistantHomeStrip
-                      compact={isNarrow}
-                      state={assistant.state}
-                      activity={mascotActivity}
-                      onOpen={() => setAssistantOpen(true)}
-                      onRun={(prompt, title) => {
-                        changePage('chat');
-                        void prepareWork(
-                          { title: title || 'ข้อเสนอจากผู้ช่วย', draft: '', message: prompt },
-                          { submit: true },
-                        ).catch(fail);
-                      }}
-                    />
+                    <AssistantHomeStrip state={assistant.state} onOpen={() => setAssistantOpen(true)} />
                   }
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}

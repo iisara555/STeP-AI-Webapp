@@ -1063,7 +1063,6 @@ export function Chat({
           setSession(item);
         }}
       />
-      {!compact && assistantHome}
       <details className="welcome-tools" open={compact || undefined}>
         <summary>{compact ? 'ตัวอย่างงาน' : 'ตัวช่วยเริ่มงาน'}</summary>
         {cloud && <MorningBriefCard host={host} onError={fail} onAsk={chooseStarter} />}
@@ -1279,22 +1278,25 @@ export function Chat({
                 </small>
               )}
             </div>
-            {session && (
+            {/* Help sits here on every page, home included; phones keep it on the mascot button by the composer. */}
+            {(session || (home && !compact)) && (
               <div className="topbar-actions">
-                {!home && (
+                {!(home && compact) && (
                   <button type="button" className="quiet staff-how" onClick={() => guide.open()}>
                     ถามวิธีใช้
                   </button>
                 )}
-                <button
-                  data-word-step={draftOpen ? undefined : 'open'}
-                  className="quiet"
-                  onClick={() => setDraftOpen((v) => !v)}
-                  aria-pressed={draftOpen}
-                >
-                  <FileText size={16} />
-                  {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
-                </button>
+                {session && (
+                  <button
+                    data-word-step={draftOpen ? undefined : 'open'}
+                    className="quiet"
+                    onClick={() => setDraftOpen((v) => !v)}
+                    aria-pressed={draftOpen}
+                  >
+                    <FileText size={16} />
+                    {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
+                  </button>
+                )}
               </div>
             )}
           </header>
@@ -1378,7 +1380,7 @@ export function Chat({
           </div>
           <div className="composer-area">
             {home && (
-              <HomeIntro compact={compact} assistant={homeAssistant} guide={guide.open}>
+              <HomeIntro compact={compact} assistant={homeAssistant}>
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
                   <h1>เริ่มจากเรื่องไหนดี</h1>

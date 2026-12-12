@@ -126,10 +126,8 @@
 .mobile-welcome h1::after {
   display: none;
 }
-.mobile-welcome .staff-invite {
-  max-width: 100%;
-}
-.mobile-welcome .staff-meeting-label {
+.mobile-welcome .staff-next {
+  margin: 0;
   padding-inline: 16px;
   min-height: 44px;
 }
