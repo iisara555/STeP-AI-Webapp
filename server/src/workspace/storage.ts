@@ -9,6 +9,7 @@ import {
   WorkspaceError,
   WorkspaceId,
   WorkspaceRecord,
+  type ConversationMessage,
   type ConversationSummary,
   type RuntimeSpec,
 } from './contract.ts';
@@ -108,4 +109,37 @@ export async function readConversationIndex(dataRoot: string, userId: string, wo
       ...(typeof updatedAt === 'string' ? { updatedAt } : {}),
       ...(pinned === true ? { pinned } : {}),
     }));
+}
+
+/**
+ * Each conversation's messages as the web reads them, written by the runtime after every change, so opening an older
+ * chat of a stopped Workspace does not start a runtime (which, at capacity, would stop someone else's).
+ */
+export const CONVERSATION_HISTORY_DIR = 'conversation-history';
+const HISTORY_FILE = /^[A-Za-z0-9_-]{1,200}$/;
+
+export function conversationHistoryFile(dir: string, sessionId: string) {
+  return HISTORY_FILE.test(sessionId) ? join(dir, CONVERSATION_HISTORY_DIR, `${sessionId}.json`) : null;
+}
+
+/** The saved messages, or null when there is no usable copy (then the runtime answers, as before). */
+export async function readConversationHistory(
+  dataRoot: string,
+  userId: string,
+  workspaceId: string,
+  sessionId: string,
+): Promise<ConversationMessage[] | null> {
+  const file = conversationHistoryFile(workspacePaths(dataRoot, userId, workspaceId).dir, sessionId);
+  if (!file) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(raw)) return null;
+  const valid = raw.every(
+    (m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string',
+  );
+  return valid ? (raw as ConversationMessage[]) : null;
 }

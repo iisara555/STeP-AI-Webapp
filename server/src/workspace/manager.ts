@@ -35,6 +35,7 @@ import {
 import {
   createWorkspaceFolders,
   listRecords,
+  readConversationHistory,
   readConversationIndex,
   readRecord,
   saveRecord,
@@ -97,6 +98,8 @@ export type RuntimeStats = {
   /** Since the Gateway started: runtimes started, and idle ones stopped early to free a slot (churn at capacity). */
   starts: number;
   evictions: number;
+  /** Older chats shown from saved history without starting a runtime. */
+  historyReads: number;
 };
 
 export class RuntimeManager {
@@ -105,6 +108,7 @@ export class RuntimeManager {
   private readonly waiters: SlotWaiter[] = [];
   private starts = 0;
   private evictions = 0;
+  private historyReads = 0;
   private readonly admissionEpochs = new Map<string, number>();
   private closing = false;
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
@@ -355,8 +359,21 @@ export class RuntimeManager {
     return this.call(actor, workspaceId, (handle) => handle.call('forkConversation', ref));
   }
 
+  /** A running runtime answers itself; a stopped one is read from the history it saved, without being woken. */
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const epoch = this.admissionEpoch(actor);
+    const record = await readRecord(this.dataRoot, actor, workspaceId);
+    // Stopped or being stopped (a run that ended saved its history before answering): read the saved copy.
+    const entry = this.live.get(this.key(record));
+    if (!entry || entry.stopping) {
+      const saved = await readConversationHistory(this.dataRoot, record.ownerId, record.id, ref.sessionId);
+      if (saved) {
+        this.checkAdmission(actor, epoch);
+        this.historyReads++;
+        return saved;
+      }
+    }
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
   }
 
@@ -452,6 +469,7 @@ export class RuntimeManager {
       queued: this.waiters.length,
       starts: this.starts,
       evictions: this.evictions,
+      historyReads: this.historyReads,
     };
   }
 

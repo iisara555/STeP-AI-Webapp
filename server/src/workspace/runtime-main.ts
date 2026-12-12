@@ -2,7 +2,7 @@
 // Workspace's own <dir>/workspace.sqlite (ADR 0001 phase 2) and answers the Manager over its private channel.
 // The provider token arrives by `connect` and stays in this process's memory only.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { access, constants, rename, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -39,7 +39,7 @@ import {
 } from './contract.ts';
 import { continuableTasks, openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
-import { CONVERSATION_INDEX } from './storage.ts';
+import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
@@ -233,6 +233,34 @@ const writeIndex = () => {
   return indexing;
 };
 
+/**
+ * Keeps <dir>/conversation-history/<id>.json equal to what `messages` returns, so the Manager can show an older chat
+ * while this Workspace is stopped. Written in the same queue as the index, before the call that changed it answers.
+ */
+const writeHistory = (sessionId: string) => {
+  const file = conversationHistoryFile(dir, sessionId);
+  if (!file) return indexing;
+  indexing = indexing
+    .then(async () => {
+      if (!engine.store.get('session', sessionId)) return rm(file, { force: true });
+      await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+      await writeFile(file + '.tmp', JSON.stringify(messagesOf(sessionId)), { mode: 0o600 });
+      await rename(file + '.tmp', file);
+    })
+    .catch(() => {});
+  return indexing;
+};
+/** Calls that only read: they leave the saved history as it is. */
+const READ_ONLY = new Set([
+  'messages',
+  'plan',
+  'draft',
+  'draftVersion',
+  'draftImage',
+  'chatNotes',
+  'conversations',
+]);
+
 /** A proposed document as the web reads a drafting answer: the document, then its review notes, in their tags. */
 const proposalReply = (proposal?: { text?: string; review?: string }) =>
   proposal?.text
@@ -252,6 +280,35 @@ const draftState = (sessionId: string): DraftState => {
     ...(session.documentTool ? { documentTool: session.documentTool } : {}),
   };
 };
+
+/** A conversation's messages as the web reads them (drafting runs show their proposal). */
+function messagesOf(sessionId: string): ConversationMessage[] {
+  const session = engine.store.session(sessionId);
+  const shown = session.messages.filter((m) => m.role === 'user' || m.role === 'assistant');
+  // Each drafting run left one summary line and one proposal, in order; show the proposal, so a reopened task can
+  // still stage it. Should the two ever disagree, the summaries stay.
+  const summaries = shown.filter((m: any) => m.draftSummary).length;
+  const proposals: any[] = summaries && summaries === session.proposals?.length ? session.proposals : [];
+  let next = 0;
+  return session.messages.flatMap((m: any, index: number) =>
+    m.role === 'user' || m.role === 'assistant'
+      ? [
+          {
+            role: m.role,
+            text: (m.draftSummary && proposalReply(proposals[next++])) || m.text || '',
+            index,
+            ...(m.at ? { at: m.at } : {}),
+            ...(m.feedback === 'good' || m.feedback === 'fix' ? { feedback: m.feedback } : {}),
+            ...(Number.isFinite(m.ms) ? { ms: m.ms } : {}),
+            // Desktop's own reader drops a malformed record; the web shows it folded above the answer.
+            ...(m.role === 'assistant' && savedThinking(m.thinking)
+              ? { thinking: savedThinking(m.thinking) }
+              : {}),
+          },
+        ]
+      : [],
+  );
+}
 
 const methods: Record<string, (params: unknown) => unknown> = {
   health: () => ({
@@ -532,31 +589,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
   messages(params): ConversationMessage[] {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
-    const session = engine.store.session(sessionId);
-    const shown = session.messages.filter((m) => m.role === 'user' || m.role === 'assistant');
-    // Each drafting run left one summary line and one proposal, in order; show the proposal, so a reopened task can
-    // still stage it. Should the two ever disagree, the summaries stay.
-    const summaries = shown.filter((m: any) => m.draftSummary).length;
-    const proposals: any[] = summaries && summaries === session.proposals?.length ? session.proposals : [];
-    let next = 0;
-    return session.messages.flatMap((m: any, index: number) =>
-      m.role === 'user' || m.role === 'assistant'
-        ? [
-            {
-              role: m.role,
-              text: (m.draftSummary && proposalReply(proposals[next++])) || m.text || '',
-              index,
-              ...(m.at ? { at: m.at } : {}),
-              ...(m.feedback === 'good' || m.feedback === 'fix' ? { feedback: m.feedback } : {}),
-              ...(Number.isFinite(m.ms) ? { ms: m.ms } : {}),
-              // Desktop's own reader drops a malformed record; the web shows it folded above the answer.
-              ...(m.role === 'assistant' && savedThinking(m.thinking)
-                ? { thinking: savedThinking(m.thinking) }
-                : {}),
-            },
-          ]
-        : [],
-    );
+    return messagesOf(sessionId);
   },
   plan(params): PlanView | null {
     const { sessionId } = SessionRef.parse(params);
@@ -666,7 +699,13 @@ process.on('message', async (message: RuntimeRequest) => {
   const handler = Object.hasOwn(methods, method) ? methods[method] : undefined;
   try {
     if (!handler) throw new Error('UNKNOWN_METHOD');
-    reply({ type: 'result', nonce, ok: true, result: await handler(params) });
+    const result = await handler(params);
+    if (!READ_ONLY.has(method)) {
+      // The conversation the call named, and one it created (new, fork), before the Manager may stop this runtime.
+      for (const id of new Set([(params as any)?.sessionId, (result as any)?.sessionId]))
+        if (typeof id === 'string') await writeHistory(id);
+    }
+    reply({ type: 'result', nonce, ok: true, result });
   } catch (error) {
     // Only a code crosses the channel: engine and provider messages may quote the user's content.
     const code =
@@ -686,3 +725,5 @@ process.on('disconnect', () => {
 });
 await writeIndex();
 reply({ type: 'ready' });
+// Workspaces saved before histories were written get theirs on their first start, after the runtime is ready.
+for (const session of engine.store.list('session') as { id: string }[]) await writeHistory(session.id);
