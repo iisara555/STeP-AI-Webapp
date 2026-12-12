@@ -125,6 +125,9 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes('pdfjs-dist')) return 'pdf-tools';
           if (id.includes('node_modules/docx/')) return 'word-export';
+          // React gets its own chunk: left to the bundler it lands in the tiptap chunk, so every page load fetched
+          // the whole rich-text editor (~150 KB gzip) just to get React.
+          if (/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return 'react';
           if (/node_modules\/(?:@tiptap\/|prosemirror-)/.test(id)) return 'tiptap';
         },
       },

@@ -39,10 +39,42 @@ import type {
 } from '../../src/workspace/contract.ts';
 import { RuntimeManager } from '../../src/workspace/manager.ts';
 
-export const E2E_GATEWAY_PORT = 8799;
+export const E2E_GATEWAY_PORT = Number(process.env.STEP_E2E_GATEWAY_PORT ?? 8799);
 export const E2E_TOKEN_SUB = 'e2e-employee';
 const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
+
+/** A synthetic answer with what real answers carry: headings, lists, a table, code and a long paragraph. */
+function richAnswer(i: number) {
+  return [
+    `## สรุปข้อ ${i + 1}`,
+    '',
+    'ระเบียบการลาพักผ่อนประจำปีกำหนดให้พนักงานลาได้ตามสิทธิ์ โดยต้องแจ้งหัวหน้างานล่วงหน้าและบันทึกในระบบ (ข้อความสังเคราะห์) '.repeat(
+      3,
+    ),
+    '',
+    '- ยื่นคำขอผ่านระบบ HR',
+    '- แจ้งหัวหน้างานอย่างน้อย 3 วันทำการ',
+    '- **สะสมวันลา**ได้ไม่เกินที่ระเบียบกำหนด',
+    '',
+    '| รายการ | จำนวนวัน | หมายเหตุ |',
+    '| --- | ---: | --- |',
+    '| ปีแรก | 6 | ตามสัญญา |',
+    '| ปีที่ 2 ขึ้นไป | 10 | สะสมได้ |',
+    '',
+    '```ts',
+    `const days = ${i % 10} + 6;`,
+    '```',
+  ].join('\n');
+}
+
+/** About 12,000 characters of Markdown in ~600 small pieces, like a long answer streaming in. */
+function longAnswerPieces() {
+  const text = Array.from({ length: 20 }, (_, i) => richAnswer(i)).join('\n\n');
+  const pieces: string[] = [];
+  for (let i = 0; i < text.length; i += 20) pieces.push(text.slice(i, i + 20));
+  return pieces;
+}
 
 function scriptedDriver(): RuntimeDriver {
   type ScriptedConversation = {
@@ -245,6 +277,52 @@ function scriptedDriver(): RuntimeDriver {
                   running.delete(params.sessionId);
                 }
               })();
+            }
+            // Browser performance checks (tests/e2e/web-vitals.spec.ts): a long conversation appears at once, or a long
+            // rich answer streams in small pieces, so rendering cost can be measured without an AI provider.
+            const seed = /__E2E_SEED_LONG__:(\d{1,4})/.exec(String(params.text || ''));
+            if (seed) {
+              conversation.messages.pop();
+              for (let i = 0; i < Number(seed[1]); i++) {
+                conversation.messages.push({
+                  role: 'user',
+                  text: `คำถามทดสอบที่ ${i + 1}`,
+                  at: new Date().toISOString(),
+                });
+                conversation.messages.push({
+                  role: 'assistant',
+                  text: richAnswer(i),
+                  at: new Date().toISOString(),
+                });
+              }
+              const answer = richAnswer(Number(seed[1]));
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
+            if (String(params.text || '').includes('__E2E_LONG_STREAM__')) {
+              const pieces = longAnswerPieces();
+              return new Promise<AskResult>((done) => {
+                let index = 0;
+                const timer = setInterval(() => {
+                  if (index < pieces.length)
+                    return emit({ sessionId: params.sessionId, type: 'delta', text: pieces[index++] });
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  const answer = pieces.join('');
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: answer,
+                    at: new Date().toISOString(),
+                  });
+                  done({ sessionId: params.sessionId, status: 'review', answer, sources: [] });
+                }, 20);
+                running.set(params.sessionId, () => {
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  done({ sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] });
+                });
+              });
             }
             return new Promise<AskResult>((done) => {
               let index = 0;

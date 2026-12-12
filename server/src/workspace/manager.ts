@@ -35,6 +35,8 @@ import {
 import {
   createWorkspaceFolders,
   listRecords,
+  readSavedConversation,
+  type SavedConversation,
   readConversationIndex,
   readRecord,
   saveRecord,
@@ -57,6 +59,11 @@ export type RuntimeManagerOptions = {
   touchFlushMs?: number;
   /** A running Workspace with no activity for this long is stopped by sweepIdle(); its data stays. */
   idleMs?: number;
+  /**
+   * Opening the app starts the person's first Workspace in the background while fewer than this share of the slots
+   * are taken, so their first question does not wait for a cold start (~1 s). 0 turns it off. Never stops anyone.
+   */
+  prewarmShare?: number;
   now?: () => number;
   /**
    * The AI endpoint and short-lived token for one runtime start, asked for again at every start and resume so a
@@ -94,12 +101,24 @@ export type RuntimeStats = {
   max: number;
   busy: number;
   queued: number;
+  /** Since the Gateway started: runtimes started, and idle ones stopped early to free a slot (churn at capacity). */
+  starts: number;
+  evictions: number;
+  /** Runtimes started ahead of a first question because the app was opened. */
+  prewarms: number;
+  /** Older chats shown from saved history without starting a runtime. */
+  historyReads: number;
 };
 
 export class RuntimeManager {
   private readonly live = new Map<string, Live>();
   private readonly activeCalls = new Map<string, number>();
   private readonly waiters: SlotWaiter[] = [];
+  private starts = 0;
+  private evictions = 0;
+  private historyReads = 0;
+  private prewarms = 0;
+  private readonly prewarmShare: number;
   private readonly admissionEpochs = new Map<string, number>();
   private closing = false;
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
@@ -124,9 +143,11 @@ export class RuntimeManager {
     maxQueued = 64,
     touchFlushMs = 30_000,
     idleMs = 30 * 60_000,
+    prewarmShare = 0,
     now = Date.now,
     grant = () => undefined,
   }: RuntimeManagerOptions) {
+    this.prewarmShare = Math.min(1, Math.max(0, prewarmShare));
     this.dataRoot = dataRoot;
     this.driver = driver;
     this.maxRunning = maxRunning;
@@ -205,6 +226,7 @@ export class RuntimeManager {
           .filter(([id, entry]) => this.inactive(id, entry))
           .sort(([, a], [, b]) => a.lastActive - b.lastActive)[0];
         if (candidate) {
+          this.evictions++;
           await this.stopKey(candidate[0]);
         } else {
           const until = deadline ?? this.now() + this.queueTimeoutMs;
@@ -220,6 +242,7 @@ export class RuntimeManager {
     }
     const entry: Live = { state: 'starting', lastActive: this.now(), lastSavedAt: 0, busy: 0 };
     this.live.set(key, entry);
+    this.starts++;
     entry.starting = (async () => {
       try {
         const handle = await this.driver.start({
@@ -348,19 +371,47 @@ export class RuntimeManager {
     return this.call(actor, workspaceId, (handle) => handle.call('forkConversation', ref));
   }
 
+  /** A running runtime answers itself; a stopped one is read from the history it saved, without being woken. */
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'messages');
+    if (saved) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+  }
+
+  /**
+   * One part of a conversation from the copy the runtime saved, when the Workspace is stopped (or stopping), so that
+   * opening an older chat does not start a runtime; undefined when the runtime has to answer.
+   */
+  private async saved<K extends keyof SavedConversation>(
+    actor: string,
+    workspaceId: string,
+    sessionId: string,
+    part: K,
+  ): Promise<SavedConversation[K]> {
+    const epoch = this.admissionEpoch(actor);
+    const record = await readRecord(this.dataRoot, actor, workspaceId);
+    const entry = this.live.get(this.key(record));
+    if (entry && !entry.stopping) return undefined;
+    const copy = await readSavedConversation(this.dataRoot, record.ownerId, record.id, sessionId);
+    if (!copy || copy[part] === undefined) return undefined;
+    this.checkAdmission(actor, epoch);
+    this.historyReads++;
+    return copy[part];
   }
 
   /** The conversation's approved plan and its progress, for the web's checklist; null when it has none. */
   async plan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView | null> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'plan');
+    if (saved !== undefined) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
   }
 
   async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'draft');
+    if (saved) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('draft', ref));
   }
 
@@ -443,7 +494,26 @@ export class RuntimeManager {
       max: this.maxRunning,
       busy: entries.filter((entry) => entry.busy > 0).length,
       queued: this.waiters.length,
+      starts: this.starts,
+      evictions: this.evictions,
+      historyReads: this.historyReads,
+      prewarms: this.prewarms,
     };
+  }
+
+  /**
+   * Starts this Workspace in the background when the app opens, only into a free slot below the prewarm share and
+   * with nobody waiting, so it never stops another runtime or delays a request. Errors are left to the real request.
+   */
+  prewarm(actor: string, workspaceId: string) {
+    if (!this.prewarmShare || this.closing || this.waiters.length) return;
+    if (this.running() >= Math.floor(this.maxRunning * this.prewarmShare)) return;
+    void (async () => {
+      const record = await readRecord(this.dataRoot, actor, workspaceId);
+      if (this.live.has(this.key(record))) return;
+      this.prewarms++;
+      await this.withActivity(this.key(record), () => this.startRecord(record, this.admissionEpoch(actor)));
+    })().catch(() => {});
   }
 
   /** Records user or job activity so the idle policy leaves the runtime running. */

@@ -127,6 +127,11 @@ export type GatewayOptions = {
   receiptPackets?: ReceiptPacketService;
   /** Called when a user's access is revoked so the host can drop in-memory identity caches. */
   onUserRevoked?: (userId: string, email: string) => void;
+  /**
+   * The Gateway sits behind a local reverse proxy (nginx on loopback) that adds X-Forwarded-For; sign-in limits are
+   * then kept per original address. Only requests arriving from loopback are trusted this way.
+   */
+  trustProxy?: boolean;
   sessions?: {
     store: SessionStore;
     invited: () => Set<string> | Promise<Set<string>>;
@@ -660,13 +665,35 @@ export function createGateway(options: GatewayOptions) {
     return true;
   };
   const AUTH_RATE_WINDOW_MS = 60_000;
-  const AUTH_RATE_MAX = 120;
+  // Behind the organization's NAT and the local proxy many staff share one address, so the cap on sign-ins per
+  // address allows a whole office signing in at 08:30; failed sign-ins are limited separately (below).
+  const AUTH_RATE_MAX = 300;
   const AUTH_FAIL_MAX = 15;
-  const checkAuthRate = (req: IncomingMessage) => {
-    const key = req.socket.remoteAddress || 'unknown';
+  /**
+   * The address sign-in limits are kept per. Behind the local proxy every request comes from loopback, so with
+   * trustProxy the last non-loopback X-Forwarded-For entry (the one the proxy itself added) is used instead.
+   */
+  const clientAddress = (req: IncomingMessage) => {
+    const socket = req.socket.remoteAddress || 'unknown';
+    if (!options.trustProxy || !isLoopback(socket)) return socket;
+    const forwarded = String(req.headers['x-forwarded-for'] ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    for (let i = forwarded.length - 1; i >= 0; i--) if (!isLoopback(forwarded[i]!)) return forwarded[i]!;
+    return socket;
+  };
+  /** Too many failed sign-ins from this address in the last minute; a valid credential is still accepted. */
+  const tooManyFailures = (req: IncomingMessage) => {
     const current = now();
-    const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
-    if (recentFails.length >= AUTH_FAIL_MAX) throw new GatewayError('RATE_LIMITED');
+    return (
+      (authFailHits.get(clientAddress(req)) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS)
+        .length >= AUTH_FAIL_MAX
+    );
+  };
+  const checkAuthRate = (req: IncomingMessage) => {
+    const key = clientAddress(req);
+    const current = now();
     const recent = (authRateHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
     if (recent.length >= AUTH_RATE_MAX) throw new GatewayError('RATE_LIMITED');
     recent.push(current);
@@ -683,7 +710,7 @@ export function createGateway(options: GatewayOptions) {
     }
   };
   const recordAuthFailure = (req: IncomingMessage) => {
-    const key = req.socket.remoteAddress || 'unknown';
+    const key = clientAddress(req);
     const current = now();
     const recentFails = (authFailHits.get(key) ?? []).filter((ts) => current - ts < AUTH_RATE_WINDOW_MS);
     recentFails.push(current);
@@ -1295,7 +1322,16 @@ export function createGateway(options: GatewayOptions) {
         return updated;
       },
     ],
-    ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
+    [
+      'GET',
+      /^\/api\/workspaces$/,
+      async ({ who }) => {
+        const list = await manager.list(who.userId);
+        // The app opens with this list: start the first Workspace now, if there is room, for the first question.
+        if (list[0]) manager.prewarm(who.userId, list[0].id);
+        return list;
+      },
+    ],
     [
       'GET',
       /^\/api\/skills$/,
@@ -1350,6 +1386,8 @@ export function createGateway(options: GatewayOptions) {
           workspaceId: workspace.id,
           outcome: 'created',
         });
+        // Its first conversation follows at once: start it now, if there is room.
+        manager.prewarm(who.userId, workspace.id);
         return workspace;
       },
     ],
@@ -2280,6 +2318,8 @@ export function createGateway(options: GatewayOptions) {
           const { credential } = parseBody(SessionLoginBody, await readJson(req));
           const who = await authenticate(`Bearer ${credential}`);
           if (!who) {
+            // Someone else's failures never lock a person with a valid Google sign-in out (they share an address).
+            if (tooManyFailures(req)) throw new GatewayError('RATE_LIMITED');
             recordAuthFailure(req);
             throw new GatewayError('UNAUTHENTICATED');
           }
@@ -2465,6 +2505,10 @@ export function createGateway(options: GatewayOptions) {
     streams.add(closeStream);
     res.on('close', closeStream);
   }
+}
+
+function isLoopback(address: string) {
+  return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
 }
 
 function send(res: ServerResponse, status: number, body?: unknown) {

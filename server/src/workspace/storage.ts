@@ -9,7 +9,10 @@ import {
   WorkspaceError,
   WorkspaceId,
   WorkspaceRecord,
+  type ConversationMessage,
   type ConversationSummary,
+  type DraftState,
+  type PlanView,
   type RuntimeSpec,
 } from './contract.ts';
 
@@ -108,4 +111,73 @@ export async function readConversationIndex(dataRoot: string, userId: string, wo
       ...(typeof updatedAt === 'string' ? { updatedAt } : {}),
       ...(pinned === true ? { pinned } : {}),
     }));
+}
+
+/**
+ * Each conversation's messages, draft and plan as the web reads them, written by the runtime after every change, so
+ * opening an older chat of a stopped Workspace does not start a runtime (which, at capacity, would stop someone else's).
+ */
+export const CONVERSATION_HISTORY_DIR = 'conversation-history';
+const HISTORY_FILE = /^[A-Za-z0-9_-]{1,200}$/;
+
+export function conversationHistoryFile(dir: string, sessionId: string) {
+  return HISTORY_FILE.test(sessionId) ? join(dir, CONVERSATION_HISTORY_DIR, `${sessionId}.json`) : null;
+}
+
+/**
+ * What opening a chat reads (web/src/gateway.ts session.read + session.plan), as the runtime last saved it. A part
+ * that is missing or does not have the expected shape is left out, and the runtime answers that part as before.
+ */
+export type SavedConversation = {
+  messages?: ConversationMessage[];
+  draft?: DraftState;
+  plan?: PlanView | null;
+};
+
+const savedMessages = (raw: unknown) =>
+  Array.isArray(raw) &&
+  raw.every((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string')
+    ? (raw as ConversationMessage[])
+    : undefined;
+const savedDraft = (raw: any) =>
+  raw &&
+  typeof raw === 'object' &&
+  typeof raw.text === 'string' &&
+  Number.isInteger(raw.revision) &&
+  (raw.versions === undefined || Array.isArray(raw.versions)) &&
+  (raw.document === undefined || (raw.document && typeof raw.document === 'object')) &&
+  (raw.documentTool === undefined || typeof raw.documentTool === 'string')
+    ? (raw as DraftState)
+    : undefined;
+const savedPlan = (raw: any) =>
+  raw === null
+    ? null
+    : raw && typeof raw === 'object' && typeof raw.goal === 'string' && Array.isArray(raw.tasks)
+      ? (raw as PlanView)
+      : undefined;
+
+/** The saved copy of one conversation, or null when there is none to read (then the runtime answers, as before). */
+export async function readSavedConversation(
+  dataRoot: string,
+  userId: string,
+  workspaceId: string,
+  sessionId: string,
+): Promise<SavedConversation | null> {
+  const file = conversationHistoryFile(workspacePaths(dataRoot, userId, workspaceId).dir, sessionId);
+  if (!file) return null;
+  let raw: any;
+  try {
+    raw = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const saved: SavedConversation = {};
+  const messages = savedMessages(raw.messages);
+  if (messages) saved.messages = messages;
+  const draft = savedDraft(raw.draft);
+  if (draft) saved.draft = draft;
+  const plan = savedPlan(raw.plan);
+  if (plan !== undefined) saved.plan = plan;
+  return saved;
 }

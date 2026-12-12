@@ -24,11 +24,24 @@ const illustrations = {
   teamwork: teamworkArt,
   workspace: workspaceArt,
 };
+/** Each picture's own size, so the page keeps its space before it arrives and nothing below it jumps (CLS). */
+const artSize: Record<keyof typeof illustrations, [number, number]> = {
+  chat: [440, 390],
+  connections: [440, 390],
+  idea: [640, 640],
+  media: [301, 480],
+  receipt: [440, 390],
+  skills: [440, 390],
+  teamwork: [640, 640],
+  workspace: [440, 390],
+};
 export function Art({ scene, className = '' }: { scene: keyof typeof illustrations; className?: string }) {
   return (
     <img
       className={'illustration ' + className}
       src={illustrations[scene]}
+      width={artSize[scene][0]}
+      height={artSize[scene][1]}
       alt=""
       aria-hidden="true"
       draggable={false}

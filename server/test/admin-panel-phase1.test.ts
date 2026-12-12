@@ -231,6 +231,8 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
   const fakeManager: any = {
     stats: () => ({ running: 1, starting: 0, failed: 0, max: 8, busy: 0 }),
     list: async (u: string) => wsList.get(u) ?? [],
+    // The Gateway asks the manager to start a Workspace early when slots are free; a fake has nothing to start.
+    prewarm: () => undefined,
     create: async (u: string, { name }: { name: string }) => {
       const ws = { id: `ws_${String((wsList.get(u)?.length ?? 0) + 1).padStart(32, '0')}`, name };
       wsList.set(u, [...(wsList.get(u) ?? []), ws]);

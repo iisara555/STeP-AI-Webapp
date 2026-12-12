@@ -1,5 +1,20 @@
 # Progress
 
+## 2026-12-12 · Load test และความพร้อมก่อนเปิดใช้ทั้งองค์กร
+
+- ชุดทดสอบใหม่ `tests/load/` (`npm run load`, `tests/load/suite.sh`): Gateway แยกบน loopback + บัญชีสังเคราะห์ + AI จำลองที่ฉีด 429/5xx/ตัด/ค้างได้ + ฆ่า runtime, journey พนักงาน (แชต, refresh, ยกเลิก, ส่งซ้ำ, 2 แท็บ, ไฟล์, history, cookie หมดอายุ, ลองอ่านงานคนอื่น), profile baseline…soak, หยุดเองเมื่อ RAM น้อย/error สูง/production ช้า, รายงาน + กราฟ SVG
+- `tests/e2e/web-vitals.spec.ts` (`npm run test:perf`): LCP/CLS/INP/long task บน desktop และมือถือจำลอง (CPU ช้า 4 เท่า, 4G)
+- ผลบน ik-node-01 (instance แยก ไม่แตะ production): 1–50 คนผ่านทุกเกณฑ์, 100 คนไม่มีงานหาย/ล้ม/รั่วข้ามคน แต่ API P95 958 ms เพราะ runtime churn เมื่อคนเกินเพดาน 50 รายละเอียด [docs/performance/](performance/LOAD_TEST_REPORT.md)
+- แก้: React แยก chunk (หน้าแรก −31% gzip), รูปจองขนาด, แชตยาวแสดงทีละชุด (มือถือเปิด 300 ข้อความ 4.8→2.2 s, CLS 0.58→0.02), โหลดตัว render markdown ล่วงหน้า, คำถามแรกขึ้นทันที, top bar มือถือสูงคงที่, ใช้สถานะ run ซ้ำขณะ SSE ต่ออยู่ (API ต่อคำถาม −23%), sign-in ที่ถูกต้องไม่โดนล็อกเพราะคนอื่นใส่ token ผิด + อ่าน `X-Forwarded-For` หลัง proxy loopback, `stats()` นับ `starts`/`evictions`, template nginx (`deploy/production/nginx.conf`: gzip, limit ต่อ session)
+- แก้คอขวดในโค้ดต่อ (เจ้าของขอ 06:39 UTC): runtime บันทึกประวัติแชตเป็นไฟล์ (`conversation-history/`, 0600) และ Gateway อ่านไฟล์นั้นเมื่อ Workspace หยุดอยู่ จึงเปิดแชตเก่าโดยไม่ปลุก runtime (cloud เพดาน 3: `GET messages` P95 4,711→4 ms, API P95 911→29 ms), เปิดแอปแล้วเริ่ม Workspace แรกไว้ก่อนเมื่อ runtime ยังไม่ถึง 80% ของเพดาน (`STEP_RUNTIME_PREWARM_PERCENT`, 0 = ปิด, ไม่ไล่ใครออก), log `runtimes running=… starts= evictions= history-reads= prewarms=` นาทีละครั้งเมื่อค่าเปลี่ยน, คำตอบยาวระหว่าง stream วาดห่างขึ้นตามความยาว (มือถือ long task รวม 1.32→0.89–1.05 s) การสร้างแชตใหม่เมื่อเกินเพดานยังรอ cold start จึงยังต้องตั้งเพดาน ≥ คนที่ใช้งาน
+- ร่างเอกสารและแผนของแชตเก่าก็อ่านจากไฟล์เดียวกัน (`{messages, draft, plan}`) เพราะการเปิดแชตอ่าน draft ด้วย client ทดสอบส่ง GET ที่โดนตัดบน connection ใหม่แบบ browser ผล ik-node-01 100 คน: เพดาน 50 → 8/8, API P95 958→11 ms; เพดาน 100 → 8/8, ไม่มีการไล่ออก, TTFT P95 2.0 s เจ้าของพิมพ์อนุมัติให้ production ใช้เพดาน 100 (2026-12-12 08:54 UTC, backup `gateway-host.env.bak-20261212-cap100`)
+- Deploy แล้ว 2026-12-12 09:53 UTC (`491bfcb`, เจ้าของพิมพ์อนุมัติ) nginx จริงยังไม่มี gzip การเปลี่ยน production ต้องให้เจ้าของอนุมัติ ไม่ได้ทดสอบ AI จริง/Funnel/OCR/ASR ภายใต้โหลด
+
+## 2026-12-11 · Load test ของ Gateway โดยไม่ใช้เครดิต AI
+
+- `server/src/load-test.ts` (`npm run gateway:load-test`): Gateway แยกบน loopback + ข้อมูลชั่วคราว + บัญชีสังเคราะห์ + AI จำลองที่ stream ตามความเร็วที่ตั้ง, ผู้ใช้เพิ่มทีละขั้น, รายงานต่อขั้น (error ตาม code, เวลาตอบ p50/p95, runtime, RAM, CPU), หยุดด้วยไฟล์/Ctrl+C/RAM เหลือน้อย วิธีใช้ใน [load-test.md](load-test.md)
+- ทดลองในเครื่อง cloud (bwrap, เพดาน 4): 2 คนผ่านหมด, 6 คนได้ `RUNTIME_CAPACITY` ตามเพดาน
+
 ## 2026-12-11 · ทัวร์แนะนำครั้งแรกสำหรับคนใหม่ (draft)
 
 - เจ้าของขอ first-time tour บนเว็บ เพราะพนักงาน @step.cmu.ac.th เข้าได้เองแล้ว `web/src/Tour.tsx` ใช้รูปแบบ spotlight เดียวกับทัวร์ของ Desktop (`harness/desktop/src/tour.tsx`) และ CSS ของ Desktop ผ่าน `scripts/sync-chat-styles.mjs` (เพิ่ม `onboarding.css` + `.tour*` ใน `desktop-ui.css`) 6 ขั้น: ต้อนรับ + ความเป็นส่วนตัว, กล่องพิมพ์, แนบไฟล์, Skill, ผู้ช่วยเบิกจ่าย (เฉพาะคนที่เปิดหน้านี้ได้), เมนู STeP บนมือถือขั้นที่ชี้เครื่องมือในแถบข้างจะชี้ปุ่มเมนูแทน คำแนะนำคีย์บอร์ดแสดงเฉพาะเครื่องที่มีคีย์บอร์ด
