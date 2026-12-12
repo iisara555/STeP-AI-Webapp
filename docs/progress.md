@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-12 · Load test และความพร้อมก่อนเปิดใช้ทั้งองค์กร
+
+- ชุดทดสอบใหม่ `tests/load/` (`npm run load`, `tests/load/suite.sh`): Gateway แยกบน loopback + บัญชีสังเคราะห์ + AI จำลองที่ฉีด 429/5xx/ตัด/ค้างได้ + ฆ่า runtime, journey พนักงาน (แชต, refresh, ยกเลิก, ส่งซ้ำ, 2 แท็บ, ไฟล์, history, cookie หมดอายุ, ลองอ่านงานคนอื่น), profile baseline…soak, หยุดเองเมื่อ RAM น้อย/error สูง/production ช้า, รายงาน + กราฟ SVG
+- `tests/e2e/web-vitals.spec.ts` (`npm run test:perf`): LCP/CLS/INP/long task บน desktop และมือถือจำลอง (CPU ช้า 4 เท่า, 4G)
+- ผลบน ik-node-01 (instance แยก ไม่แตะ production): 1–50 คนผ่านทุกเกณฑ์, 100 คนไม่มีงานหาย/ล้ม/รั่วข้ามคน แต่ API P95 958 ms เพราะ runtime churn เมื่อคนเกินเพดาน 50 รายละเอียด [docs/performance/](performance/LOAD_TEST_REPORT.md)
+- แก้: React แยก chunk (หน้าแรก −31% gzip), รูปจองขนาด, แชตยาวแสดงทีละชุด (มือถือเปิด 300 ข้อความ 4.8→2.2 s, CLS 0.58→0.02), โหลดตัว render markdown ล่วงหน้า, คำถามแรกขึ้นทันที, top bar มือถือสูงคงที่, ใช้สถานะ run ซ้ำขณะ SSE ต่ออยู่ (API ต่อคำถาม −23%), sign-in ที่ถูกต้องไม่โดนล็อกเพราะคนอื่นใส่ token ผิด + อ่าน `X-Forwarded-For` หลัง proxy loopback, `stats()` นับ `starts`/`evictions`, template nginx (`deploy/production/nginx.conf`: gzip, limit ต่อ session)
+- ยังไม่ deploy อะไรจากชุดนี้ nginx จริงยังไม่มี gzip การเปลี่ยน production ต้องให้เจ้าของอนุมัติ ไม่ได้ทดสอบ AI จริง/Funnel/OCR/ASR ภายใต้โหลด
+
 ## 2026-12-11 · Load test ของ Gateway โดยไม่ใช้เครดิต AI
 
 - `server/src/load-test.ts` (`npm run gateway:load-test`): Gateway แยกบน loopback + ข้อมูลชั่วคราว + บัญชีสังเคราะห์ + AI จำลองที่ stream ตามความเร็วที่ตั้ง, ผู้ใช้เพิ่มทีละขั้น, รายงานต่อขั้น (error ตาม code, เวลาตอบ p50/p95, runtime, RAM, CPU), หยุดด้วยไฟล์/Ctrl+C/RAM เหลือน้อย วิธีใช้ใน [load-test.md](load-test.md)

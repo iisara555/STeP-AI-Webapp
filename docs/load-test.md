@@ -1,5 +1,8 @@
 # Load test ของ Cloud Workspace Gateway
 
+> ชุดใหม่ที่ใช้ตั้งแต่ 2026-12-12 คือ `tests/load/` (`npm run load -- --profile <ชื่อ>` หรือ `tests/load/suite.sh <โฟลเดอร์ผล>`)
+> ผลและวิธีอ่านอยู่ใน [performance/LOAD_TEST_REPORT.md](performance/LOAD_TEST_REPORT.md) สคริปต์ด้านล่าง (v1) เก็บไว้เทียบผลเดิม
+
 `npm run gateway:load-test` เปิด Gateway อีกตัวบน loopback พอร์ตสุ่ม พร้อมโฟลเดอร์ข้อมูลชั่วคราว บัญชีสังเคราะห์
 (`load-<n>`) และ AI จำลองบน loopback ที่ตอบเป็น stream เหมือนโมเดลจริง จึงไม่ใช้เครดิต AI และไม่แตะข้อมูลของ
 Gateway ที่ใช้งานจริง runtime ของแต่ละ Workspace ใช้ sandbox เดียวกับ production (`--sandbox systemd`)
