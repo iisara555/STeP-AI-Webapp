@@ -974,6 +974,119 @@ body:has(.dialog-backdrop) .toasts {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.tour-spot {
+  position: fixed;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 9999px rgba(20, 17, 18, 0.55);
+  outline: 2px solid var(--accent);
+  transition:
+    top var(--motion-slow) var(--ease-out),
+    left var(--motion-slow) var(--ease-out),
+    width var(--motion-slow) var(--ease-out),
+    height var(--motion-slow) var(--ease-out);
+  pointer-events: none;
+}
+.tour-dim {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 17, 18, 0.55);
+}
+.tour-card {
+  position: fixed;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 18px 50px var(--shadow-dialog);
+  padding: var(--space-4) var(--space-4) var(--space-3-5);
+}
+.tour-card h2 {
+  font-size: var(--text-md);
+  margin: var(--space-1) 0 var(--space-1-5);
+}
+.tour-card p {
+  font-size: var(--text-sm);
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.75;
+}
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3-5);
+}
+.tour-actions button {
+  font-size: var(--text-sm);
+}
+.tour-chapters {
+  display: flex;
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-xs);
+}
+.tour-chapters span {
+  padding: var(--pad-tag);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.tour-chapters span.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.tour-chapters span.done {
+  color: var(--text);
+}
+.tour-card p.tour-tip {
+  margin-top: var(--space-2-5);
+  padding: var(--pad-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.tour-card p.tour-checkpoint {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.tour-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--space-3);
+}
+.tour-dots i.done {
+  background: var(--accent-ink);
+  opacity: 0.45;
+}
+.tour-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.tour-dots i {
+  border-radius: 50%;
+  background: var(--line-strong);
+  width: 6px;
+  height: 6px;
+}
+.tour-dots i.active {
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  width: 14px;
+}
+.tour-dots i.chapter-start {
+  margin-left: var(--space-1-5);
+}
 @keyframes step-recorder-pulse {
   0%,
   100% {

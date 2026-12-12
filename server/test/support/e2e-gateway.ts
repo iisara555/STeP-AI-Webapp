@@ -17,6 +17,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
+import { OnboardingStore } from '../../src/gateway/onboarding.ts';
 import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
@@ -38,10 +39,42 @@ import type {
 } from '../../src/workspace/contract.ts';
 import { RuntimeManager } from '../../src/workspace/manager.ts';
 
-export const E2E_GATEWAY_PORT = 8799;
+export const E2E_GATEWAY_PORT = Number(process.env.STEP_E2E_GATEWAY_PORT ?? 8799);
 export const E2E_TOKEN_SUB = 'e2e-employee';
 const ORIGIN = process.env.STEP_E2E_ORIGIN ?? 'http://127.0.0.1:5175';
 export const ANSWER = ['ติดต่อฝ่ายบุคคล', 'ได้ทางระบบ HR ', 'และอีเมลของทีม HD ', '(คำตอบสังเคราะห์)'];
+
+/** A synthetic answer with what real answers carry: headings, lists, a table, code and a long paragraph. */
+function richAnswer(i: number) {
+  return [
+    `## สรุปข้อ ${i + 1}`,
+    '',
+    'ระเบียบการลาพักผ่อนประจำปีกำหนดให้พนักงานลาได้ตามสิทธิ์ โดยต้องแจ้งหัวหน้างานล่วงหน้าและบันทึกในระบบ (ข้อความสังเคราะห์) '.repeat(
+      3,
+    ),
+    '',
+    '- ยื่นคำขอผ่านระบบ HR',
+    '- แจ้งหัวหน้างานอย่างน้อย 3 วันทำการ',
+    '- **สะสมวันลา**ได้ไม่เกินที่ระเบียบกำหนด',
+    '',
+    '| รายการ | จำนวนวัน | หมายเหตุ |',
+    '| --- | ---: | --- |',
+    '| ปีแรก | 6 | ตามสัญญา |',
+    '| ปีที่ 2 ขึ้นไป | 10 | สะสมได้ |',
+    '',
+    '```ts',
+    `const days = ${i % 10} + 6;`,
+    '```',
+  ].join('\n');
+}
+
+/** About 12,000 characters of Markdown in ~600 small pieces, like a long answer streaming in. */
+function longAnswerPieces() {
+  const text = Array.from({ length: 20 }, (_, i) => richAnswer(i)).join('\n\n');
+  const pieces: string[] = [];
+  for (let i = 0; i < text.length; i += 20) pieces.push(text.slice(i, i + 20));
+  return pieces;
+}
 
 function scriptedDriver(): RuntimeDriver {
   type ScriptedConversation = {
@@ -245,6 +278,52 @@ function scriptedDriver(): RuntimeDriver {
                 }
               })();
             }
+            // Browser performance checks (tests/e2e/web-vitals.spec.ts): a long conversation appears at once, or a long
+            // rich answer streams in small pieces, so rendering cost can be measured without an AI provider.
+            const seed = /__E2E_SEED_LONG__:(\d{1,4})/.exec(String(params.text || ''));
+            if (seed) {
+              conversation.messages.pop();
+              for (let i = 0; i < Number(seed[1]); i++) {
+                conversation.messages.push({
+                  role: 'user',
+                  text: `คำถามทดสอบที่ ${i + 1}`,
+                  at: new Date().toISOString(),
+                });
+                conversation.messages.push({
+                  role: 'assistant',
+                  text: richAnswer(i),
+                  at: new Date().toISOString(),
+                });
+              }
+              const answer = richAnswer(Number(seed[1]));
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
+            if (String(params.text || '').includes('__E2E_LONG_STREAM__')) {
+              const pieces = longAnswerPieces();
+              return new Promise<AskResult>((done) => {
+                let index = 0;
+                const timer = setInterval(() => {
+                  if (index < pieces.length)
+                    return emit({ sessionId: params.sessionId, type: 'delta', text: pieces[index++] });
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  const answer = pieces.join('');
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: answer,
+                    at: new Date().toISOString(),
+                  });
+                  done({ sessionId: params.sessionId, status: 'review', answer, sources: [] });
+                }, 20);
+                running.set(params.sessionId, () => {
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  done({ sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] });
+                });
+              });
+            }
             return new Promise<AskResult>((done) => {
               let index = 0;
               const timer = setInterval(() => {
@@ -316,6 +395,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  // A brand-new person each, for the first-time tour (no one else uses these accounts).
+  const tourActor = /^e2e-tour-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
+  if (tourActor) return { userId: `g9tour-${tourActor}`, email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
@@ -382,6 +464,16 @@ const schedules = new ScheduleService({
 });
 await schedules.start();
 const profiles = new ProfileStore(dataRoot);
+// Every fixed test account has already seen the first-time tour, so it does not cover the screens other checks use;
+// the tour's own checks sign in as e2e-tour-* accounts, which start fresh.
+const onboarding = new OnboardingStore(dataRoot);
+for (const userId of [
+  'g90000000000000000001',
+  'g90000000000000000002',
+  'g90000000000000000003',
+  ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
+])
+  await onboarding.seeTour(userId, 1000);
 // The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
 const accounts = new QuotaStore(':memory:');
 const signedInAt = new Date().toISOString();
@@ -416,6 +508,7 @@ createGateway({
   skills: skillLibrary(),
   personalSkills: new PersonalSkillStore(dataRoot),
   files,
+  onboarding,
   meetingAudio: new MeetingAudioService({
     dataRoot,
     files,

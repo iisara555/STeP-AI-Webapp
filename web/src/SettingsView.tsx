@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FolderOpen,
+  Info,
   Link2,
   LogOut,
   Pause,
@@ -58,6 +59,7 @@ export function SettingsView({
   refresh,
   fail,
   onLogout,
+  onTour,
   onBack,
   onTenantChange,
   initialTab,
@@ -65,6 +67,8 @@ export function SettingsView({
   onTheme,
 }: ViewProps & {
   onLogout: () => void;
+  /** Replays the first-time tour; absent where the app keeps none. */
+  onTour?: () => void;
   onBack: () => void;
   onTenantChange: (id: string) => void;
   initialTab?: string;
@@ -173,7 +177,8 @@ export function SettingsView({
       key: 'account',
       title: 'บัญชีและองค์กร',
       icon: Users,
-      terms: 'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ theme font account',
+      terms:
+        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ theme font account tour',
     },
     {
       key: 'google',
@@ -346,10 +351,18 @@ export function SettingsView({
                   <span aria-hidden="true">แบบอักษรภาษาไทย</span>
                   <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
                 </div>
-                <button onClick={onLogout}>
-                  <LogOut size={16} />
-                  ออกจากระบบในเครื่องนี้
-                </button>
+                <div className="account-actions">
+                  {onTour && (
+                    <button onClick={onTour}>
+                      <Info size={16} />
+                      ดูทัวร์แนะนำอีกครั้ง
+                    </button>
+                  )}
+                  <button onClick={onLogout}>
+                    <LogOut size={16} />
+                    ออกจากระบบในเครื่องนี้
+                  </button>
+                </div>
               </div>
             </>
           )}

@@ -23,6 +23,7 @@ import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
+import { OnboardingStore } from './onboarding.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -159,6 +160,9 @@ const manager = new RuntimeManager({
   queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
   maxQueued: number('STEP_RUNTIME_QUEUE_MAX', 64),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
+  // Opening the app starts the first Workspace while under this share of STEP_MAX_RUNNING is taken (0 = off).
+  prewarmShare:
+    process.env.STEP_RUNTIME_PREWARM_PERCENT === '0' ? 0 : number('STEP_RUNTIME_PREWARM_PERCENT', 80) / 100,
   grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
 const audit = fileAudit(dataRoot);
@@ -314,6 +318,7 @@ const server = createGateway({
   personalSkills: new PersonalSkillStore(dataRoot),
   memories: new MemoryStore(dataRoot),
   profiles,
+  onboarding: new OnboardingStore(dataRoot),
   schedules,
   // "แจ้งปัญหา / เสนอแนะ" goes to Desktop's intake unless STEP_FEEDBACK=off; STEP_FEEDBACK_URL names another one.
   ...(process.env.STEP_FEEDBACK === 'off'
@@ -397,9 +402,22 @@ const server = createGateway({
   }),
   invites,
   admins,
+  // Listening on loopback means only a local proxy can connect; its X-Forwarded-For then names the person's address.
+  trustProxy:
+    process.env.STEP_TRUST_PROXY !== '0' &&
+    /^(127\.|::1$|localhost$)/.test(process.env.STEP_GATEWAY_HOST ?? '127.0.0.1'),
 });
 
-const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);
+// Once a minute, when anything changed: runtime counts only (no names, ids or content), for journalctl and capacity
+// planning (docs/performance/CAPACITY_PLAN.md: evictions every minute in working hours = STEP_MAX_RUNNING too low).
+let lastStats = '';
+const sweep = setInterval(() => {
+  void manager.sweepIdle().catch(() => {});
+  const { running, max, busy, queued, starts, evictions, historyReads, prewarms } = manager.stats();
+  const line = `runtimes running=${running}/${max} busy=${busy} queued=${queued} starts=${starts} evictions=${evictions} history-reads=${historyReads} prewarms=${prewarms}`;
+  if (line !== lastStats) console.log(line);
+  lastStats = line;
+}, 60_000);
 const checkAssistant = () =>
   void assistant?.sweep().catch(() => console.error('ตรวจปฏิทินให้ผู้ช่วย Active ไม่สำเร็จ'));
 const assistantSweep = assistant ? setInterval(checkAssistant, 60_000) : undefined;

@@ -44,7 +44,7 @@ import type {
   SourceRef,
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
-import { ChatAnswer } from './ChatAnswer.tsx';
+import { ChatAnswer, preloadChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
@@ -150,6 +150,13 @@ const titleFrom = (text: string) => {
   const line = text.trim().split('\n')[0];
   return line.length > 60 ? line.slice(0, 57) + '…' : line || 'งานใหม่';
 };
+/**
+ * How long to gather tokens before drawing again. Each draw parses the whole answer as Markdown, so a long answer
+ * waits a little longer between draws (80 ms for a short one, at most 320 ms from about 12,000 characters). On a
+ * phone this keeps the main thread free for typing; the words shown are the same, only fewer intermediate frames.
+ */
+export const streamBatchMs = (length: number) => Math.min(320, 80 + Math.floor(length / 50));
+
 /** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
 function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
   const [streamed, setStreamed] = useState<string>();
@@ -161,7 +168,7 @@ function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
       timer ??= setTimeout(() => {
         timer = undefined;
         setStreamed(latest);
-      }, 80);
+      }, streamBatchMs(text.length));
     });
     return () => {
       detach?.();
@@ -241,7 +248,13 @@ export function Chat({
   const guide = useStaffGuide(session?.id ?? '');
   // In-memory only, scoped to this mounted chat and workspace. Never restore files or approvals.
   const unsent = useRef(new Map<string, string>());
+  /**
+   * A first question sent from the home screen, shown as its turn at once while its task is created and the run
+   * starts (several round trips), so the screen changes layout right after the tap instead of a moment later.
+   */
+  const [pending, setPending] = useState<ChatMessage | null>(null);
   const [localModel, setLocalModel] = useState<string | null>(null);
+  useEffect(preloadChatAnswer, []);
   useEffect(() => {
     if (!cloud) return;
     let active = true;
@@ -459,6 +472,7 @@ export function Chat({
   useEffect(() => {
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
+    if (!handoff?.submit) setPending(null);
     setMessages([]);
     setRun(null);
     setBusy(Boolean(handoff?.submit));
@@ -503,6 +517,7 @@ export function Chat({
       .catch((e) => {
         if (active) {
           setBusy(false);
+          setPending(null);
           denyRead(e, id);
           fail(e);
         }
@@ -775,12 +790,21 @@ export function Chat({
         ? submit(request(), { id: session.id, documentIds: documents, images })
         : preview(session.id, request(), documents);
     setBusy(true);
+    if (cloud)
+      setPending({
+        id: 'pending',
+        role: 'user',
+        body: request(),
+        sources: [],
+        created_at: new Date().toISOString(),
+      });
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
         { submit: true, documents, aiSource, ...(images.length ? { images } : {}) },
       );
     } catch (e) {
+      setPending(null);
       fail(e);
     } finally {
       setBusy(false);
@@ -849,10 +873,12 @@ export function Chat({
         });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setMessages(state.messages);
+      setPending(null);
       await refresh();
     } catch (e) {
       if (navigation.current === generation) {
         setPlan(null);
+        setPending(null);
         fail(e);
       }
     } finally {
@@ -961,7 +987,8 @@ export function Chat({
   const draftSources = [
     ...new Map(messages.flatMap((m) => m.sources || []).map((s) => [s.kind + s.id, s])).values(),
   ];
-  const home = !messages.length;
+  const turns = messages.length || !pending ? messages : [pending];
+  const home = !turns.length;
 
   return (
     <div className="chat-layout">
@@ -1167,7 +1194,8 @@ export function Chat({
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
             <ChatTranscript
-              messages={messages}
+              key={session?.id ?? 'home'}
+              messages={turns}
               assistant={assistant}
               latest={active ? -1 : lastAnswer}
               documentTool={documentTool}
@@ -1272,6 +1300,7 @@ export function Chat({
               />
             )}
             <form
+              data-tour="composer"
               className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1458,6 +1487,7 @@ export function Chat({
                     <>
                       <button
                         type="button"
+                        data-tour="attach"
                         className="icon-button composer-add composer-attach"
                         aria-label="แนบไฟล์"
                         title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"

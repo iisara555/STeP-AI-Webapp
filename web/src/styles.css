@@ -3404,10 +3404,17 @@ summary {
   .sidebar-scrim:hover:not(:disabled) {
     background: var(--overlay);
   }
+  /*
+   * A task adds a line under its title; the bar is that tall on the home screen too, and the title's 44px menu
+   * button overhangs its line, so opening the first task does not push the page down (a layout shift).
+   */
   .topbar {
     height: auto;
-    min-height: 60px;
+    min-height: 65px;
     padding: var(--space-2-5) var(--space-4);
+  }
+  .topbar-heading .icon-button {
+    margin-block: -10px;
   }
   .page {
     padding: 0 0 var(--space-7);
@@ -3650,6 +3657,19 @@ summary {
 }
 .rail-button > div {
   display: flex;
+}
+/* The first-time tour (rules from Desktop in desktop-ui.css) covers the title bar and dialogs here; errors stay on top. */
+.shell .tour {
+  z-index: 58;
+}
+.tour-card p {
+  text-wrap: pretty;
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
 .theme-field {
   margin: var(--space-4) 0 var(--space-1);
