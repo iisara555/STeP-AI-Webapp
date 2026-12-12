@@ -86,6 +86,7 @@ import { draftDirty, type DraftBook } from './drafts.ts';
 import type { DraftImage, prepareDraftImage } from './draft-images.ts';
 import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
+import { StartHeadline } from './start-headline.tsx';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
 
@@ -1383,7 +1384,7 @@ export function Chat({
               <HomeIntro compact={compact} assistant={homeAssistant}>
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
-                  <h1>เริ่มจากเรื่องไหนดี</h1>
+                  <StartHeadline host={host} enabled={cloud && !host.demo} typing={Boolean(text.trim())} />
                 </div>
               </HomeIntro>
             )}
