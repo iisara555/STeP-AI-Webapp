@@ -14,7 +14,7 @@ import {
 } from '../src/workspace/storage.ts';
 
 function countingDriver() {
-  const counts = { starts: 0, messages: 0 };
+  const counts = { starts: 0, messages: 0, draft: 0, plan: 0 };
   const driver: RuntimeDriver = {
     async start(spec) {
       counts.starts++;
@@ -25,6 +25,14 @@ function countingDriver() {
           if (method === 'messages') {
             counts.messages++;
             return [{ role: 'user', text: 'จากรันไทม์', index: 0 }];
+          }
+          if (method === 'draft') {
+            counts.draft++;
+            return { text: 'ร่างจากรันไทม์', revision: 9 };
+          }
+          if (method === 'plan') {
+            counts.plan++;
+            return null;
           }
           return { ok: true };
         }) as never,
@@ -40,10 +48,17 @@ function countingDriver() {
   return { driver, counts };
 }
 
-const saved = [
+const messages = [
   { role: 'user', text: 'สรุปงานประชุม (สังเคราะห์)', index: 0, at: '2026-12-12T00:00:00.000Z' },
   { role: 'assistant', text: 'สรุปแล้ว', index: 1, ms: 1200 },
 ];
+const draft = {
+  text: '# บันทึกข้อความ (สังเคราะห์)',
+  revision: 2,
+  versions: [{ revision: 1, at: '2026-12-12T00:00:00.000Z' }],
+};
+const plan = { goal: 'ทำรายงาน (สังเคราะห์)', tasks: [{ title: 'ร่าง', status: 'done' }] };
+const saved = { messages, draft, plan };
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'step-history-'));
@@ -59,9 +74,14 @@ test('a stopped Workspace answers an older chat from its saved history without s
   const { root, manager, ws, dir, counts } = await setup();
   try {
     await writeFile(conversationHistoryFile(dir, 'sess_1')!, JSON.stringify(saved));
-    assert.deepEqual(await manager.messages('alice', ws.id, 'sess_1'), saved);
+    // Everything opening a chat reads: messages, draft and plan (web/src/gateway.ts session.read + session.plan).
+    assert.deepEqual(await manager.messages('alice', ws.id, 'sess_1'), messages);
+    assert.deepEqual(await manager.draft('alice', ws.id, 'sess_1'), draft);
+    assert.deepEqual(await manager.plan('alice', ws.id, 'sess_1'), plan);
+    await writeFile(conversationHistoryFile(dir, 'sess_4')!, JSON.stringify({ messages, draft, plan: null }));
+    assert.equal(await manager.plan('alice', ws.id, 'sess_4'), null);
     assert.equal(counts.starts, 0);
-    assert.equal(manager.stats().historyReads, 1);
+    assert.equal(manager.stats().historyReads, 4);
     // Someone else cannot name it: the Workspace is looked up under the caller's own folder.
     await assert.rejects(manager.messages('bob', ws.id, 'sess_1'), { code: 'WORKSPACE_NOT_FOUND' });
   } finally {
@@ -79,11 +99,22 @@ test('a running runtime answers itself, and a missing or unreadable copy falls b
     // While it runs, it answers even when a copy exists (the copy may be older than the run in progress).
     await writeFile(conversationHistoryFile(dir, 'sess_1')!, JSON.stringify(saved));
     assert.equal((await manager.messages('alice', ws.id, 'sess_1'))[0].text, 'จากรันไทม์');
+    assert.equal((await manager.draft('alice', ws.id, 'sess_1')).revision, 9);
     await manager.stop('alice', ws.id);
-    // A damaged copy is not shown.
-    await writeFile(conversationHistoryFile(dir, 'sess_3')!, '[{"role":"system","text":1}]');
+    // A damaged part is not shown; that part comes from the runtime.
+    await writeFile(
+      conversationHistoryFile(dir, 'sess_3')!,
+      JSON.stringify({ messages: [{ role: 'system', text: 1 }], draft: { text: 'x' }, plan: { goal: 1 } }),
+    );
     assert.equal((await manager.messages('alice', ws.id, 'sess_3'))[0].text, 'จากรันไทม์');
     assert.equal(counts.starts, 2);
+    assert.equal((await manager.draft('alice', ws.id, 'sess_3')).text, 'ร่างจากรันไทม์');
+    assert.equal(await manager.plan('alice', ws.id, 'sess_3'), null);
+    assert.equal(counts.draft + counts.plan, 3);
+    await manager.stop('alice', ws.id);
+    // An unparseable file is ignored as a whole.
+    await writeFile(conversationHistoryFile(dir, 'sess_5')!, '{not json');
+    assert.equal((await manager.messages('alice', ws.id, 'sess_5'))[0].text, 'จากรันไทม์');
     // A session id that is not a plain file name never reaches the disk.
     assert.equal(conversationHistoryFile(dir, '../workspace'), null);
     assert.equal(manager.stats().historyReads, 0);

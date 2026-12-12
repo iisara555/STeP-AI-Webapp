@@ -234,8 +234,9 @@ const writeIndex = () => {
 };
 
 /**
- * Keeps <dir>/conversation-history/<id>.json equal to what `messages` returns, so the Manager can show an older chat
- * while this Workspace is stopped. Written in the same queue as the index, before the call that changed it answers.
+ * Keeps <dir>/conversation-history/<id>.json equal to what `messages`, `draft` and `plan` return, so the Manager can
+ * open an older chat while this Workspace is stopped. Written in the same queue as the index, before the call that
+ * changed it answers.
  */
 const writeHistory = (sessionId: string) => {
   const file = conversationHistoryFile(dir, sessionId);
@@ -244,7 +245,12 @@ const writeHistory = (sessionId: string) => {
     .then(async () => {
       if (!engine.store.get('session', sessionId)) return rm(file, { force: true });
       await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
-      await writeFile(file + '.tmp', JSON.stringify(messagesOf(sessionId)), { mode: 0o600 });
+      const saved = {
+        messages: messagesOf(sessionId),
+        draft: draftState(sessionId),
+        plan: planView(engine.store.session(sessionId)),
+      };
+      await writeFile(file + '.tmp', JSON.stringify(saved), { mode: 0o600 });
       await rename(file + '.tmp', file);
     })
     .catch(() => {});

@@ -35,7 +35,8 @@ import {
 import {
   createWorkspaceFolders,
   listRecords,
-  readConversationHistory,
+  readSavedConversation,
+  type SavedConversation,
   readConversationIndex,
   readRecord,
   saveRecord,
@@ -373,29 +374,44 @@ export class RuntimeManager {
   /** A running runtime answers itself; a stopped one is read from the history it saved, without being woken. */
   async messages(actor: string, workspaceId: string, sessionId: string): Promise<ConversationMessage[]> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'messages');
+    if (saved) return saved;
+    return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+  }
+
+  /**
+   * One part of a conversation from the copy the runtime saved, when the Workspace is stopped (or stopping), so that
+   * opening an older chat does not start a runtime; undefined when the runtime has to answer.
+   */
+  private async saved<K extends keyof SavedConversation>(
+    actor: string,
+    workspaceId: string,
+    sessionId: string,
+    part: K,
+  ): Promise<SavedConversation[K]> {
     const epoch = this.admissionEpoch(actor);
     const record = await readRecord(this.dataRoot, actor, workspaceId);
-    // Stopped or being stopped (a run that ended saved its history before answering): read the saved copy.
     const entry = this.live.get(this.key(record));
-    if (!entry || entry.stopping) {
-      const saved = await readConversationHistory(this.dataRoot, record.ownerId, record.id, ref.sessionId);
-      if (saved) {
-        this.checkAdmission(actor, epoch);
-        this.historyReads++;
-        return saved;
-      }
-    }
-    return this.call(actor, workspaceId, (handle) => handle.call('messages', ref));
+    if (entry && !entry.stopping) return undefined;
+    const copy = await readSavedConversation(this.dataRoot, record.ownerId, record.id, sessionId);
+    if (!copy || copy[part] === undefined) return undefined;
+    this.checkAdmission(actor, epoch);
+    this.historyReads++;
+    return copy[part];
   }
 
   /** The conversation's approved plan and its progress, for the web's checklist; null when it has none. */
   async plan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView | null> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'plan');
+    if (saved !== undefined) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
   }
 
   async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const saved = await this.saved(actor, workspaceId, ref.sessionId, 'draft');
+    if (saved) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('draft', ref));
   }
 
