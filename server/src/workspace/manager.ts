@@ -94,12 +94,17 @@ export type RuntimeStats = {
   max: number;
   busy: number;
   queued: number;
+  /** Since the Gateway started: runtimes started, and idle ones stopped early to free a slot (churn at capacity). */
+  starts: number;
+  evictions: number;
 };
 
 export class RuntimeManager {
   private readonly live = new Map<string, Live>();
   private readonly activeCalls = new Map<string, number>();
   private readonly waiters: SlotWaiter[] = [];
+  private starts = 0;
+  private evictions = 0;
   private readonly admissionEpochs = new Map<string, number>();
   private closing = false;
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
@@ -205,6 +210,7 @@ export class RuntimeManager {
           .filter(([id, entry]) => this.inactive(id, entry))
           .sort(([, a], [, b]) => a.lastActive - b.lastActive)[0];
         if (candidate) {
+          this.evictions++;
           await this.stopKey(candidate[0]);
         } else {
           const until = deadline ?? this.now() + this.queueTimeoutMs;
@@ -220,6 +226,7 @@ export class RuntimeManager {
     }
     const entry: Live = { state: 'starting', lastActive: this.now(), lastSavedAt: 0, busy: 0 };
     this.live.set(key, entry);
+    this.starts++;
     entry.starting = (async () => {
       try {
         const handle = await this.driver.start({
@@ -443,6 +450,8 @@ export class RuntimeManager {
       max: this.maxRunning,
       busy: entries.filter((entry) => entry.busy > 0).length,
       queued: this.waiters.length,
+      starts: this.starts,
+      evictions: this.evictions,
     };
   }
 

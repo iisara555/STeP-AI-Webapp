@@ -42,7 +42,7 @@ export type Summary = {
       cpuPercent: number;
       loopP99Ms: number;
       loopMaxMs: number;
-      runtimes: { running: number; busy: number; queued: number };
+      runtimes: { running: number; busy: number; queued: number; starts?: number; evictions?: number };
     };
     watch?: { ok: boolean; ms: number };
   }[];
@@ -138,6 +138,19 @@ function runStats(runs: Summary['runs']) {
   };
 }
 
+/** Growth of a running counter per minute between the first and last sample that carry it. */
+function perMinute(
+  samples: Summary['samples'],
+  value: (s: Summary['samples'][number]) => number | undefined,
+) {
+  const points = samples.filter((s) => value(s) !== undefined);
+  if (points.length < 2) return null;
+  const first = points[0]!;
+  const last = points.at(-1)!;
+  const minutes = (last.at - first.at) / 60_000;
+  return minutes > 0 ? r((value(last)! - value(first)!) / minutes, 1) : null;
+}
+
 function resourceStats(samples: Summary['samples']) {
   const used = samples.map((s) => (s.memTotal - s.memAvailable) / Math.max(1, s.memTotal));
   return {
@@ -150,6 +163,9 @@ function resourceStats(samples: Summary['samples']) {
     runtimesMax: max(samples.map((s) => s.runtimes)),
     runtimeMemoryMaxGb: gb(max(samples.map((s) => s.runtimeRss)) ?? 0),
     queuedMax: max(samples.map((s) => s.gateway?.runtimes.queued ?? 0)),
+    // Churn: runtimes started, and idle ones stopped to free a slot, per minute over the window.
+    runtimeStartsPerMin: perMinute(samples, (s) => s.gateway?.runtimes.starts),
+    evictionsPerMin: perMinute(samples, (s) => s.gateway?.runtimes.evictions),
     gatewayRssMaxMb: r((max(samples.map((s) => s.gateway?.rss ?? 0)) ?? 0) / 2 ** 20),
     gatewayCpuMaxPercent: r(max(samples.map((s) => s.gateway?.cpuPercent ?? 0)), 1),
     gatewayLoopP99MaxMs: r(max(samples.map((s) => s.gateway?.loopP99Ms ?? 0)), 1),
@@ -388,10 +404,12 @@ export async function writeReport(summary: Summary, outDir: string) {
       'RAM ใช้ max %',
       'runtime max',
       'คิว max',
+      'start/นาที',
+      'ไล่ออก/นาที',
       'loop P99 max ms',
     ]),
   );
-  md.push(row(Array(16).fill('---')));
+  md.push(row(Array(18).fill('---')));
   for (const p of phases)
     md.push(
       row([
@@ -410,6 +428,8 @@ export async function writeReport(summary: Summary, outDir: string) {
         p.resources.memoryUsedMaxPercent,
         p.resources.runtimesMax,
         p.resources.queuedMax,
+        p.resources.runtimeStartsPerMin ?? '–',
+        p.resources.evictionsPerMin ?? '–',
         p.resources.gatewayLoopP99MaxMs,
       ]),
     );
