@@ -80,6 +80,7 @@ import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { useStaffGuide } from './staff-guide.tsx';
+import { LiveMascotStage } from './pure-mascot.tsx';
 import { HomeIntro, WaitingTasks, type HomeAssistant } from './home-intro.tsx';
 import { draftDirty, type DraftBook } from './drafts.ts';
 import type { DraftImage, prepareDraftImage } from './draft-images.ts';
@@ -210,6 +211,7 @@ export function Chat({
   consumeAssistantDraft,
   assistantHome,
   homeAssistant,
+  compact = false,
   tasks = [],
   onPrepare,
   artifactSlot,
@@ -233,6 +235,7 @@ export function Chat({
   consumeAssistantDraft: () => void;
   assistantHome?: ReactNode;
   homeAssistant?: HomeAssistant;
+  compact?: boolean;
   tasks?: Conversation[];
   onPrepare: (
     work: PreparedWork,
@@ -272,6 +275,7 @@ export function Chat({
   }, [host]);
   const useMemory = true;
   const [documents, setDocuments] = useState<string[]>([]),
+    [showStarters, setShowStarters] = useState(false),
     [showFiles, setShowFiles] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null),
     [googleConsent, setGoogleConsent] = useState(false),
@@ -995,9 +999,109 @@ export function Chat({
   ];
   const turns = messages.length || !pending ? messages : [pending];
   const home = !turns.length;
+  const example = 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill';
+  const chatOptions = cloud && (
+    <>
+      <select
+        className="composer-ai-source"
+        aria-label="แหล่ง AI สำหรับแชต"
+        title={aiSource === 'local' && localModel ? localModel : 'แหล่ง AI สำหรับคำขอถัดไป'}
+        value={aiSource}
+        disabled={active || busy}
+        onChange={(event) =>
+          onAiSourceChange(event.currentTarget.value === 'local' ? 'local' : 'organization')
+        }
+      >
+        <option value="organization">AI ขององค์กร</option>
+        <option value="local" disabled={!localModel}>
+          {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
+        </option>
+      </select>
+      {compact && <ChevronDown size={15} aria-hidden="true" />}
+      {session?.id && notebook && (
+        <ChatNotes
+          notebook={notebook}
+          disabled={busy || active}
+          save={async (notes) =>
+            setNotebook(
+              await host.call<ChatNotebook>('session.notesSave', {
+                tenant,
+                id: session.id,
+                notes,
+              }),
+            )
+          }
+        />
+      )}
+    </>
+  );
+  const chooseStarter = (request: string) => {
+    setShowStarters(false);
+    setText(request);
+    requestAnimationFrame(() => composer.current?.focus());
+  };
+  const startTools = home && (!compact || showStarters) && (
+    <div className="welcome-extras">
+      <div className="welcome-quick-starts" role="group" aria-label="ลองเริ่มจาก">
+        {QUICK_STARTS.map(({ label, request, Icon }) => (
+          <button
+            key={label}
+            type="button"
+            className="quiet"
+            title={request}
+            onClick={() => chooseStarter(request)}
+          >
+            <Icon size={15} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+      <WaitingTasks
+        tasks={tasks.filter((s) => s.id !== session?.id)}
+        open={(item) => {
+          setShowStarters(false);
+          setSession(item);
+        }}
+      />
+      {!compact && assistantHome}
+      <details className="welcome-tools" open={compact || undefined}>
+        <summary>{compact ? 'ตัวอย่างงาน' : 'ตัวช่วยเริ่มงาน'}</summary>
+        {cloud && <MorningBriefCard host={host} onError={fail} onAsk={chooseStarter} />}
+        <div className="suggestions-label">
+          <span>
+            {starterTeam ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam) : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
+          </span>
+          <select
+            aria-label="ตัวอย่างงานตามทีม"
+            value={starterTeam}
+            onChange={(e) => setStarterTeam(e.target.value)}
+          >
+            <option value="">งานทั่วไป</option>
+            {starterTeams.map((team) => (
+              <option key={team} value={team}>
+                ทีม {team.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="suggestions">
+          {starters.map((starter) => (
+            <button key={starter.th} onClick={() => chooseStarter(starter.th)}>
+              <Sparkles size={16} />
+              <span>
+                <small className="starter-tag">{starter.tag.th}</small>
+                {starter.th}
+              </span>
+              <ChevronRight size={15} />
+            </button>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
 
   return (
-    <div className="chat-layout">
+    <div className={compact ? 'chat-layout mobile-chat' : 'chat-layout'}>
       {guide.panel}
       <div
         className="conversation-col"
@@ -1023,8 +1127,7 @@ export function Chat({
           void attach(transferredFiles(event.dataTransfer));
         }}
       >
-        {/* As on Desktop, the bar is there on the home screen too, naming the task once there is one. */}
-        {
+        {(!compact || session || skill || !home) && (
           <header className="topbar">
             <div className="topbar-title">
               <span className="topbar-heading">
@@ -1195,7 +1298,7 @@ export function Chat({
               </div>
             )}
           </header>
-        }
+        )}
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
@@ -1275,7 +1378,7 @@ export function Chat({
           </div>
           <div className="composer-area">
             {home && (
-              <HomeIntro assistant={homeAssistant} guide={guide.open}>
+              <HomeIntro compact={compact} assistant={homeAssistant} guide={guide.open}>
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
                   <h1>เริ่มจากเรื่องไหนดี</h1>
@@ -1426,208 +1529,185 @@ export function Chat({
                   </button>
                 </div>
               )}
-              <textarea
-                ref={composer}
-                aria-label="ข้อความถึง AI"
-                enterKeyHint="send"
-                aria-controls={activeSlash ? 'composer-skills' : undefined}
-                aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
-                placeholder={
-                  skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
-                    ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
-                    : documentTool
-                      ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
-                      : 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill'
-                }
-                value={text}
-                maxLength={20000}
-                onChange={(e) => {
-                  setSlashAtCaret(caretAtEnd(e.currentTarget));
-                  setText(e.target.value);
-                  setSlashIndex(0);
-                }}
-                onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
-                onBlur={() => setSlashAtCaret(false)}
-                onPaste={(event) => {
-                  if (!cloud) return;
-                  const files = transferredFiles(event.clipboardData);
-                  if (!files.length) return;
-                  if (!event.clipboardData.getData('text/plain')) event.preventDefault();
-                  void attach(files);
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                  const atSlash =
-                    slash && caretAtEnd(e.currentTarget) && !e.altKey && !e.ctrlKey && !e.metaKey;
-                  if (atSlash && e.key === 'Escape') {
-                    e.preventDefault();
-                    setText(text.slice(0, slash.start).trimEnd());
-                    return;
+              <div className="composer-entry">
+                <textarea
+                  ref={composer}
+                  aria-label="ข้อความถึง AI"
+                  aria-description={compact && !skill && !documentTool ? example : undefined}
+                  enterKeyHint="send"
+                  aria-controls={activeSlash ? 'composer-skills' : undefined}
+                  aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
+                  placeholder={
+                    skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
+                      ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
+                      : documentTool
+                        ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
+                        : compact
+                          ? 'ถาม STeP AI'
+                          : example
                   }
-                  if (
-                    atSlash &&
-                    activeSlash &&
-                    !e.shiftKey &&
-                    ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)
-                  ) {
-                    e.preventDefault();
-                    if (e.key === 'ArrowDown') setSlashIndex((i) => Math.min(i + 1, slashMatches.length - 1));
-                    else if (e.key === 'ArrowUp') setSlashIndex((i) => Math.max(i - 1, 0));
-                    else pickSkill(activeSlash);
-                    return;
-                  }
-                  if (e.key === 'Backspace' && !text && skill) {
-                    clearSkill();
-                    return;
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    if (!dictating) void send();
-                  }
-                }}
-                rows={1}
-              />
-              <div className="composer-tools">
-                <div className="composer-options">
-                  {cloud && (
-                    <>
+                  value={text}
+                  maxLength={20000}
+                  onChange={(e) => {
+                    setSlashAtCaret(caretAtEnd(e.currentTarget));
+                    setText(e.target.value);
+                    setSlashIndex(0);
+                  }}
+                  onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
+                  onBlur={() => setSlashAtCaret(false)}
+                  onPaste={(event) => {
+                    if (!cloud) return;
+                    const files = transferredFiles(event.clipboardData);
+                    if (!files.length) return;
+                    if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+                    void attach(files);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                    const atSlash =
+                      slash && caretAtEnd(e.currentTarget) && !e.altKey && !e.ctrlKey && !e.metaKey;
+                    if (atSlash && e.key === 'Escape') {
+                      e.preventDefault();
+                      setText(text.slice(0, slash.start).trimEnd());
+                      return;
+                    }
+                    if (
+                      atSlash &&
+                      activeSlash &&
+                      !e.shiftKey &&
+                      ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)
+                    ) {
+                      e.preventDefault();
+                      if (e.key === 'ArrowDown')
+                        setSlashIndex((i) => Math.min(i + 1, slashMatches.length - 1));
+                      else if (e.key === 'ArrowUp') setSlashIndex((i) => Math.max(i - 1, 0));
+                      else pickSkill(activeSlash);
+                      return;
+                    }
+                    if (e.key === 'Backspace' && !text && skill) {
+                      clearSkill();
+                      return;
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (!dictating) void send();
+                    }
+                  }}
+                  rows={1}
+                />
+                <div className="composer-tools">
+                  <div className="composer-options">
+                    {cloud && (
+                      <>
+                        <button
+                          type="button"
+                          data-tour="attach"
+                          className="icon-button composer-add composer-attach"
+                          aria-label="แนบไฟล์"
+                          title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
+                          disabled={!canAttach}
+                          onClick={() => filePicker.current?.click()}
+                        >
+                          {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
+                        </button>
+                        <input
+                          ref={filePicker}
+                          type="file"
+                          hidden
+                          multiple
+                          accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
+                          aria-label="เลือกไฟล์แนบ"
+                          onChange={(event) => {
+                            const files = Array.from(event.currentTarget.files ?? []);
+                            event.currentTarget.value = '';
+                            void attach(files);
+                          }}
+                        />
+                        {meeting?.available &&
+                          (skill?.skill_key === 'meeting-summary' ||
+                            documentTool === 'minutes' ||
+                            recorder.state !== 'idle' ||
+                            Boolean(recorder.error)) && (
+                            // As on Desktop: shown for meeting work only, so everyday chat stays uncluttered.
+                            <button
+                              type="button"
+                              className={`icon-button composer-add${recorder.state === 'recording' || recorder.state === 'paused' ? ' active' : ''}`}
+                              aria-label="อัดเสียงประชุมสด"
+                              title={
+                                meeting.minutesLeft > 0
+                                  ? 'อัดเสียงประชุมจากไมโครโฟน แล้วถอดเป็นข้อความ (สูงสุด 60 นาที)'
+                                  : 'วันนี้ถอดเสียงครบโควตาแล้ว'
+                              }
+                              disabled={!canAttach || meeting.minutesLeft <= 0}
+                              onClick={() => void recorder.start()}
+                            >
+                              <Mic size={18} />
+                            </button>
+                          )}
+                        {!compact && chatOptions}
+                      </>
+                    )}
+                    {!cloud && (
                       <button
                         type="button"
-                        data-tour="attach"
-                        className="icon-button composer-add composer-attach"
-                        aria-label="แนบไฟล์"
-                        title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
-                        disabled={!canAttach}
-                        onClick={() => filePicker.current?.click()}
-                      >
-                        {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
-                      </button>
-                      <input
-                        ref={filePicker}
-                        type="file"
-                        hidden
-                        multiple
-                        accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
-                        aria-label="เลือกไฟล์แนบ"
-                        onChange={(event) => {
-                          const files = Array.from(event.currentTarget.files ?? []);
-                          event.currentTarget.value = '';
-                          void attach(files);
-                        }}
-                      />
-                      {meeting?.available &&
-                        (skill?.skill_key === 'meeting-summary' ||
-                          documentTool === 'minutes' ||
-                          recorder.state !== 'idle' ||
-                          Boolean(recorder.error)) && (
-                          // As on Desktop: shown for meeting work only, so everyday chat stays uncluttered.
-                          <button
-                            type="button"
-                            className={`icon-button composer-add${recorder.state === 'recording' || recorder.state === 'paused' ? ' active' : ''}`}
-                            aria-label="อัดเสียงประชุมสด"
-                            title={
-                              meeting.minutesLeft > 0
-                                ? 'อัดเสียงประชุมจากไมโครโฟน แล้วถอดเป็นข้อความ (สูงสุด 60 นาที)'
-                                : 'วันนี้ถอดเสียงครบโควตาแล้ว'
-                            }
-                            disabled={!canAttach || meeting.minutesLeft <= 0}
-                            onClick={() => void recorder.start()}
-                          >
-                            <Mic size={18} />
-                          </button>
-                        )}
-                      <select
-                        className="composer-ai-source"
-                        aria-label="แหล่ง AI สำหรับแชต"
-                        title={aiSource === 'local' && localModel ? localModel : 'แหล่ง AI สำหรับคำขอถัดไป'}
-                        value={aiSource}
-                        disabled={active || busy}
-                        onChange={(event) =>
-                          onAiSourceChange(event.currentTarget.value === 'local' ? 'local' : 'organization')
+                        className="composer-add"
+                        aria-label={
+                          documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
                         }
+                        title="เลือกเอกสารให้ AI อ่าน"
+                        onClick={() => setShowFiles((v) => !v)}
                       >
-                        <option value="organization">AI ขององค์กร</option>
-                        <option value="local" disabled={!localModel}>
-                          {localModel ? 'Local LLM' : 'Local LLM (ยังไม่ตั้งค่า)'}
-                        </option>
-                      </select>
-                      {session?.id && notebook && (
-                        <ChatNotes
-                          notebook={notebook}
-                          disabled={busy || active}
-                          save={async (notes) =>
-                            setNotebook(
-                              await host.call<ChatNotebook>('session.notesSave', {
-                                tenant,
-                                id: session.id,
-                                notes,
-                              }),
-                            )
-                          }
+                        <Plus size={15} />
+                        {!compact && (documents.length ? `${documents.length} เอกสาร` : 'เอกสาร')}
+                      </button>
+                    )}
+                  </div>
+                  <div className="composer-submit">
+                    {cloud &&
+                      meeting?.available &&
+                      typeof MediaRecorder !== 'undefined' &&
+                      typeof navigator.mediaDevices?.getUserMedia === 'function' && (
+                        <DictationButton
+                          key={session?.id ?? workspace?.id ?? 'home'}
+                          host={host}
+                          workspace={meetingWorkspace.current}
+                          disabled={active || busy || attaching || meetingBusy || meeting.minutesLeft <= 0}
+                          onBusy={setDictating}
+                          onError={fail}
+                          onText={(draft) => {
+                            setText((current) => (current ? `${current}\n${draft}` : draft));
+                            refreshMeeting();
+                            composer.current?.focus();
+                          }}
                         />
                       )}
-                    </>
-                  )}
-                  {!cloud && (
-                    <button
-                      type="button"
-                      className="composer-add"
-                      aria-label={
-                        documents.length ? `เอกสารที่เลือก ${documents.length} รายการ` : 'เลือกเอกสาร'
-                      }
-                      title="เลือกเอกสารให้ AI อ่าน"
-                      onClick={() => setShowFiles((v) => !v)}
-                    >
-                      <Plus size={15} />
-                      {documents.length ? `${documents.length} เอกสาร` : 'เอกสาร'}
-                    </button>
-                  )}
-                </div>
-                <div className="composer-submit">
-                  {cloud &&
-                    meeting?.available &&
-                    typeof MediaRecorder !== 'undefined' &&
-                    typeof navigator.mediaDevices?.getUserMedia === 'function' && (
-                      <DictationButton
-                        key={session?.id ?? workspace?.id ?? 'home'}
-                        host={host}
-                        workspace={meetingWorkspace.current}
-                        disabled={active || busy || attaching || meetingBusy || meeting.minutesLeft <= 0}
-                        onBusy={setDictating}
-                        onError={fail}
-                        onText={(draft) => {
-                          setText((current) => (current ? `${current}\n${draft}` : draft));
-                          refreshMeeting();
-                          composer.current?.focus();
-                        }}
-                      />
+                    {active ? (
+                      <button
+                        type="button"
+                        className="send stop"
+                        title="หยุดงาน"
+                        disabled={run?.actor_id !== data.user.id}
+                        onClick={() =>
+                          void host
+                            .call('run.cancel', { tenant, id: run?.id })
+                            .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
+                            .catch(fail)
+                        }
+                      >
+                        <Square size={15} aria-hidden="true" />
+                        <span className={compact ? 'sr-only' : undefined}>หยุดงาน</span>
+                      </button>
+                    ) : (
+                      <button
+                        className="send"
+                        title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
+                        disabled={!text.trim() || busy || attaching || recordingBusy}
+                      >
+                        {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
+                        <span className={compact ? 'sr-only' : undefined}>ส่งคำขอ</span>
+                      </button>
                     )}
-                  {active ? (
-                    <button
-                      type="button"
-                      className="send stop"
-                      title="หยุดงาน"
-                      disabled={run?.actor_id !== data.user.id}
-                      onClick={() =>
-                        void host
-                          .call('run.cancel', { tenant, id: run?.id })
-                          .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
-                          .catch(fail)
-                      }
-                    >
-                      <Square size={15} aria-hidden="true" />
-                      หยุดงาน
-                    </button>
-                  ) : (
-                    <button
-                      className="send"
-                      title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
-                      disabled={!text.trim() || busy || attaching || recordingBusy}
-                    >
-                      {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
-                      ส่งคำขอ
-                    </button>
-                  )}
+                  </div>
                 </div>
               </div>
             </form>
@@ -1636,69 +1716,47 @@ export function Chat({
                 ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
               </p>
             )}
-            {home && (
-              <div className="welcome-extras">
-                <div className="welcome-quick-starts" role="group" aria-label="ลองเริ่มจาก">
-                  {QUICK_STARTS.map(({ label, request, Icon }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      className="quiet"
-                      title={request}
-                      onClick={() => {
-                        setText(request);
-                        composer.current?.focus();
-                      }}
-                    >
-                      <Icon size={15} aria-hidden="true" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <WaitingTasks tasks={tasks.filter((s) => s.id !== session?.id)} open={setSession} />
-                {assistantHome}
-                <details className="welcome-tools">
-                  <summary>ตัวช่วยเริ่มงาน</summary>
-                  {cloud && <MorningBriefCard host={host} onError={fail} onAsk={setText} />}
-                  <div className="suggestions-label">
-                    <span>
-                      {starterTeam
-                        ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam)
-                        : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
-                    </span>
-                    <select
-                      aria-label="ตัวอย่างงานตามทีม"
-                      value={starterTeam}
-                      onChange={(e) => setStarterTeam(e.target.value)}
-                    >
-                      <option value="">งานทั่วไป</option>
-                      {starterTeams.map((team) => (
-                        <option key={team} value={team}>
-                          ทีม {team.toUpperCase()}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="suggestions">
-                    {starters.map((starter) => (
-                      <button
-                        key={starter.th}
-                        onClick={() => {
-                          setText(starter.th);
-                          composer.current?.focus();
-                        }}
-                      >
-                        <Sparkles size={16} />
-                        <span>
-                          <small className="starter-tag">{starter.tag.th}</small>
-                          {starter.th}
-                        </span>
-                        <ChevronRight size={15} />
-                      </button>
-                    ))}
-                  </div>
-                </details>
+
+            {compact ? (
+              <div className="mobile-dock">
+                {home && (
+                  <button
+                    className="quiet"
+                    type="button"
+                    aria-label="ตัวช่วยเริ่มงาน"
+                    title="ตัวช่วยเริ่มงาน"
+                    aria-haspopup="dialog"
+                    onClick={() => setShowStarters(true)}
+                  >
+                    <Blocks size={21} />
+                  </button>
+                )}
+                {chatOptions}
+                {home && assistantHome}
+                {home && (
+                  <button
+                    className="quiet"
+                    type="button"
+                    aria-label="ถามวิธีใช้"
+                    title="ถามวิธีใช้"
+                    onClick={() => guide.open()}
+                  >
+                    <LiveMascotStage width={34} height={25} activity={homeAssistant?.activity} />
+                  </button>
+                )}
               </div>
+            ) : (
+              startTools
+            )}
+            {compact && home && showStarters && (
+              <Modal
+                className="mobile-starters"
+                title="ตัวช่วยเริ่มงาน"
+                onClose={() => setShowStarters(false)}
+              >
+                <p className="muted small">{example}</p>
+                {startTools}
+              </Modal>
             )}
           </div>
         </div>

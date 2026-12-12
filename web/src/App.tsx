@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -126,7 +127,7 @@ export function App() {
   const [session, setSession] = useState<Conversation | null>(null),
     [skill, setSkill] = useState<Skill | null>(null);
   const [error, setError] = useState<unknown>(null),
-    [loading, setLoading] = useState(false),
+    [loading, setLoading] = useState(true),
     [mobile, setMobile] = useState(false),
     [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
     [removing, setRemoving] = useState<Conversation | null>(null),
@@ -238,6 +239,7 @@ export function App() {
       draftScope.current.clear();
       setDiscardAction(null);
       setAuthGeneration((v) => v + 1);
+      setLoading(true);
       setData(null);
       setOnlinePeople(undefined);
       setSession(null);
@@ -589,6 +591,7 @@ export function App() {
     epoch.current++;
     drafts.clear();
     setDiscardAction(null);
+    setLoading(true);
     setData(null);
     setSession(null);
     setAiSource('organization');
@@ -629,16 +632,50 @@ export function App() {
     sidebarChoice.save(!fullSidebar);
     setFullSidebar(!fullSidebar);
   };
-  if (switchingAccount)
-    return (
-      <main className="login login-wait">
-        <Busy label="กำลังเปลี่ยนบัญชี" />
-      </main>
+
+  const opening = switchingAccount || !authReady || (signedIn && loading && !data);
+  const splash = useRef<HTMLElement>(null);
+  const origin = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (opening) {
+      origin.current = splash.current?.querySelector('.brand-symbol')?.getBoundingClientRect() ?? null;
+      return;
+    }
+    const from = origin.current;
+    origin.current = null;
+    if (!from || !isNarrow || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const logo = document.querySelector<HTMLElement>('.mobile-welcome .brand-symbol');
+    if (!logo?.animate) return;
+    const to = logo.getBoundingClientRect();
+    if (!to.height) return;
+    // Both marks are centred horizontally. Animate only the first hand-off, never a new chat or refresh.
+    const dy = from.top + from.height / 2 - to.top - to.height / 2;
+    const easing = 'cubic-bezier(.22,.8,.24,1)';
+    logo.animate(
+      [
+        { transform: 'translateY(' + dy + 'px) scale(' + from.height / to.height + ')' },
+        { transform: 'none' },
+      ],
+      { duration: 520, easing },
     );
-  if (!authReady)
+    for (const part of document.querySelectorAll(
+      '.titlebar, .mobile-welcome .welcome, .staff-meeting-label, .composer, .mobile-dock',
+    )) {
+      part.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 360,
+        delay: 110,
+        fill: 'backwards',
+        easing,
+      });
+    }
+  }, [opening, isNarrow]);
+  if (opening)
     return (
-      <main className="login login-wait">
-        <Busy label="กำลังตรวจบัญชี" />
+      <main className="workspace-splash" ref={splash}>
+        <div role="status">
+          <BrandSymbol />
+          <span className="sr-only">{switchingAccount ? 'กำลังเปลี่ยนบัญชี' : 'กำลังเปิดพื้นที่ทำงาน'}</span>
+        </div>
       </main>
     );
   if (!signedIn)
@@ -712,12 +749,6 @@ export function App() {
             </li>
           </ul>
         </div>
-      </main>
-    );
-  if (loading && !data)
-    return (
-      <main className="login login-wait">
-        <Busy label="กำลังเปิดพื้นที่ทำงาน" />
       </main>
     );
   if (!data?.tenants.length)
@@ -829,6 +860,7 @@ export function App() {
   return (
     <div className="shell">
       <TitleBar
+        compact={isNarrow}
         groups={menu}
         theme={theme}
         onTheme={setTheme}
@@ -894,6 +926,7 @@ export function App() {
             <Suspense fallback={<Busy />}>
               {page === 'chat' && (
                 <Chat
+                  compact={isNarrow}
                   {...props}
                   key={tenant + workspaceId}
                   session={session}
@@ -921,6 +954,7 @@ export function App() {
                   tasks={sessions}
                   assistantHome={
                     <AssistantHomeStrip
+                      compact={isNarrow}
                       state={assistant.state}
                       activity={mascotActivity}
                       onOpen={() => setAssistantOpen(true)}

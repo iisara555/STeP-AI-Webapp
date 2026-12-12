@@ -10,6 +10,7 @@ import './assistant-mascot.css';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot';
 export type { MascotActivity } from './pure-mascot';
 import './morning-brief.css';
+import { Inbox } from './icons.tsx';
 
 const day = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium' });
 const moment = new Intl.DateTimeFormat('th-TH', {
@@ -266,11 +267,13 @@ export function AssistantShortcut({
 }
 
 export function AssistantHomeStrip({
+  compact,
   state,
   activity = 'idle',
   onOpen,
   onRun,
 }: {
+  compact?: boolean;
   state?: ActiveAssistantState;
   activity?: MascotActivity;
   onOpen: () => void;
@@ -278,6 +281,24 @@ export function AssistantHomeStrip({
 }) {
   if (!state?.enabled) return null;
   if (!state.suggestions.length && !state.brief) return null;
+  if (compact)
+    return (
+      <section aria-label="สรุปจากผู้ช่วยของฉัน">
+        <button
+          type="button"
+          className="quiet mobile-inbox"
+          aria-label={
+            state.suggestions.length
+              ? 'เปิดกล่องผู้ช่วย ' + state.suggestions.length + ' รายการ'
+              : 'เปิดกล่องผู้ช่วย'
+          }
+          onClick={onOpen}
+        >
+          <Inbox size={21} aria-hidden="true" />
+          {state.suggestions.length > 0 && <small>{state.suggestions.length}</small>}
+        </button>
+      </section>
+    );
   const top = state.suggestions[0];
   const primaryAction = top?.actions?.find((a) => a.autoSubmit);
   return (

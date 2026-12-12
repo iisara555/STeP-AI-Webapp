@@ -286,13 +286,17 @@ test('new workflow pages fit the viewport and pass accessibility checks in both 
     await theme(page, 'สว่าง');
   }
 });
-test('chat composer and workflow forms show concrete Thai examples', async ({ page }) => {
+test('chat composer and workflow forms show concrete Thai examples', async ({ page, isMobile }) => {
   await page.goto('/?demo=1');
   const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
-  await expect(composer).toHaveAttribute(
-    'placeholder',
-    'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill',
-  );
+  const example = 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill';
+  if (isMobile) {
+    await expect(composer).toHaveAttribute('placeholder', 'ถาม STeP AI');
+    await expect(composer).toHaveAccessibleDescription(example);
+    await page.getByRole('button', { name: 'ตัวช่วยเริ่มงาน' }).tap();
+    await expect(page.getByRole('dialog').getByText(example)).toBeVisible();
+    await page.keyboard.press('Escape');
+  } else await expect(composer).toHaveAttribute('placeholder', example);
   await menu(page, 'สื่อภายใน');
   await expect(page.getByRole('textbox', { name: 'หัวข้อ', exact: true })).toHaveAttribute(
     'placeholder',

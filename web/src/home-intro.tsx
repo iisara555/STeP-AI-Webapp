@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot.tsx';
+import { BrandSymbol } from './components.tsx';
 import { StaffDialog } from './staff-guide.tsx';
 
 type Slot = {
@@ -53,10 +54,12 @@ function timing(meeting: Slot, now: number) {
 }
 
 export function HomeIntro({
+  compact,
   children,
   assistant,
   guide,
 }: {
+  compact?: boolean;
   children: ReactNode;
   assistant?: HomeAssistant;
   guide: () => void;
@@ -82,35 +85,49 @@ export function HomeIntro({
     if (!meeting) select('');
   }, [meeting]);
   return (
-    <div className="staff-welcome">
+    <div className={compact ? 'staff-welcome mobile-welcome' : 'staff-welcome'}>
+      {compact && <BrandSymbol />}
       {children}
-      <div className="staff-invite">
-        {next && (
-          <button type="button" className="staff-meeting-label" onClick={() => select(next.meetingKey!)}>
-            {timing(next, now)}
-          </button>
-        )}
-        <button
-          type="button"
-          className="staff-companion"
-          onPointerEnter={() => greeting(true)}
-          onPointerLeave={() => greeting(false)}
-          onClick={() => (next ? select(next.meetingKey!) : guide())}
-          aria-label={next ? 'เตรียมประชุม' : 'ถามวิธีใช้'}
-        >
-          <LiveMascotStage
-            width={100}
-            height={73}
-            activity={greet ? 'greeting' : next ? 'alert' : assistant?.activity}
-          />
-          {!next && <span>{'ถามวิธีใช้'}</span>}
-        </button>
-        {next && (
-          <button type="button" className="quiet staff-how" onClick={guide}>
-            {'ถามวิธีใช้'}
-          </button>
-        )}
-      </div>
+      {(!compact || next) && (
+        <div className="staff-invite">
+          {next && (
+            <button
+              type="button"
+              className="staff-meeting-label"
+              aria-label={compact ? 'เตรียมประชุม' : undefined}
+              aria-description={compact ? timing(next, now) : undefined}
+              onClick={() => select(next.meetingKey!)}
+            >
+              {timing(next, now)}
+            </button>
+          )}
+          {!compact && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="staff-companion"
+                onPointerEnter={() => greeting(true)}
+                onPointerLeave={() => greeting(false)}
+                onClick={() => (next ? select(next.meetingKey!) : guide())}
+                aria-label={next ? 'เตรียมประชุม' : 'ถามวิธีใช้'}
+              >
+                <LiveMascotStage
+                  width={100}
+                  height={73}
+                  activity={greet ? 'greeting' : next ? 'alert' : assistant?.activity}
+                />
+                {!next && <span>{'ถามวิธีใช้'}</span>}
+              </button>
+              {next && (
+                <button type="button" className="quiet staff-how" onClick={guide}>
+                  {'ถามวิธีใช้'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {meeting && assistant && (
         <StaffDialog title={'นัดวันนี้ · เวลาไทย'} close={() => select('')}>
           <div className="staff-guide-body">
