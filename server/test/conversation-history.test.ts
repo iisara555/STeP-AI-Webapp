@@ -9,6 +9,7 @@ import { RuntimeManager } from '../src/workspace/manager.ts';
 import type { RuntimeDriver } from '../src/workspace/contract.ts';
 import {
   CONVERSATION_HISTORY_DIR,
+  CONVERSATION_INDEX,
   conversationHistoryFile,
   workspacePaths,
 } from '../src/workspace/storage.ts';
@@ -118,6 +119,32 @@ test('a running runtime answers itself, and a missing or unreadable copy falls b
     // A session id that is not a plain file name never reaches the disk.
     assert.equal(conversationHistoryFile(dir, '../workspace'), null);
     assert.equal(manager.stats().historyReads, 0);
+  } finally {
+    await manager.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a stopped Workspace lists its tasks as a running one does: draft icon kept, claim chats marked', async () => {
+  const { root, manager, ws, dir, counts } = await setup();
+  try {
+    await writeFile(
+      join(dir, CONVERSATION_INDEX),
+      JSON.stringify([
+        { id: 'sess_1', title: 'บันทึกข้อความ (สังเคราะห์)', status: 'done', hasDraft: true },
+        { id: 'sess_2', title: 'ถามระเบียบ', status: 'done' },
+        { id: 'sess_3', title: 'เบิกค่าเดินทาง', status: 'idle', claimPacketId: 'pkt-1' },
+        // Wrong types are dropped, not passed on.
+        { id: 'sess_4', title: 'x', status: 'idle', hasDraft: 'yes', claimPacketId: 7 },
+      ]),
+    );
+    assert.deepEqual(await manager.conversations('alice', ws.id), [
+      { id: 'sess_1', title: 'บันทึกข้อความ (สังเคราะห์)', status: 'done', hasDraft: true },
+      { id: 'sess_2', title: 'ถามระเบียบ', status: 'done' },
+      { id: 'sess_3', title: 'เบิกค่าเดินทาง', status: 'idle', claimPacketId: 'pkt-1' },
+      { id: 'sess_4', title: 'x', status: 'idle' },
+    ]);
+    assert.equal(counts.starts, 0);
   } finally {
     await manager.shutdown();
     await rm(root, { recursive: true, force: true });

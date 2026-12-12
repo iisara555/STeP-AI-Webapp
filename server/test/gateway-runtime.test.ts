@@ -168,6 +168,23 @@ test('closing the browser leaves the run working; coming back resumes it, and a 
     assert.deepEqual([cancelled.status, cancelled.code], ['cancelled', 'CANCELLED']);
     const conversations = await (await call(`${base}/conversations`)).json();
     assert.equal(conversations.find((c: { id: string }) => c.id === run.sessionId).status, 'cancelled');
+    assert.equal(conversations.find((c: { id: string }) => c.id === run.sessionId).hasDraft, undefined);
+
+    // Saving a draft puts Desktop's document icon on the task in the list, also after the Workspace stops;
+    // clearing it takes the icon away again.
+    const draft = (body: unknown) =>
+      call(`${base}/conversations/${run.sessionId}/draft`, { method: 'PUT', body: JSON.stringify(body) });
+    const flag = async () =>
+      (await (await call(`${base}/conversations`)).json()).find((c: { id: string }) => c.id === run.sessionId)
+        .hasDraft;
+    assert.equal((await draft({ text: 'บันทึกข้อความ (สังเคราะห์)', revision: 0 })).status, 200);
+    assert.equal(await flag(), true);
+    await manager.stop('alice', workspace.id);
+    assert.equal(await flag(), true);
+    assert.equal((await draft({ text: '  ', revision: 1 })).status, 200);
+    assert.equal(await flag(), undefined);
+    await manager.stop('alice', workspace.id);
+    assert.equal(await flag(), undefined);
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));

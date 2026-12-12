@@ -285,6 +285,8 @@ export type ConversationSummary = {
   pinned?: boolean;
   /** Claim Package id when this conversation belongs to a disbursement case. */
   claimPacketId?: string;
+  /** The conversation has a saved draft (Desktop's task list shows a document icon after its name). */
+  hasDraft?: boolean;
 };
 
 /** Desktop's thinking record of an answer (harness/desktop/src/thinking.ts): stages and the reasoning in each. */

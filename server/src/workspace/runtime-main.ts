@@ -211,6 +211,10 @@ engine.harness.extraContext = async (id) => {
   };
 };
 
+/** The draft as `draft` returns its text: the structured document when there is one, else the plain draft. */
+const draftText = (session: any): string =>
+  session.document ? documentMarkdown(session.document) : session.draft || '';
+
 const listConversations = (): ConversationSummary[] =>
   engine.store.list('session').map((s: any) => ({
     id: s.id,
@@ -219,6 +223,7 @@ const listConversations = (): ConversationSummary[] =>
     ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}),
     ...(s.pinned ? { pinned: true } : {}),
     ...(s.claimPacketId ? { claimPacketId: s.claimPacketId } : {}),
+    ...(draftText(s).trim() ? { hasDraft: true } : {}),
   }));
 /** Keeps <dir>/conversations.json current, so the Manager can list this Workspace after it stops. */
 let indexing: Promise<void> = Promise.resolve();
@@ -267,6 +272,9 @@ const READ_ONLY = new Set([
   'conversations',
 ]);
 
+/** Calls that can give or take away a conversation's draft outside a run (a run rewrites the index when it ends). */
+const DRAFT_CHANGES = new Set(['saveDraft']);
+
 /** A proposed document as the web reads a drafting answer: the document, then its review notes, in their tags. */
 const proposalReply = (proposal?: { text?: string; review?: string }) =>
   proposal?.text
@@ -279,7 +287,7 @@ const draftAssets = new DocumentAssets(engine.store);
 const draftState = (sessionId: string): DraftState => {
   const session = engine.store.session(sessionId);
   return {
-    text: session.document ? documentMarkdown(session.document) : session.draft || '',
+    text: draftText(session),
     document: session.document,
     versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
     revision: Number(session.revision) || 0,
@@ -710,6 +718,8 @@ process.on('message', async (message: RuntimeRequest) => {
       // The conversation the call named, and one it created (new, fork), before the Manager may stop this runtime.
       for (const id of new Set([(params as any)?.sessionId, (result as any)?.sessionId]))
         if (typeof id === 'string') await writeHistory(id);
+      // A saved, restored or cleared draft changes the list's draft icon, which a stopped Workspace reads from here.
+      if (DRAFT_CHANGES.has(method)) await writeIndex();
     }
     reply({ type: 'result', nonce, ok: true, result });
   } catch (error) {

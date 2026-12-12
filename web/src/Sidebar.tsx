@@ -33,6 +33,7 @@ import { Avatar, BrandSymbol } from './components.tsx';
 import type { Page } from './App.tsx';
 import { useReducedMotion } from './reduced-motion.ts';
 import { cloudMode, pageAvailable } from './gateway.ts';
+import { hasDraft } from './drafts.ts';
 import {
   initialSeen,
   TASK_ALERT_LABELS,
@@ -94,8 +95,7 @@ export const STATUS_TEXT: Record<string, string> = {
   interrupted: 'งานหยุดก่อนเสร็จ',
 };
 /** A task nobody has used yet: Desktop leaves it out of the list until it has a request or a draft. */
-export const unused = (s: Conversation) =>
-  s.status === 'idle' && s.title === 'เริ่มงานใหม่' && !s.draft.trim();
+export const unused = (s: Conversation) => s.status === 'idle' && s.title === 'เริ่มงานใหม่' && !hasDraft(s);
 const readSeen = (sessions: Conversation[]) => {
   let stored: string | null = null;
   try {
@@ -233,7 +233,7 @@ export function Sidebar({
   const meta = (s: Conversation) => {
     if (!s.status)
       return (
-        (s.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว') + (s.draft.trim() ? ' · มีร่าง' : '')
+        (s.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว') + (hasDraft(s) ? ' · มีร่าง' : '')
       );
     const who = team ? team.toUpperCase() : 'ทุกทีม';
     return s.status === 'idle' ? who : `${who} · ${STATUS_TEXT[s.status] || s.status}`;
@@ -317,7 +317,7 @@ export function Sidebar({
                   >
                     {/* As on Desktop: one line per task; a saved draft is a document icon after the name. */}
                     <span>{s.title}</span>
-                    {s.draft.trim() && (
+                    {hasDraft(s) && (
                       <FileText size={13} className="session-draft" role="img" aria-label="มีผลงาน" />
                     )}
                   </button>

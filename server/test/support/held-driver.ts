@@ -88,6 +88,7 @@ export function heldDriver() {
               id,
               title: titles.get(id) ?? '',
               status: 'review',
+              ...(drafts.get(id)?.text.trim() ? { hasDraft: true } : {}),
             }));
           if (method === 'editConversation') {
             if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
