@@ -711,10 +711,31 @@ summary {
 .session-open small {
   color: var(--muted);
 }
-/* A task with a saved draft: a quiet document mark right after its name. */
+/* A task with a saved draft: a quiet document mark at the row's right end. */
 .session-draft {
   flex-shrink: 0;
+  margin-left: auto;
   color: var(--muted);
+}
+/* Rows without a dot keep the dot's room (8px + its margins), so every draft icon lines up at the right. */
+.sessions .session:not(:has(.task-alert)) .session-open {
+  margin-right: 24px;
+}
+/* A finished task's dot is CMU purple (สีม่วงดอกรัก, cmu.ac.th colour system), lighter in dark. Desktop keeps
+   --task-done in its theme.css; it lives here until the harness pin carries it, because theme.css mirrors the pin. */
+:root {
+  --task-done: #9e76b4;
+}
+:root[data-theme='dark'] {
+  --task-done: #b99ad0;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --task-done: #b99ad0;
+  }
+}
+.sidebar .task-alert.done {
+  background: var(--task-done);
 }
 /* One-line rows: the hover buttons sit centred at the row's end and the title stops before them. */
 .sidebar .sessions .session-actions {
