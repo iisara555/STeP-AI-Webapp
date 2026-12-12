@@ -25,6 +25,7 @@ export type Summary = {
     maxGapMs?: number;
     streamComplete?: boolean;
     lost?: boolean;
+    lateMs?: number;
     duplicate?: boolean;
   }[];
   samples: {
@@ -134,6 +135,9 @@ function runStats(runs: Summary['runs']) {
     ),
     streamIncomplete: done.filter((x) => x.streamComplete === false).length,
     lost: accepted.filter((x) => x.lost).length,
+    /** Ended only after the stream wait (3 × the expected answer + 3 min) ran out: slow, not lost. */
+    late: accepted.filter((x) => x.lateMs !== undefined).length,
+    lateMaxS: r((max(accepted.map((x) => x.lateMs ?? 0)) ?? 0) / 1000, 1),
     duplicates: runs.filter((x) => x.duplicate).length,
   };
 }

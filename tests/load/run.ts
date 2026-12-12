@@ -142,6 +142,8 @@ type RunOutcome = {
   streamComplete?: boolean;
   /** An accepted run that never reached a final state, or vanished. */
   lost?: boolean;
+  /** Still running when the stream wait ran out, then ended while the status was read on (POST sent → end, ms). */
+  lateMs?: number;
   /** More than one run accepted for one double-submitted message. */
   duplicate?: boolean;
 };
@@ -457,7 +459,23 @@ async function employee(n: number, baseUrl: string) {
       'GET',
       `${ws()}/runs/${runId}`,
     );
-    const status = final?.status ?? check.body?.status;
+    let status = final?.status ?? check.body?.status;
+    if (!final && status === 'running') {
+      // Slow, not lost: keep reading the status (as the web app's poll does) for up to 15 more minutes.
+      const until = performance.now() + 15 * 60_000;
+      while (status === 'running' && performance.now() < until && !stopReason) {
+        await sleep(5000);
+        const again = await client.call<{ status?: string; code?: string }>(
+          'GET /api/workspaces/:id/runs/:id',
+          'GET',
+          `${ws()}/runs/${runId}`,
+        );
+        if (again.status !== 200) break;
+        status = again.body?.status;
+        if (check.body) check.body.code = again.body?.code;
+      }
+      if (status && status !== 'running') outcome.lateMs = performance.now() - started;
+    }
     outcome.status = status;
     outcome.code = final?.code ?? check.body?.code;
     outcome.lost = check.status !== 200 || !status || status === 'running';
