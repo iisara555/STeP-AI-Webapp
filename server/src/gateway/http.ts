@@ -32,6 +32,7 @@ import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import { SeenTour, type OnboardingStore } from './onboarding.ts';
+import { GreetingConsent, type GreetingService } from './greetings.ts';
 import type { SkillLibrary } from './skills.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
@@ -78,6 +79,8 @@ export type GatewayOptions = {
   profiles?: ProfileStore;
   /** Whether each person has seen the first-time tour; without it the web never opens the tour by itself. */
   onboarding?: OnboardingStore;
+  /** The start page headline written from each person's memories after their OK; without it the fixed text shows. */
+  greetings?: GreetingService;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
   /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
@@ -369,6 +372,7 @@ export function createGateway(options: GatewayOptions) {
     memories,
     profiles,
     onboarding,
+    greetings,
     receipts,
     meetingAudio,
     schedules,
@@ -1967,6 +1971,29 @@ export function createGateway(options: GatewayOptions) {
       async ({ req, who }) => {
         if (!onboarding) throw new GatewayError('NOT_FOUND');
         return onboarding.seeTour(who.userId, parseBody(SeenTour, await readJson(req)).tour);
+      },
+    ],
+    // headline: null keeps the fixed "เริ่มจากเรื่องไหนดี"; ask: true shows the one-line question under it.
+    [
+      'GET',
+      /^\/api\/greeting$/,
+      async ({ who }) => (greetings ? await greetings.visit(who) : { headline: null, ask: false, on: null }),
+    ],
+    // available: false hides the Settings switch on a server that turned the headline off.
+    [
+      'GET',
+      /^\/api\/greeting\/consent$/,
+      async ({ who }) =>
+        greetings
+          ? { available: true, ...(await greetings.answer(who.userId)) }
+          : { available: false, on: null },
+    ],
+    [
+      'PUT',
+      /^\/api\/greeting$/,
+      async ({ req, who }) => {
+        if (!greetings) throw new GatewayError('NOT_FOUND');
+        return greetings.consent(who.userId, parseBody(GreetingConsent, await readJson(req)).on);
       },
     ],
     ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],

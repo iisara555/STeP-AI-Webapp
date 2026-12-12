@@ -18,6 +18,7 @@ import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
+import { GreetingService } from '../../src/gateway/greetings.ts';
 import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
@@ -490,6 +491,34 @@ const syntheticPhoto = (hue: number) =>
   Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 45% 62%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 88%)"/><path d="M14 96c4-22 18-31 34-31s30 9 34 31z" fill="hsl(${hue} 40% 88%)"/></svg>`,
   ).toString('base64');
+const memories = new MemoryStore(dataRoot);
+// The start page headline: a fixed synthetic batch stands in for the organization's AI.
+const greetings = new GreetingService({
+  dataRoot,
+  memories,
+  profiles,
+  ai: () => ({ baseUrl: 'http://127.0.0.1:9/v1', model: 'step-chat', publicSearch: false }),
+  privacy: (text) => privacy.evaluatePrivacyGate(text),
+  audit,
+  fetch: async () =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              headlines: [
+                'วันนี้อยากให้ช่วยเรื่องไหนก่อนดี',
+                'มีงานไหนให้ช่วยคิดต่อไหม',
+                'พร้อมช่วยร่างเอกสารให้แล้ว',
+                'เล่าโจทย์วันนี้ให้ฟังหน่อย',
+                'เริ่มงานแรกของวันด้วยกันไหม',
+              ],
+            }),
+          },
+        },
+      ],
+    }),
+});
 // The organization's Skills from the pinned harness, as in production.
 createGateway({
   sessions: { store: sessionStore, invited, admins },
@@ -522,7 +551,8 @@ createGateway({
       yield { type: 'done', transcript: '[00:00] ทดสอบบันทึกการประชุม', durationSec: 2, truncated: false };
     },
   }),
-  memories: new MemoryStore(dataRoot),
+  memories,
+  greetings,
   profiles,
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
   // was attached, so the browser check can see what was sent.

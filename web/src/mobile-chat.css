@@ -114,6 +114,12 @@
   text-align: center;
   margin: 0;
 }
+.mobile-welcome .start-headline-ask {
+  justify-content: center;
+}
+.mobile-welcome .start-headline-ask button {
+  min-height: 32px;
+}
 .mobile-welcome .welcome-greeting {
   font-size: var(--text-base);
   margin-bottom: 3px;

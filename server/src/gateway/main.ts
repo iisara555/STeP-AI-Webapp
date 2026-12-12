@@ -24,6 +24,7 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
 import { OnboardingStore } from './onboarding.ts';
+import { GreetingService } from './greetings.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -244,6 +245,7 @@ const joinDomains = (() => {
 if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(', ')}`);
 const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
+const memories = new MemoryStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
   pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
@@ -316,9 +318,22 @@ const server = createGateway({
   origin: env('STEP_APP_ORIGIN'),
   skills: skillLibrary(),
   personalSkills: new PersonalSkillStore(dataRoot),
-  memories: new MemoryStore(dataRoot),
+  memories,
   profiles,
   onboarding: new OnboardingStore(dataRoot),
+  // The start page headline from each person's memories (Desktop's greetings); STEP_GREETING=off keeps the fixed text.
+  ...(process.env.STEP_GREETING === 'off'
+    ? {}
+    : {
+        greetings: new GreetingService({
+          dataRoot,
+          memories,
+          profiles,
+          ai: grant,
+          privacy: (text) => privacy.evaluatePrivacyGate(text),
+          audit,
+        }),
+      }),
   schedules,
   // "แจ้งปัญหา / เสนอแนะ" goes to Desktop's intake unless STEP_FEEDBACK=off; STEP_FEEDBACK_URL names another one.
   ...(process.env.STEP_FEEDBACK === 'off'

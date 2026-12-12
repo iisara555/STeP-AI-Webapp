@@ -1264,6 +1264,32 @@ summary {
   margin: 0;
   text-wrap: balance;
 }
+.start-headline-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.start-headline-actions {
+  display: inline-flex;
+  gap: var(--space-3);
+}
+.start-headline-ask button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.start-headline-ask button + button {
+  color: var(--muted);
+}
 .welcome-extras {
   margin-top: var(--space-5);
 }
