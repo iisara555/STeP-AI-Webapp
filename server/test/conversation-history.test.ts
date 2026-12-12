@@ -92,3 +92,32 @@ test('a running runtime answers itself, and a missing or unreadable copy falls b
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('opening the app starts the first Workspace only into a free slot below the prewarm share', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-prewarm-'));
+  const { driver, counts } = countingDriver();
+  const manager = new RuntimeManager({ dataRoot: root, driver, maxRunning: 2, prewarmShare: 0.5 });
+  const off = new RuntimeManager({ dataRoot: root, driver, maxRunning: 2 });
+  try {
+    const a = await manager.create('alice', { name: 'A' });
+    const b = await manager.create('bob', { name: 'B' });
+    off.prewarm('alice', a.id);
+    manager.prewarm('alice', a.id);
+    for (let i = 0; i < 50 && manager.stats().running < 1; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(manager.stats().running, 1);
+    assert.equal(manager.stats().prewarms, 1);
+    // Half of two slots is taken: Bob's opening does not start his, and nothing is stopped for it.
+    manager.prewarm('bob', b.id);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(manager.stats().running, 1);
+    assert.equal(manager.stats().evictions, 0);
+    assert.equal(counts.starts, 1);
+    // Someone else's Workspace id is not started.
+    manager.prewarm('bob', a.id);
+    assert.equal(off.stats().prewarms, 0);
+  } finally {
+    await manager.shutdown();
+    await off.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});

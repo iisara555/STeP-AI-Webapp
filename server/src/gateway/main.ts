@@ -159,6 +159,9 @@ const manager = new RuntimeManager({
   queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
   maxQueued: number('STEP_RUNTIME_QUEUE_MAX', 64),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
+  // Opening the app starts the first Workspace while under this share of STEP_MAX_RUNNING is taken (0 = off).
+  prewarmShare:
+    process.env.STEP_RUNTIME_PREWARM_PERCENT === '0' ? 0 : number('STEP_RUNTIME_PREWARM_PERCENT', 80) / 100,
   grant: (ownerId) => ({ ...grant(ownerId), local: localAi }),
 });
 const audit = fileAudit(dataRoot);

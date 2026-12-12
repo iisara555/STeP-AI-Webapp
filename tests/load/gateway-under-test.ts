@@ -39,6 +39,8 @@ export type GatewayConfig = {
   queueTimeoutMs: number;
   maxQueued: number;
   idleMs: number;
+  /** Share (percent) of runtime slots below which opening the app starts the first Workspace; 0 = off. */
+  prewarmPercent?: number;
   sandbox: RuntimeSandbox;
   limits: RuntimeLimits;
   activeRunsPerUser: number;
@@ -79,6 +81,7 @@ const manager = new RuntimeManager({
   queueTimeoutMs: config.queueTimeoutMs,
   maxQueued: config.maxQueued,
   idleMs: config.idleMs,
+  prewarmShare: (config.prewarmPercent ?? 80) / 100,
   grant: () => ({
     baseUrl: config.aiBaseUrl,
     model: 'load-test-stub',

@@ -58,6 +58,11 @@ export type RuntimeManagerOptions = {
   touchFlushMs?: number;
   /** A running Workspace with no activity for this long is stopped by sweepIdle(); its data stays. */
   idleMs?: number;
+  /**
+   * Opening the app starts the person's first Workspace in the background while fewer than this share of the slots
+   * are taken, so their first question does not wait for a cold start (~1 s). 0 turns it off. Never stops anyone.
+   */
+  prewarmShare?: number;
   now?: () => number;
   /**
    * The AI endpoint and short-lived token for one runtime start, asked for again at every start and resume so a
@@ -98,6 +103,8 @@ export type RuntimeStats = {
   /** Since the Gateway started: runtimes started, and idle ones stopped early to free a slot (churn at capacity). */
   starts: number;
   evictions: number;
+  /** Runtimes started ahead of a first question because the app was opened. */
+  prewarms: number;
   /** Older chats shown from saved history without starting a runtime. */
   historyReads: number;
 };
@@ -109,6 +116,8 @@ export class RuntimeManager {
   private starts = 0;
   private evictions = 0;
   private historyReads = 0;
+  private prewarms = 0;
+  private readonly prewarmShare: number;
   private readonly admissionEpochs = new Map<string, number>();
   private closing = false;
   /** Event listeners by Workspace; they outlive a runtime so a resumed Workspace keeps reporting to them. */
@@ -133,9 +142,11 @@ export class RuntimeManager {
     maxQueued = 64,
     touchFlushMs = 30_000,
     idleMs = 30 * 60_000,
+    prewarmShare = 0,
     now = Date.now,
     grant = () => undefined,
   }: RuntimeManagerOptions) {
+    this.prewarmShare = Math.min(1, Math.max(0, prewarmShare));
     this.dataRoot = dataRoot;
     this.driver = driver;
     this.maxRunning = maxRunning;
@@ -470,7 +481,23 @@ export class RuntimeManager {
       starts: this.starts,
       evictions: this.evictions,
       historyReads: this.historyReads,
+      prewarms: this.prewarms,
     };
+  }
+
+  /**
+   * Starts this Workspace in the background when the app opens, only into a free slot below the prewarm share and
+   * with nobody waiting, so it never stops another runtime or delays a request. Errors are left to the real request.
+   */
+  prewarm(actor: string, workspaceId: string) {
+    if (!this.prewarmShare || this.closing || this.waiters.length) return;
+    if (this.running() >= Math.floor(this.maxRunning * this.prewarmShare)) return;
+    void (async () => {
+      const record = await readRecord(this.dataRoot, actor, workspaceId);
+      if (this.live.has(this.key(record))) return;
+      this.prewarms++;
+      await this.withActivity(this.key(record), () => this.startRecord(record, this.admissionEpoch(actor)));
+    })().catch(() => {});
   }
 
   /** Records user or job activity so the idle policy leaves the runtime running. */

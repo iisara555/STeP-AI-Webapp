@@ -1318,7 +1318,16 @@ export function createGateway(options: GatewayOptions) {
         return updated;
       },
     ],
-    ['GET', /^\/api\/workspaces$/, async ({ who }) => manager.list(who.userId)],
+    [
+      'GET',
+      /^\/api\/workspaces$/,
+      async ({ who }) => {
+        const list = await manager.list(who.userId);
+        // The app opens with this list: start the first Workspace now, if there is room, for the first question.
+        if (list[0]) manager.prewarm(who.userId, list[0].id);
+        return list;
+      },
+    ],
     [
       'GET',
       /^\/api\/skills$/,
@@ -1373,6 +1382,8 @@ export function createGateway(options: GatewayOptions) {
           workspaceId: workspace.id,
           outcome: 'created',
         });
+        // Its first conversation follows at once: start it now, if there is room.
+        manager.prewarm(who.userId, workspace.id);
         return workspace;
       },
     ],
