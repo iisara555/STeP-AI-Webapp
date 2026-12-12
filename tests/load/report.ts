@@ -12,6 +12,7 @@ export type Summary = {
   settings: Record<string, any> & { phases: { users: number; seconds: number }[] };
   phaseWindows: { users: number; from: number; to: number }[];
   timings: { name: string; ms: number; status: number; code?: string; at: number; phase: number }[];
+  appOpens?: { phase: number; ms: number; at: number }[];
   runs: {
     phase: number;
     at: number;
@@ -241,10 +242,28 @@ export async function writeReport(summary: Summary, outDir: string) {
   const api = apiStats(summary.timings);
   const runs = runStats(summary.runs);
   const res = resourceStats(summary.samples);
+  const opens = (list: { ms: number }[]) => ({
+    count: list.length,
+    p50: r(
+      pct(
+        list.map((o) => o.ms),
+        0.5,
+      ),
+    ),
+    p95: r(
+      pct(
+        list.map((o) => o.ms),
+        0.95,
+      ),
+    ),
+    max: r(max(list.map((o) => o.ms))),
+  });
+  const appOpen = opens(summary.appOpens ?? []);
   const phases = summary.phaseWindows.map((w, i) => ({
     phase: i + 1,
     users: w.users,
     minutes: r((w.to - w.from) / 60_000, 1),
+    appOpen: opens((summary.appOpens ?? []).filter((o) => o.phase === i)),
     api: apiStats(summary.timings.filter((t) => t.phase === i)),
     runs: runStats(summary.runs.filter((x) => x.phase === i)),
     resources: resourceStats(summary.samples.filter((s) => s.at >= w.from && s.at <= w.to)),
@@ -324,7 +343,7 @@ export async function writeReport(summary: Summary, outDir: string) {
 
   const json = {
     ...summary,
-    analysis: { api, runs, resources: res, phases, routes, acceptance: verdict },
+    analysis: { api, appOpen, runs, resources: res, phases, routes, acceptance: verdict },
   };
   const md: string[] = [];
   const row = (cells: unknown[]) =>
@@ -394,6 +413,14 @@ export async function writeReport(summary: Summary, outDir: string) {
         p.resources.gatewayLoopP99MaxMs,
       ]),
     );
+  md.push(
+    '',
+    '## เปิดแอป (คำขอชุดแรกหลังลงชื่อเข้าใช้ รวม runtime cold start)',
+    '',
+    '```json',
+    JSON.stringify(appOpen),
+    '```',
+  );
   md.push('', '## งานแชต (runs)', '', '```json', JSON.stringify(runs, null, 2), '```');
   md.push('', '## ความถูกต้อง', '', '```json', JSON.stringify(summary.correctness, null, 2), '```');
   md.push('', '## ทรัพยากร (ทั้งรอบ)', '', '```json', JSON.stringify(res, null, 2), '```');

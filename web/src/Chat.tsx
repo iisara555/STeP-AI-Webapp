@@ -44,7 +44,7 @@ import type {
   SourceRef,
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
-import { ChatAnswer } from './ChatAnswer.tsx';
+import { ChatAnswer, preloadChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
@@ -232,7 +232,13 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
+  /**
+   * A first question sent from the home screen, shown as its turn at once while its task is created and the run
+   * starts (several round trips), so the screen changes layout right after the tap instead of a moment later.
+   */
+  const [pending, setPending] = useState<ChatMessage | null>(null);
   const [localModel, setLocalModel] = useState<string | null>(null);
+  useEffect(preloadChatAnswer, []);
   useEffect(() => {
     if (!cloud) return;
     let active = true;
@@ -441,6 +447,7 @@ export function Chat({
   useEffect(() => {
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
+    if (!handoff?.submit) setPending(null);
     setMessages([]);
     setRun(null);
     setBusy(Boolean(handoff?.submit));
@@ -485,6 +492,7 @@ export function Chat({
       .catch((e) => {
         if (active) {
           setBusy(false);
+          setPending(null);
           denyRead(e, id);
           fail(e);
         }
@@ -753,12 +761,21 @@ export function Chat({
         ? submit(request(), { id: session.id, documentIds: documents, images })
         : preview(session.id, request(), documents);
     setBusy(true);
+    if (cloud)
+      setPending({
+        id: 'pending',
+        role: 'user',
+        body: request(),
+        sources: [],
+        created_at: new Date().toISOString(),
+      });
     try {
       await onPrepare(
         { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
         { submit: true, documents, aiSource, ...(images.length ? { images } : {}) },
       );
     } catch (e) {
+      setPending(null);
       fail(e);
     } finally {
       setBusy(false);
@@ -827,10 +844,12 @@ export function Chat({
         });
       if (currentSession.current !== id || navigation.current !== generation) return;
       setMessages(state.messages);
+      setPending(null);
       await refresh();
     } catch (e) {
       if (navigation.current === generation) {
         setPlan(null);
+        setPending(null);
         fail(e);
       }
     } finally {
@@ -939,7 +958,8 @@ export function Chat({
   const draftSources = [
     ...new Map(messages.flatMap((m) => m.sources || []).map((s) => [s.kind + s.id, s])).values(),
   ];
-  const home = !messages.length;
+  const turns = messages.length || !pending ? messages : [pending];
+  const home = !turns.length;
 
   return (
     <div className="chat-layout">
@@ -1134,7 +1154,8 @@ export function Chat({
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div className="conversation" aria-live="polite">
             <ChatTranscript
-              messages={messages}
+              key={session?.id ?? 'home'}
+              messages={turns}
               assistant={assistant}
               latest={active ? -1 : lastAnswer}
               documentTool={documentTool}

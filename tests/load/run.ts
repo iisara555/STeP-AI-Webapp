@@ -53,6 +53,9 @@ const { values: opt } = parseArgs({
     'watch-url': { type: 'string' },
     'stop-file': { type: 'string', default: join(tmpdir(), 'step-load-test.stop') },
     out: { type: 'string', default: 'load-results' },
+    // web: the requests the web app itself makes around each message (session read, list refresh, status polling
+    // beside the stream). lean: only the message and its stream.
+    client: { type: 'string', default: 'web' },
   },
 });
 
@@ -101,6 +104,7 @@ const { sandbox, limits } = runtimeSandboxConfig({
 });
 const expectedAnswerMs = num('first-token-seconds') * 1000 + (tokens / Math.max(1, tokensPerSecond)) * 1000;
 const ORIGIN = 'http://load-test.invalid';
+const webClient = opt.client !== 'lean';
 
 let stopReason: string | undefined;
 const stop = (reason: string) => {
@@ -138,6 +142,8 @@ type RunOutcome = {
   duplicate?: boolean;
 };
 const runs: RunOutcome[] = [];
+/** Time for the app's opening requests to all answer (what a person waits for after sign-in or a reload). */
+const appOpens: { phase: number; ms: number; at: number }[] = [];
 const correctness = {
   isolationProbes: 0,
   isolationLeaks: 0,
@@ -253,17 +259,29 @@ async function employee(n: number, baseUrl: string) {
     const res = await client.call('POST /api/auth/session', 'POST', '/api/auth/session', { credential });
     return res.status === 200;
   };
-  const openApp = async () => {
-    // What the web app asks for when it opens (snapshot()).
+  const openApp = async (first = true) => {
+    // What the web app asks for when it opens (web/src/gateway.ts snapshot()): each Workspace's conversations and
+    // files too, which start its runtime, so a cold start is paid here as it is for staff.
+    const started = performance.now();
     await Promise.all([
       client.call('GET /api/me', 'GET', '/api/me'),
-      client.call('GET /api/workspaces', 'GET', '/api/workspaces').then((res) => {
-        if (Array.isArray(res.body) && res.body[0]?.id) workspaceId ??= res.body[0].id;
+      client.call<{ id: string }[]>('GET /api/workspaces', 'GET', '/api/workspaces').then(async (res) => {
+        const rows = Array.isArray(res.body) ? res.body : [];
+        if (rows[0]?.id) workspaceId ??= rows[0].id;
+        await Promise.all(
+          rows.flatMap((ws) => [
+            client.call(
+              'GET /api/workspaces/:id/conversations',
+              'GET',
+              `/api/workspaces/${ws.id}/conversations`,
+            ),
+            client.call('GET /api/workspaces/:id/files', 'GET', `/api/workspaces/${ws.id}/files`),
+          ]),
+        );
       }),
       client.call('GET /api/skills', 'GET', '/api/skills'),
       client.call('GET /api/memories', 'GET', '/api/memories'),
       client.call('GET /api/profile', 'GET', '/api/profile'),
-      client.call('GET /api/usage', 'GET', '/api/usage'),
     ]);
     if (!workspaceId) {
       const res = await client.call<{ id: string }>('POST /api/workspaces', 'POST', '/api/workspaces', {
@@ -272,7 +290,25 @@ async function employee(n: number, baseUrl: string) {
       workspaceId = res.body?.id;
     }
     if (workspaceId) workspaceOf.set(n, workspaceId);
+    if (first) appOpens.push({ phase: phaseIndex, ms: performance.now() - started, at: Date.now() });
   };
+  /** web/src/gateway.ts 'session.read': what the app reads when a conversation opens or a run starts or ends. */
+  const sessionRead = () =>
+    Promise.all([
+      client.call(
+        'GET /api/workspaces/:id/conversations/:id/messages',
+        'GET',
+        `${ws()}/conversations/${current}/messages`,
+      ),
+      client.call('GET /api/workspaces/:id/runs', 'GET', `${ws()}/runs`),
+      client.call('GET /api/workspaces', 'GET', '/api/workspaces'),
+      client.call(
+        'GET /api/workspaces/:id/conversations/:id/draft',
+        'GET',
+        `${ws()}/conversations/${current}/draft`,
+      ),
+      client.call('GET /api/workspaces/:id/conversations', 'GET', `${ws()}/conversations`),
+    ]);
   const ws = () => `/api/workspaces/${workspaceId}`;
   const newConversation = async () => {
     const res = await client.call<{ sessionId: string }>(
@@ -319,6 +355,25 @@ async function employee(n: number, baseUrl: string) {
     }
     outcome.accepted = true;
     const runId = run.id;
+    // Chat.tsx after run.start: read the conversation, then refresh the whole snapshot; meanwhile poll the run's
+    // status every 1.5 s beside the event stream (web/src/Chat.tsx).
+    let polling = webClient;
+    const sideTraffic = webClient
+      ? (async () => {
+          await sessionRead();
+          await openApp(false);
+          while (polling) {
+            await sleep(1500);
+            if (!polling) break;
+            const res = await client.call<{ status?: string }>(
+              'GET /api/workspaces/:id/runs/:id',
+              'GET',
+              `${ws()}/runs/${runId}`,
+            );
+            if (res.body?.status && res.body.status !== 'running') break;
+          }
+        })()
+      : Promise.resolve();
     let text = '';
     let final: { status?: string; code?: string; answer?: string } | undefined;
     let lastDeltaAt = 0;
@@ -377,6 +432,13 @@ async function employee(n: number, baseUrl: string) {
     }
     outcome.totalMs = performance.now() - started;
     outcome.maxGapMs = maxGap;
+    polling = false;
+    await sideTraffic;
+    // And when it ends: the conversation again, then the snapshot.
+    if (webClient) {
+      await sessionRead();
+      await openApp(false);
+    }
     // The status read the web app falls back to; an accepted run must always be found and must have ended.
     const check = await client.call<{ status?: string; code?: string }>(
       'GET /api/workspaces/:id/runs/:id',
@@ -678,10 +740,12 @@ async function main() {
       faults,
       crashEverySeconds: crashEveryMs / 1000,
       watchUrl: opt['watch-url'] ? 'set' : 'none',
+      client: webClient ? 'web' : 'lean',
     },
     phaseWindows,
     timings,
     runs,
+    appOpens,
     samples,
     correctness,
     aiStub: ai.counts(),

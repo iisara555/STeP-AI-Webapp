@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatMessage, SourceRef } from '../../packages/harness-core/src/contracts.ts';
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
@@ -33,7 +33,15 @@ type Props = {
   onRemember: (message: ChatMessage) => void;
 };
 
-/** Composer and editor changes leave the saved transcript out of their render path. */
+/** Turns drawn when a conversation opens; older ones follow in batches while the browser is idle. */
+const FIRST_TURNS = 40;
+const MORE_TURNS = 60;
+
+/**
+ * Composer and editor changes leave the saved transcript out of their render path. A long conversation opens with
+ * its newest turns and draws the older ones just after, keeping the reader's place, so opening a 300-message chat
+ * does not block the page (docs/performance/FRONTEND_AUDIT.md). Chat.tsx keys it by conversation.
+ */
 export const ChatTranscript = memo(function ChatTranscript({
   messages,
   assistant,
@@ -47,9 +55,42 @@ export const ChatTranscript = memo(function ChatTranscript({
   onRemember,
 }: Props) {
   const [copied, setCopied] = useState('');
+  const [shown, setShown] = useState(FIRST_TURNS);
+  const start = Math.max(0, messages.length - shown);
+  const marker = useRef<HTMLSpanElement>(null);
+  /** Distance from the bottom of the conversation before older turns were added above. */
+  const fromBottom = useRef<number | null>(null);
+  useEffect(() => {
+    if (start === 0) return;
+    const more = () => {
+      const scroller = marker.current?.closest('.conversation');
+      fromBottom.current = scroller ? scroller.scrollHeight - scroller.scrollTop : null;
+      setShown((n) => n + MORE_TURNS);
+    };
+    // The first batch waits for the opening scroll to the newest turn to finish.
+    const idle = (window as { requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number })
+      .requestIdleCallback;
+    let handle = 0;
+    const timer = setTimeout(
+      () => (handle = idle ? idle(more, { timeout: 500 }) : window.setTimeout(more, 0)),
+      shown === FIRST_TURNS ? 700 : 30,
+    );
+    return () => {
+      clearTimeout(timer);
+      (window as { cancelIdleCallback?: (h: number) => void }).cancelIdleCallback?.(handle);
+      clearTimeout(handle);
+    };
+  }, [start, shown]);
+  useLayoutEffect(() => {
+    const scroller = marker.current?.closest('.conversation');
+    if (scroller && fromBottom.current !== null)
+      scroller.scrollTop = scroller.scrollHeight - fromBottom.current;
+    fromBottom.current = null;
+  }, [shown]);
   let asked = NaN;
-  return messages.map((m, index) => {
+  const turns = messages.map((m, index) => {
     if (m.role === 'user') asked = Date.parse(m.created_at);
+    if (index < start) return null;
     const document = m.role === 'assistant' ? documentParts(m.body, documentTool) : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
@@ -163,4 +204,10 @@ export const ChatTranscript = memo(function ChatTranscript({
       </article>
     );
   });
+  return (
+    <>
+      <span ref={marker} hidden />
+      {turns}
+    </>
+  );
 });

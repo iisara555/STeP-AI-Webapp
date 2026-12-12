@@ -5,12 +5,25 @@ import { lazy, memo, Suspense, type ReactNode } from 'react';
 type Props = { text: string; className?: string; onLink?: (url: string) => void; untrusted?: boolean };
 const PlainAnswer = ({ text }: Props) => <div className="message-body">{text}</div>;
 // Offline, the renderer (left out of the offline shell) cannot load, so answers stay plain text instead of failing.
+const loadRenderer = () => import('./chat-answer-render.tsx');
 const ChatMarkdown = lazy(() =>
-  import('./chat-answer-render.tsx').then(
+  loadRenderer().then(
     (m) => ({ default: m.ChatMarkdown as (props: Props) => ReactNode }),
     () => ({ default: PlainAnswer }),
   ),
 );
+
+/**
+ * Fetches the renderer while the page is idle, so a saved conversation opened later draws formatted at once rather
+ * than as plain text that then changes height (a layout shift on phones).
+ */
+export function preloadChatAnswer() {
+  const idle = (window as { requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number })
+    .requestIdleCallback;
+  const load = () => void loadRenderer().catch(() => undefined);
+  if (idle) idle(load, { timeout: 3000 });
+  else setTimeout(load, 1500);
+}
 
 /** Links open in a new tab; the page itself never navigates away from a chat. */
 const openLink = (url: string) => {

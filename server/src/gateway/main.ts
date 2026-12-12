@@ -397,6 +397,10 @@ const server = createGateway({
   }),
   invites,
   admins,
+  // Listening on loopback means only a local proxy can connect; its X-Forwarded-For then names the person's address.
+  trustProxy:
+    process.env.STEP_TRUST_PROXY !== '0' &&
+    /^(127\.|::1$|localhost$)/.test(process.env.STEP_GATEWAY_HOST ?? '127.0.0.1'),
 });
 
 const sweep = setInterval(() => void manager.sweepIdle().catch(() => {}), 60_000);

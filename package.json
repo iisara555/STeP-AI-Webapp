@@ -30,6 +30,7 @@
     "web-search": "tsx server/src/web-search/main.ts",
     "ai-gateway:report": "tsx server/src/ai-proxy/report.ts",
     "test:e2e": "playwright test",
+    "test:perf": "playwright test -c tests/e2e/playwright.perf.config.ts",
     "harness:export": "node scripts/export-harness.mjs",
     "bootstrap": "tsx scripts/bootstrap.ts",
     "harness:import": "tsx scripts/import-harness.ts",
