@@ -306,6 +306,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   const activity = new Map<string, string>();
   const finished = new Map<string, Finished>();
   const streams = new Map<string, AbortController>();
+  /** Workspaces whose event stream is connected now: their runs' text and end arrive as events. */
+  const liveStreams = new Set<string>();
+  /** The last status read of each running run, reused while its event stream is live (load test: half the calls). */
+  const runReads = new Map<string, { at: number; run: GatewayRun }>();
   const textListeners = new Map<string, Set<(text: string) => void>>();
   const notifyText = (id: string) => textListeners.get(id)?.forEach((fn) => fn(partial.get(id) ?? ''));
   const openQuestions = new Map<string, HostQuestion>();
@@ -488,6 +492,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             break;
           }
           if (!response.ok || !response.body) throw new Error('STREAM');
+          liveStreams.add(workspaceId);
           const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
           let buffer = '';
           for (;;) {
@@ -511,14 +516,17 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           failures = 0;
         } catch {
+          liveStreams.delete(workspaceId);
           if (controller.signal.aborted) break;
           failures++;
         }
+        liveStreams.delete(workspaceId);
         // A Gateway that keeps refusing the stream is retried less and less often, up to half a minute.
         if (watching())
           await new Promise((done) => setTimeout(done, Math.min(reconnectMs * 2 ** failures, 30_000)));
       }
       streams.delete(workspaceId);
+      liveStreams.delete(workspaceId);
     })();
   }
 
@@ -1533,11 +1541,18 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return toReceiptRun(await request<GatewayReceipt>('GET', `/api/receipts/${id}`));
             const workspaceId = runWorkspace.get(id);
             if (!workspaceId) throw new ApiError('ACCESS_DENIED');
+            // While the event stream is live and has not ended this run, a status read under 6 s old still holds:
+            // the text comes from events, and the run's end (an event) makes the next read go to the Gateway.
+            const recent = runReads.get(id);
+            if (recent && liveStreams.has(workspaceId) && !finished.has(id) && Date.now() - recent.at < 6000)
+              return toRun(recent.run);
             const run = await request<GatewayRun>('GET', `/api/workspaces/${workspaceId}/runs/${id}`);
             if (run.status === 'running') {
+              runReads.set(id, { at: Date.now(), run });
               follow(workspaceId);
               return toRun(run);
             }
+            runReads.delete(id);
             let done = finished.get(id);
             if (!done && run.status === 'done') {
               // The event was missed (another tab, a reset): the answer is the conversation's last reply.
