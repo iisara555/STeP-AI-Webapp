@@ -29,7 +29,7 @@ import {
   type LucideIcon,
 } from './icons.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
-import { Avatar, BrandSymbol, Segmented } from './components.tsx';
+import { Avatar, BrandSymbol } from './components.tsx';
 import type { Page } from './App.tsx';
 import { useReducedMotion } from './reduced-motion.ts';
 import { cloudMode, pageAvailable } from './gateway.ts';
@@ -73,8 +73,10 @@ export const tools = allTools.filter((t) => pageAvailable(t.id));
  * height; documents, memory and the old-task search stay one step away in the STeP menu, Ctrl+K and the task menu.
  */
 const DESKTOP_TOOLS: Page[] = ['document-tools', 'media', 'skills', 'receipt'];
-/** As on Desktop, scheduled tasks sit under the task filter instead of in the tools list. */
-const listedTools = tools.filter((t) => (cloudMode() ? DESKTOP_TOOLS.includes(t.id) : t.id !== 'schedules'));
+/** As on Desktop, the tools sit at the top under เริ่มงานใหม่, scheduled tasks last (Cloud: Desktop's four + schedules). */
+const listedTools = tools.filter((t) =>
+  cloudMode() ? [...DESKTOP_TOOLS, 'schedules'].includes(t.id) : true,
+);
 /** Desktop's folded sidebar: its four tools with scheduled tasks before the receipt helper. */
 const railTools = cloudMode()
   ? (['document-tools', 'media', 'skills', 'schedules', 'receipt'] as Page[])
@@ -194,15 +196,12 @@ export function Sidebar({
     if (!mobileOpen) setActionRow('');
   }, [mobileOpen]);
   const renameCancelled = useRef(false);
-  const [filter, setFilter] = useState<'all' | 'artifacts'>('all');
   const panel = useRef<HTMLElement>(null);
   // The drawer always opens at the brand and เริ่มงานใหม่, not where it was last scrolled.
   useEffect(() => {
     if (mobileOpen && panel.current) panel.current.scrollTop = 0;
   }, [mobileOpen]);
-  const shown = sessions.filter(
-    (s) => (filter === 'all' || s.draft.trim()) && (!unused(s) || s.id === currentSession),
-  );
+  const shown = sessions.filter((s) => !unused(s) || s.id === currentSession);
   // Desktop's dots: running, or finished or stopped since the employee last opened the task (this browser only).
   // Read once the list has loaded, so the first visit counts every existing task as seen.
   const [seen, setSeen] = useState<Record<string, string> | null>(null);
@@ -254,45 +253,22 @@ export function Sidebar({
         เริ่มงานใหม่
       </button>
       {assistantShortcut}
-      <Segmented
-        className="session-filter"
-        label="กรองงาน"
-        value={filter}
-        onChange={(value) => {
-          setFilter(value);
-          onPage('chat');
-        }}
-        options={[
-          {
-            value: 'all',
-            label: (
-              <>
-                <MessageSquare size={14} />
-                งานทั้งหมด
-              </>
-            ),
-          },
-          {
-            value: 'artifacts',
-            label: (
-              <>
-                <FileText size={14} />
-                มีผลงาน
-              </>
-            ),
-          },
-        ]}
-      />
-      {pageAvailable('schedules') && (
-        <button
-          className="scheduled-task-link"
-          aria-current={page === 'schedules' ? 'page' : undefined}
-          onClick={() => onPage('schedules')}
-        >
-          <CalendarClock size={16} />
-          งานตั้งเวลา
-        </button>
-      )}
+      <nav className="tools-nav" aria-label="เครื่องมือ">
+        {listedTools.map((t) => (
+          <button
+            key={t.id}
+            data-tour={t.id}
+            className={page === t.id ? 'nav-active' : ''}
+            aria-current={page === t.id ? 'page' : undefined}
+            onClick={() => onPage(t.id)}
+          >
+            <t.icon size={17} />
+            <span className="nav-label">{t.label}</span>
+            {t.id === 'skills' && skillCount > 0 && <span className="count">{skillCount}</span>}
+            {t.beta && <span className="beta">ทดลอง</span>}
+          </button>
+        ))}
+      </nav>
       <div className="sessions">
         {groupSessions(shown).map((group) => (
           <section key={group.label} aria-label={group.label}>
@@ -336,11 +312,14 @@ export function Sidebar({
                   <button
                     className="session-open"
                     aria-current={current ? 'true' : undefined}
-                    title={s.title}
+                    title={s.title + ' · ' + meta(s)}
                     onClick={() => onSession(s)}
                   >
+                    {/* As on Desktop: one line per task; a saved draft is a document icon after the name. */}
                     <span>{s.title}</span>
-                    <small>{meta(s)}</small>
+                    {s.draft.trim() && (
+                      <FileText size={13} className="session-draft" role="img" aria-label="มีผลงาน" />
+                    )}
                   </button>
                   {alert && (
                     <span
@@ -401,31 +380,8 @@ export function Sidebar({
             })}
           </section>
         ))}
-        {!shown.length && (
-          <p className="session-empty">
-            {filter === 'artifacts'
-              ? 'ยังไม่มีร่างที่บันทึก งานที่มีร่างจะอยู่ที่นี่'
-              : 'เมื่อเริ่มงาน บทสนทนาจะอยู่ที่นี่'}
-          </p>
-        )}
+        {!shown.length && <p className="session-empty">เมื่อเริ่มงาน บทสนทนาจะอยู่ที่นี่</p>}
       </div>
-      <div className="tools-group">เครื่องมือ</div>
-      <nav className="tools-nav" aria-label="เครื่องมือ">
-        {listedTools.map((t) => (
-          <button
-            key={t.id}
-            data-tour={t.id}
-            className={page === t.id ? 'nav-active' : ''}
-            aria-current={page === t.id ? 'page' : undefined}
-            onClick={() => onPage(t.id)}
-          >
-            <t.icon size={17} />
-            <span className="nav-label">{t.label}</span>
-            {t.id === 'skills' && skillCount > 0 && <span className="count">{skillCount}</span>}
-            {t.beta && <span className="beta">ทดลอง</span>}
-          </button>
-        ))}
-      </nav>
       {update && (
         <div className="update-card" role="status">
           <strong>มีแอปรุ่นใหม่</strong>

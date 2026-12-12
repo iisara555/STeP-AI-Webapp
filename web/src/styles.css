@@ -658,39 +658,6 @@ summary {
 .search input:focus-visible {
   outline-offset: 4px;
 }
-.session-filter {
-  display: flex;
-  gap: var(--space-1);
-  padding: var(--space-0-5);
-  border-radius: var(--radius-md);
-  background: var(--hover);
-}
-.session-filter button {
-  flex: 1;
-  min-width: 0;
-  padding: var(--pad-control-sm);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  border-color: transparent;
-  color: var(--muted);
-}
-/* As on Desktop: scheduled tasks sit right under the task filter, apart from the tools. */
-.sidebar .scheduled-task-link {
-  justify-content: flex-start;
-  margin: var(--space-1) 0 var(--space-2);
-  border-color: transparent;
-  color: var(--muted);
-}
-.sidebar .scheduled-task-link:hover:not(:disabled),
-.sidebar .scheduled-task-link[aria-current='page'] {
-  background: var(--selected);
-  color: var(--text);
-}
-.session-filter button[aria-selected='true'] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 2px var(--shadow-soft);
-}
 .sessions {
   flex: 1;
   min-height: 120px;
@@ -723,17 +690,19 @@ summary {
 .session-open {
   width: 100%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-0-5);
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1-5);
   text-align: left;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2-5);
   margin-bottom: var(--space-0-5);
 }
 .session-open span,
 .session-open small {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -741,6 +710,20 @@ summary {
 }
 .session-open small {
   color: var(--muted);
+}
+/* A task with a saved draft: a quiet document mark right after its name. */
+.session-draft {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+/* One-line rows: the hover buttons sit centred at the row's end and the title stops before them. */
+.sidebar .sessions .session-actions {
+  top: 0;
+  bottom: 0;
+}
+.sidebar .sessions .session:hover .session-open,
+.sidebar .sessions .session:focus-within .session-open {
+  padding-right: 76px;
 }
 .session-empty {
   font-size: var(--text-xs);
@@ -762,16 +745,12 @@ summary {
   background: transparent !important;
   box-shadow: none;
 }
-.tools-group {
-  margin: var(--space-2-5) var(--space-2-5) var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--muted);
-  letter-spacing: 0.02em;
-}
+/* Tools sit at the top under เริ่มงานใหม่, as in Claude; the task list follows with its date groups. */
 .tools-nav {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
+  margin-bottom: var(--space-2);
 }
 .tools-nav button {
   justify-content: flex-start;
@@ -3622,7 +3601,6 @@ summary {
   .composer-tools {
     flex-wrap: wrap;
   }
-  .session-filter button,
   .segmented button {
     min-height: 40px;
   }

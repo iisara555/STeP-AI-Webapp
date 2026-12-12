@@ -918,7 +918,7 @@ test('a scheduled task is saved from a template, runs now on the server and open
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await signInCloud(page);
   await page.goto(APP + '/');
-  // As on Desktop, scheduled tasks sit under the task filter, not in the tools list.
+  // As on Desktop, scheduled tasks are the last tool at the top of the sidebar.
   await page
     .getByRole('complementary', { name: 'แถบงาน' })
     .getByRole('button', { name: 'งานตั้งเวลา' })
