@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot.tsx';
 import { BrandSymbol } from './components.tsx';
+import { CalendarClock } from './icons.tsx';
 import { StaffDialog } from './staff-guide.tsx';
 
 type Slot = {
@@ -53,20 +54,29 @@ function timing(meeting: Slot, now: number) {
       : 'นัดถัดไป' + ' ' + clock(Date.parse(meeting.start));
 }
 
+/** Short form for the start-page line, where the meeting title already says what it is. */
+function soon(meeting: Slot, now: number) {
+  const minutes = Math.ceil((Date.parse(meeting.start) - now) / 60000);
+  return minutes <= 0
+    ? 'กำลังประชุม'
+    : minutes < 60
+      ? `อีก ${minutes} นาที`
+      : clock(Date.parse(meeting.start)) + ' น.';
+}
+
+/** Greeting plus, when the assistant's brief has one, today's next meeting as one quiet line. No mascot here: the
+ * sidebar (or the phone's help button) keeps the one assistant figure, so the start page shows it once. */
 export function HomeIntro({
   compact,
   children,
   assistant,
-  guide,
 }: {
   compact?: boolean;
   children: ReactNode;
   assistant?: HomeAssistant;
-  guide: () => void;
 }) {
   const [now, setNow] = useState(Date.now);
   const [key, select] = useState('');
-  const [greet, greeting] = useState(false);
   useEffect(() => {
     const refresh = () => {
       if (!document.hidden) setNow(Date.now());
@@ -88,39 +98,12 @@ export function HomeIntro({
     <div className={compact ? 'staff-welcome mobile-welcome' : 'staff-welcome'}>
       {compact && <BrandSymbol />}
       {children}
-      {(!compact || next) && (
-        <div className="staff-invite">
-          {next && (
-            <button type="button" className="staff-meeting-label" onClick={() => select(next.meetingKey!)}>
-              {timing(next, now)}
-              {compact && <span className="sr-only"> เตรียมประชุม</span>}
-            </button>
-          )}
-          {!compact && (
-            <>
-              <button
-                type="button"
-                className="staff-companion"
-                onPointerEnter={() => greeting(true)}
-                onPointerLeave={() => greeting(false)}
-                onClick={() => (next ? select(next.meetingKey!) : guide())}
-                aria-label={next ? 'เตรียมประชุม' : 'ถามวิธีใช้'}
-              >
-                <LiveMascotStage
-                  width={100}
-                  height={73}
-                  activity={greet ? 'greeting' : next ? 'alert' : assistant?.activity}
-                />
-                {!next && <span>{'ถามวิธีใช้'}</span>}
-              </button>
-              {next && (
-                <button type="button" className="quiet staff-how" onClick={guide}>
-                  {'ถามวิธีใช้'}
-                </button>
-              )}
-            </>
-          )}
-        </div>
+      {next && (
+        <button type="button" className="staff-next" onClick={() => select(next.meetingKey!)}>
+          <CalendarClock size={15} aria-hidden="true" />
+          <span>{next.title || 'นัดไม่มีชื่อ'}</span>
+          <small>{soon(next, now)}</small>
+        </button>
       )}
       {meeting && assistant && (
         <StaffDialog title={'นัดวันนี้ · เวลาไทย'} close={() => select('')}>
@@ -277,6 +260,8 @@ function Meeting({
   );
 }
 
+/** Tasks that cannot go on without the employee (details to fill in). Finished drafts are not listed: the task list
+ * beside it already marks them, and listing them twice was noise. */
 export function WaitingTasks<S extends { id: string; title: string; status?: string }>({
   tasks,
   open,
@@ -284,17 +269,15 @@ export function WaitingTasks<S extends { id: string; title: string; status?: str
   tasks: S[];
   open: (item: S) => void;
 }) {
-  const pending = tasks.filter((task) => task.status === 'review' || task.status === 'waiting');
+  const pending = tasks.filter((task) => task.status === 'waiting');
   if (!pending.length) return null;
   return (
-    <section className="staff-pending">
-      <h2>
-        {'รอคุณดำเนินการ'} <small>{pending.length}</small>
-      </h2>
+    <section className="staff-pending" aria-label="รอคุณดำเนินการ">
+      <h2>รอคุณดำเนินการ</h2>
       {pending.slice(0, 3).map((item) => (
         <button key={item.id} type="button" onClick={() => open(item)}>
           <strong>{item.title}</strong>
-          <span>{item.status === 'review' ? 'ตรวจร่าง' : 'เติมข้อมูล'} →</span>
+          <span>เติมข้อมูล</span>
         </button>
       ))}
     </section>

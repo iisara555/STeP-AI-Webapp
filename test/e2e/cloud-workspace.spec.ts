@@ -257,7 +257,7 @@ test(
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
 
-    await page.getByRole('button', { name: isMobile ? /ประชุม.*เตรียมประชุม$/ : /^เตรียมประชุม$/ }).click();
+    await page.locator('.staff-next', { hasText: 'นัดทดสอบ' }).click();
     const meetingDialog = page.getByRole('dialog', { name: /นัดวันนี้/ });
     await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน', { exact: true })).toBeVisible();
     await expect(meetingDialog.getByText(/เวลาซ้อนกัน/)).toBeVisible();
@@ -269,8 +269,9 @@ test(
     await page.keyboard.press('Escape');
     await expect(composer).toHaveValue(/^ร่างเดิม/);
     expect(modelRequests).toBe(0);
+    // Wide screens: the sidebar shortcut is the only assistant entry (no second summary strip on the start page).
     const inbox = page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' });
-    await expect(inbox).toBeVisible();
+    await expect(inbox).toHaveCount(isMobile ? 1 : 0);
     if (isMobile) {
       await expect(inbox).not.toContainText('ประชุมสังเคราะห์');
       await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();

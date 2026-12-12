@@ -266,67 +266,26 @@ export function AssistantShortcut({
   );
 }
 
-export function AssistantHomeStrip({
-  compact,
-  state,
-  activity = 'idle',
-  onOpen,
-  onRun,
-}: {
-  compact?: boolean;
-  state?: ActiveAssistantState;
-  activity?: MascotActivity;
-  onOpen: () => void;
-  onRun: (prompt: string, title?: string) => void;
-}) {
+/** The phone's inbox button beside the composer. Wide screens open the assistant from the sidebar instead, so the
+ * start page carries no second summary or mascot. */
+export function AssistantHomeStrip({ state, onOpen }: { state?: ActiveAssistantState; onOpen: () => void }) {
   if (!state?.enabled) return null;
   if (!state.suggestions.length && !state.brief) return null;
-  if (compact)
-    return (
-      <section aria-label="สรุปจากผู้ช่วยของฉัน">
-        <button
-          type="button"
-          className="quiet mobile-inbox"
-          aria-label={
-            state.suggestions.length
-              ? 'เปิดกล่องผู้ช่วย ' + state.suggestions.length + ' รายการ'
-              : 'เปิดกล่องผู้ช่วย'
-          }
-          onClick={onOpen}
-        >
-          <Inbox size={21} aria-hidden="true" />
-          {state.suggestions.length > 0 && <small>{state.suggestions.length}</small>}
-        </button>
-      </section>
-    );
-  const top = state.suggestions[0];
-  const primaryAction = top?.actions?.find((a) => a.autoSubmit);
   return (
-    <section className="assistant-home-strip" aria-label="สรุปจากผู้ช่วยของฉัน">
-      <div className="assistant-home-lead">
-        <LiveMascotStage width={36} height={26} activity={activity} />
-        <div className="assistant-home-text">
-          <strong>{state.brief?.headline || `ผู้ช่วยเตรียมไว้ ${state.suggestions.length} รายการ`}</strong>
-          <small>
-            {top ? `เรื่องเร่งด่วน: ${top.title || label(top)}` : 'พร้อมเปิดดูสรุปประจำวันและงานอัตโนมัติ'}
-          </small>
-        </div>
-      </div>
-      <div className="assistant-home-actions">
-        {primaryAction && (
-          <button
-            type="button"
-            className="primary small"
-            onClick={() => onRun(primaryAction.prompt, top?.title || label(top))}
-          >
-            {primaryAction.label}
-          </button>
-        )}
-        <button type="button" className="quiet small" onClick={onOpen}>
-          เปิดกล่องผู้ช่วย
-          {state.suggestions.length > 0 ? ` (${state.suggestions.length})` : ''}
-        </button>
-      </div>
+    <section aria-label="สรุปจากผู้ช่วยของฉัน">
+      <button
+        type="button"
+        className="quiet mobile-inbox"
+        aria-label={
+          state.suggestions.length
+            ? 'เปิดกล่องผู้ช่วย ' + state.suggestions.length + ' รายการ'
+            : 'เปิดกล่องผู้ช่วย'
+        }
+        onClick={onOpen}
+      >
+        <Inbox size={21} aria-hidden="true" />
+        {state.suggestions.length > 0 && <small>{state.suggestions.length}</small>}
+      </button>
     </section>
   );
 }
