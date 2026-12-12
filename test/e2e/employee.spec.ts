@@ -24,18 +24,24 @@ test('login clearly separates unconfigured access from the synthetic preview', a
 });
 test('home puts the composer between the greeting and the first tasks, and the app has one search', async ({
   page,
+  isMobile,
 }) => {
   await page.goto('/?demo=1');
   const top = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!.y;
-  // As on Desktop: the first tasks wait behind “ตัวช่วยเริ่มงาน” under the composer and its quick starts.
-  const helper = page.getByText('ตัวช่วยเริ่มงาน', { exact: true });
-  await helper.click();
   const greeting = await top(page.getByRole('heading', { name: 'เริ่มจากเรื่องไหนดี' }));
   const composer = await top(page.getByRole('textbox', { name: 'ข้อความถึง AI' }));
+  const helper = page.getByText(isMobile ? 'ตัวอย่างงาน' : 'ตัวช่วยเริ่มงาน', { exact: true });
+  if (isMobile) {
+    const launch = page.getByRole('button', { name: 'ตัวช่วยเริ่มงาน' });
+    expect(composer).toBeLessThan(await top(launch));
+    await expect(page.getByRole('group', { name: 'ลองเริ่มจาก' })).toHaveCount(0);
+    await launch.tap();
+    await expect(page.getByRole('dialog', { name: 'ตัวช่วยเริ่มงาน' })).toBeVisible();
+  } else await helper.click();
   const quickStarts = await top(page.getByRole('group', { name: 'ลองเริ่มจาก' }));
   const starters = await top(page.getByText('ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'));
   expect(greeting).toBeLessThan(composer);
-  expect(composer).toBeLessThan(quickStarts);
+  if (!isMobile) expect(composer).toBeLessThan(quickStarts);
   expect(quickStarts).toBeLessThan(starters);
   // Keyboard order follows what is seen: the last quick start, the helper, then the first tasks.
   await page.getByRole('button', { name: 'ช่วยคิดไอเดีย', exact: true }).focus();
@@ -43,6 +49,10 @@ test('home puts the composer between the greeting and the first tasks, and the a
   await expect(helper).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('combobox', { name: 'ตัวอย่างงานตามทีม' })).toBeFocused();
+  if (isMobile) {
+    await page.getByRole('button', { name: 'ช่วยคิดไอเดีย', exact: true }).tap();
+    await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeFocused();
+  }
   // The title bar is the one place to search; the sidebar and status bar no longer repeat it.
   await expect(page.getByRole('search')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /ค้นหางานหรือเนื้อหา/ })).toHaveCount(1);
@@ -327,6 +337,7 @@ test('dark theme keeps task, notice and receipt states readable', async ({ page 
 });
 test('profile, assistant and answer style follow Desktop and are disclosed before AI use', async ({
   page,
+  isMobile,
 }) => {
   await page.goto('/?demo=1');
   const open = page.getByRole('button', { name: 'เปิดเมนู', exact: true });
@@ -353,8 +364,10 @@ test('profile, assistant and answer style follow Desktop and are disclosed befor
   await expect(sidebar.locator('.profile .avatar-badge img')).toBeVisible();
   await page.getByRole('button', { name: 'เริ่มงานใหม่', exact: true }).first().click();
   await expect(page.getByText('สวัสดีครับ คุณต้น · บัญชี การเงิน และจัดซื้อ')).toBeVisible();
-  await page.getByText('ตัวช่วยเริ่มงาน', { exact: true }).click();
+  if (isMobile) await page.getByRole('button', { name: 'ตัวช่วยเริ่มงาน' }).tap();
+  else await page.getByText('ตัวช่วยเริ่มงาน', { exact: true }).click();
   await expect(page.getByText('ลองงานแรกของทีม บัญชี การเงิน และจัดซื้อ')).toBeVisible();
+  if (isMobile) await page.keyboard.press('Escape');
   await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ช่วยสรุปงานตัวอย่าง');
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
   await expect(page.getByRole('dialog').getByText('ชื่อเรียก ทีม และสไตล์การตอบที่คุณตั้งไว้')).toBeVisible();

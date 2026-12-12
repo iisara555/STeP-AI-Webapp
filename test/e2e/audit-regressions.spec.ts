@@ -37,6 +37,9 @@ async function mountAudit(
       domUrl: resources.find((url) => url.includes('/react-dom_client.js?')),
     };
   });
+  // The phone opening hands the STeP mark to the greeting with short Web Animations; let them
+  // finish on the real clock so the fake one never holds a transition half-way.
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
   await page.clock.install({ time: new Date('2026-10-24T12:00:00.123Z') });
   await page.evaluate(
     async ({ view, firstError, reactUrl, domUrl }) => {

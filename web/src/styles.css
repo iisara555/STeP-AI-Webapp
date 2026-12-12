@@ -626,15 +626,17 @@ summary {
 .brand .brand-symbol {
   margin: var(--space-0-5) 0 var(--space-3);
 }
-/* As on Desktop: yellow is for the one main action of the page in view. Starting a task is always at hand, so it
-   stays a plain bordered button. */
 .new-work {
   justify-content: flex-start;
   padding: var(--pad-card);
   margin-bottom: var(--space-4);
-  background: var(--paper);
-  border-color: var(--line-strong);
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
   font-weight: 600;
+}
+.new-work:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 90%, var(--on-accent));
 }
 .search {
   position: relative;
@@ -756,6 +758,7 @@ summary {
 }
 /* Inside a selected row the row carries the marker; the button stays flat. */
 .session.selected .session-open[aria-current='true'] {
+  font-weight: 600;
   background: transparent !important;
   box-shadow: none;
 }
@@ -1243,7 +1246,7 @@ summary {
   display: none;
 }
 .welcome {
-  text-align: center;
+  text-align: left;
   margin-bottom: var(--space-7);
 }
 .welcome .welcome-greeting {
@@ -1254,8 +1257,8 @@ summary {
   overflow-wrap: anywhere;
 }
 .welcome h1 {
-  font-size: clamp(26px, 2.8vw, 34px);
-  font-weight: 500;
+  font-size: clamp(26px, 2.9vw, 38px);
+  font-weight: 600;
   line-height: 1.5;
   letter-spacing: -0.02em;
   margin: 0;
@@ -1267,11 +1270,13 @@ summary {
 .welcome-quick-starts {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--space-2);
 }
 .welcome-quick-starts button {
-  border-radius: var(--radius-xl);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -1283,7 +1288,6 @@ summary {
 }
 .welcome-tools > summary {
   width: fit-content;
-  margin-inline: auto;
   padding: var(--space-2) 0;
   font-size: var(--text-sm);
   color: var(--muted);
@@ -1495,8 +1499,8 @@ summary {
 .composer {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xl);
-  background: var(--surface);
-  box-shadow: 0 3px 16px var(--shadow-faint);
+  background: var(--paper);
+  box-shadow: 0 8px 26px var(--shadow-soft);
 }
 .composer:focus-within {
   border-color: var(--focus);

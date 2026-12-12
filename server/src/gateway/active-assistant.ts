@@ -11,6 +11,7 @@ import type {
 import type { Audit } from './audit.ts';
 import type { GoogleService } from './google.ts';
 import { codeOf, GatewayError } from './runs.ts';
+import { invitation } from './invitation.ts';
 import { UserJsonFile } from './user-json.ts';
 
 const DAY = 86_400_000;
@@ -72,6 +73,7 @@ const Brief = z.object({
   meetingsToday: z.array(
     EventSummary.extend({
       waiting: z.boolean().optional(),
+      meetingKey: z.string().optional(),
     }),
   ),
   unreadImportantEmails: z.array(
@@ -107,6 +109,7 @@ const Settings = z.object({
     .object({ at: z.iso.datetime(), outcome: z.enum(['complete', 'partial', 'failed']) })
     .optional(),
   brief: Brief.nullable().optional(),
+  meetingIds: z.record(z.string(), z.string()).optional(),
   suggestions: z.array(Suggestion).default([]),
   dismissed: z.record(z.string(), z.iso.datetime()).default({}),
 });
@@ -353,7 +356,7 @@ export class ActiveAssistant {
   constructor(
     private readonly options: {
       dataRoot: string;
-      google: Pick<GoogleService, 'connection' | 'read'>;
+      google: Pick<GoogleService, 'connection' | 'read'> & Partial<Pick<GoogleService, 'readMeeting'>>;
       invited: (email: string) => Promise<boolean>;
       audit: Audit;
       now?: () => number;
@@ -443,6 +446,7 @@ export class ActiveAssistant {
       if (!enabled && !settings.consent && !settings.lastCheck && !settings.suggestions.length) return;
       delete settings.lastCheck;
       delete settings.brief;
+      delete settings.meetingIds;
       settings.suggestions = [];
       settings.dismissed = {};
       if (automationsUpdate) {
@@ -456,6 +460,51 @@ export class ActiveAssistant {
       outcome: enabled ? 'enabled' : 'disabled',
     });
     return this.state(userId, email);
+  }
+
+  /** Resolve a scoped handle from the current brief, never a Google ID supplied by a client. */
+  async meeting(userId: string, email: string, key: string) {
+    const resolve = async () => {
+      const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
+      const brief = settings.brief;
+      const consent = settings.consent;
+      const slot = brief?.meetingsToday.find((m) => m.meetingKey === key);
+      const id = settings.meetingIds?.[key];
+      const now = this.now();
+      if (
+        !consent ||
+        consent.email !== email ||
+        !info?.sources.includes('calendar') ||
+        consent.grant !== info.grant ||
+        !this.resolvedAutomations(settings)['morning-brief'] ||
+        !brief ||
+        !slot ||
+        !id ||
+        thaiDay(Date.parse(brief.generatedAt)) !== thaiDay(now) ||
+        Date.parse(slot.end) <= now
+      )
+        throw new GatewayError('INVALID_INPUT');
+      return { id, consent, slot };
+    };
+    const { id, consent, slot } = await resolve();
+    if (!this.options.google.readMeeting) throw new GatewayError('NOT_FOUND');
+    const raw = await this.options.google.readMeeting(userId, id, consent.grant);
+    const current = await resolve();
+    const detail = Event.extend({ description: z.unknown(), location: z.unknown() }).safeParse(raw);
+    const event = calendarEvent(raw, this.now(), this.now() + 7 * DAY);
+    if (
+      !detail.success ||
+      !event ||
+      detail.data.id !== id ||
+      current.consent.id !== consent.id ||
+      current.id !== id ||
+      event.start !== slot.start ||
+      event.end !== slot.end ||
+      event.title !== slot.title ||
+      event.allDay !== slot.allDay
+    )
+      throw new GatewayError('INVALID_INPUT');
+    return invitation(detail.data.description, detail.data.location);
   }
 
   async runNow(userId: string, email: string) {
@@ -514,6 +563,7 @@ export class ActiveAssistant {
             delete latest.consent;
             delete latest.lastCheck;
             delete latest.brief;
+            delete latest.meetingIds;
             latest.suggestions = [];
             latest.dismissed = {};
           });
@@ -545,6 +595,7 @@ export class ActiveAssistant {
     let anyPartialOrFailed = false;
     const sourcesUsed: ActiveAssistantSource[] = [];
     const nextSuggestions: StoredSuggestion[] = [];
+    const meetingIds: Record<string, string> = {};
     const meetingsToday: ActiveAssistantBrief['meetingsToday'] = [];
     const unreadImportantEmails: ActiveAssistantBrief['unreadImportantEmails'] = [];
     const dueTasks: ActiveAssistantBrief['dueTasks'] = [];
@@ -553,6 +604,7 @@ export class ActiveAssistant {
     if (sources.includes('calendar')) {
       anyAttempted = true;
       const events = new Map<string, CalendarEvent>();
+      const ids = new Map<string, string>();
       const tokens = new Set<string>();
       let pageToken: string | undefined;
       let calPartial = false;
@@ -574,7 +626,10 @@ export class ActiveAssistant {
           );
           for (const raw of data.items) {
             const event = calendarEvent(raw, now, now + 7 * DAY);
-            if (event) events.set(event.key, event);
+            if (event) {
+              events.set(event.key, event);
+              ids.set(event.key, (raw as { id: string }).id);
+            }
           }
           pageToken = data.nextPageToken;
           if (!pageToken || tokens.has(pageToken)) break;
@@ -609,7 +664,10 @@ export class ActiveAssistant {
           const evStartDay = thaiDay(Date.parse(ev.start));
           const evEndDay = thaiDay(Date.parse(ev.end) - 1);
           if (evStartDay <= todayKey && evEndDay >= todayKey) {
+            const meetingKey = findingId(consent.id, ev.key, ev.title);
+            meetingIds[meetingKey] = ids.get(ev.key)!;
             meetingsToday.push({
+              meetingKey,
               title: ev.title,
               start: ev.start,
               end: ev.end,
@@ -851,6 +909,7 @@ export class ActiveAssistant {
       if (outcome !== 'failed') {
         settings.suggestions = boundedSuggestions;
         settings.brief = nextBrief;
+        settings.meetingIds = nextBrief ? meetingIds : undefined;
       }
       for (const [id, until] of Object.entries(settings.dismissed)) {
         if (until <= timeMin) delete settings.dismissed[id];

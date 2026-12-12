@@ -169,6 +169,8 @@ test('Active checks this week without a client, catches conflicts across pages, 
       ['', 'page-2'],
     );
     const range = new URL(calendarReads()[0].url).searchParams;
+    assert.match(range.get('fields')!, /nextPageToken/);
+    assert.doesNotMatch(range.get('fields')!, /description|location/);
     assert.equal(range.get('timeMax'), '2026-12-07T01:30:00.000Z');
     assert.equal(range.get('singleEvents'), 'true');
     const [conflict, invitation] = (await active.state('alice', email)).suggestions;
@@ -808,6 +810,17 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
           id_token: jwt({ aud: CLIENT, email: 'alice@step.example', email_verified: true }),
         });
       }
+      if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events/m1?')) {
+        return json(200, {
+          id: 'm1',
+          summary: 'ประชุมติดตามงาน STeP',
+          description: '<p>วาระ จัดกิจกรรม</p>ตัดสินใจเลือกรอบ<br>เตรียมรายชื่อ<br>https://invalid.example',
+          location: 'ห้อง 2',
+          organizer: { email: 'private@example.test' },
+          start: { dateTime: '2026-11-30T14:00:00+07:00' },
+          end: { dateTime: '2026-11-30T15:00:00+07:00' },
+        });
+      }
       if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events')) {
         return json(200, {
           items: [
@@ -889,6 +902,7 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
   let failGmail = false;
   const wrappedGoogle = {
     connection: service.connection.bind(service),
+    readMeeting: service.readMeeting.bind(service),
     read: async (userId: string, req: Parameters<GoogleService['read']>[1], gen?: string) => {
       if (failGmail && req.operation === 'gmail.list') throw new GatewayError('GOOGLE_SERVICE_ERROR');
       return service.read(userId, req, gen);
@@ -941,6 +955,32 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
     assert.deepEqual(state.connectedSources, ['calendar', 'gmail', 'tasks']);
     assert.equal(state.lastCheck.outcome, 'complete');
     assert.equal(state.brief.meetingsToday.length, 1);
+    const key = state.brief.meetingsToday[0].meetingKey;
+    const meeting = (token: string, id = key) =>
+      fetch(base + '/api/assistant/meetings/' + id, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token },
+      });
+    for (const token of ['web', 'desktop']) {
+      const res = await meeting(token);
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {
+        topic: 'วาระ จัดกิจกรรม',
+        decision: 'ตัดสินใจเลือกรอบ',
+        preparation: 'เตรียมรายชื่อ',
+        location: 'ห้อง 2',
+        original: 'วาระ จัดกิจกรรม\nตัดสินใจเลือกรอบ\nเตรียมรายชื่อ\nhttps://invalid.example',
+        truncated: false,
+      });
+    }
+    assert.equal((await meeting('unknown')).status, 401);
+    assert.equal((await meeting('web', 'f'.repeat(32))).status, 400);
+    await assert.rejects(active.meeting('bob', email, key));
+    await assert.rejects(active.meeting('alice', 'bob@step.example', key));
+    assert.doesNotMatch(
+      JSON.stringify(await active.state('alice', email)),
+      /จัดกิจกรรม|เตรียมรายชื่อ|private@example/,
+    );
     assert.equal(state.brief.unreadImportantEmails.length, 2);
     assert.equal(state.brief.dueTasks.length, 1);
     assert.equal(state.brief.dueTasks[0].overdue, true);
@@ -985,6 +1025,10 @@ test('Active scans Calendar + Gmail + Tasks for brief and prepared suggestions, 
     assert.equal(partial.lastCheck?.outcome, 'partial');
     assert.ok(partial.suggestions.some((s) => s.kind === 'meeting-prep'));
     assert.ok(partial.suggestions.some((s) => s.kind === 'task-due'));
+    await active.setEnabled('alice', email, true, { 'morning-brief': false });
+    assert.equal((await meeting('desktop')).status, 400);
+    await active.setEnabled('alice', email, false);
+    assert.equal((await meeting('web')).status, 400);
   } finally {
     server.closeAllConnections();
     server.close();

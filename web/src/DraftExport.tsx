@@ -346,6 +346,7 @@ export function DraftExport({
         {leading}
         <span className="spacer" />
         <select
+          data-word-step="format"
           aria-label="รูปแบบไฟล์"
           value={format}
           onChange={(e) => {
@@ -376,7 +377,12 @@ export function DraftExport({
             <SlidersHorizontal size={16} />
           </button>
         )}
-        <button className="primary" disabled={busy || !draft.trim()} onClick={() => void run()}>
+        <button
+          data-word-step="export"
+          className="primary"
+          disabled={busy || !draft.trim()}
+          onClick={() => void run()}
+        >
           <Download size={15} />
           ส่งออก
         </button>

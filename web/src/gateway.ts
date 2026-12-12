@@ -1112,6 +1112,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             });
           case 'assistant.run':
             return request('POST', '/api/assistant/run');
+          case 'assistant.meeting':
+            if (typeof input.id !== 'string' || !/^[a-f0-9]{32}$/.test(input.id))
+              throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/meetings/${input.id}`);
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);

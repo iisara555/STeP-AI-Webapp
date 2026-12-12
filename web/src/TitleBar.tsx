@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Ellipsis,
   FolderOpen,
   Menu,
   MessageSquareWarning,
@@ -22,6 +23,7 @@ export type MenuGroup = { label: string; items: MenuItem[]; theme?: boolean };
  * The web adds the workspace switcher next to the toggle, since tasks and files belong to a workspace.
  */
 export function TitleBar({
+  compact,
   groups,
   theme,
   onTheme,
@@ -37,6 +39,7 @@ export function TitleBar({
   onFeedback,
   presence,
 }: {
+  compact: boolean;
   groups: MenuGroup[];
   theme: Theme;
   onTheme: (theme: Theme) => void;
@@ -54,8 +57,73 @@ export function TitleBar({
   presence?: { people?: PresenceMember[] };
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => setOpen(false), [compact]);
+  const workspacePicker = (
+    <div className="titlebar-workspace">
+      <FolderOpen size={15} aria-hidden="true" />
+      <select
+        autoFocus={compact}
+        aria-label="เลือก workspace"
+        value={workspaceId}
+        onChange={(e) => {
+          onWorkspace(e.target.value);
+          setOpen(false);
+        }}
+      >
+        <option value="">พื้นที่ส่วนตัว</option>
+        {workspaces.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+          </option>
+        ))}
+      </select>
+      <button
+        className="titlebar-icon"
+        aria-label="สร้าง workspace"
+        title="สร้าง workspace"
+        onClick={() => {
+          setOpen(false);
+          onCreateWorkspace();
+        }}
+      >
+        <Plus size={15} />
+      </button>
+    </div>
+  );
+  const extraActions = (
+    <div className="titlebar-end">
+      {presence && <OnlineMembers people={presence.people} />}
+      {onFeedback && (
+        <button
+          className="titlebar-icon"
+          aria-label="แจ้งปัญหา / เสนอแนะ"
+          title="แจ้งปัญหา / เสนอแนะ"
+          onClick={() => {
+            setOpen(false);
+            onFeedback();
+          }}
+        >
+          <MessageSquareWarning size={15} />
+        </button>
+      )}
+      {onShare && (
+        <button
+          className="titlebar-icon"
+          aria-label="เชิญทีม"
+          title="เชิญทีม"
+          onClick={() => {
+            setOpen(false);
+            onShare();
+          }}
+        >
+          <Share2 size={15} />
+        </button>
+      )}
+    </div>
+  );
   return (
-    <header className="titlebar" aria-label="แถบหัวหน้าต่าง">
+    <header className={compact ? 'titlebar mobile-bar' : 'titlebar'} aria-label="แถบหัวหน้าต่าง">
       <div className="titlebar-start">
         <button
           className="titlebar-icon mobile-only"
@@ -67,18 +135,25 @@ export function TitleBar({
         </button>
         <div className="titlebar-menu">
           <button
+            ref={trigger}
             data-tour="help"
             className="titlebar-app"
-            aria-haspopup="menu"
+            aria-haspopup={compact ? 'dialog' : 'menu'}
             aria-expanded={open}
             aria-label="เมนู STeP"
             title="เมนู STeP"
             onClick={() => setOpen(!open)}
           >
-            <span className="titlebar-mark" aria-hidden="true">
-              STeP
-            </span>
-            <ChevronDown size={13} />
+            {compact ? (
+              <Ellipsis size={21} />
+            ) : (
+              <>
+                <span className="titlebar-mark" aria-hidden="true">
+                  STeP
+                </span>
+                <ChevronDown size={13} />
+              </>
+            )}
           </button>
           {open && (
             <>
@@ -90,51 +165,62 @@ export function TitleBar({
               />
               <div
                 className="titlebar-dropdown"
-                role="menu"
+                role={compact ? 'dialog' : undefined}
                 aria-label="เมนู STeP"
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setOpen(false);
+                  if (e.key === 'Escape') {
+                    setOpen(false);
+                    trigger.current?.focus();
+                  }
                 }}
               >
-                {groups.map((group, g) => (
-                  <div className="titlebar-group" role="group" aria-label={group.label} key={group.label}>
-                    <div className="titlebar-group-label">{group.label}</div>
-                    {group.items.map((item, i) => (
-                      <button
-                        key={item.id}
-                        role="menuitem"
-                        className={'titlebar-item' + (item.danger ? ' titlebar-danger' : '')}
-                        autoFocus={g === 0 && i === 0}
-                        onClick={() => {
-                          setOpen(false);
-                          item.run();
-                        }}
-                      >
-                        <span>{item.label}</span>
-                        {item.hint && <kbd>{item.hint}</kbd>}
-                      </button>
-                    ))}
-                    {group.theme && (
-                      <div className="titlebar-theme" role="group" aria-label="ธีม">
-                        <span>ธีม</span>
-                        {THEMES.map(([value, label]) => (
-                          <button
-                            key={value}
-                            role="menuitemradio"
-                            aria-checked={theme === value}
-                            className="titlebar-chip"
-                            onClick={() => {
-                              setOpen(false);
-                              onTheme(value);
-                            }}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                {compact && (
+                  <div className="mobile-workspace">
+                    {workspacePicker}
+                    {extraActions}
                   </div>
-                ))}
+                )}
+                <div role="menu" aria-label="เมนู STeP">
+                  {groups.map((group, g) => (
+                    <div className="titlebar-group" role="group" aria-label={group.label} key={group.label}>
+                      <div className="titlebar-group-label">{group.label}</div>
+                      {group.items.map((item, i) => (
+                        <button
+                          key={item.id}
+                          role="menuitem"
+                          className={'titlebar-item' + (item.danger ? ' titlebar-danger' : '')}
+                          autoFocus={!compact && g === 0 && i === 0}
+                          onClick={() => {
+                            setOpen(false);
+                            item.run();
+                          }}
+                        >
+                          <span>{item.label}</span>
+                          {item.hint && <kbd>{item.hint}</kbd>}
+                        </button>
+                      ))}
+                      {group.theme && (
+                        <div className="titlebar-theme" role="group" aria-label="ธีม">
+                          <span>ธีม</span>
+                          {THEMES.map(([value, label]) => (
+                            <button
+                              key={value}
+                              role="menuitemradio"
+                              aria-checked={theme === value}
+                              className="titlebar-chip"
+                              onClick={() => {
+                                setOpen(false);
+                                onTheme(value);
+                              }}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             </>
           )}
@@ -148,54 +234,22 @@ export function TitleBar({
         >
           <PanelLeft size={16} />
         </button>
-        <div className="titlebar-workspace">
-          <FolderOpen size={15} aria-hidden="true" />
-          <select
-            aria-label="เลือก workspace"
-            value={workspaceId}
-            onChange={(e) => onWorkspace(e.target.value)}
-          >
-            <option value="">พื้นที่ส่วนตัว</option>
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="titlebar-icon"
-            aria-label="สร้าง workspace"
-            title="สร้าง workspace"
-            onClick={onCreateWorkspace}
-          >
-            <Plus size={15} />
-          </button>
-        </div>
+        {!compact && workspacePicker}
+        {compact && workspaceId && (
+          <span className="mobile-project">{workspaces.find((w) => w.id === workspaceId)?.name}</span>
+        )}
       </div>
       {/* As on Desktop: the same quiet search field on every page; the page names itself in its own title bar. */}
-      <button className="titlebar-command" onClick={onPalette} aria-label="ค้นหางานหรือเนื้อหา">
-        <Search size={13} aria-hidden="true" />
+      <button
+        className="titlebar-command"
+        onClick={onPalette}
+        aria-label={compact ? 'ค้นหางานหรือเนื้อหา' : undefined}
+      >
+        <Search size={compact ? 19 : 13} aria-hidden="true" />
         <span>ค้นหางานหรือเนื้อหา</span>
         <kbd>{mod}K</kbd>
       </button>
-      <div className="titlebar-end">
-        {presence && <OnlineMembers people={presence.people} />}
-        {onFeedback && (
-          <button
-            className="titlebar-icon"
-            aria-label="แจ้งปัญหา / เสนอแนะ"
-            title="แจ้งปัญหา / เสนอแนะ"
-            onClick={onFeedback}
-          >
-            <MessageSquareWarning size={15} />
-          </button>
-        )}
-        {onShare && (
-          <button className="titlebar-icon" aria-label="เชิญทีม" title="เชิญทีม" onClick={onShare}>
-            <Share2 size={15} />
-          </button>
-        )}
-      </div>
+      {!compact && extraActions}
     </header>
   );
 }

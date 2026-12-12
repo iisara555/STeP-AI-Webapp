@@ -7,11 +7,13 @@ import {
   desktopSourceUrl,
   type FeatureStatus,
 } from '../../packages/harness-core/src/desktop-reference.ts';
+import { useStaffGuide } from './staff-guide.tsx';
 import { cloudMode } from './gateway.ts';
 import { saveBlob } from './host.ts';
 export function Help({ onOpen }: { onOpen: (page: string) => void }) {
   const [query, setQuery] = useState(''),
     [status, setStatus] = useState('');
+  const guide = useStaffGuide('help');
   const shown = DESKTOP_FEATURES.filter(
     (f) =>
       (!status || f.status === status) &&
@@ -26,7 +28,11 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
         </div>
       </div>
       <section className="guide-start">
+        {guide.panel}
         <h2>เริ่มทำงาน</h2>
+        <button type="button" className="primary" onClick={() => guide.open()}>
+          ถามวิธีใช้
+        </button>
         <ol>
           <li>เริ่มงานส่วนตัว หรือเลือก workspace ที่ต้องการแชร์</li>
           <li>เลือก Skill / แบบฟอร์ม และแนบเฉพาะเอกสารที่เกี่ยวข้อง</li>

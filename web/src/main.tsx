@@ -19,6 +19,7 @@ import '@fontsource/noto-sans-thai/latin-700.css';
 import './styles.css';
 import './desktop-ui.css';
 import './touch-layout.css';
+import './mobile-chat.css';
 import { App } from './App.tsx';
 import { onForeground } from './foreground.ts';
 createRoot(document.getElementById('root')!).render(

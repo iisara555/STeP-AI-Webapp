@@ -255,6 +255,36 @@ export class GoogleService {
     }
     if (invocation.write || invocation.method !== 'GET')
       throw new GatewayError('GOOGLE_OPERATION_UNSUPPORTED');
+    // The automated scan needs times and response status only. Request the description only in readMeeting.
+    if (activeReadGeneration && request.operation === 'calendar.events') {
+      const url = new URL(invocation.url);
+      url.searchParams.set(
+        'fields',
+        'nextPageToken,items(id,status,summary,start,end,transparency,attendees(self,responseStatus))',
+      );
+      return this.authorizedRead(userId, request.operation, url.href, activeReadGeneration);
+    }
+    return this.authorizedRead(userId, request.operation, invocation.url, activeReadGeneration);
+  }
+
+  /** Only the assistant may request an individual invitation. No new tool or general Google operation. */
+  readMeeting(userId: string, eventId: string, grant: string) {
+    if (!grant || !/^[a-zA-Z0-9_-]{1,1024}$/.test(eventId)) throw new GatewayError('INVALID_INPUT');
+    const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events/' + eventId);
+    url.searchParams.set(
+      'fields',
+      'id,status,summary,start,end,description,location,attendees(self,responseStatus)',
+    );
+    return this.authorizedRead(userId, 'calendar.events', url.href, grant);
+  }
+
+  private async authorizedRead(
+    userId: string,
+    operation: string,
+    url: string,
+    activeReadGeneration?: string,
+  ): Promise<unknown> {
+    const allowed = GOOGLE_OPERATION_SERVICES[operation];
     const stored = await this.file.read(userId);
     if (!stored) throw new GatewayError('GOOGLE_NOT_CONNECTED');
     if (activeReadGeneration && activeReadGeneration !== (stored.activeReadGeneration ?? stored.connectedAt))
@@ -265,7 +295,7 @@ export class GoogleService {
       throw new GatewayError('GOOGLE_SCOPE_MISSING');
     for (let attempt = 0; ; attempt++) {
       const token = await this.accessToken(userId, stored);
-      const response = await this.fetch(invocation.url, {
+      const response = await this.fetch(url, {
         headers: { authorization: `Bearer ${token}` },
         redirect: 'error',
         signal: AbortSignal.timeout(20_000),
@@ -289,7 +319,7 @@ export class GoogleService {
       try {
         const data = JSON.parse(text);
         // As Desktop: a message is decoded to its text first; raw MIME and attachment data never go further.
-        return request.operation === 'gmail.get' ? googleMailContent(data) : data;
+        return operation === 'gmail.get' ? googleMailContent(data) : data;
       } catch {
         throw new GatewayError('GOOGLE_SERVICE_ERROR');
       }

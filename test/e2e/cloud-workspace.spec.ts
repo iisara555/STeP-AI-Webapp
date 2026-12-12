@@ -95,6 +95,14 @@ test(
       if (request.method() === 'POST' && request.url().endsWith('/api/assistant/run')) {
         ran = true;
       }
+      if (request.url().includes('/assistant/meetings/')) {
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+          json: request.url().endsWith('b'.repeat(32))
+            ? { topic: 'กิจกรรมวันเปิดบ้าน', original: 'ข้อความตัวอย่าง' }
+            : { original: '' },
+        });
+      }
       if (request.url().endsWith(`/${id}/dismiss`)) dismissed = true;
       await route.fulfill({
         headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
@@ -136,10 +144,25 @@ test(
                 ],
                 brief: ran
                   ? {
-                      generatedAt: '2026-12-08T01:30:00Z',
+                      generatedAt: new Date().toISOString(),
                       dateLabel: 'อ. 8 ธ.ค.',
                       headline: 'สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ · อีเมลรออ่าน 1 ฉบับ',
-                      meetingsToday: [],
+                      meetingsToday: [
+                        {
+                          meetingKey: 'b'.repeat(32),
+                          title: 'นัดทดสอบ',
+                          start: new Date(Date.now() + 5 * 60000).toISOString(),
+                          end: new Date(Date.now() + 35 * 60000).toISOString(),
+                          allDay: false,
+                        },
+                        {
+                          meetingKey: 'c'.repeat(32),
+                          title: 'คุยงานอื่น',
+                          start: new Date(Date.now() + 20 * 60000).toISOString(),
+                          end: new Date(Date.now() + 45 * 60000).toISOString(),
+                          allDay: false,
+                        },
+                      ],
                       unreadImportantEmails: [],
                       dueTasks: [],
                       sourcesUsed: ['calendar', 'gmail'],
@@ -234,11 +257,24 @@ test(
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
 
-    await expect(page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' })).toBeVisible();
+    await page.getByRole('button', { name: isMobile ? /ประชุม.*เตรียมประชุม$/ : /^เตรียมประชุม$/ }).click();
+    const meetingDialog = page.getByRole('dialog', { name: /นัดวันนี้/ });
+    await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน', { exact: true })).toBeVisible();
+    await expect(meetingDialog.getByText(/เวลาซ้อนกัน/)).toBeVisible();
+    await meetingDialog.getByRole('button', { name: 'เตรียมคำถาม' }).click();
+    await expect(meetingDialog.getByText(/ช่วงที่นัดซ้อนกัน/)).toBeVisible();
+    await meetingDialog.getByRole('button', { name: /คุยงานอื่น/ }).click();
+    await expect(meetingDialog.getByText(/ยังไม่พบวาระ/)).toBeVisible();
+    await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveValue(/^ร่างเดิม/);
+    expect(modelRequests).toBe(0);
+    const inbox = page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' });
+    await expect(inbox).toBeVisible();
     if (isMobile) {
-      await page.getByRole('button', { name: 'เปิดเมนู' }).click();
-    }
-    await shortcut.click();
+      await expect(inbox).not.toContainText('ประชุมสังเคราะห์');
+      await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
+    } else await shortcut.click();
     await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
     await mailSwitch.click();
@@ -934,7 +970,7 @@ test('a task row can be renamed, pinned and deleted, as on Desktop', async ({ pa
 test(
   'members can open the online list next to Feedback on a tablet or phone',
   { tag: '@all-viewports' },
-  async ({ page, browser }) => {
+  async ({ page, browser, isMobile }) => {
     const other = await browser.newContext();
     try {
       await signInCloud(await other.newPage(), 'e2e-admin');
@@ -943,6 +979,7 @@ test(
       await page.goto(APP);
       const header = page.getByRole('banner', { name: 'แถบหัวหน้าต่าง' });
       const button = header.getByRole('button', { name: /^คนออนไลน์ \d+ คน$/ });
+      if (isMobile) await header.getByRole('button', { name: 'เมนู STeP' }).tap();
       const feedback = header.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' });
       await expect(feedback).toBeVisible();
       await button.click();
@@ -1182,6 +1219,54 @@ test(
   },
 );
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(
+    'mobile workspace opens with only the STeP mark and respects motion = ' + reducedMotion,
+    { tag: '@mobile' },
+    async ({ page }) => {
+      await signInCloud(page);
+      await page.emulateMedia({ colorScheme: 'dark', reducedMotion });
+      let release!: () => void;
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/api/workspaces', async (route) => {
+        await waiting;
+        await route.continue();
+      });
+      await page.goto(APP);
+      const splash = page.locator('.workspace-splash');
+      try {
+        await expect(splash.getByRole('img', { name: 'STeP' })).toBeVisible();
+        await expect(splash.getByRole('status')).toContainText('กำลังเปิดพื้นที่ทำงาน');
+        expect(
+          await splash.evaluate((element) => element.querySelector('.sr-only')!.clientWidth),
+        ).toBeLessThanOrEqual(1);
+        await page.evaluate(() => {
+          const observer = new MutationObserver(() => {
+            const mark = document.querySelector('.mobile-welcome .brand-symbol');
+            if (!mark) return;
+            document.body.dataset.moved = String(mark.getAnimations().length > 0);
+            observer.disconnect();
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
+      } finally {
+        release();
+      }
+      await expect(page.locator('.mobile-welcome .brand-symbol')).toBeVisible();
+      await expect(splash).toHaveCount(0);
+      await expect(page.locator('body')).toHaveAttribute(
+        'data-moved',
+        String(reducedMotion === 'no-preference'),
+      );
+      await expect(page.getByText('เริ่มต้นงานที่อยากทำ', { exact: true })).toHaveCount(0);
+      const input = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+      expect((await input.boundingBox())!.y).toBeGreaterThan(page.viewportSize()!.height * 0.7);
+    },
+  );
+}
+
 test(
   'iPhone sized screens keep chat controls reachable and expose task actions to touch',
   { tag: '@mobile' },
@@ -1208,13 +1293,18 @@ test(
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    const menu = page.getByRole('button', { name: 'เมนู STeP', exact: true });
+    await menu.tap();
     await page.getByRole('button', { name: 'สร้าง workspace', exact: true }).tap();
     const createProject = page.getByRole('dialog', { name: 'สร้าง workspace' });
     await createProject.getByLabel('ชื่อ workspace').fill('โครงการจาก iPhone');
     await createProject.getByRole('button', { name: 'สร้าง workspace' }).tap();
     await expect(createProject).toHaveCount(0);
+    await menu.tap();
     const selectedProject = page.getByRole('combobox', { name: 'เลือก workspace' });
     const workspaceId = await selectedProject.inputValue();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
     expect(workspaceId).toMatch(/^ws_/);
     await composer.fill('ทดสอบสำเนางานจากมือถือ');
     // Simulate Safari shrinking/panning only the visual viewport for the software keyboard.
@@ -1256,7 +1346,9 @@ test(
     await expect(page.getByRole('button', { name: 'จำสิ่งนี้' }).first()).toBeVisible({ timeout: 15000 });
     await page.getByRole('button', { name: 'ตัวเลือกงานนี้' }).tap();
     await page.getByRole('menuitem', { name: 'ทำสำเนาเป็นงานใหม่' }).tap();
+    await menu.tap();
     await expect(selectedProject).toHaveValue(workspaceId);
+    await page.keyboard.press('Escape');
     const copyTitle = page.locator('.topbar-name');
     await expect(copyTitle).toHaveText(/ทดสอบสำเนางานจากมือถือ.*\(fork\)/);
     await expect(page.locator('.message.assistant').first()).toBeVisible();
