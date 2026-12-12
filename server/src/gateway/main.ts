@@ -23,6 +23,7 @@ import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { ProfileStore } from './profiles.ts';
+import { OnboardingStore } from './onboarding.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -317,6 +318,7 @@ const server = createGateway({
   personalSkills: new PersonalSkillStore(dataRoot),
   memories: new MemoryStore(dataRoot),
   profiles,
+  onboarding: new OnboardingStore(dataRoot),
   schedules,
   // "แจ้งปัญหา / เสนอแนะ" goes to Desktop's intake unless STEP_FEEDBACK=off; STEP_FEEDBACK_URL names another one.
   ...(process.env.STEP_FEEDBACK === 'off'

@@ -54,6 +54,7 @@ import {
 export type { Page } from './routes.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
 import { DraftBook } from './drafts.ts';
+import { Tour, TOUR_VERSION } from './Tour.tsx';
 // Tool pages load on first open, so the first screen does not wait for the Desktop reference or Word export.
 const Documents = lazy(() => import('./Documents.tsx').then((m) => ({ default: m.Documents })));
 const Memories = lazy(() => import('./Memories.tsx').then((m) => ({ default: m.Memories })));
@@ -75,6 +76,7 @@ export interface ViewProps {
 }
 /** Cloud Workspace mode (ADR 0001 phase 3b) is chosen at build time; otherwise the app runs on Supabase. */
 const gateway = gatewayConfig();
+const coarsePointer = window.matchMedia('(pointer: coarse)');
 const narrow = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-height: 500px)');
 const subscribeNarrow = (onChange: () => void) => {
   narrow.addEventListener('change', onChange);
@@ -134,6 +136,9 @@ export function App() {
     [online, setOnline] = useState(navigator.onLine);
   const [fullSidebar, setFullSidebar] = useState(sidebarChoice.read()),
     [palette, setPalette] = useState(false),
+    [tour, setTour] = useState(false),
+    // The newest tour this account has seen, kept by the Gateway; undefined until read, null where none is kept.
+    [tourSeen, setTourSeen] = useState<number | null>(),
     [historyQuery, setHistoryQuery] = useState('');
   const [theme, setTheme] = useTheme();
   const zoom = useZoom();
@@ -193,6 +198,25 @@ export function App() {
       live = false;
     };
   }, [host, data?.user.id]);
+  // The first-time tour shows once per account, on any browser or phone: the Gateway keeps who has seen it.
+  useEffect(() => {
+    if (!gateway || demo || !data?.user.id) return;
+    let live = true;
+    host
+      .call<{ tour: number | null }>('onboarding.state', {})
+      .then((state) => live && setTourSeen(typeof state.tour === 'number' ? state.tour : null))
+      .catch(() => live && setTourSeen(null));
+    return () => {
+      live = false;
+    };
+  }, [host, demo, data?.user.id]);
+  useEffect(() => {
+    // Opens by itself only on the start screen, where everything it points at is in place.
+    if (typeof tourSeen !== 'number' || tourSeen >= TOUR_VERSION || page !== 'chat' || session) return;
+    setTourSeen(TOUR_VERSION);
+    setMobile(false);
+    setTour(true);
+  }, [tourSeen, page, session]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const protect = (event: BeforeUnloadEvent) => {
@@ -222,6 +246,8 @@ export function App() {
       setWorkspaceId('');
       setDialog(null);
       setError(null);
+      setTour(false);
+      setTourSeen(undefined);
     }
     setSignedIn(Boolean(next));
   }, []);
@@ -445,6 +471,19 @@ export function App() {
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
   };
   const fail = useCallback((e: unknown) => setError(e), []);
+  // Finished or skipped both count as seen; a failed save only means the tour may show once more.
+  const closeTour = useCallback(() => {
+    setTour(false);
+    if (gateway && !demo) void host.call('onboarding.seen', { tour: TOUR_VERSION }).catch(() => undefined);
+  }, [host, demo]);
+  // Replaying starts from the start screen, where every step has its target.
+  const startTour = () => {
+    setPalette(false);
+    setSession(null);
+    setSkill(null);
+    changePage('chat');
+    setTour(true);
+  };
   const account = gateway && !demo && signedIn && data ? data.user.id + ':' + authGeneration : undefined;
   const assistant = useActiveAssistant(host, account, fail);
   useEffect(() => {
@@ -918,6 +957,7 @@ export function App() {
                   theme={theme}
                   onTheme={setTheme}
                   onLogout={() => void logout()}
+                  onTour={gateway && !demo ? startTour : undefined}
                   onTenantChange={(id) => {
                     if (id === tenant) return;
                     protectDrafts(() => {
@@ -1087,6 +1127,16 @@ export function App() {
           </footer>
         </Modal>
       )}
+      {tour && (
+        <Tour
+          context={{
+            receipt: pageAvailable('receipt'),
+            feedback: Boolean(intake),
+            touch: coarsePointer.matches,
+          }}
+          onClose={closeTour}
+        />
+      )}
       {palette && (
         <CommandPalette
           data={data}
@@ -1095,6 +1145,7 @@ export function App() {
           onClose={() => setPalette(false)}
           onNew={newTask}
           onTheme={setTheme}
+          onTour={gateway && !demo ? startTour : undefined}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');

@@ -8,12 +8,18 @@
 - แก้: React แยก chunk (หน้าแรก −31% gzip), รูปจองขนาด, แชตยาวแสดงทีละชุด (มือถือเปิด 300 ข้อความ 4.8→2.2 s, CLS 0.58→0.02), โหลดตัว render markdown ล่วงหน้า, คำถามแรกขึ้นทันที, top bar มือถือสูงคงที่, ใช้สถานะ run ซ้ำขณะ SSE ต่ออยู่ (API ต่อคำถาม −23%), sign-in ที่ถูกต้องไม่โดนล็อกเพราะคนอื่นใส่ token ผิด + อ่าน `X-Forwarded-For` หลัง proxy loopback, `stats()` นับ `starts`/`evictions`, template nginx (`deploy/production/nginx.conf`: gzip, limit ต่อ session)
 - แก้คอขวดในโค้ดต่อ (เจ้าของขอ 06:39 UTC): runtime บันทึกประวัติแชตเป็นไฟล์ (`conversation-history/`, 0600) และ Gateway อ่านไฟล์นั้นเมื่อ Workspace หยุดอยู่ จึงเปิดแชตเก่าโดยไม่ปลุก runtime (cloud เพดาน 3: `GET messages` P95 4,711→4 ms, API P95 911→29 ms), เปิดแอปแล้วเริ่ม Workspace แรกไว้ก่อนเมื่อ runtime ยังไม่ถึง 80% ของเพดาน (`STEP_RUNTIME_PREWARM_PERCENT`, 0 = ปิด, ไม่ไล่ใครออก), log `runtimes running=… starts= evictions= history-reads= prewarms=` นาทีละครั้งเมื่อค่าเปลี่ยน, คำตอบยาวระหว่าง stream วาดห่างขึ้นตามความยาว (มือถือ long task รวม 1.32→0.89–1.05 s) การสร้างแชตใหม่เมื่อเกินเพดานยังรอ cold start จึงยังต้องตั้งเพดาน ≥ คนที่ใช้งาน
 - ร่างเอกสารและแผนของแชตเก่าก็อ่านจากไฟล์เดียวกัน (`{messages, draft, plan}`) เพราะการเปิดแชตอ่าน draft ด้วย client ทดสอบส่ง GET ที่โดนตัดบน connection ใหม่แบบ browser ผล ik-node-01 100 คน: เพดาน 50 → 8/8, API P95 958→11 ms; เพดาน 100 → 8/8, ไม่มีการไล่ออก, TTFT P95 2.0 s เจ้าของพิมพ์อนุมัติให้ production ใช้เพดาน 100 (2026-12-12 08:54 UTC, backup `gateway-host.env.bak-20261212-cap100`)
-- ยังไม่ deploy อะไรจากชุดนี้ nginx จริงยังไม่มี gzip การเปลี่ยน production ต้องให้เจ้าของอนุมัติ ไม่ได้ทดสอบ AI จริง/Funnel/OCR/ASR ภายใต้โหลด
+- Deploy แล้ว 2026-12-12 09:53 UTC (`491bfcb`, เจ้าของพิมพ์อนุมัติ) nginx จริงยังไม่มี gzip การเปลี่ยน production ต้องให้เจ้าของอนุมัติ ไม่ได้ทดสอบ AI จริง/Funnel/OCR/ASR ภายใต้โหลด
 
 ## 2026-12-11 · Load test ของ Gateway โดยไม่ใช้เครดิต AI
 
 - `server/src/load-test.ts` (`npm run gateway:load-test`): Gateway แยกบน loopback + ข้อมูลชั่วคราว + บัญชีสังเคราะห์ + AI จำลองที่ stream ตามความเร็วที่ตั้ง, ผู้ใช้เพิ่มทีละขั้น, รายงานต่อขั้น (error ตาม code, เวลาตอบ p50/p95, runtime, RAM, CPU), หยุดด้วยไฟล์/Ctrl+C/RAM เหลือน้อย วิธีใช้ใน [load-test.md](load-test.md)
 - ทดลองในเครื่อง cloud (bwrap, เพดาน 4): 2 คนผ่านหมด, 6 คนได้ `RUNTIME_CAPACITY` ตามเพดาน
+
+## 2026-12-11 · ทัวร์แนะนำครั้งแรกสำหรับคนใหม่ (draft)
+
+- เจ้าของขอ first-time tour บนเว็บ เพราะพนักงาน @step.cmu.ac.th เข้าได้เองแล้ว `web/src/Tour.tsx` ใช้รูปแบบ spotlight เดียวกับทัวร์ของ Desktop (`harness/desktop/src/tour.tsx`) และ CSS ของ Desktop ผ่าน `scripts/sync-chat-styles.mjs` (เพิ่ม `onboarding.css` + `.tour*` ใน `desktop-ui.css`) 6 ขั้น: ต้อนรับ + ความเป็นส่วนตัว, กล่องพิมพ์, แนบไฟล์, Skill, ผู้ช่วยเบิกจ่าย (เฉพาะคนที่เปิดหน้านี้ได้), เมนู STeP บนมือถือขั้นที่ชี้เครื่องมือในแถบข้างจะชี้ปุ่มเมนูแทน คำแนะนำคีย์บอร์ดแสดงเฉพาะเครื่องที่มีคีย์บอร์ด
+- เปิดเองครั้งเดียวต่อบัญชี: Gateway เก็บ `users/<id>/onboarding.json` (0600) ผ่าน `GET/PUT /api/onboarding` (`server/src/gateway/onboarding.ts`) ข้ามหรือดูจบนับว่าเห็นแล้ว เวอร์ชันเก่าไม่ทับเวอร์ชันใหม่ (`TOUR_VERSION`) Gateway ที่ไม่มี store ตอบ `tour: null` แล้วเว็บไม่เปิดเอง โหมด Supabase/ตัวอย่างไม่เปิดเอง ดูอีกครั้งได้ที่ การตั้งค่า › บัญชีและองค์กร และ Ctrl+K
+- คีย์บอร์ด ← → Esc, Tab วนในการ์ด, focus กลับที่เดิมเมื่อปิด, `role=dialog` + `aria-live` อ่านขั้นที่เปลี่ยน, axe ไม่พบปัญหา ทดสอบ `server/test/gateway-onboarding.test.ts` และ `test/e2e/first-time-tour.spec.ts` (คอม + มือถือ) บัญชีทดสอบเดิมใน e2e Gateway ถูกตั้งว่าเห็นทัวร์แล้ว ยังไม่ deploy ยังไม่ได้ลองบนมือถือจริง
 
 ## 2026-12-11 · เข้าเว็บได้ทั้งโดเมนโดยไม่ต้องเชิญ
 

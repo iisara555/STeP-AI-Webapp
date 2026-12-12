@@ -1,0 +1,45 @@
+// What a person has already been shown on first use ("ทัวร์แนะนำ"), kept with their account so the tour shows once
+// per person on any browser or phone, not once per browser. One small file per person (<dataRoot>/users/<id>/).
+import { z } from 'zod';
+import { UserJsonFile } from './user-json.ts';
+
+const Stored = z.object({
+  /** The newest tour version the person finished or skipped, and when. */
+  tour: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
+});
+type Stored = z.infer<typeof Stored>;
+
+/** Body of PUT /api/onboarding: the tour version the person has now seen. */
+export const SeenTour = z.object({ tour: z.number().int().min(1).max(1000) }).strict();
+
+export type OnboardingState = { tour: number };
+
+export class OnboardingStore {
+  private readonly file: UserJsonFile<Stored>;
+
+  constructor(
+    dataRoot: string,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.file = new UserJsonFile(
+      dataRoot,
+      'onboarding.json',
+      (raw) => Stored.catch({}).parse(raw),
+      () => ({}),
+    );
+  }
+
+  /** 0 means the person has never seen a tour. */
+  async state(userId: string): Promise<OnboardingState> {
+    return { tour: (await this.file.read(userId)).tour?.version ?? 0 };
+  }
+
+  /** Records that the person saw this tour version; an older version never replaces a newer one. */
+  async seeTour(userId: string, version: number): Promise<OnboardingState> {
+    await this.file.change(userId, (stored) => {
+      if ((stored.tour?.version ?? 0) < version)
+        stored.tour = { version, at: new Date(this.now()).toISOString() };
+    });
+    return this.state(userId);
+  }
+}

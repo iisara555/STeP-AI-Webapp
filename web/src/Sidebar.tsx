@@ -414,6 +414,7 @@ export function Sidebar({
         {listedTools.map((t) => (
           <button
             key={t.id}
+            data-tour={t.id}
             className={page === t.id ? 'nav-active' : ''}
             aria-current={page === t.id ? 'page' : undefined}
             onClick={() => onPage(t.id)}
@@ -465,6 +466,7 @@ function RailButton({
   label,
   size = 17,
   className = '',
+  tour,
   current,
   onClick,
 }: {
@@ -473,6 +475,8 @@ function RailButton({
   label: string;
   size?: number;
   className?: string;
+  /** Marks the button for the first-time tour. */
+  tour?: string;
   current?: boolean;
   onClick: () => void;
 }) {
@@ -482,6 +486,7 @@ function RailButton({
   const stop = () => icon.current?.stopAnimation();
   return (
     <button
+      data-tour={tour}
       className={'rail-button ' + className + (current ? ' nav-active' : '')}
       aria-current={current ? 'page' : undefined}
       aria-label={label}
@@ -541,6 +546,7 @@ export function SidebarRail({
               icon={t.motion}
               still={t.icon}
               label={t.label}
+              tour={t.id}
               current={page === t.id}
               onClick={() => onPage(t.id)}
             />

@@ -31,6 +31,7 @@ import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } fr
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
+import { SeenTour, type OnboardingStore } from './onboarding.ts';
 import type { SkillLibrary } from './skills.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
@@ -75,6 +76,8 @@ export type GatewayOptions = {
   memories?: MemoryStore;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
+  /** Whether each person has seen the first-time tour; without it the web never opens the tour by itself. */
+  onboarding?: OnboardingStore;
   /** Receipt checks with the organization's Thai OCR; without it the receipt routes answer NOT_FOUND. */
   receipts?: ReceiptService;
   /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
@@ -365,6 +368,7 @@ export function createGateway(options: GatewayOptions) {
     files,
     memories,
     profiles,
+    onboarding,
     receipts,
     meetingAudio,
     schedules,
@@ -1945,6 +1949,20 @@ export function createGateway(options: GatewayOptions) {
       /^\/api\/brief$/,
       async ({ req, who }) =>
         briefService().settings(who.userId, parseBody(BriefSettings, await readJson(req))),
+    ],
+    // tour: null tells the web this server keeps no record, so the tour does not open by itself.
+    [
+      'GET',
+      /^\/api\/onboarding$/,
+      async ({ who }) => (onboarding ? await onboarding.state(who.userId) : { tour: null }),
+    ],
+    [
+      'PUT',
+      /^\/api\/onboarding$/,
+      async ({ req, who }) => {
+        if (!onboarding) throw new GatewayError('NOT_FOUND');
+        return onboarding.seeTour(who.userId, parseBody(SeenTour, await readJson(req)).tour);
+      },
     ],
     ['GET', /^\/api\/profile$/, async ({ who }) => (profiles ? await profiles.get(who.userId) : null)],
     [

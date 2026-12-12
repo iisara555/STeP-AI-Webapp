@@ -33,6 +33,7 @@ export function CommandPalette({
   onNew,
   onTheme,
   onSearchAll,
+  onTour,
   onPage,
   onSkill,
   onSession,
@@ -44,6 +45,8 @@ export function CommandPalette({
   onNew: () => void;
   onTheme: (theme: Theme) => void;
   onSearchAll: (query: string) => void;
+  /** Replays the first-time tour, where this app keeps one (Desktop: "ดูทัวร์แนะนำอีกครั้ง"). */
+  onTour?: () => void;
   onPage: (page: string) => void;
   onSkill: (skill: Skill) => void;
   onSession: (session: Conversation) => void;
@@ -77,6 +80,7 @@ export function CommandPalette({
           hint: HINTS[id],
           run: () => onPage(id),
         })),
+      ...(onTour ? [{ id: 'tour', group: 'คำสั่ง', label: 'ดูทัวร์แนะนำอีกครั้ง', run: onTour }] : []),
       ...(
         [
           ['system', 'ธีมตามระบบ'],
