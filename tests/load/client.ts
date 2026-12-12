@@ -40,7 +40,7 @@ export class LoadClient {
     const started = performance.now();
     const payload = options.raw ?? (body === undefined ? undefined : Buffer.from(JSON.stringify(body)));
     try {
-      const send = () =>
+      const send = (fresh = false) =>
         new Promise<{
           status: number;
           data: Buffer;
@@ -50,7 +50,7 @@ export class LoadClient {
             this.baseUrl + path,
             {
               method,
-              agent: this.agent,
+              agent: fresh ? false : this.agent,
               timeout: options.timeoutMs ?? 30_000,
               headers: {
                 origin: this.origin,
@@ -81,11 +81,12 @@ export class LoadClient {
           );
           req.end(payload);
         });
-      // The Gateway closes connections idle for 5 s; one picked up as it closes is sent again on a new one.
+      // The Gateway closes connections idle for 5 s; a GET that picked one up as it closed is sent again on a new
+      // connection, as browsers do. Not from the pool: under full CPU the next pooled socket can be just as stale.
       const response = await send().catch((error: NodeJS.ErrnoException & { reused?: boolean }) => {
         if (method !== 'GET' || !error.reused || error.code !== 'ECONNRESET') throw error;
         this.resent++;
-        return send();
+        return send(true);
       });
       const setCookie = response.headers['set-cookie']?.find((c) => c.startsWith('step_session='));
       if (setCookie) {
