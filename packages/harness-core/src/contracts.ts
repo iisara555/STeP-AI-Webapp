@@ -108,6 +108,8 @@ export interface Conversation {
   status?: string;
   /** Cloud Workspace: pinned to the top of the task list, as on Desktop. */
   pinned?: boolean;
+  /** Cloud Workspace: the task has a saved draft. Its list carries this flag, not the draft text. */
+  has_draft?: boolean;
 }
 export interface SourceRef {
   id: string;

@@ -29,6 +29,7 @@ import { GoogleService } from '../server/src/gateway/google.ts';
 import { MorningBriefService } from '../server/src/gateway/morning-brief.ts';
 import { createServer, type Server } from 'node:http';
 import { uploadFile } from '../web/src/uploads.ts';
+import { hasDraft } from '../web/src/drafts.ts';
 import { RuntimeManager } from '../server/src/workspace/manager.ts';
 import { heldDriver } from '../server/test/support/held-driver.ts';
 import { SessionStore } from '../server/src/gateway/sessions.ts';
@@ -335,6 +336,10 @@ test('a drafting task keeps its draft in the Workspace and names its document to
       draft: 'ชื่อโครงการ: จ้างทำความสะอาด (ข้อมูลสังเคราะห์)',
     });
     assert.deepEqual([saved.id, saved.tenant_id, saved.version], [task.id, CLOUD_TENANT, 2]);
+    // The task list carries no draft text, only the flag that puts Desktop's document icon after the task's name.
+    const listed = (await host.call<Snapshot>('snapshot')).sessions.find((s) => s.id === task.id)!;
+    assert.deepEqual([listed.draft, listed.has_draft, hasDraft(listed)], ['', true, true]);
+    assert.equal(hasDraft(saved), true);
     // A save made on an older version reads as the web's own conflict, so the chat says what to do.
     await assert.rejects(
       () => host.call('session.draft', { tenant: CLOUD_TENANT, id: task.id, version: 1, draft: 'เก่า' }),

@@ -260,6 +260,7 @@ const isTaskId = (id: unknown): id is string =>
 /** The Workspace counts draft revisions from 0; the web's conversation version starts at 1. */
 const draftFields = (draft: GatewayDraft) => ({
   draft: draft.text,
+  has_draft: Boolean(draft.text.trim()),
   version: draft.revision + 1,
   draft_document: draft.document,
   draft_versions: draft.versions,
@@ -643,6 +644,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 updatedAt?: string;
                 pinned?: boolean;
                 claimPacketId?: string;
+                hasDraft?: boolean;
               }[]
             >('GET', `/api/workspaces/${ws.id}/conversations`),
           ),
@@ -668,6 +670,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           title: c.title || 'เริ่มงานใหม่',
           version: 1,
           draft: '',
+          // The list carries no draft text; the flag shows Desktop's document icon until the task is opened.
+          has_draft: c.hasDraft === true,
           created_at: c.updatedAt ?? list[i].createdAt,
           ...(c.status ? { status: c.status } : {}),
           ...(c.pinned ? { pinned: true } : {}),

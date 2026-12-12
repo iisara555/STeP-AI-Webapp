@@ -10,6 +10,10 @@ type Draft = {
   saving: boolean;
 };
 
+/** Whether a task has a saved draft: Cloud task lists say so with a flag, other rows carry the draft itself. */
+export const hasDraft = (session: Pick<Conversation, 'draft' | 'has_draft'>) =>
+  session.has_draft ?? Boolean(session.draft.trim());
+
 export const draftDirty = (draft: Readonly<Draft>) =>
   draft.text !== draft.savedText || draft.document !== draft.savedDocument;
 const fromSession = (session: Conversation): Draft => ({

@@ -104,12 +104,16 @@ export async function readConversationIndex(dataRoot: string, userId: string, wo
       (c): c is ConversationSummary =>
         typeof c?.id === 'string' && typeof c.title === 'string' && typeof c.status === 'string',
     )
-    .map(({ id, title, status, updatedAt, pinned }) => ({
+    .map(({ id, title, status, updatedAt, pinned, claimPacketId, hasDraft }) => ({
       id,
       title,
       status,
       ...(typeof updatedAt === 'string' ? { updatedAt } : {}),
       ...(pinned === true ? { pinned } : {}),
+      // A stopped Workspace lists the same as a running one: claim chats stay out of the task list, drafts keep
+      // their icon.
+      ...(typeof claimPacketId === 'string' && claimPacketId ? { claimPacketId } : {}),
+      ...(hasDraft === true ? { hasDraft } : {}),
     }));
 }
 
