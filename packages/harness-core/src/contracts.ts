@@ -227,7 +227,14 @@ export type ActiveAssistantBrief = {
   generatedAt: string;
   dateLabel: string;
   headline: string;
-  meetingsToday: { title: string; start: string; end: string; allDay: boolean; waiting?: boolean }[];
+  meetingsToday: {
+    meetingKey?: string;
+    title: string;
+    start: string;
+    end: string;
+    allDay: boolean;
+    waiting?: boolean;
+  }[];
   unreadImportantEmails: {
     id: string;
     subject: string;

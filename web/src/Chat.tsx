@@ -79,6 +79,8 @@ import {
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
+import { useStaffGuide } from './staff-guide.tsx';
+import { HomeIntro, WaitingTasks, type HomeAssistant } from './home-intro.tsx';
 import { draftDirty, type DraftBook } from './drafts.ts';
 import type { DraftImage, prepareDraftImage } from './draft-images.ts';
 import { History } from 'lucide-react';
@@ -200,6 +202,8 @@ export function Chat({
   assistantDraft,
   consumeAssistantDraft,
   assistantHome,
+  homeAssistant,
+  tasks,
   onPrepare,
   artifactSlot,
   drafts,
@@ -221,6 +225,8 @@ export function Chat({
   assistantDraft?: string;
   consumeAssistantDraft: () => void;
   assistantHome?: ReactNode;
+  homeAssistant: HomeAssistant;
+  tasks: Conversation[];
   onPrepare: (
     work: PreparedWork,
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
@@ -232,6 +238,9 @@ export function Chat({
     [run, setRun] = useState<Run | null>(null),
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false);
+  const guide = useStaffGuide(session?.id ?? '');
+  // In-memory only, scoped to this mounted chat and workspace. Never restore files or approvals.
+  const unsent = useRef(new Map<string, string>());
   const [localModel, setLocalModel] = useState<string | null>(null);
   useEffect(() => {
     if (!cloud) return;
@@ -432,6 +441,15 @@ export function Chat({
   }, [assistantDraft, consumeAssistantDraft, session]);
 
   const navigation = useRef(0);
+  const previousTask = useRef(session?.id);
+  useEffect(() => {
+    const previous = previousTask.current;
+    previousTask.current = session?.id;
+    if (previous === session?.id) return;
+    if (previous && text && tasks.some((s) => s.id === previous)) unsent.current.set(previous, text);
+    else unsent.current.delete(previous ?? '');
+    if (!previous && text && !prepared) unsent.current.set('', text);
+  }, [session?.id, prepared, tasks, text]);
   useEffect(() => {
     const generation = ++navigation.current;
     return () => {
@@ -444,7 +462,7 @@ export function Chat({
     setMessages([]);
     setRun(null);
     setBusy(Boolean(handoff?.submit));
-    setText(handoff ? handoff.text : '');
+    setText(handoff ? handoff.text : (unsent.current.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
     setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
@@ -735,6 +753,10 @@ export function Chat({
   const send = async () => {
     if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
       return;
+    if (!attached.length && !documents.length && !skill && guide.ask(text)) {
+      setText('');
+      return;
+    }
     // Photos and scanned PDF pages go to the AI as pictures, as on Desktop (the organization's reader reads them).
     const pictureFiles = cloud ? attached.flatMap((f) => (f.file ? [f.file] : [])) : [];
     let images: VisionImage[] = [];
@@ -943,6 +965,7 @@ export function Chat({
 
   return (
     <div className="chat-layout">
+      {guide.panel}
       <div
         className="conversation-col"
         onDragEnter={(event) => {
@@ -1122,7 +1145,17 @@ export function Chat({
             </div>
             {session && (
               <div className="topbar-actions">
-                <button className="quiet" onClick={() => setDraftOpen((v) => !v)} aria-pressed={draftOpen}>
+                {!home && (
+                  <button type="button" className="quiet staff-how" onClick={() => guide.open()}>
+                    ถามวิธีใช้
+                  </button>
+                )}
+                <button
+                  data-word-step={draftOpen ? undefined : 'open'}
+                  className="quiet"
+                  onClick={() => setDraftOpen((v) => !v)}
+                  aria-pressed={draftOpen}
+                >
                   <FileText size={16} />
                   {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
                 </button>
@@ -1208,11 +1241,12 @@ export function Chat({
           </div>
           <div className="composer-area">
             {home && (
-              <div className="welcome">
-                {/* Same opening as STeP Desktop: a centred greeting and one question, no side art. */}
-                <p className="welcome-greeting">{greeting}</p>
-                <h1>เริ่มจากเรื่องไหนดี</h1>
-              </div>
+              <HomeIntro assistant={homeAssistant} guide={guide.open}>
+                <div className="welcome">
+                  <p className="welcome-greeting">{greeting}</p>
+                  <h1>เริ่มจากเรื่องไหนดี</h1>
+                </div>
+              </HomeIntro>
             )}
             {session?.id &&
               questions
@@ -1585,6 +1619,7 @@ export function Chat({
                     </button>
                   ))}
                 </div>
+                <WaitingTasks tasks={tasks.filter((s) => s.id !== session?.id)} open={setSession} />
                 {assistantHome}
                 <details className="welcome-tools">
                   <summary>ตัวช่วยเริ่มงาน</summary>

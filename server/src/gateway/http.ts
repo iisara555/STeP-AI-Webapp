@@ -1854,6 +1854,11 @@ export function createGateway(options: GatewayOptions) {
         return assistantService().setEnabled(who.userId, who.email, enabled, automations);
       },
     ],
+    [
+      'POST',
+      /^\/api\/assistant\/meetings\/([a-f0-9]{32})$/,
+      async ({ who, params: [key] }) => assistantService().meeting(who.userId, who.email, key),
+    ],
     ['POST', /^\/api\/assistant\/run$/, async ({ who }) => assistantService().runNow(who.userId, who.email)],
     [
       'POST',
@@ -2335,6 +2340,7 @@ export function createGateway(options: GatewayOptions) {
         (['GET', 'PUT'].includes(req.method ?? '') && url.pathname === '/api/assistant') ||
         (req.method === 'POST' &&
           (url.pathname === '/api/assistant/run' ||
+            /^\/api\/assistant\/meetings\/[a-f0-9]{32}$/.test(url.pathname) ||
             /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname)));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
         who = await options.authenticateAssistantDesktop(req.headers.authorization);

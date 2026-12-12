@@ -868,6 +868,18 @@ export function App() {
                   consumePrepared={consumePrepared}
                   assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
                   consumeAssistantDraft={consumeAssistantDraft}
+                  homeAssistant={{
+                    activity: mascotActivity,
+                    brief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    read: (id) => host.call('assistant.meeting', { id }),
+                  }}
+                  tasks={sessions}
                   assistantHome={
                     <AssistantHomeStrip
                       state={assistant.state}

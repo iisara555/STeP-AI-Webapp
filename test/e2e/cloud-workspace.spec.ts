@@ -95,6 +95,14 @@ test(
       if (request.method() === 'POST' && request.url().endsWith('/api/assistant/run')) {
         ran = true;
       }
+      if (request.url().includes('/assistant/meetings/')) {
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+          json: request.url().endsWith('b'.repeat(32))
+            ? { topic: 'กิจกรรมวันเปิดบ้าน', original: 'ข้อความตัวอย่าง' }
+            : { original: '' },
+        });
+      }
       if (request.url().endsWith(`/${id}/dismiss`)) dismissed = true;
       await route.fulfill({
         headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
@@ -136,10 +144,25 @@ test(
                 ],
                 brief: ran
                   ? {
-                      generatedAt: '2026-12-08T01:30:00Z',
+                      generatedAt: new Date().toISOString(),
                       dateLabel: 'อ. 8 ธ.ค.',
                       headline: 'สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ · อีเมลรออ่าน 1 ฉบับ',
-                      meetingsToday: [],
+                      meetingsToday: [
+                        {
+                          meetingKey: 'b'.repeat(32),
+                          title: 'นัดทดสอบ',
+                          start: new Date(Date.now() + 5 * 60000).toISOString(),
+                          end: new Date(Date.now() + 35 * 60000).toISOString(),
+                          allDay: false,
+                        },
+                        {
+                          meetingKey: 'c'.repeat(32),
+                          title: 'คุยงานอื่น',
+                          start: new Date(Date.now() + 20 * 60000).toISOString(),
+                          end: new Date(Date.now() + 45 * 60000).toISOString(),
+                          allDay: false,
+                        },
+                      ],
                       unreadImportantEmails: [],
                       dueTasks: [],
                       sourcesUsed: ['calendar', 'gmail'],
@@ -234,6 +257,18 @@ test(
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
 
+    await page.getByRole('button', { name: 'เตรียมประชุม', exact: true }).click();
+    const meetingDialog = page.getByRole('dialog', { name: /นัดวันนี้/ });
+    await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน', { exact: true })).toBeVisible();
+    await expect(meetingDialog.getByText(/เวลาซ้อนกัน/)).toBeVisible();
+    await meetingDialog.getByRole('button', { name: 'เตรียมคำถาม' }).click();
+    await expect(meetingDialog.getByText(/ช่วงที่นัดซ้อนกัน/)).toBeVisible();
+    await meetingDialog.getByRole('button', { name: /คุยงานอื่น/ }).click();
+    await expect(meetingDialog.getByText(/ยังไม่พบวาระ/)).toBeVisible();
+    await expect(meetingDialog.getByText('กิจกรรมวันเปิดบ้าน')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(composer).toHaveValue(/^ร่างเดิม/);
+    expect(modelRequests).toBe(0);
     await expect(page.getByRole('region', { name: 'สรุปจากผู้ช่วยของฉัน' })).toBeVisible();
     if (isMobile) {
       await page.getByRole('button', { name: 'เปิดเมนู' }).click();

@@ -1,0 +1,326 @@
+.staff-welcome {
+  display: flex;
+  position: relative;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.staff-welcome .welcome {
+  min-width: 0;
+}
+.staff-welcome h1 {
+  position: relative;
+  width: fit-content;
+  overflow-wrap: anywhere;
+}
+.staff-welcome h1::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -5px;
+  width: 36%;
+  height: 8px;
+  border-top: 4px solid var(--accent);
+  border-radius: 50%;
+  transform: rotate(-4deg);
+  pointer-events: none;
+}
+.staff-invite {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 43%;
+  gap: var(--space-2);
+  margin-bottom: 2px;
+}
+button.staff-companion {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.staff-companion span:last-child:not(.assistant-mascot-stage) {
+  margin-bottom: var(--space-2);
+}
+.staff-companion:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+button.staff-meeting-label {
+  font-size: var(--text-sm);
+  color: var(--accent-ink);
+  border: 0;
+  background: var(--accent-soft);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  white-space: normal;
+}
+.staff-dialog {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(440px, 100vw);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100%;
+  padding: 0;
+  color: var(--text);
+  background: var(--paper);
+  border: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: 0 8px 44px var(--shadow-popover);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.staff-dialog[open] {
+  display: block;
+}
+.staff-dialog::backdrop {
+  background: rgb(20 16 10 / 18%);
+}
+.staff-dialog > header,
+.staff-lead,
+.staff-instruction {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.staff-dialog > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-3) var(--space-5);
+}
+.staff-dialog > header button {
+  font-size: 22px;
+  min-width: 42px;
+}
+.staff-guide-body {
+  padding: var(--space-6);
+  line-height: 1.75;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.staff-guide-body input {
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+}
+.staff-lead > div {
+  min-width: 0;
+}
+.staff-lead strong,
+.staff-lead small {
+  display: block;
+}
+.staff-guide-body small,
+.staff-meeting dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.staff-guide-body h3 {
+  font-size: var(--text-base);
+  margin: var(--space-3) 0;
+}
+.staff-guide-body article > button {
+  width: 100%;
+  padding: var(--space-3);
+}
+.staff-guide-body ol {
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.staff-guide-body ol li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+.staff-guide-body ol li::before {
+  content: counter(step);
+  border-radius: 50%;
+  text-align: center;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  line-height: 30px;
+  height: 30px;
+}
+.staff-guide-body ol li:first-child::before {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.staff-topic-list button.quiet,
+.staff-pending button {
+  display: flex;
+  width: 100%;
+  gap: var(--space-3);
+  justify-content: space-between;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: var(--space-3) var(--space-1);
+  background: transparent;
+  color: var(--text);
+  white-space: normal;
+  line-height: 1.65;
+}
+.staff-topic-list button.quiet:hover,
+.staff-pending button:hover {
+  background: var(--hover);
+}
+.staff-pending {
+  margin-top: var(--space-7);
+}
+.staff-pending h2 {
+  font-size: var(--text-base);
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  padding: var(--space-3) 0;
+}
+.staff-pending small {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+}
+.staff-pending strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.staff-pending span {
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-3);
+}
+.staff-tip {
+  background: var(--accent-soft);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin: var(--space-4) 0;
+  line-height: 1.7;
+}
+.staff-tip p {
+  margin: 0;
+}
+.staff-slots {
+  display: flex;
+  flex-flow: row nowrap;
+  overflow-x: auto;
+  gap: var(--space-2);
+  padding: var(--space-1);
+}
+.staff-slots button {
+  flex-shrink: 0;
+  max-width: 90%;
+  white-space: normal;
+  text-align: left;
+}
+.staff-slots [aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.staff-meeting h2 {
+  font-size: var(--text-xl);
+  margin: 0;
+}
+.staff-meeting dl div {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+.staff-meeting dd {
+  margin: 0;
+}
+.staff-meeting details > p {
+  white-space: pre-wrap;
+  max-height: 32vh;
+  overflow: auto;
+}
+.staff-meeting summary {
+  cursor: pointer;
+}
+.staff-conflict {
+  color: var(--danger);
+  font-weight: 600;
+}
+.staff-instruction {
+  position: fixed;
+  top: 14%;
+  left: var(--space-3);
+  max-width: min(340px, 90vw);
+  z-index: 60;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 32px var(--shadow-popover);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  flex-wrap: wrap;
+}
+.staff-instruction span {
+  width: 100%;
+  line-height: 1.6;
+}
+[data-word-step].staff-point {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+@media (max-width: 760px) {
+  .staff-pending {
+    display: none;
+  }
+  .staff-invite {
+    max-width: 34%;
+    gap: 0;
+  }
+  .staff-companion .assistant-mascot-stage {
+    max-width: 68px;
+    max-height: 50px;
+  }
+  button.staff-meeting-label {
+    font-size: var(--text-xs);
+    padding: var(--space-1);
+  }
+  .staff-guide-body {
+    padding: var(--space-4);
+  }
+  .staff-how {
+    font-size: var(--text-xs);
+    flex-shrink: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .staff-dialog[open] {
+    animation: staff-in var(--motion) var(--ease-out);
+  }
+  @keyframes staff-in {
+    from {
+      transform: translateX(12px);
+      opacity: 0;
+    }
+  }
+}
