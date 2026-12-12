@@ -210,7 +210,7 @@ export function Chat({
   consumeAssistantDraft,
   assistantHome,
   homeAssistant,
-  tasks,
+  tasks = [],
   onPrepare,
   artifactSlot,
   drafts,
@@ -232,8 +232,8 @@ export function Chat({
   assistantDraft?: string;
   consumeAssistantDraft: () => void;
   assistantHome?: ReactNode;
-  homeAssistant: HomeAssistant;
-  tasks: Conversation[];
+  homeAssistant?: HomeAssistant;
+  tasks?: Conversation[];
   onPrepare: (
     work: PreparedWork,
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
@@ -416,8 +416,14 @@ export function Chat({
   const denyRead = (error: unknown, id: string) => {
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
-    if (code === 'UNAUTHENTICATED') drafts.clear();
-    else drafts.forget(id);
+    if (code === 'UNAUTHENTICATED') {
+      drafts.clear();
+      unsent.current.clear();
+    } else {
+      drafts.forget(id);
+      unsent.current.delete(id);
+    }
+    if (code === 'UNAUTHENTICATED' || currentSession.current === id) setText('');
     setDraftOpen(false);
     setSession((current) => (current?.id === id ? null : current));
   };

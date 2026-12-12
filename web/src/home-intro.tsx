@@ -58,7 +58,7 @@ export function HomeIntro({
   guide,
 }: {
   children: ReactNode;
-  assistant: HomeAssistant;
+  assistant?: HomeAssistant;
   guide: () => void;
 }) {
   const [now, setNow] = useState(Date.now);
@@ -75,7 +75,7 @@ export function HomeIntro({
       document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
-  const slots = upcoming(assistant.brief, now);
+  const slots = upcoming(assistant?.brief, now);
   const next = slots[0];
   const meeting = slots.find((m) => m.meetingKey === key);
   useEffect(() => {
@@ -101,7 +101,7 @@ export function HomeIntro({
           <LiveMascotStage
             width={100}
             height={73}
-            activity={greet ? 'greeting' : next ? 'alert' : assistant.activity}
+            activity={greet ? 'greeting' : next ? 'alert' : assistant?.activity}
           />
           {!next && <span>{'ถามวิธีใช้'}</span>}
         </button>
@@ -111,7 +111,7 @@ export function HomeIntro({
           </button>
         )}
       </div>
-      {meeting && (
+      {meeting && assistant && (
         <StaffDialog title={'นัดวันนี้ · เวลาไทย'} close={() => select('')}>
           <div className="staff-guide-body">
             <nav className="staff-slots" aria-label={'เลือกนัด'}>
