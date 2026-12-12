@@ -54,7 +54,7 @@ const { values: opt } = parseArgs({
     'stop-file': { type: 'string', default: join(tmpdir(), 'step-load-test.stop') },
     out: { type: 'string', default: 'load-results' },
     // web: the requests the web app itself makes around each message (session read, list refresh, status polling
-    // beside the stream). lean: only the message and its stream.
+    // beside the stream); web-v1: the same before status reads were reused. lean: only the message and its stream.
     client: { type: 'string', default: 'web' },
   },
 });
@@ -104,7 +104,11 @@ const { sandbox, limits } = runtimeSandboxConfig({
 });
 const expectedAnswerMs = num('first-token-seconds') * 1000 + (tokens / Math.max(1, tokensPerSecond)) * 1000;
 const ORIGIN = 'http://load-test.invalid';
+if (!['web', 'web-v1', 'lean'].includes(String(opt.client)))
+  throw new Error('--client is web, web-v1 or lean');
 const webClient = opt.client !== 'lean';
+/** web: a run's status read is reused for 6 s while its event stream is live (web/src/gateway.ts); web-v1: before. */
+const statusReuseMs = opt.client === 'web' ? 6000 : 0;
 
 let stopReason: string | undefined;
 const stop = (reason: string) => {
@@ -154,6 +158,8 @@ const correctness = {
   crashesInjected: 0,
   expiredSessionChecks: 0,
   expiredSessionAccepted: 0,
+  /** GETs a synthetic browser sent again after the Gateway closed an idle kept-alive connection under them. */
+  getsResentAfterIdleClose: 0,
 };
 type MachineSample = {
   at: number;
@@ -244,10 +250,12 @@ async function watch(url: string) {
 // One synthetic employee.
 
 const workspaceOf = new Map<number, string>();
+const clients: LoadClient[] = [];
 let activeTarget = 0;
 
 async function employee(n: number, baseUrl: string) {
   const client = new LoadClient(baseUrl, ORIGIN, (t) => timings.push({ ...t, phase: phaseIndex }));
+  clients.push(client);
   const credential = `load-${n}`;
   const sessions: string[] = [];
   let workspaceId: string | undefined;
@@ -362,9 +370,12 @@ async function employee(n: number, baseUrl: string) {
       ? (async () => {
           await sessionRead();
           await openApp(false);
+          let readAt = performance.now();
           while (polling) {
             await sleep(1500);
             if (!polling) break;
+            if (performance.now() - readAt < statusReuseMs) continue;
+            readAt = performance.now();
             const res = await client.call<{ status?: string }>(
               'GET /api/workspaces/:id/runs/:id',
               'GET',
@@ -434,8 +445,9 @@ async function employee(n: number, baseUrl: string) {
     outcome.maxGapMs = maxGap;
     polling = false;
     await sideTraffic;
-    // And when it ends: the conversation again, then the snapshot.
+    // And when it ends: the run's final status, the conversation again, then the snapshot.
     if (webClient) {
+      await client.call('GET /api/workspaces/:id/runs/:id', 'GET', `${ws()}/runs/${runId}`);
       await sessionRead();
       await openApp(false);
     }
@@ -740,14 +752,14 @@ async function main() {
       faults,
       crashEverySeconds: crashEveryMs / 1000,
       watchUrl: opt['watch-url'] ? 'set' : 'none',
-      client: webClient ? 'web' : 'lean',
+      client: String(opt.client),
     },
     phaseWindows,
     timings,
     runs,
     appOpens,
     samples,
-    correctness,
+    correctness: { ...correctness, getsResentAfterIdleClose: clients.reduce((n, c) => n + c.resent, 0) },
     aiStub: ai.counts(),
   };
   const files = await writeReport(summary, outDir);

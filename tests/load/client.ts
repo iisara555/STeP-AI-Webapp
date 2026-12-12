@@ -6,6 +6,8 @@ export type Timing = { name: string; ms: number; status: number; code?: string; 
 
 export class LoadClient {
   private cookie = '';
+  /** GETs sent again after a kept-alive connection closed under them, as browsers do (Node docs: reusedSocket). */
+  resent = 0;
   readonly agent = new Agent({ keepAlive: true, maxSockets: 6 });
 
   constructor(
@@ -38,41 +40,52 @@ export class LoadClient {
     const started = performance.now();
     const payload = options.raw ?? (body === undefined ? undefined : Buffer.from(JSON.stringify(body)));
     try {
-      const response = await new Promise<{
-        status: number;
-        data: Buffer;
-        headers: IncomingMessage['headers'];
-      }>((done, fail) => {
-        const req = request(
-          this.baseUrl + path,
-          {
-            method,
-            agent: this.agent,
-            timeout: options.timeoutMs ?? 30_000,
-            headers: {
-              origin: this.origin,
-              'x-step-request': '1',
-              ...(this.cookie ? { cookie: this.cookie } : {}),
-              ...(payload
-                ? {
-                    'content-type': options.raw ? 'application/octet-stream' : 'application/json',
-                    'content-length': String(payload.length),
-                  }
-                : {}),
+      const send = () =>
+        new Promise<{
+          status: number;
+          data: Buffer;
+          headers: IncomingMessage['headers'];
+        }>((done, fail) => {
+          const req = request(
+            this.baseUrl + path,
+            {
+              method,
+              agent: this.agent,
+              timeout: options.timeoutMs ?? 30_000,
+              headers: {
+                origin: this.origin,
+                'x-step-request': '1',
+                ...(this.cookie ? { cookie: this.cookie } : {}),
+                ...(payload
+                  ? {
+                      'content-type': options.raw ? 'application/octet-stream' : 'application/json',
+                      'content-length': String(payload.length),
+                    }
+                  : {}),
+              },
             },
-          },
-          (res) => {
-            const chunks: Buffer[] = [];
-            res.on('data', (chunk: Buffer) => chunks.push(chunk));
-            res.on('end', () =>
-              done({ status: res.statusCode ?? 0, data: Buffer.concat(chunks), headers: res.headers }),
-            );
-            res.on('error', fail);
-          },
-        );
-        req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'CLIENT_TIMEOUT' })));
-        req.on('error', fail);
-        req.end(payload);
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on('data', (chunk: Buffer) => chunks.push(chunk));
+              res.on('end', () =>
+                done({ status: res.statusCode ?? 0, data: Buffer.concat(chunks), headers: res.headers }),
+              );
+              res.on('error', fail);
+            },
+          );
+          req.on('timeout', () =>
+            req.destroy(Object.assign(new Error('timeout'), { code: 'CLIENT_TIMEOUT' })),
+          );
+          req.on('error', (error: NodeJS.ErrnoException) =>
+            fail(Object.assign(error, { reused: req.reusedSocket })),
+          );
+          req.end(payload);
+        });
+      // The Gateway closes connections idle for 5 s; one picked up as it closes is sent again on a new one.
+      const response = await send().catch((error: NodeJS.ErrnoException & { reused?: boolean }) => {
+        if (method !== 'GET' || !error.reused || error.code !== 'ECONNRESET') throw error;
+        this.resent++;
+        return send();
       });
       const setCookie = response.headers['set-cookie']?.find((c) => c.startsWith('step_session='));
       if (setCookie) {
