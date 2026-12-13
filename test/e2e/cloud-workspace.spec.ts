@@ -71,12 +71,57 @@ test(
   { tag: '@all-viewports' },
   async ({ page, isMobile }) => {
     await signInCloud(page);
+    const { userId } = await (
+      await page.request.get(GATEWAY + '/api/me', { headers: { Origin: APP } })
+    ).json();
+    const homeId = 'ws_' + 'a'.repeat(32);
+    const headers = { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' };
+    const stub = (path: string, json: unknown) =>
+      page.route(GATEWAY + path, (route) =>
+        route.request().method() === 'GET' ? route.fulfill({ headers, json }) : route.continue(),
+      );
+    await stub('/api/workspaces', [
+      { id: homeId, name: 'พื้นที่ทดสอบ', createdAt: new Date().toISOString(), state: 'active' },
+    ]);
+    const root = '/api/workspaces/' + homeId;
+    await stub(root + '/files', []);
+    const sessionPath = root + '/conversations/' + 'b'.repeat(32);
+    await stub(root + '/runs', []);
+    await stub(sessionPath + '/draft', { text: '', revision: 0 });
+    await stub(sessionPath + '/messages', [{ role: 'user', text: 'เปิดถึงงานที่บันทึกไว้แล้ว' }]);
+    await stub(root + '/conversations', [
+      { id: 'b'.repeat(32), title: 'ร่างอีเมลขออนุมัติแผนจัดกิจกรรม', status: 'review', hasDraft: true },
+    ]);
+    await page.route(GATEWAY + '/api/memories', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      return route.fulfill({
+        response,
+        json: [
+          {
+            id: 'm1',
+            owner_id: userId,
+            tenant_id: 'cloud',
+            visibility: 'private',
+            workspace_id: null,
+            title: 'รูปแบบอีเมล',
+            body: 'เขียนอีเมลเป็นข้อสั้น ๆ',
+            kind: 'preference',
+            confirmed: true,
+            expires_at: null,
+            created_at: new Date().toISOString(),
+            origin: 'manual',
+          },
+        ],
+      });
+    });
     let enabled = false;
     let dismissed = false;
     let ran = false;
     let gmailTriage = true;
     const id = 'a'.repeat(32);
     let modelRequests = 0;
+    let meetingRequests = 0;
     const putPayloads: unknown[] = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
@@ -96,10 +141,17 @@ test(
         ran = true;
       }
       if (request.url().includes('/assistant/meetings/')) {
+        meetingRequests++;
         return route.fulfill({
           headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
           json: request.url().endsWith('b'.repeat(32))
-            ? { topic: 'กิจกรรมวันเปิดบ้าน', original: 'ข้อความตัวอย่าง' }
+            ? {
+                topic: 'กิจกรรมวันเปิดบ้าน',
+                decision: 'เลือกวันจัดงาน',
+                preparation: 'นำผังห้องและรายชื่อทีมมาด้วย',
+                location: 'ห้องประชุม 2',
+                original: 'ข้อความตัวอย่าง',
+              }
             : { original: '' },
         });
       }
@@ -163,9 +215,19 @@ test(
                           allDay: false,
                         },
                       ],
-                      unreadImportantEmails: [],
-                      dueTasks: [],
-                      sourcesUsed: ['calendar', 'gmail'],
+                      unreadImportantEmails: [
+                        {
+                          id: 'mail-1',
+                          from: 'ฝ่ายประสานงาน',
+                          subject: 'ขออนุมัติแผนจัดกิจกรรม',
+                          snippet: 'กรุณาตรวจเอกสารฉบับที่สอง',
+                          receivedAt: new Date().toISOString(),
+                        },
+                      ],
+                      dueTasks: [
+                        { id: 'task-1', title: 'ส่งรายงานความคืบหน้า', listTitle: 'โครงการ', overdue: true },
+                      ],
+                      sourcesUsed: ['calendar', 'gmail', 'tasks'],
                     }
                   : null,
               }
@@ -247,11 +309,42 @@ test(
     );
     await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
 
-    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await assistant.getByRole('button', { name: 'อนุญาตให้ตรวจทุกวัน' }).click();
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
     await assistant.getByRole('button', { name: 'ตรวจตอนนี้เลย' }).click();
     await expect(assistant.getByText('สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ')).toBeVisible();
     await expect(assistant.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
+    const local = assistant.getByRole('region', { name: 'ต่อจากงานของคุณ' });
+    await expect(local.getByText('ร่างอีเมลขออนุมัติแผนจัดกิจกรรม', { exact: true })).toBeVisible();
+    await expect(local.getByText(/อีเมลที่อาจเกี่ยวข้อง · ขออนุมัติแผนจัดกิจกรรม/)).toBeVisible();
+    await expect(local.getByText('ตรวจว่าไฟล์ตรงกับที่ผู้ส่งขอและเป็นฉบับล่าสุดก่อนตอบ')).toBeVisible();
+    await expect(local.getByRole('button', { name: 'เปิดงานเดิม' })).toBeVisible();
+    const memory = local.getByText(/ความจำที่เกี่ยวข้อง · รูปแบบอีเมล/);
+    await expect(memory).toBeVisible();
+    await expect(local.getByText('เขียนอีเมลเป็นข้อสั้น ๆ')).not.toBeVisible();
+    await expect(local.getByText(/ลองแยกประเด็นที่ต้องตอบเป็นข้อสั้น ๆ/)).toBeVisible();
+    await memory.click();
+    await expect(local.getByText('เขียนอีเมลเป็นข้อสั้น ๆ')).toBeVisible();
+    await memory.click();
+    const plan = assistant.getByRole('region', { name: 'แผนวันนี้' });
+    await expect(plan.getByText('ควรทำก่อน')).toBeVisible();
+    await expect(plan.getByText(/เวลาซ้อนกับ “คุยงานอื่น”/)).toBeVisible();
+    await expect(plan.getByText('ส่งรายงานความคืบหน้า')).toBeVisible();
+    await expect(plan.getByText(/เลยกำหนด/)).toBeVisible();
+    await expect(plan.getByText('ขออนุมัติแผนจัดกิจกรรม')).toBeVisible();
+    await expect(plan.getByText('ตรวจเอกสารและเงื่อนไขก่อนพิจารณาอนุมัติ')).toBeVisible();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toHaveCount(0);
+    expect(meetingRequests).toBe(0);
+    await plan.getByRole('button', { name: 'อ่านคำเชิญและสรุปสิ่งที่ต้องเตรียม' }).click();
+    await expect(plan.getByText('เลือกวันจัดงาน')).toBeVisible();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toBeVisible();
+    const prep = plan.getByRole('checkbox', { name: 'นำผังห้องและรายชื่อทีมมาด้วย' });
+    await prep.check();
+    await expect(prep).toBeChecked();
+    expect(meetingRequests).toBe(1);
+    expect(modelRequests).toBe(0);
+    await plan.getByRole('button', { name: 'ปิดสรุปนัด' }).click();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toHaveCount(0);
 
     await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
@@ -276,6 +369,14 @@ test(
       await expect(inbox).not.toContainText('ประชุมสังเคราะห์');
       await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
     } else await shortcut.click();
+    await assistant.getByRole('button', { name: 'ร่างแผนวันนี้ในแชต' }).click();
+    await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ช่วยวางแผนวันนี้[\s\S]*ส่งรายงานความคืบหน้า/);
+    expect(await composer.inputValue()).not.toMatch(
+      /นำผังห้อง|กรุณาตรวจเอกสารฉบับที่สอง|เขียนอีเมลเป็นข้อสั้น|ร่างอีเมลขออนุมัติ/,
+    );
+    expect(modelRequests).toBe(0);
+    if (isMobile) await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
+    else await shortcut.click();
     await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
     await mailSwitch.click();
@@ -286,6 +387,12 @@ test(
     await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
     await assistant.getByRole('button', { name: 'พักการตรวจ' }).click();
     await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    await assistant.getByRole('button', { name: 'ดูคำแนะนำจากงานและความจำในแอป' }).click();
+    await expect(local.getByText(/อีเมลที่อาจเกี่ยวข้อง/)).toHaveCount(0);
+    await local.getByRole('button', { name: 'เปิดงานเดิม' }).click();
+    await expect(assistant).toHaveCount(0);
+    await expect(page.getByText('เปิดถึงงานที่บันทึกไว้แล้ว', { exact: true })).toBeVisible();
+    expect(modelRequests).toBe(0);
   },
 );
 

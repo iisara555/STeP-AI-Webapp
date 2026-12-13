@@ -1,3 +1,6 @@
+import { WorkAdvice, type WorkContext } from './assistant-work-view.tsx';
+import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
+import type { HomeAssistant } from './home-intro.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   ActiveAssistantAutomationId,
@@ -291,6 +294,8 @@ export function AssistantHomeStrip({ state, onOpen }: { state?: ActiveAssistantS
 }
 
 export function ActiveAssistantCard({
+  work,
+  readMeeting,
   state,
   busy,
   activity = 'idle',
@@ -298,6 +303,8 @@ export function ActiveAssistantCard({
   onDraft,
   onRun,
 }: {
+  work: WorkContext;
+  readMeeting: HomeAssistant['read'];
   state: ActiveAssistantState;
   busy: boolean;
   activity?: MascotActivity;
@@ -307,32 +314,45 @@ export function ActiveAssistantCard({
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const headingId = useId();
+  const now = useBriefClock(state.brief?.generatedAt);
+  // The gateway can build a brief from Tasks or Gmail alone, even when Calendar is disconnected.
+  const brief =
+    state.available &&
+    state.lastCheck?.outcome !== 'failed' &&
+    state.automations?.find((a) => a.id === 'morning-brief')?.enabled !== false &&
+    state.brief?.sourcesUsed.every((src) => !state.connectedSources || state.connectedSources.includes(src))
+      ? state.brief
+      : null;
   const runOrDraft = (prompt: string, title?: string) => {
     if (onRun) onRun(prompt, title);
     else onDraft(prompt);
   };
 
   return (
-    <section className="morning-brief active-assistant" aria-labelledby={headingId}>
+    <section className="active-assistant" aria-labelledby={headingId}>
       <header className="assistant-inbox-header">
         <div className="assistant-inbox-identity">
           <AssistantMascot active={state.enabled} busy={busy} activity={activity} />
           <div className="assistant-inbox-meta">
+            <strong id={headingId} className="sr-only">
+              {'สถานะผู้ช่วย'}
+            </strong>
             <div className="assistant-inbox-status-row">
-              <strong id={headingId} className="sr-only">
-                สถานะผู้ช่วย
+              <strong className={state.enabled ? 'assistant-on' : ''}>
+                {state.enabled ? 'เปิดแล้ว' : 'พักอยู่'}
               </strong>
-              <span className={'badge' + (state.enabled ? ' ok' : '')}>
-                {state.enabled ? 'Active' : 'พักอยู่'}
-              </span>
               {state.connectedSources?.map((src) => (
-                <span key={src} className="badge muted-chip">
-                  {SOURCE_LABELS[src]}
-                </span>
+                <span key={src}>{SOURCE_LABELS[src]}</span>
               ))}
             </div>
-            <p className="muted small">
-              ตรวจปฏิทิน อีเมลสำคัญ และงานค้างทุกวัน 08:30 น. หรือกดตรวจได้ทันที (อ่านอย่างเดียว)
+            <p className="muted small" role="status">
+              {state.enabled
+                ? state.lastCheck
+                  ? 'ตรวจล่าสุด ' + moment.format(new Date(state.lastCheck.at))
+                  : 'กดตรวจตอนนี้เลยเพื่อดูข้อมูลล่าสุด'
+                : 'อ่านเฉพาะข้อมูลที่อนุญาตเพื่อช่วยเตรียมนัด อีเมล และงานค้าง'}
+              {state.enabled && state.lastCheck?.outcome === 'partial' && <b> · {'อ่านได้บางส่วน'}</b>}
+              {state.enabled && state.lastCheck?.outcome === 'failed' && <b> · {'อ่านข้อมูลไม่สำเร็จ'}</b>}
             </p>
           </div>
         </div>
@@ -354,7 +374,7 @@ export function ActiveAssistantCard({
               disabled={busy}
               onClick={() => void update('assistant.setEnabled', { enabled: !state.enabled })}
             >
-              {state.enabled ? 'พักการตรวจ' : 'อนุญาตให้อ่านปฏิทินทุกวัน'}
+              {state.enabled ? 'พักการตรวจ' : 'อนุญาตให้ตรวจทุกวัน'}
             </button>
           )}
         </div>
@@ -367,6 +387,7 @@ export function ActiveAssistantCard({
         </p>
       )}
 
+      {!state.enabled && <LocalWork key={work.scope} work={work} now={now} />}
       {state.enabled && (
         <>
           <div className="assistant-tabs" role="tablist" aria-label="มุมมองผู้ช่วย">
@@ -377,7 +398,7 @@ export function ActiveAssistantCard({
               className={tab === 'inbox' ? 'is-selected' : ''}
               onClick={() => setTab('inbox')}
             >
-              กล่องงาน ({state.suggestions.length})
+              กล่องงาน
             </button>
             <button
               type="button"
@@ -392,87 +413,19 @@ export function ActiveAssistantCard({
 
           {tab === 'inbox' ? (
             <div className="assistant-tab-body" role="tabpanel">
-              <p className="muted small" role="status">
-                {state.lastCheck
-                  ? `ตรวจล่าสุด ${moment.format(new Date(state.lastCheck.at))}`
-                  : 'ยังไม่ได้ตรวจรอบแรก — กด "ตรวจตอนนี้เลย" ได้ทันที'}
-                {state.lastCheck?.outcome === 'partial' && ' · อ่านได้บางส่วน'}
-                {state.lastCheck?.outcome === 'failed' && ' · อ่านข้อมูลไม่สำเร็จ'}
-              </p>
-
-              {state.brief && (
-                <div className="assistant-brief-panel">
-                  <div className="assistant-brief-top">
-                    <div>
-                      <span className="muted small">{state.brief.dateLabel}</span>
-                      <h3>{state.brief.headline}</h3>
-                    </div>
-                    <button
-                      type="button"
-                      className="quiet small"
-                      onClick={() => {
-                        const prompt = [
-                          `ช่วยสรุปแผนงานวันนี้ (${state.brief!.dateLabel}) และเรียงลำดับความสำคัญจากข้อมูลนี้:`,
-                          `- ${state.brief!.headline}`,
-                          ...state.brief!.meetingsToday.map((m) => `- ประชุม: ${m.title || 'นัดไม่มีชื่อ'}`),
-                          ...state.brief!.unreadImportantEmails.map(
-                            (e) => `- อีเมล: ${e.subject} (${e.from})`,
-                          ),
-                          ...state.brief!.dueTasks.map((t) => `- งาน: ${t.title}`),
-                        ].join('\n');
-                        runOrDraft(prompt, 'แผนงานวันนี้จากผู้ช่วย');
-                      }}
-                    >
-                      สรุปและวางแผนวันนี้ในแชท
-                    </button>
-                  </div>
-                  {(state.brief.meetingsToday.length > 0 ||
-                    state.brief.unreadImportantEmails.length > 0 ||
-                    state.brief.dueTasks.length > 0) && (
-                    <details className="assistant-brief-details">
-                      <summary>ดูรายละเอียดทั้งหมดของวันนี้</summary>
-                      <div className="assistant-brief-lists">
-                        {state.brief.meetingsToday.length > 0 && (
-                          <div>
-                            <strong>ประชุมวันนี้</strong>
-                            <ul>
-                              {state.brief.meetingsToday.map((m, i) => (
-                                <li key={i}>{eventText(m)}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        {state.brief.unreadImportantEmails.length > 0 && (
-                          <div>
-                            <strong>อีเมลที่ยังไม่อ่าน</strong>
-                            <ul>
-                              {state.brief.unreadImportantEmails.map((e) => (
-                                <li key={e.id}>
-                                  {e.subject} <small className="muted">· {e.from}</small>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        {state.brief.dueTasks.length > 0 && (
-                          <div>
-                            <strong>งานใกล้ครบกำหนด</strong>
-                            <ul>
-                              {state.brief.dueTasks.map((t) => (
-                                <li key={t.id}>
-                                  {t.title}
-                                  {t.overdue ? ' (เลยกำหนด)' : ''}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </details>
-                  )}
-                </div>
+              <WorkAdvice key={work.scope} work={work} brief={brief} now={now} />
+              {brief && (
+                <AssistantPlan
+                  now={now}
+                  brief={brief}
+                  key={brief.generatedAt}
+                  read={readMeeting}
+                  onDraft={onDraft}
+                />
               )}
-
+              {state.suggestions.length > 0 && (
+                <h3 className="assistant-follow">ข้อเสนอให้ทำต่อ ({state.suggestions.length})</h3>
+              )}
               {state.suggestions.length > 0 ? (
                 <ul className="assistant-suggestion-list">
                   {state.suggestions.map((item) => {
@@ -528,27 +481,35 @@ export function ActiveAssistantCard({
                   })}
                 </ul>
               ) : (
-                <p className="muted assistant-empty-note">
-                  ไม่มีข้อเสนอที่รอติดตาม กด &ldquo;ตรวจตอนนี้เลย&rdquo; เพื่อดึงข้อมูลล่าสุดจาก Google
-                </p>
+                !brief && (
+                  <p className="muted assistant-empty-note">
+                    ไม่มีข้อเสนอที่รอติดตาม กด &ldquo;ตรวจตอนนี้เลย&rdquo; เพื่อดึงข้อมูลล่าสุดจาก Google
+                  </p>
+                )
               )}
             </div>
           ) : (
             <div className="assistant-tab-body" role="tabpanel">
+              <p className="muted small">ตรวจอัตโนมัติทุกวัน 08:30 น. ตามสิทธิ์ที่เปิดไว้</p>
               <ul className="assistant-automation-list">
                 {(state.automations ?? []).map((auto) => {
                   const copy = AUTOMATION_COPY[auto.id];
+                  const daily =
+                    auto.id === 'morning-brief' && state.connectedSources?.length
+                      ? state.connectedSources.map((src) => SOURCE_LABELS[src]).join(' · ')
+                      : '';
+                  const available = auto.available || Boolean(daily);
                   return (
                     <li key={auto.id} className="assistant-automation-row">
                       <div className="assistant-automation-copy">
                         <strong>{copy.title}</strong>
                         <small className="muted">{copy.detail}</small>
                         <small className="muted">
-                          กำหนดการ: {auto.scheduleLabel} · แหล่งข้อมูล: {copy.serviceLabel}
-                          {!auto.available ? ' (ยังไม่เชื่อมต่อสิทธิ์นี้)' : ''}
+                          กำหนดการ: {auto.scheduleLabel} · แหล่งข้อมูล: {daily || copy.serviceLabel}
+                          {!available ? ' (ยังไม่เชื่อมต่อสิทธิ์นี้)' : ''}
                         </small>
                       </div>
-                      {auto.available ? (
+                      {available ? (
                         <input
                           type="checkbox"
                           role="switch"
@@ -576,5 +537,16 @@ export function ActiveAssistantCard({
         </>
       )}
     </section>
+  );
+}
+
+function LocalWork({ work, now }: { work: WorkContext; now: number }) {
+  const [shown, setShown] = useState(false);
+  return shown ? (
+    <WorkAdvice key={work.scope} work={work} now={now} brief={null} manual />
+  ) : (
+    <button type="button" className="quiet small" onClick={() => setShown(true)}>
+      {'ดูคำแนะนำจากงานและความจำในแอป'}
+    </button>
   );
 }
