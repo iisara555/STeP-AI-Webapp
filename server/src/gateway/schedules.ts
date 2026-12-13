@@ -332,6 +332,9 @@ export class ScheduleService {
         if (run.code && record.status === 'error') record.code = run.code;
         break;
       }
+      // The outcome is decided: clear the running mark first, so no list read sees the finished run while the
+      // task still shows as running.
+      this.running.delete(task.id);
       await this.record(owner, record);
     } finally {
       this.running.delete(task.id);
