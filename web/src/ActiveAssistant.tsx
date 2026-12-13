@@ -1,4 +1,5 @@
-import { AssistantPlan } from './assistant-plan.tsx';
+import { WorkAdvice, type WorkContext } from './assistant-work-view.tsx';
+import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
 import type { HomeAssistant } from './home-intro.tsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
@@ -293,6 +294,7 @@ export function AssistantHomeStrip({ state, onOpen }: { state?: ActiveAssistantS
 }
 
 export function ActiveAssistantCard({
+  work,
   readMeeting,
   state,
   busy,
@@ -301,6 +303,7 @@ export function ActiveAssistantCard({
   onDraft,
   onRun,
 }: {
+  work: WorkContext;
   readMeeting: HomeAssistant['read'];
   state: ActiveAssistantState;
   busy: boolean;
@@ -311,6 +314,7 @@ export function ActiveAssistantCard({
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const headingId = useId();
+  const now = useBriefClock(state.brief?.generatedAt);
   // The gateway can build a brief from Tasks or Gmail alone, even when Calendar is disconnected.
   const brief =
     state.available &&
@@ -383,6 +387,7 @@ export function ActiveAssistantCard({
         </p>
       )}
 
+      {!state.enabled && <LocalWork key={work.scope} work={work} now={now} />}
       {state.enabled && (
         <>
           <div className="assistant-tabs" role="tablist" aria-label="มุมมองผู้ช่วย">
@@ -408,8 +413,15 @@ export function ActiveAssistantCard({
 
           {tab === 'inbox' ? (
             <div className="assistant-tab-body" role="tabpanel">
+              <WorkAdvice key={work.scope} work={work} brief={brief} now={now} />
               {brief && (
-                <AssistantPlan brief={brief} key={brief.generatedAt} read={readMeeting} onDraft={onDraft} />
+                <AssistantPlan
+                  now={now}
+                  brief={brief}
+                  key={brief.generatedAt}
+                  read={readMeeting}
+                  onDraft={onDraft}
+                />
               )}
               {state.suggestions.length > 0 && (
                 <h3 className="assistant-follow">ข้อเสนอให้ทำต่อ ({state.suggestions.length})</h3>
@@ -525,5 +537,16 @@ export function ActiveAssistantCard({
         </>
       )}
     </section>
+  );
+}
+
+function LocalWork({ work, now }: { work: WorkContext; now: number }) {
+  const [shown, setShown] = useState(false);
+  return shown ? (
+    <WorkAdvice key={work.scope} work={work} now={now} brief={null} manual />
+  ) : (
+    <button type="button" className="quiet small" onClick={() => setShown(true)}>
+      {'ดูคำแนะนำจากงานและความจำในแอป'}
+    </button>
   );
 }

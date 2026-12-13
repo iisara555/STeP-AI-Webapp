@@ -1,3 +1,4 @@
+import { ownTasks, ownNotes } from './assistant-work.ts';
 import {
   Suspense,
   lazy,
@@ -767,6 +768,7 @@ export function App() {
       </main>
     );
   const props: ViewProps = { host, data, tenant, workspace, refresh, fail };
+  const assistantScope = { user: data.user.id, tenant, workspace: workspace?.id ?? null };
   const sessions = data.sessions.filter(
     (s) => s.tenant_id === tenant && (!workspace || s.workspace_id === workspace.id),
   );
@@ -1044,6 +1046,18 @@ export function App() {
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
           <ActiveAssistantCard
+            work={{
+              scope: JSON.stringify(assistantScope),
+              tasks: ownTasks(sessions, assistantScope),
+              notes: ownNotes(data.memories, assistantScope),
+              openTask: (id) => {
+                const chosen = sessions.find((s) => s.id === id);
+                if (!chosen) return;
+                setAssistantOpen(false);
+                setSession(chosen);
+                changePage('chat');
+              },
+            }}
             readMeeting={(id) => host.call('assistant.meeting', { id })}
             state={assistant.state}
             busy={assistant.busy}
