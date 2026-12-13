@@ -37,6 +37,8 @@
   --alert-needs-you: #c8372d;
   --alert-running-ring: #7a5b00;
   --alert-done: #2f8a5b;
+  /* A finished task in the task list: CMU purple (สีม่วงดอกรัก, cmu.ac.th colour system), lighter in dark. */
+  --task-done: #9e76b4;
   --alert-stopped: #3f6fb5;
   --on-danger: #fff;
   --overlay: #0007;
@@ -82,6 +84,8 @@
   --alert-needs-you: #ff7a6b;
   --alert-running-ring: #ffc709;
   --alert-done: #5fc48a;
+  /* A finished task in the task list: CMU purple (สีม่วงดอกรัก, cmu.ac.th colour system), lighter in dark. */
+  --task-done: #b99ad0;
   --alert-stopped: #7ea6ec;
   --on-danger: #231f20;
   --disabled-bg: #37312f;
@@ -122,6 +126,8 @@
     --alert-needs-you: #ff7a6b;
     --alert-running-ring: #ffc709;
     --alert-done: #5fc48a;
+    /* A finished task in the task list: CMU purple (สีม่วงดอกรัก, cmu.ac.th colour system), lighter in dark. */
+    --task-done: #b99ad0;
     --alert-stopped: #7ea6ec;
     --on-danger: #231f20;
     --disabled-bg: #37312f;

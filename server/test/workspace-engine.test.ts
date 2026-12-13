@@ -150,7 +150,10 @@ test('the staff-question corpus reaches the right document through a Workspace r
       const result = await manager.ask('alice', w.id, { text: q });
       if (CURRENT_PUBLIC_FACTS.includes(q)) {
         assert.equal(result.status, 'review', `${q}: ${result.code}`);
-        assert.match(provider.requests.at(-1)!.system, /cannot look them up now/);
+        // The answering request carries the instruction. Since the 16 Dec 2569 special holiday reached
+        // hr-service-channels (desktop-v0.6.65), an answer check against that document can follow it.
+        const answering = provider.requests.find((r) => !r.system.startsWith('You check an AI answer'));
+        assert.match(answering!.system, /cannot look them up now/);
       }
       const found = provider.requests.length ? firstDocument(provider.requests.at(-1)!.prompt) : null;
       const ok = doc === 'none' ? found === null : [doc].flat().includes(found ?? '');

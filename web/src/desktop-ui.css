@@ -678,6 +678,9 @@ body:has(.dialog-backdrop) .toasts {
     animation: scribble-link 10.2s cubic-bezier(0.45, 0, 0.4, 1) infinite !important;
   }
 }
+.sessions .session:not(:has(.task-alert)) .session-open {
+  margin-right: 24px;
+}
 .task-alert {
   flex-shrink: 0;
   align-self: center;
@@ -696,7 +699,7 @@ body:has(.dialog-backdrop) .toasts {
   animation: task-alert-pulse 1.4s ease-in-out infinite;
 }
 .task-alert.done {
-  background: var(--alert-done);
+  background: var(--task-done);
 }
 .task-alert.stopped {
   background: var(--alert-stopped);
@@ -729,8 +732,9 @@ body:has(.dialog-backdrop) .toasts {
 }
 .sessions .session-actions {
   position: absolute;
+  top: 0;
   right: 0;
-  bottom: 2px;
+  bottom: 0;
   padding-left: var(--space-4);
   background: linear-gradient(90deg, transparent, var(--sidebar) 14px);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
