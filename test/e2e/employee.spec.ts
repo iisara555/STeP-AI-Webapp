@@ -119,6 +119,20 @@ test('receipt flow keeps the original, asks before OCR and saves an edited revie
   await page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/Google Gemini API/)).toBeVisible();
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
+  await expect(page.locator('.receipt-review-status')).toContainText('REVIEW', { timeout: 15000 });
+  await expect(page.getByLabel('แก้ไข วันที่', { exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'ขยายใบเสร็จต้นฉบับ' }).click();
+  await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+  await page.getByRole('button', { name: 'ปิด', exact: true }).click();
+  await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
+  await page.locator('.receipt-question').filter({ hasText: 'ลายเซ็นผู้รับเงิน' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill('ตรวจจากภาพตัวอย่าง');
+  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
+  await expect(page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ })).not.toBeChecked();
+  await expect(page.locator('.receipt-review-status')).toContainText('REVIEW');
+  await expect(page.locator('.receipt-question')).toContainText('ตรวจจากภาพตัวอย่าง');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.receipt-all-fields > summary').click();
   await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('button', { name: 'ดาวน์โหลดต้นฉบับ' })).toBeVisible();
   await page.getByLabel('แก้ไข วันที่', { exact: true }).fill('21/10/2026');
@@ -170,6 +184,7 @@ test('on a phone, receipts are photographed one after another and checked in one
   await start.click();
   await expect(page.getByRole('dialog')).toContainText('ใบเสร็จ 2 ใบ');
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
+  await page.locator('.receipt-all-fields > summary').click({ timeout: 15000 });
   await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible({ timeout: 15000 });
   await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
   await page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true }).click();
@@ -332,6 +347,7 @@ test('dark theme keeps task, notice and receipt states readable', async ({ page 
   });
   await page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ', exact: true }).click();
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
+  await page.locator('.receipt-all-fields > summary').click({ timeout: 15000 });
   await expect(page.locator('.check-status.found').first()).toBeVisible({ timeout: 15000 });
   expect(await axe()).toEqual([]);
 });
