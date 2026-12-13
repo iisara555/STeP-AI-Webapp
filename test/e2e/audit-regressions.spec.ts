@@ -8,6 +8,7 @@ type AuditState = {
   errors: string[];
   memories: Memory[];
   complete?: () => void;
+  finishReview?: () => void;
 };
 type AuditWindow = typeof window & { auditRegression: AuditState };
 
@@ -125,12 +126,22 @@ async function mountAudit(
                       document_type: 'general_receipt',
                       complete: 'uncertain',
                       signature: 'uncertain',
-                      checks: [],
+                      checks: [
+                        { field: 'ชื่อผู้ขาย', status: 'found', value: 'ร้านทดสอบ', evidence: null },
+                        { field: 'ที่อยู่ผู้ขาย', status: 'uncertain', value: null, evidence: null },
+                        { field: 'ยอดรวม', status: 'found', value: '123.45', evidence: null },
+                      ],
                       next_steps: ['Synthetic result: compare with the original'],
                       warnings: [],
                     },
                   },
                 });
+            });
+          }
+          if (action === 'receipt.review') {
+            state.saves.push(structuredClone(payload));
+            return new Promise((resolve) => {
+              state.finishReview = () => resolve({ ok: true });
             });
           }
           if (action === 'memory.save') {
@@ -202,6 +213,7 @@ test('receipt status polling recovers from a network failure without starting OC
   await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
   await expect(page.getByRole('combobox', { name: 'เลือกใบเสร็จที่เก็บไว้' })).toBeDisabled();
   await page.evaluate(() => (window as AuditWindow).auditRegression.complete!());
+  await page.locator('.receipt-all-fields > summary').click();
   await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible();
   await page.clock.fastForward(15_000);
   expect(
@@ -210,6 +222,33 @@ test('receipt status polling recovers from a network failure without starting OC
       return { starts, reads };
     }),
   ).toEqual({ starts: 1, reads: 2 });
+  verifyLocal();
+});
+
+test('receipt overview stays in review when an edit races a save', async ({ page }) => {
+  const verifyLocal = await mountAudit(page, 'receipt');
+  await startReceipt(page);
+  await page.clock.fastForward(15_000);
+  await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
+  await page.evaluate(() => (window as AuditWindow).auditRegression.complete!());
+  const summary = page.locator('.receipt-overview');
+  await expect(summary).toContainText('ร้านทดสอบ');
+  await expect(summary).toContainText('123.45');
+  await expect(summary.locator('.receipt-question')).toHaveCount(1);
+  const save = page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true });
+  const confirm = page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ });
+  await confirm.check();
+  await save.click();
+  await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.saves.length)).toBe(1);
+  await summary.locator('.receipt-question').click();
+  await page.getByRole('dialog').getByRole('textbox').fill('ข้อมูลสมมติ');
+  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
+  await expect(confirm).not.toBeChecked();
+  await page.evaluate(() => (window as AuditWindow).auditRegression.finishReview!());
+  await page.clock.fastForward(1_000);
+  await expect(save).toBeDisabled();
+  await expect(summary).toContainText('REVIEW');
+  await expect(summary).toContainText('ข้อมูลสมมติ');
   verifyLocal();
 });
 

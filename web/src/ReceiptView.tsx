@@ -7,6 +7,7 @@ import {
   Download,
   FileImage,
   Image as ImageIcon,
+  ListChecks,
   Receipt,
   RotateCw,
   ScanText,
@@ -16,6 +17,8 @@ import {
 import type { DocumentRecord, ReceiptResult, Run } from '../../packages/harness-core/src/contracts.ts';
 import { RECEIPT_BUYER, errorView } from '../../packages/harness-core/src/index.ts';
 import type { ViewProps } from './App.tsx';
+import { ReceiptOverview, receiptStatuses as statuses } from './ReceiptOverview.tsx';
+import './receipt-overview.css';
 import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
 import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
@@ -32,7 +35,6 @@ const types: Record<ReceiptResult['document_type'], string> = {
   general_receipt: 'ใบเสร็จรับเงินทั่วไป',
   unknown: 'ยังระบุประเภทไม่ได้',
 };
-const statuses = { found: 'พบข้อมูล', missing: 'ไม่พบ', uncertain: 'อ่านไม่ชัด', mismatch: 'ข้อมูลไม่ตรง' };
 
 /**
  * Picture types the camera may hand over. Listing them (not image/*) makes iOS Safari convert a HEIC photo to JPEG,
@@ -129,6 +131,11 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const current = items.find((item) => item.key === currentKey) || null;
   const document = current?.document || null;
   const result = current?.result || null;
+  const reviewing = current?.phase === 'done' && Boolean(result);
+  const editField = (index: number, value: string) => {
+    if (result)
+      editResult({ ...result, checks: result.checks.map((c, n) => (n === index ? { ...c, value } : c)) });
+  };
   const readingInfo = (current?.run?.result as { receiptReading?: ReceiptReading } | null)?.receiptReading;
   const uploading = items.some((item) => item.phase === 'uploading');
   const waiting = items.filter((item) => item.document && ['ready', 'failed'].includes(item.phase));
@@ -417,7 +424,9 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
         result: current.result,
         sourceConfirmed: true,
       });
-      patch(key, { saved: true });
+      // Editing while a save is in flight must not mark the newer revision as confirmed.
+      const latest = itemsRef.current.find((item) => item.key === key);
+      if (latest?.confirmed && latest.result === current.result) patch(key, { saved: true });
     } catch (e) {
       fail(e);
     }
@@ -677,7 +686,12 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           e.target.value = '';
         }}
       />
-      <div className="receipt-grid" style={receiptMode === 'packet' ? { display: 'none' } : undefined}>
+      <div
+        className={
+          reviewing ? 'receipt-grid receipt-inspect' + (preview ? ' has-picture' : '') : 'receipt-grid'
+        }
+        style={receiptMode === 'packet' ? { display: 'none' } : undefined}
+      >
         <section className="receipt-source" aria-label="ใบเสร็จต้นฉบับ">
           <header>
             <ScanText size={16} />
@@ -830,7 +844,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             </p>
           ))}
         </section>
-        <div className="receipt-form">
+        <div key={current?.key} className="receipt-form">
           {current && ['uploading', 'queued', 'reading'].includes(current.phase) ? (
             <section className="receipt-review-section">
               <Busy label={readingLabel} />
@@ -843,89 +857,102 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             </section>
           ) : result && current ? (
             <>
-              <section className="receipt-review-section">
-                <div className="receipt-section-head">
-                  <h2>ใบเสร็จประเภทไหน</h2>
-                  <button
-                    className="text-button"
-                    disabled={cannotRead || reading || !current.document}
-                    onClick={() => askConsent([current.key])}
-                  >
-                    {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
-                  </button>
-                </div>
-                {readingInfo && <p className="muted">{receiptReadingLabel(readingInfo)}</p>}
-                <select
-                  aria-label="ประเภทใบเสร็จ"
-                  value={result.document_type}
-                  onChange={(e) =>
-                    editResult({ ...result, document_type: e.target.value as ReceiptResult['document_type'] })
-                  }
-                >
-                  {Object.entries(types).map(([key, title]) => (
-                    <option key={key} value={key}>
-                      {title}
-                    </option>
-                  ))}
-                </select>
-              </section>
-              <section className="receipt-review-section">
-                <h2>องค์ประกอบครบหรือไม่</h2>
-                <p className="result-summary">
-                  {result.complete === 'complete'
-                    ? 'พบข้อมูลหลักครบ · รอตรวจเทียบต้นฉบับ'
-                    : result.complete === 'incomplete'
-                      ? 'มีข้อมูลที่ยังขาดหรือไม่ตรง'
-                      : 'ยังต้องตรวจข้อมูลบางจุด'}
+              <ReceiptOverview
+                name={current.name}
+                preview={preview}
+                rotation={current.rotation}
+                result={result}
+                onEdit={editField}
+              />
+              {readingInfo && <p className="muted small">{receiptReadingLabel(readingInfo)}</p>}
+              {result.warnings.map((warning, i) => (
+                <p className="warning-note" key={i}>
+                  {warning}
                 </p>
-                <p className="muted small">
-                  ลายเซ็นผู้รับเงิน:{' '}
-                  {result.signature === 'present'
-                    ? 'พบรอยลายเซ็น'
-                    : result.signature === 'absent'
-                      ? 'ไม่พบ'
-                      : 'ยังระบุไม่ได้'}
-                </p>
-                {result.checks.map((check, i) => (
-                  <div key={i} className={'receipt-value-row ' + check.status}>
-                    <div>
-                      <strong>{check.field}</strong>
-                      <span className={'check-status ' + check.status}>{statuses[check.status]}</span>
-                    </div>
-                    <input
-                      aria-label={'แก้ไข ' + check.field}
-                      value={check.value || ''}
-                      enterKeyHint="next"
-                      placeholder={check.status === 'uncertain' ? 'ตรวจจากต้นฉบับแล้วกรอก' : 'ยังไม่มีข้อมูล'}
-                      onChange={(e) =>
-                        editResult({
-                          ...result,
-                          checks: result.checks.map((c, n) =>
-                            n === i ? { ...c, value: e.target.value } : c,
-                          ),
-                        })
-                      }
-                    />
-                    {check.evidence && <small>อ่านได้ว่า: {check.evidence}</small>}
+              ))}
+              <details className="receipt-fold receipt-all-fields">
+                <summary>
+                  <ListChecks size={18} />
+                  ดูข้อมูลทั้งหมด<small>{result.checks.length + 1} รายการ</small>
+                </summary>
+                <section className="receipt-review-section">
+                  <div className="receipt-section-head">
+                    <h2>ใบเสร็จประเภทไหน</h2>
+                    <button
+                      className="text-button"
+                      disabled={cannotRead || reading || !current.document}
+                      onClick={() => askConsent([current.key])}
+                    >
+                      {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
+                    </button>
                   </div>
-                ))}
-              </section>
-              <section className="receipt-review-section">
-                <h2>ทำอะไรต่อ</h2>
+
+                  <select
+                    aria-label="ประเภทใบเสร็จ"
+                    value={result.document_type}
+                    onChange={(e) =>
+                      editResult({
+                        ...result,
+                        document_type: e.target.value as ReceiptResult['document_type'],
+                      })
+                    }
+                  >
+                    {Object.entries(types).map(([key, title]) => (
+                      <option key={key} value={key}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
+                </section>
+                <section className="receipt-review-section">
+                  <h2>องค์ประกอบครบหรือไม่</h2>
+                  <p className="result-summary">
+                    {result.complete === 'complete'
+                      ? 'พบข้อมูลหลักครบ · รอตรวจเทียบต้นฉบับ'
+                      : result.complete === 'incomplete'
+                        ? 'มีข้อมูลที่ยังขาดหรือไม่ตรง'
+                        : 'ยังต้องตรวจข้อมูลบางจุด'}
+                  </p>
+                  <p className="muted small">
+                    ลายเซ็นผู้รับเงิน:{' '}
+                    {result.signature === 'present'
+                      ? 'พบรอยลายเซ็น'
+                      : result.signature === 'absent'
+                        ? 'ไม่พบ'
+                        : 'ยังระบุไม่ได้'}
+                  </p>
+                  {result.checks.map((check, i) => (
+                    <div key={i} className={'receipt-value-row ' + check.status}>
+                      <div>
+                        <strong>{check.field}</strong>
+                        <span className={'check-status ' + check.status}>{statuses[check.status]}</span>
+                      </div>
+                      <input
+                        aria-label={'แก้ไข ' + check.field}
+                        value={check.value || ''}
+                        enterKeyHint="next"
+                        placeholder={
+                          check.status === 'uncertain' ? 'ตรวจจากต้นฉบับแล้วกรอก' : 'ยังไม่มีข้อมูล'
+                        }
+                        onChange={(e) => editField(i, e.target.value)}
+                      />
+                      {check.evidence && <small>อ่านได้ว่า: {check.evidence}</small>}
+                    </div>
+                  ))}
+                </section>
+              </details>
+              <details className="receipt-fold receipt-guidance">
+                <summary>ทำอะไรต่อ</summary>
                 <ul>
                   {result.next_steps.map((step, i) => (
                     <li key={i}>{step}</li>
                   ))}
                 </ul>
-                {result.warnings.map((warning, i) => (
-                  <p className="warning-note" key={i}>
-                    {warning}
-                  </p>
-                ))}
+
                 <p className="small muted">
                   ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่ายหรือรับรองลายเซ็น
                 </p>
-              </section>
+              </details>
             </>
           ) : (
             <section className="receipt-review-section receipt-intro">
@@ -955,8 +982,9 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
               </p>
             </details>
           </section>
+          {reviewing && action && <div className="receipt-actionbar">{action}</div>}
         </div>
-        {action && <div className="receipt-actionbar">{action}</div>}
+        {!reviewing && action && <div className="receipt-actionbar">{action}</div>}
       </div>
       {history.length > 0 && receiptMode !== 'packet' && (
         <section className="receipt-history">
