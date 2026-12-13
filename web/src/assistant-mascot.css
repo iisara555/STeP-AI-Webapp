@@ -84,118 +84,259 @@
 }
 
 .active-assistant {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  border: 0;
-  padding: 0;
-  background: transparent;
+  container: assistant / inline-size;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
-.assistant-inbox-header {
+.active-assistant p,
+.active-assistant h3 {
+  margin: 0;
+}
+.assistant-inbox-header,
+.assistant-inbox-identity,
+.assistant-inbox-controls,
+.assistant-inbox-status-row,
+.assistant-suggestion-actions,
+.assistant-suggestion-tags,
+.plan-title {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.assistant-inbox-header,
+.plan-title {
   justify-content: space-between;
-  gap: var(--space-3);
 }
 .assistant-inbox-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
+  flex: 1 1 255px;
+  flex-wrap: nowrap;
+  gap: 14px;
   min-width: 0;
-  flex: 1 1 260px;
 }
 .assistant-inbox-meta {
-  display: grid;
-  gap: 4px;
   min-width: 0;
 }
-.assistant-inbox-status-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.assistant-inbox-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.badge.muted-chip {
-  background: var(--paper);
+.assistant-inbox-meta p,
+.plan-stats,
+.plan-title small,
+.plan-copy small,
+.assistant-inbox-status-row span {
   color: var(--muted);
-  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+}
+.assistant-inbox-status-row strong::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: var(--muted);
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.assistant-inbox-status-row .assistant-on::before {
+  background: var(--success);
+}
+.assistant-inbox-meta b {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+.assistant-inbox-controls button {
+  border-radius: var(--radius-pill);
 }
 .assistant-tabs {
   display: flex;
-  gap: 6px;
+  gap: 18px;
+  margin: 14px 0 18px;
   border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
 }
 .assistant-tabs button {
-  border: 1px solid transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
-  border-radius: var(--radius-sm);
-  padding: 4px 10px;
+  padding: 9px 3px;
   font: inherit;
   cursor: pointer;
 }
 .assistant-tabs button.is-selected {
-  background: var(--selected);
+  border-bottom-color: var(--accent);
   color: var(--text);
   font-weight: 600;
 }
 .assistant-tab-body {
   display: grid;
-  gap: var(--space-2-5);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
-.assistant-brief-panel {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--paper);
-}
-.assistant-brief-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.assistant-brief-top h3 {
-  margin: 2px 0 0;
-  color: var(--text);
-  font-size: var(--text-base);
-}
-.assistant-brief-lists {
-  display: grid;
-  gap: 8px;
-  padding-top: 6px;
-}
-.assistant-brief-lists ul {
-  display: grid;
-  gap: 4px;
-  margin-top: 4px;
-}
+.assistant-plan ol,
 .assistant-suggestion-list,
 .assistant-automation-list {
-  display: grid;
-  gap: 10px;
-  margin: 0;
   padding: 0;
+  margin: 0;
   list-style: none;
+}
+.plan-title h3,
+.active-assistant .assistant-follow {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.active-assistant .plan-stats {
+  margin: 2px 0 12px;
+}
+.plan-item {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  align-items: start;
+}
+.plan-item + .plan-item,
+.assistant-automation-row + .assistant-automation-row,
+.assistant-suggestion-card + .assistant-suggestion-card {
+  border-top: 1px solid var(--line);
+}
+.plan-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  background: var(--hover);
+  color: var(--muted);
+  border-radius: 12px;
+}
+.assistant-plan > ol > .plan-item:first-child {
+  background: var(--accent-soft);
+  border-radius: var(--radius-lg);
+}
+.assistant-plan > ol > .plan-item:first-child + .plan-item {
+  border-top: 0;
+}
+.assistant-plan > ol > .plan-item:first-child .plan-icon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.assistant-plan > ol > .plan-item:first-child .plan-copy > small {
+  color: var(--accent-ink);
+}
+.plan-copy > strong,
+.plan-copy > small {
+  display: block;
+}
+.plan-copy > strong {
+  font-size: var(--text-base);
+  margin: 2px 0;
+  font-weight: 600;
+}
+.plan-copy > p {
+  line-height: 1.6;
+}
+.plan-copy .plan-toggle,
+.active-assistant summary {
+  color: var(--muted);
+  background: none;
+  border: 0;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  white-space: normal;
+  text-align: left;
+  padding: 6px 0;
+}
+.plan-copy .plan-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.plan-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.plan-copy .staff-meeting,
+.plan-snippet p,
+.assistant-prepared-draft pre {
+  margin: 6px 0 0;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.plan-copy .staff-meeting h3 {
+  font-size: var(--text-sm);
+  margin-top: 8px;
+}
+.plan-copy .staff-meeting dl {
+  margin-block: 8px;
+}
+.plan-copy .staff-meeting ul {
+  padding-inline-start: 20px;
+}
+.plan-copy .staff-meeting p.staff-conflict {
+  margin-bottom: 8px;
+}
+.plan-copy .staff-meeting .staff-tip {
+  margin-block: 10px;
+}
+.plan-rest {
+  border-block-start: 1px solid var(--line);
+  padding: 4px 0;
+}
+.plan-rest summary {
+  padding-inline: 12px;
+}
+.plan-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.plan-actions button {
+  font-size: var(--text-sm);
+}
+.active-assistant .assistant-follow {
+  margin-top: 10px;
 }
 .assistant-suggestion-card,
 .assistant-automation-row {
+  padding: 14px 2px;
+}
+.assistant-suggestion-card {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--paper);
+  gap: 6px;
+}
+.assistant-suggestion-tags .badge {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  background: none;
+  border: none;
+  padding: 0;
+}
+.assistant-suggestion-tags .badge.warn {
+  color: var(--danger);
+}
+.assistant-suggestion-tags .badge + .badge::before {
+  content: '·';
+  margin-right: 8px;
+}
+.assistant-suggestion-card .morning-brief-what {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.assistant-suggestion-card small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.assistant-suggestion-actions button:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.assistant-prepared-draft pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .assistant-automation-row {
   display: flex;
@@ -205,27 +346,100 @@
 }
 .assistant-automation-copy {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
-.assistant-suggestion-tags,
-.assistant-suggestion-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+.assistant-automation-row input[role='switch'] {
+  flex: none;
 }
-.assistant-prepared-draft pre {
-  margin: 6px 0 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  white-space: pre-wrap;
-  font-family: inherit;
-  font-size: var(--text-xs);
-  color: var(--muted);
+@container assistant (max-width: 510px) {
+  .assistant-inbox-controls {
+    width: 100%;
+  }
+  .assistant-inbox-identity {
+    gap: 8px;
+  }
+  .assistant-inbox-identity .assistant-mascot-stage {
+    max-width: 56px;
+    max-height: 44px;
+  }
+  .assistant-tabs {
+    margin: 10px 0 14px;
+  }
+  .plan-item {
+    padding: 12px 10px;
+    gap: 8px;
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .plan-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+  .plan-copy .staff-meeting {
+    margin-left: -36px;
+  }
+  .plan-actions button {
+    width: 100%;
+  }
+  .assistant-suggestion-actions {
+    gap: 4px;
+  }
 }
 .modal.assistant-modal {
-  width: min(640px, calc(100vw - 24px));
+  width: min(690px, calc(100vw - 24px));
+}
+@media (max-width: 540px) {
+  .modal.assistant-modal {
+    padding: 16px;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .assistant-modal summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}
+
+.plan-checks label {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 6px;
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 400;
+}
+.plan-checks input[type='checkbox'] {
+  margin-top: 4px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.plan-checks input:checked + span {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.plan-checks small {
+  display: block;
+  margin: 10px 0;
+  color: var(--muted);
+}
+.plan-copy .staff-meeting .plan-checks h3 {
+  font-size: var(--text-sm);
+  color: var(--accent-ink);
+  margin: 10px 0 6px;
+}
+.plan-copy .staff-meeting .plan-checks p {
+  margin-top: 4px;
+}
+.plan-copy .staff-meeting details {
+  margin-bottom: 8px;
+}
+@media (pointer: coarse) {
+  .plan-checks label {
+    min-height: 44px;
+    align-items: center;
+  }
 }

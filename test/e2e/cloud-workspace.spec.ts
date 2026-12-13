@@ -77,6 +77,7 @@ test(
     let gmailTriage = true;
     const id = 'a'.repeat(32);
     let modelRequests = 0;
+    let meetingRequests = 0;
     const putPayloads: unknown[] = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
@@ -96,10 +97,17 @@ test(
         ran = true;
       }
       if (request.url().includes('/assistant/meetings/')) {
+        meetingRequests++;
         return route.fulfill({
           headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
           json: request.url().endsWith('b'.repeat(32))
-            ? { topic: 'กิจกรรมวันเปิดบ้าน', original: 'ข้อความตัวอย่าง' }
+            ? {
+                topic: 'กิจกรรมวันเปิดบ้าน',
+                decision: 'เลือกวันจัดงาน',
+                preparation: 'นำผังห้องและรายชื่อทีมมาด้วย',
+                location: 'ห้องประชุม 2',
+                original: 'ข้อความตัวอย่าง',
+              }
             : { original: '' },
         });
       }
@@ -163,9 +171,19 @@ test(
                           allDay: false,
                         },
                       ],
-                      unreadImportantEmails: [],
-                      dueTasks: [],
-                      sourcesUsed: ['calendar', 'gmail'],
+                      unreadImportantEmails: [
+                        {
+                          id: 'mail-1',
+                          from: 'ฝ่ายประสานงาน',
+                          subject: 'ขออนุมัติแผนจัดกิจกรรม',
+                          snippet: 'กรุณาตรวจเอกสารฉบับที่สอง',
+                          receivedAt: new Date().toISOString(),
+                        },
+                      ],
+                      dueTasks: [
+                        { id: 'task-1', title: 'ส่งรายงานความคืบหน้า', listTitle: 'โครงการ', overdue: true },
+                      ],
+                      sourcesUsed: ['calendar', 'gmail', 'tasks'],
                     }
                   : null,
               }
@@ -247,11 +265,30 @@ test(
     );
     await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
 
-    await assistant.getByRole('button', { name: 'อนุญาตให้อ่านปฏิทินทุกวัน' }).click();
+    await assistant.getByRole('button', { name: 'อนุญาตให้ตรวจทุกวัน' }).click();
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
     await assistant.getByRole('button', { name: 'ตรวจตอนนี้เลย' }).click();
     await expect(assistant.getByText('สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ')).toBeVisible();
     await expect(assistant.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
+    const plan = assistant.getByRole('region', { name: 'แผนวันนี้' });
+    await expect(plan.getByText('ควรทำก่อน')).toBeVisible();
+    await expect(plan.getByText(/เวลาซ้อนกับ “คุยงานอื่น”/)).toBeVisible();
+    await expect(plan.getByText('ส่งรายงานความคืบหน้า')).toBeVisible();
+    await expect(plan.getByText(/เลยกำหนด/)).toBeVisible();
+    await expect(plan.getByText('ขออนุมัติแผนจัดกิจกรรม')).toBeVisible();
+    await expect(plan.getByText('ตรวจเอกสารและเงื่อนไขก่อนพิจารณาอนุมัติ')).toBeVisible();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toHaveCount(0);
+    expect(meetingRequests).toBe(0);
+    await plan.getByRole('button', { name: 'อ่านคำเชิญและสรุปสิ่งที่ต้องเตรียม' }).click();
+    await expect(plan.getByText('เลือกวันจัดงาน')).toBeVisible();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toBeVisible();
+    const prep = plan.getByRole('checkbox', { name: 'นำผังห้องและรายชื่อทีมมาด้วย' });
+    await prep.check();
+    await expect(prep).toBeChecked();
+    expect(meetingRequests).toBe(1);
+    expect(modelRequests).toBe(0);
+    await plan.getByRole('button', { name: 'ปิดสรุปนัด' }).click();
+    await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toHaveCount(0);
 
     await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
@@ -276,6 +313,12 @@ test(
       await expect(inbox).not.toContainText('ประชุมสังเคราะห์');
       await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
     } else await shortcut.click();
+    await assistant.getByRole('button', { name: 'ร่างแผนวันนี้ในแชต' }).click();
+    await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ช่วยวางแผนวันนี้[\s\S]*ส่งรายงานความคืบหน้า/);
+    expect(await composer.inputValue()).not.toMatch(/นำผังห้อง|กรุณาตรวจเอกสารฉบับที่สอง/);
+    expect(modelRequests).toBe(0);
+    if (isMobile) await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
+    else await shortcut.click();
     await assistant.getByRole('tab', { name: 'งานอัตโนมัติ' }).click();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
     await mailSwitch.click();

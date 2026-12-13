@@ -1044,6 +1044,7 @@ export function App() {
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
           <ActiveAssistantCard
+            readMeeting={(id) => host.call('assistant.meeting', { id })}
             state={assistant.state}
             busy={assistant.busy}
             activity={mascotActivity}
