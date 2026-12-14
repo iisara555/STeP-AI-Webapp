@@ -5,6 +5,16 @@ import { readFile } from 'node:fs/promises';
 // Tools live under "เครื่องมือ" in the sidebar, as on Desktop. A tool's name may carry a status badge (ทดลอง).
 async function menu(page: Page, name: string) {
   const open = page.getByRole('button', { name: 'เปิดเมนู', exact: true });
+  // On a phone the receipt helper lives in the bar under the composer, not in the folded-away menu.
+  if (name === 'ผู้ช่วยเบิกจ่าย' && (await open.isVisible())) {
+    const docked = page.locator('.mobile-dock').getByRole('button', { name, exact: true });
+    if (!(await docked.isVisible())) {
+      await open.click();
+      await page.getByRole('button', { name: 'เริ่มงานใหม่', exact: true }).click();
+    }
+    await docked.click();
+    return;
+  }
   if (await open.isVisible()) await open.click();
   await page
     .getByRole('navigation', { name: 'เครื่องมือ' })
@@ -149,6 +159,9 @@ test('on a phone, receipts are photographed one after another and checked in one
 }) => {
   test.skip(!isMobile, 'phone layout');
   await page.goto('/?demo=1');
+  // Used most on a phone: one tap from the bar under the composer, and only there (not also in the menu).
+  await expect(page.locator('.mobile-dock').getByRole('button', { name: 'ผู้ช่วยเบิกจ่าย' })).toBeVisible();
+  await expect(page.locator('.sidebar [data-tour="receipt"]')).toHaveCount(0);
   await menu(page, 'ผู้ช่วยเบิกจ่าย');
   // The camera comes first on a touch screen, opening the back camera directly.
   await expect(page.getByRole('button', { name: 'ถ่ายรูปใบเสร็จ', exact: true })).toHaveClass(/primary/);

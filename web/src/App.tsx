@@ -911,6 +911,7 @@ export function App() {
             profile={profile}
             update={update}
             mobileOpen={mobile}
+            docked={isNarrow ? ['receipt'] : []}
             onCloseMobile={() => setMobile(false)}
             onPage={changePage}
             onSession={(s) => {
