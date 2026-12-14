@@ -67,7 +67,13 @@
   background: var(--hover);
 }
 
-/* V.05 — one flat vector; transforms are interpolated by the renderer. */
+/* The same accents remain visible on paper and on dark surfaces. */
+.mascot-cues {
+  color: color-mix(in srgb, var(--text) 72%, #ffca09);
+}
+.mascot-cues [data-part='stars'] {
+  color: color-mix(in srgb, var(--text) 35%, #ffca09);
+}
 .assistant-mascot-stage {
   position: relative;
   display: inline-block;
@@ -111,7 +117,9 @@
 .plan-title {
   justify-content: space-between;
 }
+/* Keep the raised ear and jump inside the scrolling inbox. */
 .assistant-inbox-identity {
+  padding: 20px 0 4px 10px;
   flex: 1 1 255px;
   flex-wrap: nowrap;
   gap: 14px;

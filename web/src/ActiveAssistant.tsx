@@ -1,7 +1,8 @@
 import { WorkAdvice, type WorkContext } from './assistant-work-view.tsx';
 import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
 import type { HomeAssistant } from './home-intro.tsx';
-import { useEffect, useId, useRef, useState } from 'react';
+import { priorities } from './assistant-priorities.ts';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   ActiveAssistantAutomationId,
   ActiveAssistantSource,
@@ -137,6 +138,16 @@ export function useActiveAssistant(
   return { state: account && owner === account ? state : undefined, busy, update };
 }
 
+function readableBrief(state: ActiveAssistantState) {
+  // The gateway can build a brief from Tasks or Gmail alone, even when Calendar is disconnected.
+  return state.available &&
+    state.lastCheck?.outcome !== 'failed' &&
+    state.automations?.find((a) => a.id === 'morning-brief')?.enabled !== false &&
+    state.brief?.sourcesUsed.every((src) => !state.connectedSources || state.connectedSources.includes(src))
+    ? state.brief
+    : null;
+}
+
 export function useMascotActivityMood({
   assistantState,
   assistantBusy,
@@ -155,6 +166,16 @@ export function useMascotActivityMood({
   const hasWaiting = Boolean(sessions?.some((s) => s.status === 'waiting'));
   const hasError = Boolean(sessions?.some((s) => s.status === 'error'));
   const isWorking = hasRunning || assistantBusy;
+  // Reuse the authorized brief refreshed by the app. No extra calendar request or polling.
+  const meetingSoon = useMemo(() => {
+    const brief = assistantState?.enabled && readableBrief(assistantState);
+    return (
+      brief &&
+      priorities(brief, Date.now()).some(
+        (row) => row.source === 'calendar' && row.rank === 0 && row.minutes > 0,
+      )
+    );
+  }, [assistantState]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setBootGreeting(false), 3800);
@@ -167,6 +188,7 @@ export function useMascotActivityMood({
       setJustFinished(true);
       finishTimer = window.setTimeout(() => setJustFinished(false), 4500);
     }
+    if (isWorking || hasError) setJustFinished(false);
     wasBusyRef.current = isWorking;
     return () => window.clearTimeout(finishTimer);
   }, [isWorking, hasError]);
@@ -196,15 +218,15 @@ export function useMascotActivityMood({
   if (hasWaiting) return 'thinking';
   if (justFinished) return 'success';
   if (
+    meetingSoon ||
     hasError ||
     (assistantState?.enabled && assistantState.suggestions.length > 0) ||
     assistantState?.lastCheck?.outcome === 'failed'
   ) {
     return 'alert';
   }
-  if (assistantState && !assistantState.enabled) return 'sleep';
   if (bootGreeting) return 'greeting';
-  if (sleepyIdle) return 'sleep';
+  if (sleepyIdle || (assistantState && !assistantState.enabled)) return 'sleep';
   return 'idle';
 }
 
@@ -217,30 +239,28 @@ function AssistantMascot({
   busy: boolean;
   activity?: MascotActivity;
 }) {
-  const [greeting, setGreeting] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const mood = busy
-    ? 'thinking'
-    : activity !== 'idle'
-      ? activity
-      : !active
-        ? 'sleep'
-        : greeting
-          ? 'greeting'
-          : 'idle';
+  // Greet on opening a quiet inbox. A tap can replay the wave even while checks are paused.
+  const quiet = activity === 'idle' || activity === 'sleep' || activity === 'greeting';
+  const [greeting, setGreeting] = useState(quiet);
+  const [replay, setReplay] = useState(0);
+  useEffect(() => {
+    if (!greeting) return;
+    const timer = window.setTimeout(() => setGreeting(false), 2450);
+    return () => window.clearTimeout(timer);
+  }, [greeting, replay]);
+  const resting = !active && activity === 'idle' ? 'sleep' : activity;
+  const mood = busy ? 'thinking' : greeting && (quiet || replay > 0) ? 'greeting' : resting;
   return (
     <button
       type="button"
       className="assistant-mascot assistant-mascot-hit"
       aria-label="ทักทายผู้ช่วย"
       onClick={() => {
-        window.clearTimeout(timer.current);
         setGreeting(true);
-        timer.current = window.setTimeout(() => setGreeting(false), 1800);
+        setReplay((n) => n + 1);
       }}
     >
-      <LiveMascotStage width={80} height={58} activity={mood} />
+      <LiveMascotStage key={replay} width={80} height={58} activity={mood} />
     </button>
   );
 }
@@ -315,14 +335,7 @@ export function ActiveAssistantCard({
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const headingId = useId();
   const now = useBriefClock(state.brief?.generatedAt);
-  // The gateway can build a brief from Tasks or Gmail alone, even when Calendar is disconnected.
-  const brief =
-    state.available &&
-    state.lastCheck?.outcome !== 'failed' &&
-    state.automations?.find((a) => a.id === 'morning-brief')?.enabled !== false &&
-    state.brief?.sourcesUsed.every((src) => !state.connectedSources || state.connectedSources.includes(src))
-      ? state.brief
-      : null;
+  const brief = readableBrief(state);
   const runOrDraft = (prompt: string, title?: string) => {
     if (onRun) onRun(prompt, title);
     else onDraft(prompt);
