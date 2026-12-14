@@ -1,7 +1,15 @@
 import type { ActiveAssistantBrief as Brief } from '@step/harness-core/contracts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Meeting, type HomeAssistant } from './home-intro.tsx';
-import { currentBrief, localTime, priorities, shortlist, type Priority } from './assistant-priorities.ts';
+import {
+  currentBrief,
+  localTime,
+  priorities,
+  shortlist,
+  invitationSummary,
+  mailRequest,
+  type Priority,
+} from './assistant-priorities.ts';
 import { CalendarClock, ChevronDown, ListChecks, Mail } from './icons.tsx';
 
 function Step({
@@ -27,20 +35,24 @@ function Step({
       m.allDay || minutes > 60 ? '' : minutes <= 0 ? 'กำลังประชุม' : 'อีก' + ' ' + minutes + ' ' + 'นาที';
     label = ['ปฏิทิน', time, countdown, m.waiting ? 'ยังไม่ได้ตอบรับ' : ''].filter(Boolean).join(' · ');
     title = m.title || 'นัดไม่มีชื่อ';
-    tip = conflict
-      ? 'เวลาซ้อนกับ' +
-        ' “' +
-        (conflict.title || 'นัดไม่มีชื่อ') +
-        '” · ' +
-        'แจ้งผู้จัดว่าจะเข้าช่วงไหน หรือขอให้เพื่อนร่วมทีมเข้าช่วงที่ทับกัน'
-      : m.waiting
-        ? 'ตรวจเวลาว่างและตอบรับกับผู้จัดก่อนเตรียมเอกสาร'
-        : 'จดข้อสรุปที่ต้องการและเปิดเอกสารล่าสุดให้พร้อม';
-    if (m.meetingKey)
+    tip = m.allDay
+      ? ''
+      : conflict
+        ? 'เวลาซ้อนกับ' + ' “' + (conflict.title || 'นัดไม่มีชื่อ') + '”'
+        : m.waiting
+          ? 'ตรวจเวลาว่างและตอบรับกับผู้จัดก่อนเตรียมเอกสาร'
+          : '';
+    if (!m.allDay && m.meetingKey)
       extra = (
         <>
-          <button type="button" className="plan-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? 'ปิดสรุปนัด' : 'อ่านคำเชิญและสรุปสิ่งที่ต้องเตรียม'}
+          <button
+            type="button"
+            className="plan-toggle"
+            aria-label={open ? 'ปิดสรุปนัด' : 'อ่านคำเชิญและสรุปสิ่งที่ต้องเตรียม'}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'ปิดสรุปนัด' : 'เตรียมประชุม'}
             <ChevronDown size={15} aria-hidden="true" />
           </button>
           {open && <Meeting inline slot={m} slots={meetings} read={read} now={now} />}
@@ -82,22 +94,27 @@ function Step({
               : 'เริ่มจากรวบรวมข้อมูลที่ยังขาด แล้วนัดเวลาตรวจงาน';
   } else {
     const { mail, urgent } = row;
-    label = ['Gmail', urgent ? 'ควรเปิดอ่านก่อน' : 'รออ่าน', mail.from].filter(Boolean).join(' · ');
-    title = mail.subject;
-    tip = /no-?reply|mailer-daemon|notifications?@/i.test(mail.from)
-      ? 'ตรวจรายการที่ระบบแจ้ง ยังไม่ต้องตอบกลับอัตโนมัติ'
-      : /อนุมัติ|approval/i.test(title)
-        ? 'ตรวจเอกสารและเงื่อนไขก่อนพิจารณาอนุมัติ'
-        : /นัด|ประชุม|meeting/i.test(title)
-          ? 'เช็กเวลาว่างและเตรียมช่วงเวลาสำรองก่อนตอบ'
-          : 'อ่านฉบับเต็มแล้วจดสิ่งที่ผู้ส่งขอและกำหนดตอบ';
-    if (mail.snippet)
-      extra = (
-        <details className="plan-snippet">
-          <summary>{'ดูข้อความบางส่วน'}</summary>
-          <p>{mail.snippet}</p>
-        </details>
-      );
+    const invite = invitationSummary(mail.subject);
+    const request = invite ? undefined : mailRequest(mail.snippet);
+    label = ['Gmail', urgent ? 'ควรเปิดอ่านก่อน' : invite ? 'คำเชิญ' : 'รออ่าน'].join(' · ');
+    title = invite?.title ?? mail.subject;
+    const suggestion = /อนุมัติ|approval/i.test(title)
+      ? 'ตรวจเอกสารและเงื่อนไขก่อนพิจารณาอนุมัติ'
+      : /นัด|ประชุม|meeting/i.test(title)
+        ? 'เช็กเวลาว่างและเตรียมช่วงเวลาสำรองก่อนตอบ'
+        : '';
+    tip = invite ? invite.when : request ? '“' + request + '”' : suggestion;
+    extra = (
+      <details className="plan-snippet">
+        <summary>{'ดูรายละเอียด'}</summary>
+        <div>
+          <small>{mail.from}</small>
+          {invite && <p>{mail.subject}</p>}
+          {mail.snippet && mail.snippet !== request && <p>{mail.snippet}</p>}
+          {suggestion && (request || invite) && <p>{suggestion}</p>}
+        </div>
+      </details>
+    );
   }
   return (
     <li className="plan-item">
@@ -107,7 +124,7 @@ function Step({
       <div className="plan-copy">
         <small>{label}</small>
         <strong>{title}</strong>
-        <p>{tip}</p>
+        {tip && <p>{tip}</p>}
         {extra}
       </div>
     </li>
@@ -141,9 +158,25 @@ export function AssistantPlan({
   onDraft: (text: string) => void;
 }) {
   if (!currentBrief(brief, now))
-    return <p className="plan-outdated">{'ข้อมูลรอบก่อน กดตรวจตอนนี้เลยเพื่อจัดลำดับใหม่'}</p>;
+    return <p className="plan-outdated">{'ข้อมูลรอบก่อน กดรีเฟรชเพื่อดูวันนี้'}</p>;
   const rows = priorities(brief, now);
+  // Keep one actionable item in view. All-day markers are context, not meetings to prepare.
   const { first, rest } = shortlist(rows);
+  const ordered = [...first, ...rest];
+  const focus = ordered.find((row) => row.source !== 'calendar' || !row.meeting.allDay);
+  const others = ordered.filter((row) => row !== focus);
+  const overdue = others.filter((row) => row.source === 'tasks' && row.due === 'late').length;
+  const unread = others.filter((row) => row.source === 'gmail').length;
+  const allDay = others.filter((row) => row.source === 'calendar' && row.meeting.allDay).length;
+  const more = others.length - overdue - unread - allDay;
+  const remaining = [
+    overdue && 'งานเลยกำหนด ' + overdue + ' งาน',
+    unread && 'อีเมลอีก ' + unread + ' ฉบับ',
+    allDay && 'นัดทั้งวัน ' + allDay + ' รายการ',
+    more && 'อีก ' + more + ' รายการ',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const meetings = rows.flatMap((row) =>
     row.source === 'calendar' && !row.meeting.allDay ? [row.meeting] : [],
   );
@@ -167,27 +200,25 @@ export function AssistantPlan({
   return (
     <section className="assistant-plan" aria-label={'แผนวันนี้'}>
       <div className="plan-title">
-        <h3>{first.length ? 'ควรทำก่อน' : 'แผนวันนี้'}</h3>
-        <small>
-          {brief.dateLabel} · {'เวลาไทย'}
-        </small>
-      </div>
-      <p className="plan-stats">{brief.headline}</p>
-      {first.length ? <ol>{first.map(render)}</ol> : <p>{'ข้อมูลที่อ่านได้ยังไม่มีรายการถัดไป'}</p>}
-      {rest.length > 0 && (
-        <details className="plan-rest">
-          <summary>
-            {'รายการที่เหลือ'} ({rest.length})
-          </summary>
-          <ol>{rest.map(render)}</ol>
-        </details>
-      )}
-      {rows.length > 0 && (
-        <div className="plan-actions">
-          <button type="button" className="quiet small" onClick={() => onDraft(planDraft(rows))}>
-            ร่างแผนวันนี้ในแชต
+        <h3>{focus && (focus.source !== 'gmail' || focus.urgent) ? 'ควรทำก่อน' : 'สรุปวันนี้'}</h3>
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className="quiet small"
+            aria-label={'ร่างแผนวันนี้ในแชต'}
+            onClick={() => onDraft(planDraft(rows))}
+          >
+            {'ร่างแผนวันนี้'}
           </button>
-        </div>
+        )}
+      </div>
+      {focus && <ol>{render(focus, 0)}</ol>}
+      {!rows.length && <p>{'ข้อมูลที่อ่านได้ยังไม่มีรายการถัดไป'}</p>}
+      {others.length > 0 && (
+        <details className="inbox-group plan-rest">
+          <summary>{remaining}</summary>
+          <ol>{others.map(render)}</ol>
+        </details>
       )}
     </section>
   );
