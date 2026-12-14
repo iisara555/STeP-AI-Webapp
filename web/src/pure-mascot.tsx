@@ -8,101 +8,83 @@ const keys = Object.keys(neutral) as (keyof Pose)[];
 const sin = Math.sin;
 const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n));
 
-// A single eased gesture with a still pose on either side.
-function pulse(t: number, start: number, duration: number) {
-  const phase = (t - start) / duration;
-  return phase > 0 && phase < 1 ? sin(Math.PI * phase) ** 2 : 0;
-}
-
-// Lids close quickly, pause briefly, then open more gently.
-function eyelidScale(elapsed: number) {
-  const cycle = elapsed % 8.1;
-  const t = cycle >= 6.7 ? cycle - 6.7 : cycle - 2.1;
-  if (t < 0 || t >= 0.22) return 1;
-  const open = t < 0.07 ? 1 - t / 0.07 : Math.max(0, (t - 0.09) / 0.13);
-  return 0.07 + 0.93 * open * open * (3 - 2 * open);
+// One bounded impulse, used for the ear wave, blink and landing in the motion preview.
+function bump(t: number, center: number, radius: number) {
+  return Math.max(0, 1 - ((t - center) / radius) ** 2) ** 2;
 }
 
 function targetPose(mood: MascotActivity, t: number, px: number, py: number, reduced: boolean): Pose {
   if (reduced) {
     return {
       ...neutral,
-      h: Number(mood === 'success'),
+      h: Number(mood === 'success' || mood === 'greeting'),
       c: Number(mood === 'sleep'),
       gy: mood === 'thinking' ? -10 : 0,
       ey: mood === 'working' ? 0.65 : mood === 'alert' ? 1.35 : 1,
       er: mood === 'working' ? 12 : 0,
     };
   }
-  const breath = sin(t * 1.8);
-  const p = { ...neutral, gx: px, gy: py, sx: 1 - 0.014 * breath, sy: 1 + 0.021 * breath };
-  p.l = 3 * sin(t * 1.8 - 0.35);
-  p.e = -2.5 * sin(t * 1.8 - 0.52);
+  const wave = sin(t * 2.5);
+  const p = { ...neutral, sx: 1 - 0.018 * wave, sy: 1 + 0.027 * wave, l: 4 * wave, e: -4 * wave };
   switch (mood) {
     case 'idle':
+      p.e += 18 * bump(t % 4, 1, 0.23) - 11 * bump(t % 4, 1.26, 0.21);
+      p.gx = px || 6 * wave;
+      p.gy = py;
       break;
-    case 'greeting':
-      p.r = -5 - 7 * pulse(t, 0, 0.85);
-      p.l += 12 + 23 * pulse(t, 0.09, 0.63) + 10 * pulse(t, 0.76, 0.48);
-      p.e -= 4 + 6 * pulse(t, 0.15, 0.8);
-      p.ey = 1.08;
-      p.gy -= 3;
-      break;
-    case 'thinking': {
-      // Look first; shift weight a moment later and hold the thought.
-      const glance = (time: number) => Math.tanh(2.3 * sin(time * 1.05));
-      const lean = glance(t - 0.18);
-      p.r = 7 * lean;
-      p.x = 3 * lean;
-      p.l += 10 * Math.max(0, lean);
-      p.e -= 9 * Math.max(0, -lean);
-      p.gx = 11 * glance(t);
-      p.gy = -9;
+    case 'greeting': {
+      const turn = bump(t, 1.05, 1.1);
+      const ear = bump(t, 0.75, 0.71);
+      p.r = -10 * turn + 6 * bump(t, 1.85, 0.58);
+      p.l = ear * (48 + 23 * sin(16 * t)) + turn * 17;
+      p.e = -12 * turn;
+      p.sy += 0.06 * turn;
+      p.h = bump(t, 1.33, 0.42);
+      p.gy = -5 * turn;
       break;
     }
+    case 'thinking':
+      p.gx = 17 * sin(5 * t - 1.5);
+      p.gy = -19;
+      p.r = -10 + 3 * wave;
+      p.l = 26 + 7 * wave;
+      p.e = 7 + 4 * wave;
+      p.sy = 0.97;
+      break;
     case 'working': {
-      // Two small nods and a rest. The ears follow the weight shift.
-      const cycle = t % 2.8;
-      const nod = (time: number) => pulse(time, 0.12, 0.7) + 0.65 * pulse(time, 1, 0.55);
-      const weight = nod(cycle);
-      p.r = 3 + 5 * weight;
-      p.sx += 0.027 * weight;
-      p.sy -= 0.04 * weight;
-      p.l += 8 * nod(cycle - 0.1);
-      p.e -= 6 * nod(cycle - 0.15);
-      p.ey = 0.8;
-      p.er = 6;
-      p.gx = 3;
-      p.gy = 3 + 3 * weight;
+      // Read across a line, then glance back and nod.
+      const line = (t % 0.92) / 0.92;
+      const scan = Math.min(1, line / 0.8);
+      p.gx = -21 + 42 * (scan - Math.max(0, line - 0.8) * 5);
+      p.gy = 8 + 6 * scan;
+      p.ey = 0.83;
+      p.r = 5 * sin(6.83 * t - 2);
+      p.sy = 0.98 - 0.06 * bump(line, 0.85, 0.17);
+      p.l = 11 * sin(6.83 * t - 0.5);
+      p.e = -p.l;
       break;
     }
     case 'success': {
-      // Load the feet, lift into a single arc, then absorb the landing.
-      const tuck = pulse(t, 0, 0.23) + 0.75 * pulse(t, 0.75, 0.32);
-      const flight = Math.min(1, Math.max(0, (t - 0.23) / 0.52));
-      const lift = 4 * flight * (1 - flight);
-      p.y = -32 * lift;
-      p.r = -5 * lift;
-      p.sx += 0.12 * tuck - 0.05 * lift;
-      p.sy += 0.08 * lift - 0.14 * tuck;
-      p.l += 20 * pulse(t, 0.31, 0.58) - 5 * pulse(t, 0.9, 0.34);
-      p.e -= 17 * pulse(t, 0.35, 0.57) - 4 * pulse(t, 0.94, 0.33);
-      p.h = 1;
-      p.gx = 0;
-      p.gy = 0;
+      const up = Math.max(0, 1 - ((t - 0.64) / 0.34) ** 2);
+      const squash = bump(t, 0.2, 0.18) + 0.7 * bump(t, 1.06, 0.16);
+      p.y = -69 * up;
+      p.r = 11 * up;
+      p.h = Math.min(1, t * 4);
+      p.sy = 1 - 0.18 * squash + 0.09 * up;
+      p.sx = 1 + 0.13 * squash - 0.07 * up;
+      p.l = 55 * bump(t, 0.83, 0.44) - 16 * bump(t, 0.41, 0.15) + 10 * bump(t, 1.32, 0.26);
+      p.e = -p.l;
       break;
     }
     case 'alert': {
-      const perk = pulse(t, 0, 0.52);
-      p.r = -3 - 4 * perk;
-      p.sy += 0.05 + 0.06 * perk;
-      p.sx -= 0.03;
-      p.l += 26 + 13 * pulse(t, 0.07, 0.55);
-      p.e -= 23 + 11 * pulse(t, 0.11, 0.56);
-      p.ex = 1.1;
-      p.ey = 1.23;
-      p.gx = 0;
-      p.gy = -3;
+      const perk = bump(t, 0.5, 0.49);
+      p.l = 15 + perk * (50 + 15 * sin(24 * t));
+      p.e = -15 * bump(t, 0.9, 0.38);
+      p.gx = -15 * perk;
+      p.gy = -12 * perk;
+      p.r = -9 * perk;
+      p.ey += 0.31 * bump(t, 0.91, 0.58);
+      p.sy += 0.07 * bump(t, 0.83, 0.49);
       break;
     }
     case 'sleep': {
@@ -113,15 +95,13 @@ function targetPose(mood: MascotActivity, t: number, px: number, py: number, red
       p.l = -9 + 2 * sin(t * 1.35 - 0.4);
       p.e = 10 - 2 * sin(t * 1.35 - 0.55);
       p.c = 1;
-      p.gx = 0;
-      p.gy = 0;
       break;
     }
   }
   return p;
 }
 
-/** V.05 Pure Motion: one vector, flat fills, no props, no image assets or per-frame React renders. */
+/** One SVG, updated without a React render on every frame. */
 export function LiveMascotStage({
   width,
   height,
@@ -159,11 +139,31 @@ export function LiveMascotStage({
     let changed = performance.now();
     let previous = changed;
     const blinkStart = changed;
+    const shadow = svg.querySelector('ellipse[data-part="shadow"]')!;
+    const dots = part('dots'),
+      stars = part('stars'),
+      ring = part('ring');
+    const lights = Array.from(dots.children);
+    const drawCues = (t: number, still = false) => {
+      dots.setAttribute('opacity', mood === 'thinking' ? '1' : '0');
+      if (mood === 'thinking') {
+        lights.forEach((light, i) =>
+          light.setAttribute(
+            'opacity',
+            still ? '1' : String(0.2 + 0.8 * Math.max(0, Math.cos(t * 5 - i * 1.7)) ** 2),
+          ),
+        );
+      }
+      stars.setAttribute('opacity', String(mood === 'success' ? (still ? 1 : bump(t, 0.69, 0.43)) : 0));
+      ring.setAttribute('opacity', String(mood === 'alert' ? (still ? 1 : bump(t, 0.55, 0.45)) : 0));
+    };
     let px = 0,
       py = 0;
     let visible = true;
     const q = poseRef.current;
-    const draw = (lid = 1) => {
+    const draw = (t: number, still = false) => {
+      drawCues(t, still);
+      shadow.setAttribute('rx', String(86 * Math.max(0.4, 1 + q.y / 160)));
       jump.setAttribute('transform', `translate(${q.x} ${q.y})`);
       body.setAttribute(
         'transform',
@@ -172,8 +172,8 @@ export function LiveMascotStage({
       leftEar.setAttribute('transform', `rotate(${q.l} 94 66)`);
       rightEar.setAttribute('transform', `rotate(${q.e} 166 66)`);
       face.setAttribute('transform', `translate(${q.gx} ${q.gy})`);
-      leftEye.setAttribute('transform', `translate(102 119) rotate(${q.er}) scale(${q.ex} ${q.ey * lid})`);
-      rightEye.setAttribute('transform', `translate(158 119) rotate(${-q.er}) scale(${q.ex} ${q.ey * lid})`);
+      leftEye.setAttribute('transform', `translate(102 119) rotate(${q.er}) scale(${q.ex} ${q.ey})`);
+      rightEye.setAttribute('transform', `translate(158 119) rotate(${-q.er}) scale(${q.ex} ${q.ey})`);
       const open = String(Math.max(0, 1 - q.h - q.c));
       leftEye.setAttribute('opacity', open);
       rightEye.setAttribute('opacity', open);
@@ -187,11 +187,13 @@ export function LiveMascotStage({
         mood = activityRef.current;
         changed = now;
       }
-      const p = targetPose(mood, (now - changed) / 1000, px, py, false);
-      const k = 1 - Math.exp(-Math.min(50, now - previous) / 72);
+      const t = Math.max(0, (now - changed) / 1000);
+      const p = targetPose(mood, t, px, py, false);
+      p.ey *= 1 - 0.97 * bump(((now - blinkStart) / 1000) % 3.7, 2.35, 0.105);
+      const k = 1 - Math.exp(-Math.max(0, Math.min(50, now - previous)) / 72);
       previous = now;
       keys.forEach((key) => (q[key] += (p[key] - q[key]) * k));
-      draw(eyelidScale((now - blinkStart) / 1000));
+      draw(t);
       frame = requestAnimationFrame(animate);
     };
     const sync = () => {
@@ -199,8 +201,9 @@ export function LiveMascotStage({
       frame = 0;
       if (document.hidden || !visible) return;
       if (media.matches) {
-        Object.assign(q, targetPose(activityRef.current, 0, 0, 0, true));
-        draw();
+        mood = activityRef.current;
+        Object.assign(q, targetPose(mood, 0, 0, 0, true));
+        draw(0, true);
       } else {
         previous = performance.now();
         frame = requestAnimationFrame(animate);
@@ -254,6 +257,7 @@ export function LiveMascotStage({
       aria-hidden="true"
     >
       <svg ref={svgRef} className="assistant-mascot-rig" viewBox="0 26 260 210" focusable="false">
+        <ellipse data-part="shadow" cx="130" cy="223" rx="86" ry="6" fill="#000" opacity="0.13" />
         <g data-part="jump">
           <g data-part="body">
             <g fill="#FFC600">
@@ -297,6 +301,25 @@ export function LiveMascotStage({
                 <path d="M90 119 Q102 136 114 119 M146 119 Q158 136 170 119" />
               </g>
             </g>
+          </g>
+        </g>
+        <g className="mascot-cues" fill="currentColor">
+          <g data-part="dots" opacity="0">
+            <circle cx="98" cy="8" r="6" />
+            <circle cx="130" cy="8" r="6" />
+            <circle cx="162" cy="8" r="6" />
+          </g>
+          <g data-part="stars" opacity="0">
+            <path d="M40 60q1-17 16-17-15-1-16-17-1 16-16 17 15 0 16 17M219 41q1-23 20-23-19-1-20-23-1 22-20 23 19 0 20 23" />
+          </g>
+          <g data-part="ring" opacity="0">
+            <path
+              d="M38 57 20 35 M58 44 54 17"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeWidth="7"
+            />
           </g>
         </g>
       </svg>

@@ -301,6 +301,18 @@ test(
     // Ear wiggle is automatic (no manual "กระดิกหู" button) and pauses cleanly on reduced motion.
     await expect(assistant.getByRole('button', { name: 'กระดิกหู' })).toHaveCount(0);
     await expect(assistant.locator('svg.assistant-mascot-rig')).toBeVisible();
+    // Pausing Google checks must not disable the local greeting.
+    const mascot = assistant.getByRole('button', { name: 'ทักทายผู้ช่วย' });
+    const stage = mascot.locator('[data-mood]');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await mascot.click();
+    await expect(stage).toHaveAttribute('data-mood', 'greeting');
+    const ear = mascot.locator('[data-part="left-ear"]');
+    await expect
+      .poll(() => ear.getAttribute('transform'), { intervals: [40] })
+      .toMatch(/rotate\([5-9]\d[. ]/);
+    await expect(stage).toHaveAttribute('data-mood', 'sleep', { timeout: 6500 });
+    await expect(assistant.getByText('พักอยู่')).toBeVisible();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const body = assistant.locator('[data-part="body"]');
     await expect(body).toHaveAttribute(
@@ -308,6 +320,16 @@ test(
       'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)',
     );
     await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
+    await expect(mascot.locator('[data-part="closed"]')).toHaveAttribute('opacity', '1');
+    await mascot.click();
+    await expect(mascot.locator('[data-part="happy"]')).toHaveAttribute('opacity', '1');
+    await expect(body).toHaveAttribute(
+      'transform',
+      'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)',
+    );
+    await expect(mascot.locator('[data-part="dots"], [data-part="stars"], [data-part="ring"]')).toHaveCount(
+      3,
+    );
 
     await assistant.getByRole('button', { name: 'อนุญาตให้ตรวจทุกวัน' }).click();
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
