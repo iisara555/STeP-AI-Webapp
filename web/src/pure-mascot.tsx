@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 export type MascotActivity = 'idle' | 'greeting' | 'thinking' | 'working' | 'success' | 'sleep' | 'alert';
 
@@ -8,100 +8,115 @@ const keys = Object.keys(neutral) as (keyof Pose)[];
 const sin = Math.sin;
 const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n));
 
+// A single eased gesture with a still pose on either side.
+function pulse(t: number, start: number, duration: number) {
+  const phase = (t - start) / duration;
+  return phase > 0 && phase < 1 ? sin(Math.PI * phase) ** 2 : 0;
+}
+
+// Lids close quickly, pause briefly, then open more gently.
+function eyelidScale(elapsed: number) {
+  const cycle = elapsed % 8.1;
+  const t = cycle >= 6.7 ? cycle - 6.7 : cycle - 2.1;
+  if (t < 0 || t >= 0.22) return 1;
+  const open = t < 0.07 ? 1 - t / 0.07 : Math.max(0, (t - 0.09) / 0.13);
+  return 0.07 + 0.93 * open * open * (3 - 2 * open);
+}
+
 function targetPose(mood: MascotActivity, t: number, px: number, py: number, reduced: boolean): Pose {
-  const p = { ...neutral, gx: px, gy: py };
-  const blink = Math.pow(Math.max(0, 1 - Math.abs((t % 4.3) - 3.9) / 0.11), 2);
+  if (reduced) {
+    return {
+      ...neutral,
+      h: Number(mood === 'success'),
+      c: Number(mood === 'sleep'),
+      gy: mood === 'thinking' ? -10 : 0,
+      ey: mood === 'working' ? 0.65 : mood === 'alert' ? 1.35 : 1,
+      er: mood === 'working' ? 12 : 0,
+    };
+  }
+  const breath = sin(t * 1.8);
+  const p = { ...neutral, gx: px, gy: py, sx: 1 - 0.014 * breath, sy: 1 + 0.021 * breath };
+  p.l = 3 * sin(t * 1.8 - 0.35);
+  p.e = -2.5 * sin(t * 1.8 - 0.52);
   switch (mood) {
     case 'idle':
-      p.sy = 1 + 0.045 * sin(t * 2.5);
-      p.sx = 1 - 0.04 * sin(t * 2.5);
-      p.l = 8 * sin(t * 2.5 - 0.6);
-      p.e = -p.l;
-      p.ey = 1 - 0.94 * blink;
       break;
     case 'greeting':
-      p.r = -19 + 6 * sin(t * 3);
-      p.sy = 1.12;
-      p.l = 44 + 9 * sin(t * 4);
-      p.e = -12;
-      p.ex = 1.12;
-      p.ey = 1.2 - 0.9 * blink;
-      p.gy = -6 + py;
+      p.r = -5 - 7 * pulse(t, 0, 0.85);
+      p.l += 12 + 23 * pulse(t, 0.09, 0.63) + 10 * pulse(t, 0.76, 0.48);
+      p.e -= 4 + 6 * pulse(t, 0.15, 0.8);
+      p.ey = 1.08;
+      p.gy -= 3;
       break;
     case 'thinking': {
-      const a = sin(t * 2.5);
-      p.r = 19 * a;
-      p.x = 9 * a;
-      p.l = 32 * Math.max(0, a);
-      p.e = -32 * Math.max(0, -a);
-      p.gx = 17 * sin(t * 1.8);
-      p.gy = -16;
-      p.ey = 0.95 - 0.85 * blink;
+      // Look first; shift weight a moment later and hold the thought.
+      const glance = (time: number) => Math.tanh(2.3 * sin(time * 1.05));
+      const lean = glance(t - 0.18);
+      p.r = 7 * lean;
+      p.x = 3 * lean;
+      p.l += 10 * Math.max(0, lean);
+      p.e -= 9 * Math.max(0, -lean);
+      p.gx = 11 * glance(t);
+      p.gy = -9;
       break;
     }
     case 'working': {
-      const a = sin(t * 10);
-      p.x = 13 * a;
-      p.y = -13 * Math.abs(a);
-      p.r = 16 * a;
-      p.sx = 1 + 0.15 * a;
-      p.sy = 1 - 0.14 * a;
-      p.l = 40 * sin(t * 10 - 0.7);
-      p.e = -40 * sin(t * 10 + 0.7);
-      p.ey = 0.65;
-      p.er = 12;
-      p.gx = 0;
-      p.gy = 6;
+      // Two small nods and a rest. The ears follow the weight shift.
+      const cycle = t % 2.8;
+      const nod = (time: number) => pulse(time, 0.12, 0.7) + 0.65 * pulse(time, 1, 0.55);
+      const weight = nod(cycle);
+      p.r = 3 + 5 * weight;
+      p.sx += 0.027 * weight;
+      p.sy -= 0.04 * weight;
+      p.l += 8 * nod(cycle - 0.1);
+      p.e -= 6 * nod(cycle - 0.15);
+      p.ey = 0.8;
+      p.er = 6;
+      p.gx = 3;
+      p.gy = 3 + 3 * weight;
       break;
     }
     case 'success': {
-      // A finite celebration, not an endless attention-grabbing loop.
-      const a = t < 2.3 ? Math.abs(sin(t * 5.4)) : 0;
-      p.y = -49 * Math.pow(a, 1.3);
-      p.sx = 1.12 - 0.26 * a;
-      p.sy = 0.9 + 0.34 * a;
-      p.r = t < 2.3 ? 13 * sin(t * 5.4) : 3 * sin(t * 2);
-      p.l = 50 * a;
-      p.e = -50 * a;
+      // Load the feet, lift into a single arc, then absorb the landing.
+      const tuck = pulse(t, 0, 0.23) + 0.75 * pulse(t, 0.75, 0.32);
+      const flight = Math.min(1, Math.max(0, (t - 0.23) / 0.52));
+      const lift = 4 * flight * (1 - flight);
+      p.y = -32 * lift;
+      p.r = -5 * lift;
+      p.sx += 0.12 * tuck - 0.05 * lift;
+      p.sy += 0.08 * lift - 0.14 * tuck;
+      p.l += 20 * pulse(t, 0.31, 0.58) - 5 * pulse(t, 0.9, 0.34);
+      p.e -= 17 * pulse(t, 0.35, 0.57) - 4 * pulse(t, 0.94, 0.33);
       p.h = 1;
       p.gx = 0;
       p.gy = 0;
       break;
     }
     case 'alert': {
-      const a = Math.exp(-t * 0.65) * sin(t * 19);
-      p.x = 20 * a;
-      p.r = 18 * a;
-      p.sy = 1.14 + 0.16 * a;
-      p.sx = 0.91 - 0.12 * a;
-      p.l = 52 + 12 * a;
-      p.e = -52 - 12 * a;
-      p.ex = 1.23;
-      p.ey = 1.45 - 0.8 * blink;
+      const perk = pulse(t, 0, 0.52);
+      p.r = -3 - 4 * perk;
+      p.sy += 0.05 + 0.06 * perk;
+      p.sx -= 0.03;
+      p.l += 26 + 13 * pulse(t, 0.07, 0.55);
+      p.e -= 23 + 11 * pulse(t, 0.11, 0.56);
+      p.ex = 1.1;
+      p.ey = 1.23;
       p.gx = 0;
-      p.gy = 0;
+      p.gy = -3;
       break;
     }
-    case 'sleep':
-      p.sx = 1.18 + 0.045 * sin(t * 2);
-      p.sy = 0.72 - 0.045 * sin(t * 2);
-      p.y = 6;
-      p.l = -12;
-      p.e = 12;
+    case 'sleep': {
+      const slowBreath = sin(t * 1.35);
+      p.sx = 1.12 - 0.018 * slowBreath;
+      p.sy = 0.81 + 0.035 * slowBreath;
+      p.y = 4;
+      p.l = -9 + 2 * sin(t * 1.35 - 0.4);
+      p.e = 10 - 2 * sin(t * 1.35 - 0.55);
       p.c = 1;
       p.gx = 0;
       p.gy = 0;
       break;
-  }
-  if (reduced) {
-    return {
-      ...neutral,
-      h: p.h,
-      c: p.c,
-      gy: mood === 'thinking' ? -10 : 0,
-      ey: mood === 'working' ? 0.65 : mood === 'alert' ? 1.35 : 1,
-      er: mood === 'working' ? 12 : 0,
-    };
+    }
   }
   return p;
 }
@@ -120,7 +135,7 @@ export function LiveMascotStage({
   const svgRef = useRef<SVGSVGElement>(null);
   const activityRef = useRef(activity);
   const poseRef = useRef<Pose>({ ...neutral });
-  useEffect(() => {
+  useLayoutEffect(() => {
     activityRef.current = activity;
   }, [activity]);
 
@@ -143,11 +158,12 @@ export function LiveMascotStage({
     let mood = activityRef.current;
     let changed = performance.now();
     let previous = changed;
+    const blinkStart = changed;
     let px = 0,
       py = 0;
     let visible = true;
     const q = poseRef.current;
-    const draw = () => {
+    const draw = (lid = 1) => {
       jump.setAttribute('transform', `translate(${q.x} ${q.y})`);
       body.setAttribute(
         'transform',
@@ -156,8 +172,8 @@ export function LiveMascotStage({
       leftEar.setAttribute('transform', `rotate(${q.l} 94 66)`);
       rightEar.setAttribute('transform', `rotate(${q.e} 166 66)`);
       face.setAttribute('transform', `translate(${q.gx} ${q.gy})`);
-      leftEye.setAttribute('transform', `translate(102 119) rotate(${q.er}) scale(${q.ex} ${q.ey})`);
-      rightEye.setAttribute('transform', `translate(158 119) rotate(${-q.er}) scale(${q.ex} ${q.ey})`);
+      leftEye.setAttribute('transform', `translate(102 119) rotate(${q.er}) scale(${q.ex} ${q.ey * lid})`);
+      rightEye.setAttribute('transform', `translate(158 119) rotate(${-q.er}) scale(${q.ex} ${q.ey * lid})`);
       const open = String(Math.max(0, 1 - q.h - q.c));
       leftEye.setAttribute('opacity', open);
       rightEye.setAttribute('opacity', open);
@@ -175,7 +191,7 @@ export function LiveMascotStage({
       const k = 1 - Math.exp(-Math.min(50, now - previous) / 72);
       previous = now;
       keys.forEach((key) => (q[key] += (p[key] - q[key]) * k));
-      draw();
+      draw(eyelidScale((now - blinkStart) / 1000));
       frame = requestAnimationFrame(animate);
     };
     const sync = () => {
