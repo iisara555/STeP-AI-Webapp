@@ -108,7 +108,7 @@ test('every step points at what it names; on a phone the folded-away tools point
     ['composer', 'composer'],
     ['attach', 'attach'],
     ['skills', isMobile ? 'menu' : 'skills'],
-    ['receipt', isMobile ? 'menu' : 'receipt'],
+    ['receipt', 'receipt'],
     ['help', 'help'],
   ]);
   // Keyboard hints only where there is a keyboard.
