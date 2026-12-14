@@ -29,6 +29,7 @@ import {
   Mic,
   Paperclip,
   Plus,
+  Receipt,
   Save,
   Sparkles,
   Square,
@@ -1732,6 +1733,19 @@ export function Chat({
                     onClick={() => setShowStarters(true)}
                   >
                     <Blocks size={21} />
+                  </button>
+                )}
+                {/* Used most on a phone, so it stays in this bar on every chat screen; the folded-away menu leaves it out. */}
+                {pageAvailable('receipt') && (
+                  <button
+                    className="quiet"
+                    type="button"
+                    data-tour="receipt"
+                    aria-label="ผู้ช่วยเบิกจ่าย"
+                    title="ผู้ช่วยเบิกจ่าย"
+                    onClick={() => onOpenPage('receipt')}
+                  >
+                    <Receipt size={21} />
                   </button>
                 )}
                 {chatOptions}

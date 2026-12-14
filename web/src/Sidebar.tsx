@@ -167,6 +167,7 @@ export function Sidebar({
   onNew,
   onUpdate,
   assistantShortcut,
+  docked = [],
 }: {
   page: Page;
   sessions: Conversation[];
@@ -177,6 +178,8 @@ export function Sidebar({
   profile: { initial: string; avatar: string; picture?: string; name: string; detail: string };
   update: boolean;
   mobileOpen: boolean;
+  /** Tools a phone keeps in the bar under the composer instead, so each one has a single place. */
+  docked?: Page[];
   onCloseMobile: () => void;
   onPage: (page: Page) => void;
   onSession: (session: Conversation) => void;
@@ -254,20 +257,22 @@ export function Sidebar({
       </button>
       {assistantShortcut}
       <nav className="tools-nav" aria-label="เครื่องมือ">
-        {listedTools.map((t) => (
-          <button
-            key={t.id}
-            data-tour={t.id}
-            className={page === t.id ? 'nav-active' : ''}
-            aria-current={page === t.id ? 'page' : undefined}
-            onClick={() => onPage(t.id)}
-          >
-            <t.icon size={17} />
-            <span className="nav-label">{t.label}</span>
-            {t.id === 'skills' && skillCount > 0 && <span className="count">{skillCount}</span>}
-            {t.beta && <span className="beta">ทดลอง</span>}
-          </button>
-        ))}
+        {listedTools
+          .filter((t) => !docked.includes(t.id))
+          .map((t) => (
+            <button
+              key={t.id}
+              data-tour={t.id}
+              className={page === t.id ? 'nav-active' : ''}
+              aria-current={page === t.id ? 'page' : undefined}
+              onClick={() => onPage(t.id)}
+            >
+              <t.icon size={17} />
+              <span className="nav-label">{t.label}</span>
+              {t.id === 'skills' && skillCount > 0 && <span className="count">{skillCount}</span>}
+              {t.beta && <span className="beta">ทดลอง</span>}
+            </button>
+          ))}
       </nav>
       <div className="sessions">
         {groupSessions(shown).map((group) => (
