@@ -22,6 +22,7 @@ import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
+import { LearningStore } from './learning.ts';
 import { ProfileStore } from './profiles.ts';
 import { OnboardingStore } from './onboarding.ts';
 import { GreetingService } from './greetings.ts';
@@ -246,6 +247,7 @@ if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(
 const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
 const memories = new MemoryStore(dataRoot);
+const learning = new LearningStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
   pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
@@ -319,6 +321,7 @@ const server = createGateway({
   skills: skillLibrary(),
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
+  learning,
   profiles,
   onboarding: new OnboardingStore(dataRoot),
   // The start page headline from each person's memories (Desktop's greetings); STEP_GREETING=off keeps the fixed text.

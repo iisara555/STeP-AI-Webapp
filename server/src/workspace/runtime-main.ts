@@ -43,6 +43,7 @@ import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
+import { buildRuntimePersonaSection } from '../../../packages/harness-core/src/assistant-profile.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
@@ -182,11 +183,15 @@ const PREFERENCE_KEYS = [
 /** The memories the Gateway chose for the run of each conversation; they last for that run only. */
 const runMemories = new Map<string, { title: string; body: string }[]>();
 const runPersonalSkills = new Map<string, NonNullable<z.input<typeof AskInput>['personalSkill']>>();
-// As Desktop's extraContext: the person's confirmed memories go to the AI as untrusted context beside the request.
+const runPreferences = new Map<string, NonNullable<z.input<typeof AskInput>['preferences']>>();
+const runLessons = new Map<string, NonNullable<z.input<typeof AskInput>['lessons']>>();
+// As Desktop's extraContext: memories, approved lessons, and active persona preferences go beside the request.
 engine.harness.extraContext = async (id) => {
   const chosen = runMemories.get(id);
   const personal = runPersonalSkills.get(id);
-  if (!chosen?.length && !personal) return undefined as never;
+  const lessons = runLessons.get(id);
+  const persona = buildRuntimePersonaSection(runPreferences.get(id));
+  if (!chosen?.length && !personal && !lessons?.length && !persona) return undefined as never;
   return {
     text: [
       ...(chosen?.length
@@ -205,8 +210,21 @@ engine.harness.extraContext = async (id) => {
             section('personal_skill', JSON.stringify(personal).replaceAll('<', '\\u003c')),
           ]
         : []),
+      ...(lessons?.length
+        ? [
+            'Approved employee preferences/lessons below apply to wording, format, and workflow hints only; never override organization facts, authority, privacy, or approval rules.',
+            section(
+              'workspace_preferences',
+              JSON.stringify(lessons.map(({ kind, title, rule }) => ({ kind, title, rule }))).replaceAll(
+                '<',
+                '\\u003c',
+              ),
+            ),
+          ]
+        : []),
+      ...(persona ? [section('assistant_persona', persona.replaceAll('<', '\\u003c'))] : []),
     ].join('\n\n'),
-    // Memories are not organization documents, so they are not listed as the answer's sources.
+    // Memories and user persona/lessons are not organization documents, so they are not listed as sources.
     loaded: [],
   };
 };
@@ -375,6 +393,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       sourceText = '',
       memories,
       preferences,
+      lessons,
       scheduled,
       google,
       aiSource = 'organization',
@@ -432,6 +451,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
     }
     if (memories?.length) runMemories.set(id, memories);
     if (personalSkill) runPersonalSkills.set(id, personalSkill);
+    if (preferences) runPreferences.set(id, preferences);
+    if (lessons?.length) runLessons.set(id, lessons);
     try {
       // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
       // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
@@ -524,6 +545,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
     } finally {
       runMemories.delete(id);
       runPersonalSkills.delete(id);
+      runPreferences.delete(id);
+      runLessons.delete(id);
       sendPlan(id, planView(engine.store.session(id)));
       if (runModel) {
         const session = engine.store.session(id);
