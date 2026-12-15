@@ -1129,6 +1129,29 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('POST', `/api/assistant/suggestions/${input.id}/snooze`, {
               preset: input.preset === '1h' || input.preset === 'tomorrow' ? input.preset : '15m',
             });
+          case 'assistant.mute':
+            return request('POST', '/api/assistant/mutes', {
+              type: input.type === 'sender' ? 'sender' : 'topic',
+              value: String(input.value ?? ''),
+              ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
+            });
+          case 'assistant.unmute':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('DELETE', `/api/assistant/mutes/${input.id}`);
+          case 'assistant.addFollowUp':
+            return request('POST', '/api/assistant/followups', {
+              title: String(input.title ?? ''),
+              ...(typeof input.waitingOn === 'string' && input.waitingOn.trim()
+                ? { waitingOn: input.waitingOn.trim() }
+                : {}),
+              ...(typeof input.afterHours === 'number' ? { afterHours: input.afterHours } : {}),
+              ...(typeof input.sourceKind === 'string' ? { sourceKind: input.sourceKind } : {}),
+              ...(typeof input.workspaceId === 'string' ? { workspaceId: input.workspaceId } : {}),
+              ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}),
+            });
+          case 'assistant.resolveFollowUp':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/followups/${input.id}/resolve`);
           case 'onboarding.state':
             return request('GET', '/api/onboarding');
           case 'onboarding.seen':

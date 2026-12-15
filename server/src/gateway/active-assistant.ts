@@ -4,12 +4,15 @@ import type {
   ActiveAssistantAutomation,
   ActiveAssistantAutomationId,
   ActiveAssistantBrief,
+  ActiveAssistantFollowUp,
+  ActiveAssistantMuteRule,
   ActiveAssistantPreparedPack,
   ActiveAssistantQuietHours,
   ActiveAssistantSnoozePreset,
   ActiveAssistantSource,
   ActiveAssistantState,
   ActiveAssistantSuggestion,
+  ActiveAssistantSuggestionKind,
 } from '@step/harness-core/contracts';
 import type { Audit } from './audit.ts';
 import type { GoogleService } from './google.ts';
@@ -22,6 +25,8 @@ const MINUTE = 60_000;
 const MAX_PAGES = 8;
 const MAX_SUGGESTIONS = 24;
 const MAX_WORKSPACE_SUGGESTIONS = 12;
+const MAX_MUTE_RULES = 30;
+const MAX_FOLLOWUPS = 20;
 const MAX_MAIL_FETCH = 6;
 const MAX_TASK_LISTS = 3;
 const MAX_AUTO_PREP = 2;
@@ -69,17 +74,19 @@ const PreparedPack = z.object({
   relatedFiles: z.array(z.object({ name: z.string(), workspaceId: z.string().optional() })).optional(),
   checklist: z.array(z.string()),
 });
+const SuggestionKindEnum = z.enum([
+  'overlap',
+  'invitation',
+  'meeting-prep',
+  'email-reply',
+  'task-due',
+  'meeting-transcript',
+  'receipt-review',
+  'followup-due',
+]);
 const Suggestion = z.object({
   id: z.string(),
-  kind: z.enum([
-    'overlap',
-    'invitation',
-    'meeting-prep',
-    'email-reply',
-    'task-due',
-    'meeting-transcript',
-    'receipt-review',
-  ]),
+  kind: SuggestionKindEnum,
   source: z.enum(['calendar', 'gmail', 'tasks', 'workspace']).optional(),
   priority: z.enum(['high', 'normal']).optional(),
   status: z.enum(['needs_review', 'ready']).optional(),
@@ -104,6 +111,9 @@ const Suggestion = z.object({
       issueCount: z.number().optional(),
       missingFields: z.array(z.string()).optional(),
       meetingKey: z.string().optional(),
+      followUpId: z.string().optional(),
+      waitingOn: z.string().optional(),
+      sessionId: z.string().optional(),
     })
     .optional(),
   actions: z.array(Action).optional(),
@@ -152,6 +162,36 @@ export const QuietHoursSchema = z.strictObject({
   start: z.string().regex(HHMM),
   end: z.string().regex(HHMM),
 });
+export const MuteRuleInputSchema = z.strictObject({
+  type: z.enum(['sender', 'topic']),
+  value: z.string().min(2).max(160),
+  label: z.string().min(1).max(160).optional(),
+});
+export const FollowUpInputSchema = z.strictObject({
+  title: z.string().min(1).max(160),
+  waitingOn: z.string().max(120).optional(),
+  afterHours: z.number().int().min(1).max(720).default(24),
+  sourceKind: SuggestionKindEnum.optional(),
+  workspaceId: z.string().max(80).optional(),
+  sessionId: z.string().max(80).optional(),
+});
+const MuteRule = z.object({
+  id: z.string(),
+  type: z.enum(['sender', 'topic']),
+  value: z.string(),
+  label: z.string(),
+  createdAt: z.iso.datetime(),
+});
+const FollowUp = z.object({
+  id: z.string(),
+  title: z.string(),
+  waitingOn: z.string().optional(),
+  dueAt: z.iso.datetime(),
+  createdAt: z.iso.datetime(),
+  sourceKind: SuggestionKindEnum.optional(),
+  workspaceId: z.string().optional(),
+  sessionId: z.string().optional(),
+});
 const Settings = z.object({
   consent: z.object({ id: z.string(), grant: z.string(), email: z.string() }).optional(),
   automations: AutomationToggles.optional(),
@@ -163,6 +203,8 @@ const Settings = z.object({
   meetingIds: z.record(z.string(), z.string()).optional(),
   suggestions: z.array(Suggestion).default([]),
   workspaceSuggestions: z.array(Suggestion).default([]),
+  mutedRules: z.array(MuteRule).default([]),
+  followUps: z.array(FollowUp).default([]),
   dismissed: z.record(z.string(), z.iso.datetime()).default({}),
   snoozed: z.record(z.string(), z.iso.datetime()).default({}),
 });
@@ -569,15 +611,71 @@ function buildWorkspaceSuggestion(event: WorkspaceAssistantEvent, now: number): 
   };
 }
 
+function normalizeMuteValue(type: 'sender' | 'topic', raw: string): string {
+  const cleaned = cleanText(raw, 140);
+  if (type === 'sender') {
+    const emailMatch = /<([^<>\s]+@[^<>\s]+)>/.exec(cleaned) ?? /([^\s<>]+@[^\s<>]+)/.exec(cleaned);
+    return (emailMatch?.[1] ?? cleaned).trim().toLowerCase().slice(0, 120);
+  }
+  return cleaned.toLowerCase().slice(0, 80);
+}
+
+function isMutedSuggestion(suggestion: StoredSuggestion, rules: ActiveAssistantMuteRule[]): boolean {
+  if (!rules.length || suggestion.kind === 'followup-due') return false;
+  const sender = (suggestion.meta?.from ?? '').toLowerCase();
+  const text = `${suggestion.title ?? ''} ${suggestion.summary ?? ''}`.toLowerCase();
+  return rules.some((rule) =>
+    rule.type === 'sender' ? Boolean(sender && sender.includes(rule.value)) : text.includes(rule.value),
+  );
+}
+
+function buildFollowUpSuggestion(item: ActiveAssistantFollowUp, now: number): StoredSuggestion {
+  const ageDays = Math.max(1, Math.round((now - Date.parse(item.createdAt)) / DAY));
+  const waitingLabel = item.waitingOn ? `รอจาก ${item.waitingOn}` : 'ครบกำหนดติดตามผล';
+  const prompt = [
+    `ช่วยร่างข้อความติดตามงานภาษาไทยที่สุภาพและกระชับ (ให้ตรวจสอบก่อนส่งจริงเสมอ)`,
+    `- เรื่องที่ติดตาม: ${item.title}`,
+    ...(item.waitingOn ? [`- ผู้ที่รอคำตอบ/ดำเนินการ: ${item.waitingOn}`] : []),
+    `- เริ่มติดตามมาแล้วประมาณ ${ageDays} วัน`,
+  ].join('\n');
+  return {
+    id: item.id,
+    kind: 'followup-due',
+    source: 'workspace',
+    priority: 'high',
+    status: 'needs_review',
+    createdAt: item.createdAt,
+    title: `ครบกำหนดติดตาม: ${item.title}`,
+    summary: `${waitingLabel} · ติดตามมาแล้ว ${ageDays} วัน`,
+    preparedDraft: [
+      `เรื่องที่ติดตาม: ${item.title}`,
+      ...(item.waitingOn ? [`รอคำตอบจาก: ${item.waitingOn}`] : []),
+      '- สอบถามความคืบหน้าและแจ้งกำหนดเวลาที่ต้องการคำตอบอย่างสุภาพ',
+    ].join('\n'),
+    events: [],
+    meta: {
+      followUpId: item.id,
+      ...(item.waitingOn ? { waitingOn: item.waitingOn } : {}),
+      ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
+      ...(item.sessionId ? { sessionId: item.sessionId } : {}),
+    },
+    actions: [
+      { id: 'draft-followup', label: 'ร่างข้อความติดตาม', prompt, autoSubmit: false },
+      { id: 'edit-prompt', label: 'แก้ไขคำขอก่อน', prompt, autoSubmit: false },
+    ],
+  };
+}
+
 function priorityWeight(s: StoredSuggestion) {
   const rankKind: Record<StoredSuggestion['kind'], number> = {
     overlap: 0,
-    'meeting-prep': 1,
-    'receipt-review': 2,
-    'email-reply': 3,
-    'meeting-transcript': 4,
-    invitation: 5,
-    'task-due': 6,
+    'followup-due': 1,
+    'meeting-prep': 2,
+    'receipt-review': 3,
+    'email-reply': 4,
+    'meeting-transcript': 5,
+    invitation: 6,
+    'task-due': 7,
   };
   return (s.priority === 'high' ? 0 : 10) + (s.preparedPack ? 0 : 2) + rankKind[s.kind];
 }
@@ -655,14 +753,26 @@ export class ActiveAssistant {
     const quietHours = this.resolvedQuietHours(settings);
     const inQuietHours = isQuietHours(nowMs, quietHours);
 
-    const activeWorkspace = toggles['workspace-events']
-      ? settings.workspaceSuggestions.filter((item) => !expired(item, nowIso) && !settings.dismissed[item.id])
-      : [];
+    const mutedRules = settings.mutedRules;
+    const followUps = settings.followUps;
+    const dueFollowUpSuggestions = followUps
+      .filter((item) => item.dueAt <= nowIso && !settings.dismissed[item.id])
+      .map((item) => buildFollowUpSuggestion(item, nowMs));
+
+    const activeWorkspace = [
+      ...(toggles['workspace-events']
+        ? settings.workspaceSuggestions.filter(
+            (item) =>
+              !expired(item, nowIso) && !settings.dismissed[item.id] && !isMutedSuggestion(item, mutedRules),
+          )
+        : []),
+      ...dueFollowUpSuggestions,
+    ].sort((a, b) => priorityWeight(a) - priorityWeight(b));
     const visibleWorkspace = activeWorkspace.filter((item) => !this.isSnoozed(settings, item.id, nowIso));
     const snoozedWorkspaceCount = activeWorkspace.length - visibleWorkspace.length;
 
     if (!enabled || !info) {
-      if (!visibleWorkspace.length && !snoozedWorkspaceCount) {
+      if (!visibleWorkspace.length && !snoozedWorkspaceCount && !followUps.length && !mutedRules.length) {
         return {
           available,
           enabled: false,
@@ -686,6 +796,8 @@ export class ActiveAssistant {
         quietHours,
         inQuietHours,
         snoozedCount: snoozedWorkspaceCount,
+        mutedRules,
+        followUps,
         lastCheck: null,
         suggestions: visibleWorkspace.map(stripInternal),
       };
@@ -700,7 +812,8 @@ export class ActiveAssistant {
     }));
 
     const activeGoogle = settings.suggestions.filter(
-      (item) => !expired(item, nowIso) && !settings.dismissed[item.id],
+      (item) =>
+        !expired(item, nowIso) && !settings.dismissed[item.id] && !isMutedSuggestion(item, mutedRules),
     );
     const combinedActive = [...activeGoogle, ...activeWorkspace].sort(
       (a, b) => priorityWeight(a) - priorityWeight(b),
@@ -716,6 +829,8 @@ export class ActiveAssistant {
       quietHours,
       inQuietHours,
       snoozedCount,
+      mutedRules,
+      followUps,
       lastCheck: settings.lastCheck ?? null,
       brief: settings.brief ?? null,
       suggestions: visible.map(stripInternal),
@@ -873,6 +988,13 @@ export class ActiveAssistant {
     const info = await this.grantInfo(userId, email);
     const defaultUntil = new Date(this.now() + 2 * DAY).toISOString();
     await this.file.change(userId, (settings) => {
+      const followUp = settings.followUps.find((item) => item.id === id);
+      if (followUp) {
+        settings.followUps = settings.followUps.filter((item) => item.id !== id);
+        delete settings.snoozed[id];
+        delete settings.dismissed[id];
+        return;
+      }
       const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
       if (wsSuggestion) {
         settings.dismissed[id] = wsSuggestion.expiresAt ?? defaultUntil;
@@ -897,6 +1019,12 @@ export class ActiveAssistant {
     const until = snoozeUntilIso(now, preset);
     let found = false;
     await this.file.change(userId, (settings) => {
+      const followUp = settings.followUps.find((item) => item.id === id);
+      if (followUp) {
+        settings.snoozed[id] = until;
+        found = true;
+        return;
+      }
       const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
       if (wsSuggestion) {
         settings.snoozed[id] = until;
@@ -915,6 +1043,111 @@ export class ActiveAssistant {
         actor: userId,
         action: 'assistant.snooze',
         outcome: preset,
+      });
+    }
+    return this.state(userId, email);
+  }
+
+  async addMuteRule(
+    userId: string,
+    email: string,
+    input: { type: 'sender' | 'topic'; value: string; label?: string },
+  ) {
+    const normalized = normalizeMuteValue(input.type, input.value);
+    if (normalized.length < 2) throw new GatewayError('INVALID_INPUT');
+    const id = findingId('mute', input.type, normalized);
+    const label = cleanText(input.label ?? input.value, 140) || normalized;
+    const createdAt = new Date(this.now()).toISOString();
+    await this.file.change(userId, (settings) => {
+      const kept = settings.mutedRules.filter((rule) => rule.id !== id);
+      settings.mutedRules = [{ id, type: input.type, value: normalized, label, createdAt }, ...kept].slice(
+        0,
+        MAX_MUTE_RULES,
+      );
+    });
+    this.options.audit({
+      actor: userId,
+      action: 'assistant.mute',
+      outcome: input.type,
+    });
+    return this.state(userId, email);
+  }
+
+  async removeMuteRule(userId: string, email: string, id: string) {
+    let removed = false;
+    await this.file.change(userId, (settings) => {
+      const before = settings.mutedRules.length;
+      settings.mutedRules = settings.mutedRules.filter((rule) => rule.id !== id);
+      removed = settings.mutedRules.length < before;
+    });
+    if (removed) {
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.unmute',
+        outcome: 'removed',
+      });
+    }
+    return this.state(userId, email);
+  }
+
+  async addFollowUp(
+    userId: string,
+    email: string,
+    input: {
+      title: string;
+      waitingOn?: string;
+      afterHours?: number;
+      sourceKind?: ActiveAssistantSuggestionKind;
+      workspaceId?: string;
+      sessionId?: string;
+    },
+  ) {
+    const title = cleanText(input.title, 140);
+    if (!title) throw new GatewayError('INVALID_INPUT');
+    const waitingOn = input.waitingOn ? cleanText(input.waitingOn, 100) : undefined;
+    const afterHours = Math.max(1, Math.min(720, Math.round(input.afterHours ?? 24)));
+    const now = this.now();
+    const createdAt = new Date(now).toISOString();
+    const dueAt = new Date(now + afterHours * 3_600_000).toISOString();
+    const id = findingId('followup', title.toLowerCase(), waitingOn?.toLowerCase() ?? '');
+    const entry: ActiveAssistantFollowUp = {
+      id,
+      title,
+      ...(waitingOn ? { waitingOn } : {}),
+      dueAt,
+      createdAt,
+      ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    };
+    await this.file.change(userId, (settings) => {
+      const kept = settings.followUps.filter((item) => item.id !== id);
+      settings.followUps = [entry, ...kept].slice(0, MAX_FOLLOWUPS);
+      delete settings.dismissed[id];
+      delete settings.snoozed[id];
+    });
+    this.options.audit({
+      actor: userId,
+      action: 'assistant.followup',
+      outcome: 'created',
+    });
+    return this.state(userId, email);
+  }
+
+  async resolveFollowUp(userId: string, email: string, id: string) {
+    let resolved = false;
+    await this.file.change(userId, (settings) => {
+      const before = settings.followUps.length;
+      settings.followUps = settings.followUps.filter((item) => item.id !== id);
+      delete settings.dismissed[id];
+      delete settings.snoozed[id];
+      resolved = settings.followUps.length < before;
+    });
+    if (resolved) {
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.followup',
+        outcome: 'resolved',
       });
     }
     return this.state(userId, email);
