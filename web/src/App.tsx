@@ -493,7 +493,13 @@ export function App() {
     setAssistantOpen(false);
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
-  const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
+  const assistantCount = assistant.state
+    ? assistant.state.inQuietHours
+      ? 0
+      : assistant.state.enabled
+        ? assistant.state.suggestions.length
+        : assistant.state.suggestions.filter((s) => s.source === 'workspace').length
+    : 0;
   const mascotActivity = useMascotActivityMood({
     assistantState: assistant.state,
     assistantBusy: assistant.busy,

@@ -195,11 +195,40 @@ export interface ErrorView {
   action: string;
   retry: boolean;
 }
-export type ActiveAssistantSource = 'calendar' | 'gmail' | 'tasks';
+export type ActiveAssistantSource = 'calendar' | 'gmail' | 'tasks' | 'workspace';
 export type ActiveAssistantAutomationId =
-  'calendar-conflicts' | 'morning-brief' | 'gmail-triage' | 'tasks-due';
+  | 'calendar-conflicts'
+  | 'morning-brief'
+  | 'gmail-triage'
+  | 'tasks-due'
+  | 'workspace-events'
+  | 'meeting-auto-prep';
 export type ActiveAssistantSuggestionKind =
-  'overlap' | 'invitation' | 'meeting-prep' | 'email-reply' | 'task-due';
+  | 'overlap'
+  | 'invitation'
+  | 'meeting-prep'
+  | 'email-reply'
+  | 'task-due'
+  | 'meeting-transcript'
+  | 'receipt-review';
+export type ActiveAssistantSnoozePreset = '15m' | '1h' | 'tomorrow';
+export type ActiveAssistantQuietHours = {
+  enabled: boolean;
+  start: string;
+  end: string;
+};
+export type ActiveAssistantPreparedPack = {
+  status: 'needs_review';
+  preparedAt: string;
+  topic?: string;
+  decision?: string;
+  preparation?: string;
+  location?: string;
+  relatedEmails?: { subject: string; from: string }[];
+  relatedTasks?: { title: string; overdue?: boolean; listTitle?: string }[];
+  relatedFiles?: { name: string; workspaceId?: string }[];
+  checklist: string[];
+};
 export type ActiveAssistantAction = {
   id: string;
   label: string;
@@ -211,9 +240,12 @@ export type ActiveAssistantSuggestion = {
   kind: ActiveAssistantSuggestionKind;
   source?: ActiveAssistantSource;
   priority?: 'high' | 'normal';
+  status?: 'needs_review' | 'ready';
+  createdAt?: string;
   title?: string;
   summary?: string;
   preparedDraft?: string;
+  preparedPack?: ActiveAssistantPreparedPack;
   events: { title: string; start: string; end: string; allDay: boolean }[];
   meta?: {
     from?: string;
@@ -222,6 +254,13 @@ export type ActiveAssistantSuggestion = {
     dueAt?: string;
     listTitle?: string;
     threadId?: string;
+    workspaceId?: string;
+    fileName?: string;
+    durationSec?: number;
+    receiptId?: string;
+    issueCount?: number;
+    missingFields?: string[];
+    meetingKey?: string;
   };
   actions?: ActiveAssistantAction[];
 };
@@ -259,6 +298,9 @@ export type ActiveAssistantState = {
   enabled: boolean;
   connectedSources?: ActiveAssistantSource[];
   automations?: ActiveAssistantAutomation[];
+  quietHours?: ActiveAssistantQuietHours;
+  inQuietHours?: boolean;
+  snoozedCount?: number;
   lastCheck: { at: string; outcome: 'complete' | 'partial' | 'failed' } | null;
   brief?: ActiveAssistantBrief | null;
   suggestions: ActiveAssistantSuggestion[];

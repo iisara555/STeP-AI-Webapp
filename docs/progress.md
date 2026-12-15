@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · Proactive Assistant Phase 1 + Phase 2 Hero Flow (Meeting Auto-Prep Pack)
+
+- **Phase 1 (Smart Triggers, Internal Workspace Events & Anti-Fatigue):** ปรับ `ActiveAssistant` (`server/src/gateway/active-assistant.ts`) จากตรวจวันละครั้ง 08:30 น. เป็นอัปเดตระหว่างวันทุก 30 นาทีและเร่งตรวจก่อนประชุม 60 นาที โดยเคารพ **ช่วงเวลางดรบกวน (Quiet Hours)** ค่าเริ่มต้น 18:00–08:00 น. เพิ่ม hook ภายในจาก `MeetingAudioService` (`meeting-transcript`) และ `ReceiptService` (`receipt-review` เฉพาะกรณีข้อมูลไม่ครบ/ไม่แน่ชัด) โดยเก็บเฉพาะ metadata และชื่อช่อง ไม่เก็บเนื้อหาถอดเสียงหรือข้อความ OCR/รูปใบเสร็จ ใช้ได้แม้ไม่ได้เชื่อม Google พร้อมปุ่ม **เลื่อนเตือน (Snooze)** (`POST /api/assistant/suggestions/:id/snooze`: 15 นาที / 1 ชม. / พรุ่งนี้) และตั้งค่า Quiet Hours ในหน้างานอัตโนมัติ
+- **Phase 2 Hero Flow (Background Read-Only Meeting Auto-Prep Pack):** เพิ่ม automation แบบ opt-in (`meeting-auto-prep`, ค่าเริ่มต้นปิด) อ่านคำเชิญล่วงหน้า 30–60 นาทีแบบอ่านอย่างเดียว เก็บเฉพาะ excerpt ที่ sanitize แล้ว (ไม่เก็บ `original`, URL, passcode หรืออีเมลผู้จัด) เชื่อมโยงกับอีเมลสำคัญ งานใน Google Tasks และชื่อไฟล์ใน Workspace ที่เกี่ยวข้อง สร้างการ์ด **เตรียมไว้พร้อมตรวจ** พร้อมเช็กลิสต์และปุ่มร่างคำขอในแชตแบบ `<untrusted_external_data>` (`autoSubmit: false`) และหมดอายุอัตโนมัติเมื่อการประชุมจบ
+- **การตรวจรับ:** ทดสอบข้อมูลสังเคราะห์ `server/test/proactive-assistant.test.ts` ผ่าน 3/3, `server/test/gateway-google.test.ts` ผ่าน 13/14 (1 ข้อเป็น `0o600` บน Windows NTFS), `test/assistant-priorities.test.ts` ผ่าน 9/9, `check-types` / `check-server-types` / `check:engine-pin` / `build` ผ่าน, Playwright E2E `proactive-assistant.spec.ts` + `cloud-workspace.spec.ts` (Active assistant) ผ่าน 4/4 ทั้ง Desktop และ Mobile ยังไม่ได้ทดสอบกับบัญชี Google จริง ยังไม่ได้ซิงก์ UI ฝั่ง STeP Desktop และยังไม่ได้ deploy
+
 ## 2026-12-14 · ท่าทางมาสคอตในแอป
 
 - นำท่าทางฝั่งขวาของต้นแบบมาใช้ใน SVG ของแอป ทักทาย มองจุดสามจุด อ่านงาน กระโดดพร้อมดาว เตือน และรอคำสั่ง แตะเพื่อทักทายได้แม้พักการตรวจ ปฏิทินใช้เฉพาะสรุปเดิมที่ได้รับอนุญาต โหมดลดการเคลื่อนไหวใช้ภาพนิ่ง
