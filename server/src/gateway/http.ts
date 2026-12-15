@@ -50,6 +50,7 @@ import {
   type FeedbackStore,
 } from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
+import { SearchService } from './search.ts';
 import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
@@ -126,6 +127,8 @@ export type GatewayOptions = {
   /** Sliding HttpOnly cookie sessions backed by SQLite; optional so Bearer-only callers and unit tests keep working. */
   /** Organization knowledge registry + optional administrator-refreshed Knowledge Pack overlay. */
   knowledge?: KnowledgeService;
+  /** Unified search across directory, organization documents, authorized Workspace files, and Skills. */
+  search?: SearchService;
   /** Claim packages (ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย). */
   receiptPackets?: ReceiptPacketService;
   /** Called when a user's access is revoked so the host can drop in-memory identity caches. */
@@ -388,6 +391,7 @@ export function createGateway(options: GatewayOptions) {
     feedback,
     feedbackStore,
     knowledge,
+    search,
     receiptPackets,
   } = options;
   const admins = options.admins ?? new Set<string>();
@@ -624,6 +628,18 @@ export function createGateway(options: GatewayOptions) {
   const knowledgeService = () => {
     if (!knowledge) throw new GatewayError('NOT_FOUND');
     return knowledge;
+  };
+  let defaultSearch: SearchService | undefined;
+  const searchService = () => {
+    if (search) return search;
+    if (!defaultSearch) {
+      defaultSearch = new SearchService({
+        knowledge: knowledgeService(),
+        skills,
+        files,
+      });
+    }
+    return defaultSearch;
   };
   const packetService = () => {
     if (!receiptPackets) throw new GatewayError('NOT_FOUND');
@@ -2053,6 +2069,30 @@ export function createGateway(options: GatewayOptions) {
       'GET',
       /^\/api\/knowledge\/([a-z0-9_-]{1,80})$/i,
       async ({ params }) => ({ document: await knowledgeService().read(params[0]) }),
+    ],
+    [
+      'GET',
+      /^\/api\/search$/,
+      async ({ req, who }) => {
+        const searchParams = new URL(req.url ?? '', 'http://gateway.invalid').searchParams;
+        const q = (searchParams.get('q') ?? '').trim();
+        if (!q || q.length > 200) throw new GatewayError('INVALID_INPUT');
+        const rawWs = searchParams.get('workspaceId')?.trim();
+        let workspaceId: string | undefined;
+        if (rawWs) {
+          const parsedWs = WorkspaceId.safeParse(rawWs);
+          if (!parsedWs.success) throw new GatewayError('INVALID_INPUT');
+          workspaceId = parsedWs.data;
+        }
+        const rawLimit = searchParams.get('limit');
+        let limit = 8;
+        if (rawLimit !== null && rawLimit !== '') {
+          const n = Number(rawLimit);
+          if (!Number.isInteger(n) || n < 1 || n > 30) throw new GatewayError('INVALID_INPUT');
+          limit = n;
+        }
+        return searchService().query(who.userId, q, { workspaceId, limit });
+      },
     ],
     [
       'POST',

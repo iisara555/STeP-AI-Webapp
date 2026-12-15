@@ -35,6 +35,7 @@ import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
+import { bestSnippet, parseTeamsDirectoryMarkdown, scoreText, tokenizeQuery } from './gateway/search.ts';
 import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
@@ -151,7 +152,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 {"tool":"reference","input":"document-id"}
 \`\`\` then stop and wait for <tool_results>. NEVER wrap tool requests in XML tags like <tool_use> or <tool_call>.
 - skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md or examples/...md reads one scoped file of that Skill).
-- reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section; args.action=catalog with empty input lists documents).
+- reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section, args.action=search with input=query/acronym searches STeP teams and registered documents, args.action=catalog with empty input lists documents).
 - files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. The privacy check applies.
 - search_files(input=search text, args.path=optional subfolder, args.limit=max hits): searches filenames and text files inside this Workspace.
 - sheet_read(input=.xlsx|.csv|.tsv path in Workspace, args.sheet=sheet name, args.range=A1 range): reads bounded spreadsheet data cleanly.
@@ -544,6 +545,76 @@ export function workspaceToolsHost(
                 ).entries()
               ).map((entry) => ({ id: entry.id, name: entry.title })),
             };
+          if (a.action === 'search') {
+            const rawQuery = typeof a.query === 'string' && a.query.trim() ? a.query : target;
+            const q = rawQuery.normalize('NFKC').trim();
+            if (!q) return { query: '', matches: [] };
+            const tokens = tokenizeQuery(q);
+            const entries = await new OrganizationKnowledge(
+              harness.knowledgeRoot || harness.root,
+              harness.documentCatalog || (async () => []),
+              harness.root,
+            ).entries();
+            const entryIds = entries.map((e) => e.id).filter(Boolean);
+            const metas = entryIds.length ? (await harness.documentMetadata?.(entryIds)) || [] : [];
+            const metaById = new Map<string, any>(metas.map((m: any) => [m.id, m]));
+            const matches: {
+              kind: 'team' | 'document';
+              id: string;
+              title: string;
+              heading?: string;
+              snippet: string;
+              score: number;
+            }[] = [];
+            for (const entry of entries) {
+              const meta = metaById.get(entry.id);
+              if (!meta?.path || meta.status === 'unregistered') continue;
+              const content = await knowledgeFile(meta.path).catch(() => '');
+              if (!content) continue;
+              if (entry.id === 'teams-directory' || meta.path.endsWith('/teams.md')) {
+                for (const team of parseTeamsDirectoryMarkdown(content, entry.id)) {
+                  const score = scoreText(q, tokens, {
+                    primary: `${team.code ?? ''} ${team.title} ${team.subtitle ?? ''}`,
+                    secondary: `${team.description} ${team.skills.join(' ')}`,
+                    acronyms: team.code ? [team.code] : undefined,
+                  });
+                  if (score > 0) {
+                    matches.push({
+                      kind: 'team',
+                      id: entry.id,
+                      title: team.title,
+                      ...(team.subtitle ? { heading: team.subtitle } : {}),
+                      snippet: [
+                        team.description,
+                        team.skills.length ? `Skills: ${team.skills.join(', ')}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                      score: score + 20,
+                    });
+                  }
+                }
+              }
+              const headings = documentHeadings(content);
+              const keywords = Array.isArray((entry as any).keywords) ? (entry as any).keywords : [];
+              const docScore = scoreText(q, tokens, {
+                primary: `${entry.title} ${entry.id}`,
+                secondary: `${headings.join(' ')} ${keywords.join(' ')} ${content.slice(0, 4000)}`,
+                acronyms: keywords,
+              });
+              if (docScore > 0) {
+                matches.push({
+                  kind: 'document',
+                  id: entry.id,
+                  title: entry.title,
+                  snippet: bestSnippet(content, tokens.length ? tokens : [q.toLowerCase()], entry.title),
+                  score: docScore,
+                });
+              }
+            }
+            matches.sort((x, y) => y.score - x.score || x.title.localeCompare(y.title));
+            return { query: q, matches: matches.slice(0, 8) };
+          }
           let ref = (await harness.documentMetadata?.([target]))?.[0];
           if (!ref?.path || ref.status === 'unregistered') {
             const named = ((await harness.documentCatalog?.().catch(() => [])) || []).find(
