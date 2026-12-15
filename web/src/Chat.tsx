@@ -116,7 +116,7 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
   const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
-import { DuetHintBar } from './DuetHintBar.tsx';
+import { DraftHintBar } from './DraftHintBar.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
@@ -1867,7 +1867,7 @@ export function Chat({
                   ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
                 ]}
               />
-              <DuetHintBar
+              <DraftHintBar
                 sessionId={session.id}
                 title={session.title}
                 draft={draft}

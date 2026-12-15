@@ -271,7 +271,7 @@ test(
 );
 
 test(
-  'Proactive Assistant Phase 3 renders Ambient Duet Co-pilot hints in Draft pane, Follow-up Tracker, and Closed-Loop Mute Rules',
+  'Proactive Assistant Phase 3 renders Draft Companion hints in Draft pane, Follow-up Tracker, and Closed-Loop Mute Rules',
   { tag: '@all-viewports' },
   async ({ page, isMobile }) => {
     const auth = await page.request.post(`${GATEWAY}/api/auth/session`, {
@@ -453,20 +453,20 @@ test(
     const captureDir = process.env.STEP_CAPTURE_DIR;
     const viewportTag = isMobile ? 'mobile' : 'desktop';
 
-    // 1. Open the saved TOR draft task and verify Ambient Duet Co-pilot hint bar!
+    // 1. Open the saved TOR draft task and verify Draft Companion hint bar!
     if (isMobile) {
       await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).tap();
     }
     await page.locator('button.session-open', { hasText: 'ร่าง TOR ระบบสารสนเทศ' }).click();
     await page.getByRole('button', { name: 'เปิดร่าง' }).click();
-    const duetBar = page.getByRole('status', { name: 'คำแนะนำระหว่างร่างเอกสาร' });
-    await expect(duetBar).toBeVisible();
-    await expect(duetBar).toContainText('Duet · เช็ก TOR');
-    await expect(duetBar).toContainText('เกณฑ์การพิจารณา');
+    const hintBar = page.getByRole('status', { name: 'คำแนะนำระหว่างร่างเอกสาร' });
+    await expect(hintBar).toBeVisible();
+    await expect(hintBar).toContainText('ผู้ช่วย · เช็ก TOR');
+    await expect(hintBar).toContainText('เกณฑ์การพิจารณา');
     if (captureDir) {
-      await page.screenshot({ path: join(captureDir, `phase3-duet-hint-${viewportTag}.png`) });
+      await page.screenshot({ path: join(captureDir, `phase3-draft-hint-${viewportTag}.png`) });
     }
-    await duetBar.getByRole('button', { name: 'ช่วยเติมหัวข้อที่ขาด' }).click();
+    await hintBar.getByRole('button', { name: 'ช่วยเติมหัวข้อที่ขาด' }).click();
     if (isMobile) {
       await page.getByRole('button', { name: 'ปิดร่าง' }).click();
     }
@@ -474,8 +474,8 @@ test(
     await expect(composer).toHaveValue(/เกณฑ์การพิจารณา/);
     expect(modelRequests).toBe(0);
     if (!isMobile) {
-      await duetBar.getByRole('button', { name: 'ซ่อนคำแนะนำนี้' }).click();
-      await expect(duetBar).toHaveCount(0);
+      await hintBar.getByRole('button', { name: 'ซ่อนคำแนะนำนี้' }).click();
+      await expect(hintBar).toHaveCount(0);
     }
 
     // 2. Open Assistant drawer -> verify due Follow-up card, Mute sender, and Controls Mute Rules!

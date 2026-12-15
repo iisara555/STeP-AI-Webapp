@@ -537,7 +537,7 @@
   display: grid;
   gap: 8px;
 }
-.duet-hint-bar {
+.draft-hint-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -549,14 +549,14 @@
   border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
   font-size: var(--text-sm);
 }
-.duet-hint-dot {
+.draft-hint-indicator {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
   flex: none;
 }
-.duet-hint-copy {
+.draft-hint-copy {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -564,19 +564,19 @@
   flex: 1 1 200px;
   min-width: 0;
 }
-.duet-hint-badge {
+.draft-hint-badge {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent-ink);
   white-space: nowrap;
 }
-.duet-hint-actions {
+.draft-hint-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
 }
-.duet-hint-cta {
+.draft-hint-cta {
   color: var(--accent-ink);
   font-weight: 600;
 }

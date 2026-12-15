@@ -1,6 +1,6 @@
 import type { ActiveAssistantBrief } from '@step/harness-core/contracts';
 
-export type DuetHint = {
+export type DraftHint = {
   id: 'placeholders' | 'tor-coverage' | 'ga-logbook' | 'brief-link' | 'polish-long';
   badge: string;
   text: string;
@@ -64,16 +64,16 @@ function findPlaceholders(draft: string): string[] {
 }
 
 /**
- * Pure, local, zero-network contextual co-pilot detector ("Claude Duet" side-hint).
+ * Pure, local, zero-network contextual draft companion detector.
  * Returns at most 1 highest-signal suggestion for the currently open draft, never auto-sending anything.
  */
-export function detectDuetHint(input: {
+export function detectDraftHint(input: {
   title: string;
   draft: string;
   documentTool?: string;
   brief?: ActiveAssistantBrief | null;
   now?: number;
-}): DuetHint | null {
+}): DraftHint | null {
   const draft = input.draft.trim();
   if (draft.length < 40) return null;
   const title = input.title.trim();
@@ -84,7 +84,7 @@ export function detectDuetHint(input: {
     const sample = placeholders.slice(0, 2).join(', ');
     return {
       id: 'placeholders',
-      badge: 'Duet · ตรวจร่าง',
+      badge: 'ผู้ช่วย · ตรวจร่าง',
       text: `พบจุดที่ยังรอเติมข้อมูล ${placeholders.length} จุด (เช่น ${sample})`,
       actionLabel: 'สรุปรายการที่ต้องเติม',
       prompt: [
@@ -106,7 +106,7 @@ export function detectDuetHint(input: {
     if (missing.length > 0) {
       return {
         id: 'tor-coverage',
-        badge: 'Duet · เช็ก TOR',
+        badge: 'ผู้ช่วย · เช็ก TOR',
         text: `ร่าง TOR ยังไม่พบหัวข้อ: ${missing.join(', ')}`,
         actionLabel: 'ช่วยเติมหัวข้อที่ขาด',
         prompt: [
@@ -124,7 +124,7 @@ export function detectDuetHint(input: {
   if (isOutgoingLetter && !/log\s*book|ล็อกบุ๊ก/i.test(draft)) {
     return {
       id: 'ga-logbook',
-      badge: 'Duet · ระเบียบ GA',
+      badge: 'ผู้ช่วย · ระเบียบ GA',
       text: 'หนังสือออก STeP อย่าลืมลง Log Book ตรวจหนังสือออกของ GA ก่อนเสนอลงนาม',
       actionLabel: 'ตรวจรูปแบบหนังสือออก',
       prompt: [
@@ -149,7 +149,7 @@ export function detectDuetHint(input: {
       if (matchedMeeting) {
         return {
           id: 'brief-link',
-          badge: 'Duet · เชื่อมโยงวันนี้',
+          badge: 'ผู้ช่วย · เชื่อมโยงวันนี้',
           text: `ร่างนี้เกี่ยวข้องกับนัดวันนี้ “${matchedMeeting.title}”`,
           actionLabel: 'ช่วยเทียบประเด็นก่อนประชุม',
           prompt: [
@@ -168,7 +168,7 @@ export function detectDuetHint(input: {
       if (matchedMail) {
         return {
           id: 'brief-link',
-          badge: 'Duet · เชื่อมโยงวันนี้',
+          badge: 'ผู้ช่วย · เชื่อมโยงวันนี้',
           text: `พบอีเมลยังไม่อ่านที่ตรงกับร่างนี้: “${matchedMail.subject}”`,
           actionLabel: 'ช่วยเทียบกับอีเมล',
           prompt: [
@@ -188,7 +188,7 @@ export function detectDuetHint(input: {
   if (draft.length >= 1800) {
     return {
       id: 'polish-long',
-      badge: 'Duet · ตรวจทาน',
+      badge: 'ผู้ช่วย · ตรวจทาน',
       text: `ร่างมีความยาว ${draft.length.toLocaleString('th-TH')} อักขระ พร้อมตรวจคำสะกด ตัวเลข และความสอดคล้อง`,
       actionLabel: 'ช่วยตรวจทานทั้งฉบับ',
       prompt: [
