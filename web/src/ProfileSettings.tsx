@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check } from './icons.tsx';
 import type { MemberProfile } from '../../packages/harness-core/src/contracts.ts';
 import {
@@ -67,13 +67,30 @@ export function ProfileSettings({
   onSaved,
 }: ViewProps & { onSaved: () => void }) {
   const stored = data.profiles?.find((p) => p.tenant_id === tenant);
+  const storedKey = JSON.stringify({
+    ...normalizeProfile(stored || DEFAULT_PROFILE),
+    pic: stored?.avatar_image ?? '',
+  });
   const [draft, setDraft] = useState<Draft>(normalizeProfile(stored || DEFAULT_PROFILE));
   const [picture, setPicture] = useState(stored?.avatar_image ?? '');
+  const dirtyRef = useRef(false);
+  const lastStoredKeyRef = useRef(storedKey);
+  useEffect(() => {
+    if (lastStoredKeyRef.current === storedKey) return;
+    lastStoredKeyRef.current = storedKey;
+    if (!dirtyRef.current) {
+      setDraft(normalizeProfile(stored || DEFAULT_PROFILE));
+      setPicture(stored?.avatar_image ?? '');
+    }
+  }, [storedKey, stored]);
   const [reading, setReading] = useState(false);
   const [photoError, setPhotoError] = useState(false);
   const [picker, setPicker] = useState(false),
     [busy, setBusy] = useState(false);
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    dirtyRef.current = true;
+    setDraft((d) => ({ ...d, [key]: value }));
+  };
   const fallback = initial(draft.display_name || data.user.name || data.user.email || 'S');
   const changed =
     picture !== (stored?.avatar_image ?? '') ||
@@ -82,6 +99,7 @@ export function ProfileSettings({
     setReading(true);
     setPhotoError(false);
     try {
+      dirtyRef.current = true;
       setPicture(await profilePhoto(file));
       set('avatar', '');
     } catch {
@@ -91,6 +109,7 @@ export function ProfileSettings({
     }
   };
   const pickDrawing = (id: string) => {
+    dirtyRef.current = true;
     setPicture('');
     setPhotoError(false);
     set('avatar', id);
@@ -103,6 +122,7 @@ export function ProfileSettings({
         ...draft,
         ...(cloud ? { avatar_image: picture } : {}),
       });
+      dirtyRef.current = false;
       await refresh();
       onSaved();
     } catch (e) {
@@ -255,11 +275,14 @@ export function ProfileSettings({
                 onClick={() =>
                   documented
                     ? set('interaction_style', id as InteractionStyleId)
-                    : setDraft((d) => ({
-                        ...d,
-                        personality: id as Personality,
-                        interaction_style: 'standard',
-                      }))
+                    : (() => {
+                        dirtyRef.current = true;
+                        setDraft((d) => ({
+                          ...d,
+                          personality: id as Personality,
+                          interaction_style: 'standard',
+                        }));
+                      })()
                 }
               >
                 <strong>{label}</strong>
@@ -305,6 +328,29 @@ export function ProfileSettings({
               <small>{summary}</small>
             </button>
           ))}
+        </div>
+        <div className="persona-summary" aria-label="สรุปบุคลิกผู้ช่วยที่ใช้งาน">
+          <strong>บุคลิกที่ใช้งานจริงทันทีเมื่อบันทึก</strong>
+          <p className="small muted">
+            ผู้ช่วย: <b>{draft.assistant_name || DEFAULT_ASSISTANT}</b> · เรียกคุณว่า{' '}
+            <b>{draft.display_name || data.user.name || 'พนักงาน STeP'}</b> · สไตล์:{' '}
+            <b>
+              {draft.interaction_style !== 'standard'
+                ? INTERACTION_STYLES[draft.interaction_style].thaiName ||
+                  INTERACTION_STYLES[draft.interaction_style].displayName
+                : PERSONALITIES[draft.personality].label}
+            </b>{' '}
+            · สำเนียง:{' '}
+            <b>
+              {draft.language_style === 'northern-thai'
+                ? LANGUAGE_STYLES['northern-thai'].displayName
+                : 'ภาษาไทยมาตรฐาน'}
+            </b>{' '}
+            · ภาษา:{' '}
+            <b>
+              {draft.chat_language === 'en' ? 'English' : draft.chat_language === 'th' ? 'ไทย' : 'อัตโนมัติ'}
+            </b>
+          </p>
         </div>
         <p className="small muted">
           ชื่อเรียก ทีม และสไตล์นี้ส่งไปกับคำขอถึง AI เพื่อจัดถ้อยคำ ผู้ดูแลองค์กรไม่เห็นข้อมูลนี้

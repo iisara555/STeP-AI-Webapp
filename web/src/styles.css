@@ -4471,3 +4471,85 @@ summary {
   max-height: 360px;
   font-size: var(--text-xs);
 }
+
+.persona-summary {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.learning-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+.learning-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2, var(--surface));
+}
+.learning-banner-text {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 68ch;
+}
+.learning-banner-text p {
+  margin: 4px 0 0;
+}
+.learning-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.learning-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-md);
+}
+.learning-pending {
+  border-color: var(--accent);
+}
+.learning-card footer {
+  flex-wrap: wrap;
+}
+.learning-card footer .inline-actions {
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+}
+.learning-card footer button.primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--on-accent);
+  padding: 6px 12px;
+  font-weight: 500;
+}
+.learning-revisions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 50vh;
+  overflow: auto;
+}
+.learning-revision-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}

@@ -16,6 +16,7 @@ import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
+import { LearningStore } from '../../src/gateway/learning.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
 import { GreetingService } from '../../src/gateway/greetings.ts';
@@ -492,6 +493,7 @@ const syntheticPhoto = (hue: number) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 45% 62%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 88%)"/><path d="M14 96c4-22 18-31 34-31s30 9 34 31z" fill="hsl(${hue} 40% 88%)"/></svg>`,
   ).toString('base64');
 const memories = new MemoryStore(dataRoot);
+const learning = new LearningStore(dataRoot);
 // The start page headline: a fixed synthetic batch stands in for the organization's AI.
 const greetings = new GreetingService({
   dataRoot,
@@ -552,6 +554,7 @@ createGateway({
     },
   }),
   memories,
+  learning,
   greetings,
   profiles,
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer

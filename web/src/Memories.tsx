@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Edit3, Plus, Trash2 } from './icons.tsx';
 import type { Memory } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
 const cloud = cloudMode();
 import { Empty, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import { LearningPanel } from './LearningPanel.tsx';
 const kindLabel = (kind: Memory['kind']) => MEMORY_KINDS.find(([k]) => k === kind)?.[1] || kind;
 const daysLeft = (iso: string | null) =>
   iso ? Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000)) : 0;
@@ -17,8 +18,17 @@ const lifetime = (m: Memory) =>
 export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewProps) {
   const [editing, setEditing] = useState<Memory | 'new' | null>(null),
     [deleting, setDeleting] = useState<Memory | null>(null),
+    [section, setSection] = useState<'memories' | 'learning'>('memories'),
+    [pendingLessons, setPendingLessons] = useState(0),
     [filter, setFilter] = useState<'private' | 'workspace'>('private'),
     [changeLifetime, setChangeLifetime] = useState(false);
+  useEffect(() => {
+    if (!cloud || host.demo) return;
+    void host
+      .call<{ pendingCount?: number }>('learning.list', {})
+      .then((res) => setPendingLessons(res?.pendingCount ?? 0))
+      .catch(() => {});
+  }, [host]);
   const rows = data.memories.filter(
     (m) =>
       m.tenant_id === tenant &&
@@ -29,75 +39,98 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
     <>
       <div className="page-heading">
         <div>
-          <h1>ความจำ</h1>
+          <h1>ความจำและการเรียนรู้ของผู้ช่วย</h1>
           <p>
             {cloud
-              ? 'แก้ไขหรือลบได้เสมอ ใช้กับงานของคุณที่เกี่ยวข้อง'
+              ? 'แก้ไข อนุมัติ หรือย้อนกลับได้เสมอ ใช้กับงานของคุณที่เกี่ยวข้อง'
               : 'แก้ไขหรือลบได้เสมอ ความจำส่วนตัวจะไม่ติดไปกับบทสนทนาที่แชร์'}
           </p>
         </div>
-        <button
-          className="primary"
-          onClick={() => {
-            setChangeLifetime(false);
-            setEditing('new');
-          }}
-        >
-          <Plus size={17} />
-          เพิ่มความจำ
-        </button>
+        {section === 'memories' && (
+          <button
+            className="primary"
+            onClick={() => {
+              setChangeLifetime(false);
+              setEditing('new');
+            }}
+          >
+            <Plus size={17} />
+            เพิ่มความจำ
+          </button>
+        )}
       </div>
-      {/* Cloud Workspace keeps each person's memories to themselves; nothing is shared in a Workspace. */}
-      {!cloud && (
+      {cloud && (
         <Segmented
-          label="ความจำที่แสดง"
-          value={filter}
-          onChange={setFilter}
+          label="หมวดความจำและการเรียนรู้"
+          value={section}
+          onChange={setSection}
           options={[
-            { value: 'private', label: 'ส่วนตัว' },
-            { value: 'workspace', label: 'แชร์ใน workspace', disabled: !workspace },
+            { value: 'memories', label: 'ความจำ' },
+            {
+              value: 'learning',
+              label:
+                pendingLessons > 0 ? `การเรียนรู้ของผู้ช่วย (${pendingLessons})` : 'การเรียนรู้ของผู้ช่วย',
+            },
           ]}
         />
       )}
-      <div className="card-grid">
-        {rows.map((m) => (
-          <article className="memory-card" key={m.id}>
-            <div className="card-top">
-              <span className="badge">{kindLabel(m.kind)}</span>
-              <Visibility shared={m.visibility === 'workspace'} />
-            </div>
-            <h2>{m.title}</h2>
-            <p>{m.body}</p>
-            <footer>
-              <span>
-                {m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'} · {lifetime(m)}
-              </span>
-              {m.owner_id === data.user.id && (
-                <div className="inline-actions">
-                  <button
-                    aria-label={'แก้ไข ' + m.title}
-                    onClick={() => {
-                      setChangeLifetime(false);
-                      setEditing(m);
-                    }}
-                  >
-                    <Edit3 size={16} />
-                  </button>
-                  <button aria-label={'ลบ ' + m.title} onClick={() => setDeleting(m)}>
-                    <Trash2 size={16} />
-                  </button>
+      {cloud && section === 'learning' ? (
+        <LearningPanel host={host} fail={fail} onCountChange={setPendingLessons} />
+      ) : (
+        <>
+          {/* Cloud Workspace keeps each person's memories to themselves; nothing is shared in a Workspace. */}
+          {!cloud && (
+            <Segmented
+              label="ความจำที่แสดง"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'private', label: 'ส่วนตัว' },
+                { value: 'workspace', label: 'แชร์ใน workspace', disabled: !workspace },
+              ]}
+            />
+          )}
+          <div className="card-grid">
+            {rows.map((m) => (
+              <article className="memory-card" key={m.id}>
+                <div className="card-top">
+                  <span className="badge">{kindLabel(m.kind)}</span>
+                  <Visibility shared={m.visibility === 'workspace'} />
                 </div>
-              )}
-            </footer>
-          </article>
-        ))}
-      </div>
-      {!rows.length && (
-        <Empty
-          art="idea"
-          title={filter === 'private' ? 'ยังไม่มีความจำส่วนตัว' : 'ยังไม่มีความจำที่แชร์'}
-          detail="เริ่มจากความชอบที่ใช้ต่อได้ เช่น รูปแบบคำตอบหรือโครงสร้างเอกสารที่ต้องการ"
-        />
+                <h2>{m.title}</h2>
+                <p>{m.body}</p>
+                <footer>
+                  <span>
+                    {m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'} · {lifetime(m)}
+                  </span>
+                  {m.owner_id === data.user.id && (
+                    <div className="inline-actions">
+                      <button
+                        aria-label={'แก้ไข ' + m.title}
+                        onClick={() => {
+                          setChangeLifetime(false);
+                          setEditing(m);
+                        }}
+                      >
+                        <Edit3 size={16} />
+                      </button>
+                      <button aria-label={'ลบ ' + m.title} onClick={() => setDeleting(m)}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
+                </footer>
+              </article>
+            ))}
+          </div>
+          {!rows.length && (
+            <Empty
+              art="idea"
+              title={filter === 'private' ? 'ยังไม่มีความจำส่วนตัว' : 'ยังไม่มีความจำที่แชร์'}
+              detail="เริ่มจากความชอบที่ใช้ต่อได้ เช่น รูปแบบคำตอบหรือโครงสร้างเอกสารที่ต้องการ"
+            />
+          )}
+        </>
       )}
       {editing && (
         <Modal title={editing === 'new' ? 'เพิ่มความจำ' : 'แก้ไขความจำ'} onClose={() => setEditing(null)}>
