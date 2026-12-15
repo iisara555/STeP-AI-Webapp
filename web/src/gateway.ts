@@ -889,6 +889,26 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               )
             ).plan;
           }
+          case 'session.plan.approve': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return (
+              await request<{ plan: WorkPlanView }>(
+                'POST',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan/approve`,
+              )
+            ).plan;
+          }
+          case 'session.plan.comment': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const taskIndex = Number(input.taskIndex);
+            return (
+              await request<{ plan: WorkPlanView }>(
+                'PATCH',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan/tasks/${taskIndex}`,
+                { comment: String(input.comment ?? '') },
+              )
+            ).plan;
+          }
           case 'session.notes': {
             const { workspaceId, sessionId } = splitConversation(input.id);
             return request<ChatNotebook>(
@@ -1484,6 +1504,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),
+                ...(input.workflow === 'plan' || input.workflow === 'execute'
+                  ? { workflow: input.workflow }
+                  : {}),
               },
               // Pictures of a scanned PDF can be several megabytes on a slow connection.
               pictures ? 120_000 : undefined,

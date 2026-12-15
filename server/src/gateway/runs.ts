@@ -151,6 +151,7 @@ export class RunService {
       | 'aiSource'
       | 'images'
       | 'continuePlan'
+      | 'workflow'
       | 'allowWeb'
     > & { actorEmail?: string },
   ): Promise<Run> {
@@ -218,6 +219,7 @@ export class RunService {
           aiSource: input.aiSource,
           ...(input.images ? { images: input.images } : {}),
           ...(input.continuePlan ? { continuePlan: true } : {}),
+          ...(input.workflow ? { workflow: input.workflow } : {}),
           ...(input.allowWeb !== undefined ? { allowWeb: input.allowWeb } : {}),
         },
         dispatched,

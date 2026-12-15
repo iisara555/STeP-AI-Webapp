@@ -172,12 +172,19 @@
 .mobile-chat .composer-add,
 .mobile-chat .send,
 .mobile-dock button.quiet,
+.mobile-dock .composer-plan-toggle,
 .mobile-dock .chat-notes-toggle {
   min-width: 44px;
   height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
+}
+.mobile-dock .composer-plan-toggle {
+  width: auto;
+  padding-inline: 12px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
 }
 .mobile-chat .composer-add:not(.active) {
   color: var(--text);

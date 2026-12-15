@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-15 · โหมดวางแผน (Plan Mode) ใน Webapp
+
+- เพิ่มปุ่มสลับ **วางแผน** ในกล่องพิมพ์ (`web/src/Chat.tsx`, รองรับทั้ง Desktop/Mobile และคำสั่ง `/plan`) เพื่อส่ง `workflow: 'plan'` ไปยัง Gateway และ Workspace runtime (`server/src/workspace/contract.ts`, `runs.ts`, `runtime-main.ts`, `workspace-tools.ts`)
+- เมื่อรันในโหมดวางแผน ระบบจะบันทึกร่างแผนงาน (`approvedAt` ว่าง) โดยไม่บล็อกที่ `ask_user` และไม่ลงมือทำทันที พร้อมคงการป้องกันไม่ให้เรียก write tools (`googleWrite`) ในขั้นวางแผน
+- ปรับปรุง `WorkPlanChecklist.tsx` ให้แสดงสถานะ **รอตรวจและอนุมัติแผน**, เพิ่ม/แก้หมายเหตุรายข้อ (`PATCH .../plan/tasks/:idx`, ตรวจผ่าน privacy gate), ขอปรับแผนตามหมายเหตุ หรือกด **อนุมัติและเริ่มทำตามแผน** (`POST .../plan/approve` + `continuePlan`)
+- เพิ่มการทดสอบใน `server/test/web-plan.test.ts` และ `test/e2e/plan-mode.spec.ts` (Desktop & Mobile) ยังไม่ได้ merge หรือ deploy ขึ้น `:10000`
+
 ## 2026-12-14 · ท่าทางมาสคอตในแอป
 
 - นำท่าทางฝั่งขวาของต้นแบบมาใช้ใน SVG ของแอป ทักทาย มองจุดสามจุด อ่านงาน กระโดดพร้อมดาว เตือน และรอคำสั่ง แตะเพื่อทักทายได้แม้พักการตรวจ ปฏิทินใช้เฉพาะสรุปเดิมที่ได้รับอนุญาต โหมดลดการเคลื่อนไหวใช้ภาพนิ่ง
