@@ -1,0 +1,201 @@
+/*
+ * Antigravity-inspired deep obsidian dark theme & crisp 5-zone separation.
+ * Imported after theme.css / styles.css so web/src/theme.css keeps exact parity with Desktop.
+ */
+
+:root[data-theme='dark'] {
+  --zone-chrome: #090a0d;
+  --zone-sidebar: #0d0f13;
+  --zone-canvas: #111318;
+  --zone-panel: #0e1015;
+  --zone-elevated: #171a22;
+  --zone-hover: rgba(255, 255, 255, 0.06);
+  --zone-selected: #1d222c;
+  --zone-line: #212630;
+  --zone-line-strong: #313847;
+
+  --surface: var(--zone-canvas);
+  --paper: var(--zone-elevated);
+  --sidebar: var(--zone-sidebar);
+  --titlebar-surface: var(--zone-chrome);
+  --hover: var(--zone-hover);
+  --line: var(--zone-line);
+  --line-strong: var(--zone-line-strong);
+  --selected: var(--zone-selected);
+  --text: #f3f5f8;
+  --muted: #9aa3b2;
+  --placeholder: #7a8394;
+  --scroll: #313847;
+  --disabled-bg: #1c2029;
+  --disabled-text: #7e8796;
+  --disabled-line: #2c3340;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --zone-chrome: #090a0d;
+    --zone-sidebar: #0d0f13;
+    --zone-canvas: #111318;
+    --zone-panel: #0e1015;
+    --zone-elevated: #171a22;
+    --zone-hover: rgba(255, 255, 255, 0.06);
+    --zone-selected: #1d222c;
+    --zone-line: #212630;
+    --zone-line-strong: #313847;
+
+    --surface: var(--zone-canvas);
+    --paper: var(--zone-elevated);
+    --sidebar: var(--zone-sidebar);
+    --titlebar-surface: var(--zone-chrome);
+    --hover: var(--zone-hover);
+    --line: var(--zone-line);
+    --line-strong: var(--zone-line-strong);
+    --selected: var(--zone-selected);
+    --text: #f3f5f8;
+    --muted: #9aa3b2;
+    --placeholder: #7a8394;
+    --scroll: #313847;
+    --disabled-bg: #1c2029;
+    --disabled-text: #7e8796;
+    --disabled-line: #2c3340;
+  }
+}
+
+/* Zone separation rules for explicit dark theme and system-dark mode. */
+:root[data-theme='dark'] .shell,
+:root[data-theme='dark'] .workspace-splash {
+  background: var(--zone-chrome);
+}
+
+:root[data-theme='dark'] .titlebar {
+  background: var(--zone-chrome);
+  border-bottom: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .statusbar {
+  background: var(--zone-chrome);
+  border-top: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .sidebar {
+  background: var(--zone-sidebar);
+  border-right: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .main-pane {
+  background: var(--zone-canvas);
+}
+
+:root[data-theme='dark'] .artifact-pane {
+  background: var(--zone-panel);
+  border-left: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .artifact-header {
+  background: #13161e;
+  border-bottom: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .composer {
+  background: var(--zone-elevated);
+  border-color: var(--zone-line-strong);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='dark'] .message.user {
+  background: #181c25;
+  border: 1px solid #262c39;
+}
+
+:root[data-theme='dark'] .settings-card,
+:root[data-theme='dark'] .work-plan,
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .palette,
+:root[data-theme='dark'] .modal,
+:root[data-theme='dark'] .titlebar-dropdown,
+:root[data-theme='dark'] .chat-notes-panel {
+  background: var(--zone-elevated);
+  border-color: var(--zone-line-strong);
+}
+
+:root[data-theme='dark'] .mobile-bar {
+  background: var(--zone-chrome);
+  border-bottom: 1px solid var(--zone-line);
+}
+
+:root[data-theme='dark'] .mobile-dock {
+  background: #13161e;
+  border: 1px solid var(--zone-line);
+  border-radius: 22px;
+  padding: 2px 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .shell,
+  :root[data-theme='system'] .workspace-splash {
+    background: var(--zone-chrome);
+  }
+
+  :root[data-theme='system'] .titlebar {
+    background: var(--zone-chrome);
+    border-bottom: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .statusbar {
+    background: var(--zone-chrome);
+    border-top: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .sidebar {
+    background: var(--zone-sidebar);
+    border-right: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .main-pane {
+    background: var(--zone-canvas);
+  }
+
+  :root[data-theme='system'] .artifact-pane {
+    background: var(--zone-panel);
+    border-left: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .artifact-header {
+    background: #13161e;
+    border-bottom: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .composer {
+    background: var(--zone-elevated);
+    border-color: var(--zone-line-strong);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  :root[data-theme='system'] .message.user {
+    background: #181c25;
+    border: 1px solid #262c39;
+  }
+
+  :root[data-theme='system'] .settings-card,
+  :root[data-theme='system'] .work-plan,
+  :root[data-theme='system'] .card,
+  :root[data-theme='system'] .palette,
+  :root[data-theme='system'] .modal,
+  :root[data-theme='system'] .titlebar-dropdown,
+  :root[data-theme='system'] .chat-notes-panel {
+    background: var(--zone-elevated);
+    border-color: var(--zone-line-strong);
+  }
+
+  :root[data-theme='system'] .mobile-bar {
+    background: var(--zone-chrome);
+    border-bottom: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .mobile-dock {
+    background: #13161e;
+    border: 1px solid var(--zone-line);
+    border-radius: 22px;
+    padding: 2px 10px;
+  }
+}
