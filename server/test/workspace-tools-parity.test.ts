@@ -526,3 +526,109 @@ test('end-to-end tool loop drives web_extract and artifact_save through createEn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('public web tools strip sensitive query params in returned links while preserving outbound and file privacy checks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-public-web-sanitize-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  await writeFile(join(files, 'secret.txt'), 'API_KEY=sk-1234567890abcdefghijklmnop', 'utf8');
+
+  const { evaluatePrivacyGate } = await import('../../harness/src/modules/privacy/index.js');
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: { filesDir: files },
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const toolScope = {
+    query: 'เปิดเว็บสาธารณะ',
+    sessionId: 's-sanitize',
+    team: 'cc',
+    connection: {} as any,
+    contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+    signal: controller.signal,
+    cancel() {},
+    activity() {},
+    search: async (q: string) => `ผลการค้นหา "${q}": https://www.google.com/setprefs?sig=0_1nkzrl1&hl=en`,
+  };
+  const host = workspaceToolsHost(toolScope, engine.harness, {
+    filesDir: files,
+    privacy: evaluatePrivacyGate,
+    allowWeb: () => true,
+    renderBrowser: async (req) => ({
+      url: req.url,
+      title: 'Google Preferences Link Test',
+      text: 'ทดสอบหน้าเว็บที่มีพารามิเตอร์ลายเซ็นในลิงก์',
+      headings: [{ level: 1, text: 'Google' }],
+      tables: [],
+      links: [
+        {
+          text: 'Set Prefs',
+          url: 'https://www.google.com/setprefs?sig=0_1nkzrl1NWRKGJws&hl=en',
+        },
+        {
+          text: 'OAuth Callback Example',
+          url: 'https://example.org/callback?code=xyz123&state=ok',
+        },
+      ],
+      truncated: false,
+      provenance: 'external-untrusted',
+      fetchedAt: new Date().toISOString(),
+      renderedBy: 'chromium',
+    }),
+    fetchPage: (async (url: string) => ({
+      url: `${url}?token=abc123&page=2`,
+      text: 'เนื้อหาสาธารณะพร้อมลิงก์ https://example.org/doc?signature=deadbeef&lang=th',
+    })) as any,
+  });
+
+  try {
+    const browsed: any = await host.execute(
+      { tool: 'browser', input: 'https://www.google.com' },
+      controller.signal,
+    );
+    assert.equal(browsed.links[0].url, 'https://www.google.com/setprefs?hl=en');
+    assert.equal(browsed.links[1].url, 'https://example.org/callback?state=ok');
+    assert.doesNotMatch(JSON.stringify(browsed), /[?&](?:sig|code)=/);
+    assert.ok(await host.outgoing(JSON.stringify(browsed), controller.signal));
+
+    const searched: any = await host.execute(
+      { tool: 'web_search', input: 'STeP CMU อุทยานวิทยาศาสตร์และเทคโนโลยี' },
+      controller.signal,
+    );
+    assert.match(searched.results, /https:\/\/www\.google\.com\/setprefs\?hl=en/);
+    assert.doesNotMatch(searched.results, /[?&]sig=/);
+    assert.ok(await host.outgoing(JSON.stringify(searched), controller.signal));
+
+    const fetched: any = await host.execute(
+      { tool: 'web_fetch', input: 'https://example.com' },
+      controller.signal,
+    );
+    assert.equal(fetched.url, 'https://example.com/?page=2');
+    assert.match(fetched.text, /https:\/\/example\.org\/doc\?lang=th/);
+    assert.ok(await host.outgoing(JSON.stringify(fetched), controller.signal));
+
+    // Outbound URLs/queries and private workspace files MUST still fail closed with PRIVACY_REVIEW_REQUIRED.
+    await assert.rejects(
+      () =>
+        host.execute(
+          { tool: 'web_fetch', input: 'https://example.com/?token=secret-outbound-value' },
+          controller.signal,
+        ),
+      /PRIVACY_REVIEW_REQUIRED/,
+    );
+    await assert.rejects(
+      () => host.execute({ tool: 'web_search', input: 'ค้น access_token=my-secret-123' }, controller.signal),
+      /PRIVACY_REVIEW_REQUIRED/,
+    );
+    await assert.rejects(
+      () => host.execute({ tool: 'artifact_read', input: 'secret.txt' }, controller.signal),
+      /PRIVACY_REVIEW_REQUIRED/,
+    );
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · แก้เครื่องมือเปิดเว็บ/ค้นเว็บใน Cloud Workspace (`TOOL_FAILED` และ `PRIVACY_REVIEW_REQUIRED`)
+
+- **สาเหตุ 1 (`server/src/workspace/process-driver.ts`):** `isolatedRuntimeArgs(..., { shareNet: true })` แชร์ network namespace แล้วแต่ไม่ได้ mount `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf` และ `/etc/ssl/certs` เข้าไปใน Bubblewrap sandbox ทำให้ `web_fetch` (และ `browser` fallback / `webEvidence`) ใน runtime ล้มเหลวทันทีด้วย `EAI_AGAIN` (`TOOL_FAILED`) ตอนนี้เพิ่ม read-only bind เฉพาะไฟล์เครือข่ายที่มีอยู่จริงเมื่อ `shareNet: true` เท่านั้น
+- **สาเหตุ 2 (`server/src/workspace-tools.ts`):** ผลลัพธ์จากเว็บสาธารณะ (`browser`, `web_extract`, `web_fetch`, `web_search`) ที่มีลิงก์พารามิเตอร์อย่าง `?sig=`, `?code=`, `?token=`, `?key=` (เช่น `google.com/setprefs?sig=...`) ถูกตัวตรวจความเป็นส่วนตัวจัดเป็น `credential` (`block-external`) ทำให้โยน `PRIVACY_REVIEW_REQUIRED` ก่อนส่งเข้าโมเดล ตอนนี้ตัด query parameters ที่อ่อนไหวออกจากลิงก์ในผลลัพธ์เว็บสาธารณะและอนุญาตข้อความที่ redact เรียบร้อยแล้วโดยยังตรวจ rescan fail-closed ส่วนคำขอค้นหา/URL ขาออก (`web_search`, `authorize`, `clickText`) และไฟล์ส่วนตัวใน Workspace ยังเข้มงวดเท่าเดิมทุกประการ
+- **การตรวจรับ:** เพิ่ม regression tests ใน `server/test/security-runtime-sessions-dos.test.ts` และ `server/test/workspace-tools-parity.test.ts` ทดสอบผ่านครบทุกชุด รวมถึง `check-types`, `check-server-types`, `check:engine-pin` และ `prettier --check` (ยังไม่ได้ deploy `:10000`)
+
 ## 2026-12-14 · ท่าทางมาสคอตในแอป
 
 - นำท่าทางฝั่งขวาของต้นแบบมาใช้ใน SVG ของแอป ทักทาย มองจุดสามจุด อ่านงาน กระโดดพร้อมดาว เตือน และรอคำสั่ง แตะเพื่อทักทายได้แม้พักการตรวจ ปฏิทินใช้เฉพาะสรุปเดิมที่ได้รับอนุญาต โหมดลดการเคลื่อนไหวใช้ภาพนิ่ง
