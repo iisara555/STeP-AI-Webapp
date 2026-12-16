@@ -4,7 +4,7 @@
 
 - แก้ปัญหาตั้งค่าบุคลิกผู้ช่วยแล้วไม่คงอยู่/ไม่เปลี่ยนวิธีตอบจริง:
   - `web/src/ProfileSettings.tsx`: ซิงก์ state จากโปรไฟล์ล่าสุดเมื่อรีเฟรชโดยไม่ทับค่าที่กำลังพิมพ์ พร้อมแสดงสรุปบุคลิกที่ใช้งานจริง
-  - `packages/harness-core/src/assistant-profile.ts` + `server/src/workspace/runtime-main.ts`: เพิ่ม `buildRuntimePersonaSection` และแทรก `<assistant_persona>` ที่ท้ายบริบทของแต่ละคำขอ (หลัง `<skill_instructions>`) เพื่อให้ชื่อผู้ช่วย ชื่อเรียก สไตล์ คมคาย/ชวนคิด ภาษา และสำเนียงภาษาเหนือมีผลจริงในแชต โดยยังคงมาตรฐานภาษาไทยทางการสำหรับเอกสารและไม่ละเมิดข้อเท็จจริง/สิทธิ์/การอนุมัติองค์กร
+  - `server/src/workspace/persona.ts` + `server/src/workspace/runtime-main.ts`: เพิ่ม `buildRuntimePersonaSection` และแทรก `<assistant_persona>` ที่ท้ายบริบทของแต่ละคำขอ (หลัง `<skill_instructions>`) เพื่อให้ชื่อผู้ช่วย ชื่อเรียก สไตล์ คมคาย/ชวนคิด ภาษา และสำเนียงภาษาเหนือมีผลจริงในแชต โดยยังคงมาตรฐานภาษาไทยทางการสำหรับเอกสารและไม่ละเมิดข้อเท็จจริง/สิทธิ์/การอนุมัติองค์กร
   - `web/src/Chat.tsx`: ปรับคำทักทายหน้าเริ่มงานตามภาษาแชต สำเนียงภาษาเหนือ และชื่อผู้ช่วย
 - เพิ่มระบบเรียนรู้แบบมีผู้ควบคุม (`LearningStore` ใน `server/src/gateway/learning.ts`, `/api/learning` ใน `server/src/gateway/http.ts`, `LearningPanel.tsx`, และแท็บ `การเรียนรู้ของผู้ช่วย` ใน `web/src/Memories.tsx`):
   - ข้อเสนอจากการแก้ไขในแชต (`extractLearningCandidate`) จะค้างสถานะ `pending` เสมอ ไม่เปิดใช้เองจนกว่าผู้ใช้จะอนุมัติ

@@ -44,7 +44,7 @@ import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
-import { buildRuntimePersonaSection } from '../../../packages/harness-core/src/assistant-profile.ts';
+import { buildRuntimePersonaSection } from './persona.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
 import { withGoogle } from '../google-tool.ts';
