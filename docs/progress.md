@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-16 · ส่งต่อ `browserToken` จาก `createEngine` ไปยัง Chromium sidecar จริง
+
+- **สาเหตุและแนวทางแก้ (`server/src/engine.ts`):** `runtime-main.ts` ส่ง `browserToken: () => grant?.browserToken` เข้ามาใน `createEngine({ workspaceTools })` แล้ว แต่ `EngineOptions['workspaceTools']` และตอนเรียก `workspaceToolsHost(...)` ใน `engine.ts` ตกหล่น `browserToken` ทำให้ `browser` / `browser_control` เรียก `http://127.0.0.1:8895/render` แบบไม่มี Bearer token จนโดน `401 UNAUTHENTICATED` แล้ว fallback เป็น HTTP ธรรมดา ตอนนี้รับและส่งต่อ `workspaceTools.browserToken` ครบแล้ว
+- **การทดสอบ:** เพิ่ม regression test ใน `server/test/workspace-tools-parity.test.ts` ทดสอบร่วมกับ `createBrowserServer({ authToken })` เพื่อยืนยันว่า `browser` และ `browser_control` ส่ง `Bearer` token ผ่านจริงและได้ `renderedBy: 'chromium'` โดยไม่ตกไป fallback HTTP
+
 ## 2026-12-16 · แก้แถบสี่เหลี่ยมเต็มความกว้างหลังข้อความคำถามในธีมมืด
 
 - **สาเหตุและแนวทางแก้ (`web/src/zones-dark.css`):** Selector สำหรับธีมมืด (`[data-theme='dark']` และ `@media (prefers-color-scheme: dark)` `[data-theme='system']`) เคยใส่ `background: #181c25` และ `border` บน `.message.user` (กรอบนอกกว้าง `86%`) แทน `.message.user .message-body` (`width: fit-content`) จึงเกิดแถบยาวด้านหลังกล่องคำถาม ตอนนี้ย้ายสไตล์ไปที่ `.message.user .message-body` ทั้งสองจุดแล้ว

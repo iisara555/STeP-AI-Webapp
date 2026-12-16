@@ -70,6 +70,7 @@ export type EngineOptions = {
     filesDir: string;
     allowWeb?: () => boolean;
     browserUrl?: string;
+    browserToken?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserToken'];
     fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
@@ -181,6 +182,7 @@ export async function createEngine({
                 allowWeb: workspaceTools.allowWeb ?? (() => true),
                 proxyUrl: policy.network?.proxyUrl,
                 ...(workspaceTools.browserUrl ? { browserUrl: workspaceTools.browserUrl } : {}),
+                ...(workspaceTools.browserToken ? { browserToken: workspaceTools.browserToken } : {}),
                 ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
                 ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),

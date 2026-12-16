@@ -632,3 +632,94 @@ test('public web tools strip sensitive query params in returned links while pres
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('createEngine forwards browserToken to authenticated browser sidecar instead of falling back', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-browser-auth-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const authToken = 'test-browser-sidecar-token-1234567890';
+  let fallbackHits = 0;
+
+  const { server, close } = createBrowserServer({
+    authToken,
+    resolve: async (host) => {
+      if (host === 'www.step.cmu.ac.th') return [{ address: '202.28.24.40', family: 4 }];
+      throw new Error('ENOTFOUND');
+    },
+    renderPage: async (req) => ({
+      url: req.url,
+      title: 'STeP Rendered Page',
+      text: `เนื้อหาจาก Chromium: ${req.clickText || 'หน้าแรก'}`,
+      headings: [{ level: 1, text: 'STeP' }],
+      tables: [],
+      links: [],
+      truncated: false,
+      provenance: 'external-untrusted' as const,
+      fetchedAt: new Date().toISOString(),
+      renderedBy: 'chromium' as const,
+    }),
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  const browserUrl = `http://127.0.0.1:${port}`;
+
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: {
+      filesDir: files,
+      allowWeb: () => true,
+      browserUrl,
+      browserToken: () => authToken,
+      fetchPage: (async () => {
+        fallbackHits += 1;
+        throw new Error('UNEXPECTED_HTTP_FALLBACK');
+      }) as any,
+    },
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const host = await engine.harness.tools!({
+    query: 'เปิดเว็บ STeP',
+    sessionId: 's1',
+    team: 'cc',
+    connection: {} as any,
+    contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+    signal: controller.signal,
+    cancel() {},
+    activity() {},
+    search: async () => '',
+  });
+
+  try {
+    const unauthRes = await fetch(`${browserUrl}/render`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://www.step.cmu.ac.th/' }),
+    });
+    assert.equal(unauthRes.status, 401);
+
+    const browsed: any = await host.execute(
+      { tool: 'browser', input: 'https://www.step.cmu.ac.th/' },
+      controller.signal,
+    );
+    assert.equal(browsed.renderedBy, 'chromium');
+
+    const clicked: any = await host.execute(
+      {
+        tool: 'browser_control',
+        input: 'open',
+        args: { action: 'click', url: 'https://www.step.cmu.ac.th/', clickText: 'Activities' },
+      },
+      controller.signal,
+    );
+    assert.equal(clicked.renderedBy, 'chromium');
+    assert.match(clicked.text, /Activities/);
+    assert.equal(fallbackHits, 0);
+  } finally {
+    await close();
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
