@@ -38,7 +38,12 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
-import { QuietHoursSchema, type ActiveAssistant } from './active-assistant.ts';
+import {
+  FollowUpInputSchema,
+  MuteRuleInputSchema,
+  QuietHoursSchema,
+  type ActiveAssistant,
+} from './active-assistant.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
@@ -1925,6 +1930,32 @@ export function createGateway(options: GatewayOptions) {
         return assistantService().snooze(who.userId, who.email, id, preset);
       },
     ],
+    [
+      'POST',
+      /^\/api\/assistant\/mutes$/,
+      async ({ req, who }) => {
+        const input = parseBody(MuteRuleInputSchema, await readJson(req));
+        return assistantService().addMuteRule(who.userId, who.email, input);
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/assistant\/mutes\/([a-f0-9]{32})$/,
+      async ({ who, params: [id] }) => assistantService().removeMuteRule(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/followups$/,
+      async ({ req, who }) => {
+        const input = parseBody(FollowUpInputSchema, await readJson(req));
+        return assistantService().addFollowUp(who.userId, who.email, input);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/followups\/([a-f0-9]{32})\/resolve$/,
+      async ({ who, params: [id] }) => assistantService().resolveFollowUp(who.userId, who.email, id),
+    ],
     ['GET', /^\/api\/brief$/, async ({ who }) => briefService().state(who.userId)],
     [
       'POST',
@@ -2437,8 +2468,12 @@ export function createGateway(options: GatewayOptions) {
       }
       const assistantRequest =
         (['GET', 'PUT'].includes(req.method ?? '') && url.pathname === '/api/assistant') ||
+        (req.method === 'DELETE' && /^\/api\/assistant\/mutes\/[a-f0-9]{32}$/.test(url.pathname)) ||
         (req.method === 'POST' &&
           (url.pathname === '/api/assistant/run' ||
+            url.pathname === '/api/assistant/mutes' ||
+            url.pathname === '/api/assistant/followups' ||
+            /^\/api\/assistant\/followups\/[a-f0-9]{32}\/resolve$/.test(url.pathname) ||
             /^\/api\/assistant\/meetings\/[a-f0-9]{32}$/.test(url.pathname) ||
             /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/(dismiss|snooze)$/.test(url.pathname)));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)

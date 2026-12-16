@@ -491,3 +491,144 @@ test('Phase 2 Hero Flow: opt-in Meeting Auto-Prep Pack prepares cross-linked pac
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('Phase 3: Closed-Loop Mute Rules & Cross-Run Follow-up Tracker enforce user isolation, Desktop auth, and draft-only safety', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-phase3-'));
+  const now = { value: Date.parse('2026-11-30T10:00:00+07:00') };
+  const audit: AuditEntry[] = [];
+  const { service } = fakeGoogleStub({
+    messages: [
+      {
+        id: 'mail-newsletter',
+        subject: 'อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์',
+        from: 'Newsletter Team <news@vendor.example>',
+        text: 'สรุปข่าวสารใหม่',
+      },
+      {
+        id: 'mail-boss',
+        subject: 'ด่วน: รอสรุปงบประมาณโครงการ',
+        from: 'boss@step.example',
+        text: 'ช่วยอัปเดตตัวเลขวันนี้ด้วยครับ',
+      },
+    ],
+  });
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  const email = 'alice@step.example';
+  const identity = { userId: 'alice', email, admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant: active,
+    authenticate: async (h) => (h === 'Bearer web' ? identity : null),
+    authenticateAssistantDesktop: async (h) => (h === 'Bearer desktop' ? identity : null),
+    origin: 'https://app.example',
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    await active.setEnabled('alice', email, true);
+    const initial = await active.runNow('alice', email);
+    assert.equal(initial.suggestions.filter((s) => s.kind === 'email-reply').length, 2);
+
+    // 1. Mute sender via API (normalizes "Name <email>" -> email) -> hides newsletter immediately.
+    const muteRes = await fetch(`${base}/api/assistant/mutes`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer web',
+        origin: 'https://app.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        type: 'sender',
+        value: 'Newsletter Team <news@vendor.example>',
+        label: 'Newsletter Team <news@vendor.example>',
+      }),
+    });
+    assert.equal(muteRes.status, 200);
+    const afterMute = await muteRes.json();
+    assert.equal(afterMute.mutedRules.length, 1);
+    assert.equal(afterMute.mutedRules[0].value, 'news@vendor.example');
+    assert.equal(afterMute.suggestions.filter((s: { kind: string }) => s.kind === 'email-reply').length, 1);
+    assert.equal(afterMute.suggestions[0].meta.from, 'boss@step.example');
+
+    // Desktop Bearer works on DELETE /api/assistant/mutes/:id without Origin, rejected with Origin.
+    const ruleId = afterMute.mutedRules[0].id;
+    const unmuteBadOrigin = await fetch(`${base}/api/assistant/mutes/${ruleId}`, {
+      method: 'DELETE',
+      headers: { authorization: 'Bearer desktop', origin: 'https://app.example' },
+    });
+    assert.equal(unmuteBadOrigin.status, 401);
+
+    const unmuteOk = await fetch(`${base}/api/assistant/mutes/${ruleId}`, {
+      method: 'DELETE',
+      headers: { authorization: 'Bearer desktop' },
+    });
+    assert.equal(unmuteOk.status, 200);
+    const afterUnmute = await unmuteOk.json();
+    assert.equal(afterUnmute.mutedRules.length, 0);
+    assert.equal(afterUnmute.suggestions.filter((s: { kind: string }) => s.kind === 'email-reply').length, 2);
+
+    // 2. Add Waiting-For Follow-up Tracker item (24h) -> tracked immediately, surfaces as followup-due after 24h!
+    const fuRes = await fetch(`${base}/api/assistant/followups`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer web',
+        origin: 'https://app.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'รอผลอนุมัติ TOR อาคารนวัตกรรม',
+        waitingOn: 'ฝ่ายพัสดุ',
+        afterHours: 24,
+      }),
+    });
+    assert.equal(fuRes.status, 200);
+    const afterAddFu = await fuRes.json();
+    assert.equal(afterAddFu.followUps.length, 1);
+    assert.ok(!afterAddFu.suggestions.some((s: { kind: string }) => s.kind === 'followup-due'));
+
+    // Cross-user isolation: Bob never sees Alice's followUps or mutedRules.
+    assert.deepEqual(await active.state('bob', 'bob@step.example'), {
+      available: false,
+      enabled: false,
+      lastCheck: null,
+      suggestions: [],
+    });
+
+    // Advance 25 hours -> followup-due surfaces automatically as high-priority needs_review card with autoSubmit=false!
+    now.value += 25 * 3_600_000;
+    const dueState = await active.state('alice', email);
+    const dueCard = dueState.suggestions.find((s) => s.kind === 'followup-due');
+    assert.ok(dueCard);
+    assert.equal(dueCard.priority, 'high');
+    assert.equal(dueCard.status, 'needs_review');
+    assert.ok(dueCard.actions?.every((a) => a.autoSubmit === false));
+
+    // Resolve follow-up -> removed from both followUps and suggestions.
+    const resolveRes = await fetch(`${base}/api/assistant/followups/${dueCard.id}/resolve`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer desktop' },
+    });
+    assert.equal(resolveRes.status, 200);
+    const afterResolve = await resolveRes.json();
+    assert.equal(afterResolve.followUps.length, 0);
+    assert.ok(!afterResolve.suggestions.some((s: { kind: string }) => s.kind === 'followup-due'));
+
+    // Content-free audit: never logs title or sender email.
+    assert.doesNotMatch(JSON.stringify(audit), /รอผลอนุมัติ TOR|news@vendor\.example|ฝ่ายพัสดุ/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

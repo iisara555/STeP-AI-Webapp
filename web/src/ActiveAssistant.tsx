@@ -40,6 +40,7 @@ const KIND_LABELS: Record<ActiveAssistantState['suggestions'][number]['kind'], s
   'task-due': 'งานใกล้กำหนด',
   'meeting-transcript': 'ถอดเสียงประชุมเสร็จ',
   'receipt-review': 'ใบเสร็จมีจุดต้องตรวจ',
+  'followup-due': 'ครบกำหนดติดตาม',
 };
 const AUTOMATION_COPY: Record<
   ActiveAssistantAutomationId,
@@ -359,6 +360,9 @@ export function ActiveAssistantCard({
   onRun?: (prompt: string, title?: string) => void;
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
+  const [followTitle, setFollowTitle] = useState('');
+  const [followWaitingOn, setFollowWaitingOn] = useState('');
+  const [followHours, setFollowHours] = useState(24);
   const headingId = useId();
   const now = useBriefClock(state.brief?.generatedAt);
   const brief = readableBrief(state);
@@ -374,15 +378,29 @@ export function ActiveAssistantCard({
       : checked
         ? moment.format(checked)
         : '';
-  const hasSettings = state.enabled || Boolean(state.automations?.length);
+  const hasSettings =
+    state.enabled || Boolean(state.automations?.length) || Boolean(state.mutedRules?.length);
   const settings = hasSettings && tab === 'automations';
   const switchLabel = settings ? 'กล่องงาน' : 'งานอัตโนมัติ';
   const preparedItems = state.suggestions.filter(
     (item) => Boolean(item.preparedPack) || item.source === 'workspace',
   );
   const followItems = state.suggestions.filter((item) => !item.preparedPack && item.source !== 'workspace');
+  const trackedFollowUps = state.followUps ?? [];
+  const mutedRules = state.mutedRules ?? [];
   const snoozeItem = (id: string, preset: ActiveAssistantSnoozePreset) =>
     void update('assistant.snooze', { id, preset });
+  const submitFollowUp = () => {
+    const trimmed = followTitle.trim();
+    if (!trimmed) return;
+    void update('assistant.addFollowUp', {
+      title: trimmed,
+      waitingOn: followWaitingOn.trim() || undefined,
+      afterHours: followHours,
+    });
+    setFollowTitle('');
+    setFollowWaitingOn('');
+  };
   const quietHours = state.quietHours ?? { enabled: true, start: '18:00', end: '08:00' };
   const saveQuietHours = (patch: Partial<typeof quietHours>) =>
     void update('assistant.setEnabled', {
@@ -515,6 +533,53 @@ export function ActiveAssistantCard({
           >
             1 ชม.
           </button>
+          {item.kind === 'followup-due' ? (
+            <button
+              type="button"
+              className="quiet small"
+              disabled={busy}
+              onClick={() =>
+                void update('assistant.resolveFollowUp', { id: item.meta?.followUpId ?? item.id })
+              }
+            >
+              ปิดงานติดตามแล้ว
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="quiet small"
+              disabled={busy}
+              title="บันทึกไว้ติดตามผลอีกครั้งใน 24 ชั่วโมง"
+              onClick={() =>
+                void update('assistant.addFollowUp', {
+                  title: item.title || label(item),
+                  waitingOn: item.meta?.from,
+                  afterHours: 24,
+                  sourceKind: item.kind,
+                  workspaceId: item.meta?.workspaceId,
+                })
+              }
+            >
+              ติดตามต่อ 24 ชม.
+            </button>
+          )}
+          {item.kind === 'email-reply' && item.meta?.from && (
+            <button
+              type="button"
+              className="quiet small"
+              disabled={busy}
+              title={`งดเตือนอีเมลจาก ${item.meta.from}`}
+              onClick={() =>
+                void update('assistant.mute', {
+                  type: 'sender',
+                  value: item.meta!.from,
+                  label: item.meta!.from,
+                })
+              }
+            >
+              งดเตือนผู้ส่งนี้
+            </button>
+          )}
           <button
             type="button"
             className="quiet small"
@@ -654,6 +719,75 @@ export function ActiveAssistantCard({
                 !brief &&
                 !preparedItems.length && <p className="muted assistant-empty-note">ไม่มีข้อเสนอที่รอติดตาม</p>
               )}
+              <details className="inbox-group assistant-followup-box">
+                <summary>
+                  {trackedFollowUps.length > 0
+                    ? `เรื่องที่รอติดตาม (${trackedFollowUps.length})`
+                    : 'ติดตามเรื่องรอคำตอบ'}
+                </summary>
+                <div className="assistant-followup-panel">
+                  {trackedFollowUps.length > 0 && (
+                    <ul className="assistant-followup-list">
+                      {trackedFollowUps.map((fu) => (
+                        <li key={fu.id} className="assistant-followup-row">
+                          <div className="assistant-followup-copy">
+                            <strong>{fu.title}</strong>
+                            <small className="muted">
+                              {fu.waitingOn ? `รอจาก ${fu.waitingOn} · ` : ''}
+                              เตือน {moment.format(new Date(fu.dueAt))}
+                            </small>
+                          </div>
+                          <button
+                            type="button"
+                            className="quiet small"
+                            disabled={busy}
+                            onClick={() => void update('assistant.resolveFollowUp', { id: fu.id })}
+                          >
+                            ปิดงานแล้ว
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="assistant-followup-form">
+                    <input
+                      type="text"
+                      aria-label="เรื่องที่ต้องการติดตาม"
+                      placeholder="เพิ่มเรื่องที่รอคำตอบ เช่น รอผลอนุมัติ TOR"
+                      value={followTitle}
+                      maxLength={140}
+                      onChange={(e) => setFollowTitle(e.target.value)}
+                    />
+                    <div className="assistant-followup-form-row">
+                      <input
+                        type="text"
+                        aria-label="ผู้ที่รอคำตอบ"
+                        placeholder="รอจากใคร (ไม่บังคับ)"
+                        value={followWaitingOn}
+                        maxLength={100}
+                        onChange={(e) => setFollowWaitingOn(e.target.value)}
+                      />
+                      <select
+                        aria-label="เตือนอีกครั้งใน"
+                        value={followHours}
+                        onChange={(e) => setFollowHours(Number(e.target.value))}
+                      >
+                        <option value={24}>24 ชม.</option>
+                        <option value={48}>2 วัน</option>
+                        <option value={72}>3 วัน</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="primary small"
+                        disabled={busy || !followTitle.trim()}
+                        onClick={submitFollowUp}
+                      >
+                        บันทึกติดตาม
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </details>
             </div>
           ) : (
             <div className="assistant-tab-body">
@@ -727,6 +861,36 @@ export function ActiveAssistantCard({
                       />
                     </label>
                   </div>
+                )}
+              </div>
+              <div className="assistant-mute-rules" role="region" aria-label="กฎการงดเตือน">
+                <div className="assistant-automation-copy">
+                  <strong>กฎการงดเตือน ({mutedRules.length})</strong>
+                  <small className="muted">
+                    ผู้ช่วยจำผู้ส่งหรือหัวข้อที่คุณเลือกงดเตือน และสามารถยกเลิกได้ทุกเมื่อ
+                  </small>
+                </div>
+                {mutedRules.length > 0 ? (
+                  <ul className="assistant-mute-list">
+                    {mutedRules.map((rule) => (
+                      <li key={rule.id} className="assistant-mute-row">
+                        <div className="assistant-followup-copy">
+                          <strong>{rule.label}</strong>
+                          <small className="muted">{rule.type === 'sender' ? 'ผู้ส่งอีเมล' : 'หัวข้อ'}</small>
+                        </div>
+                        <button
+                          type="button"
+                          className="quiet small"
+                          disabled={busy}
+                          onClick={() => void update('assistant.unmute', { id: rule.id })}
+                        >
+                          เลิกซ่อน
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <small className="muted">ยังไม่มีรายการที่งดเตือน</small>
                 )}
               </div>
               <ul className="assistant-automation-list">

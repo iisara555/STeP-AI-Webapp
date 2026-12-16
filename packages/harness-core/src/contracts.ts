@@ -210,12 +210,30 @@ export type ActiveAssistantSuggestionKind =
   | 'email-reply'
   | 'task-due'
   | 'meeting-transcript'
-  | 'receipt-review';
+  | 'receipt-review'
+  | 'followup-due';
 export type ActiveAssistantSnoozePreset = '15m' | '1h' | 'tomorrow';
 export type ActiveAssistantQuietHours = {
   enabled: boolean;
   start: string;
   end: string;
+};
+export type ActiveAssistantMuteRule = {
+  id: string;
+  type: 'sender' | 'topic';
+  value: string;
+  label: string;
+  createdAt: string;
+};
+export type ActiveAssistantFollowUp = {
+  id: string;
+  title: string;
+  waitingOn?: string;
+  dueAt: string;
+  createdAt: string;
+  sourceKind?: ActiveAssistantSuggestionKind;
+  workspaceId?: string;
+  sessionId?: string;
 };
 export type ActiveAssistantPreparedPack = {
   status: 'needs_review';
@@ -261,6 +279,9 @@ export type ActiveAssistantSuggestion = {
     issueCount?: number;
     missingFields?: string[];
     meetingKey?: string;
+    followUpId?: string;
+    waitingOn?: string;
+    sessionId?: string;
   };
   actions?: ActiveAssistantAction[];
 };
@@ -301,6 +322,8 @@ export type ActiveAssistantState = {
   quietHours?: ActiveAssistantQuietHours;
   inQuietHours?: boolean;
   snoozedCount?: number;
+  mutedRules?: ActiveAssistantMuteRule[];
+  followUps?: ActiveAssistantFollowUp[];
   lastCheck: { at: string; outcome: 'complete' | 'partial' | 'failed' } | null;
   brief?: ActiveAssistantBrief | null;
   suggestions: ActiveAssistantSuggestion[];

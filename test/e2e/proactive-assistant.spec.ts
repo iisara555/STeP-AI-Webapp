@@ -269,3 +269,247 @@ test(
     expect(modelRequests).toBe(0);
   },
 );
+
+test(
+  'Proactive Assistant Phase 3 renders Draft Companion hints in Draft pane, Follow-up Tracker, and Closed-Loop Mute Rules',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }) => {
+    const auth = await page.request.post(`${GATEWAY}/api/auth/session`, {
+      headers: { Origin: APP, 'X-Step-Request': '1' },
+      data: { credential: credential() },
+    });
+    expect(auth.ok()).toBe(true);
+
+    const headers = { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' };
+    const homeId = 'ws_' + 'd'.repeat(32);
+    const convId = 'e'.repeat(32);
+    const stub = (path: string, json: unknown) =>
+      page.route(GATEWAY + path, (route) =>
+        route.request().method() === 'GET' ? route.fulfill({ headers, json }) : route.continue(),
+      );
+    await stub('/api/workspaces', [
+      { id: homeId, name: 'พื้นที่ทดสอบ Phase 3', createdAt: new Date().toISOString(), state: 'active' },
+    ]);
+    await stub(`/api/workspaces/${homeId}/files`, []);
+    await stub(`/api/workspaces/${homeId}/runs`, []);
+    await stub(`/api/workspaces/${homeId}/conversations`, [
+      { id: convId, title: 'ร่าง TOR ระบบสารสนเทศ', status: 'review', hasDraft: true },
+    ]);
+    await stub(`/api/workspaces/${homeId}/conversations/${convId}/messages`, [
+      { role: 'user', text: 'ช่วยร่าง TOR ระบบสารสนเทศ' },
+      { role: 'assistant', text: 'สร้างร่างเริ่มต้นให้ในฝั่งขวาแล้วครับ' },
+    ]);
+    await stub(`/api/workspaces/${homeId}/conversations/${convId}/draft`, {
+      text: [
+        '# ขอบเขตของงาน (TOR) โครงการพัฒนาระบบสารสนเทศ',
+        '1. หลักการและเหตุผล: อุทยานวิทยาศาสตร์และเทคโนโลยี มหาวิทยาลัยเชียงใหม่ ต้องการพัฒนาระบบสนับสนุนการทำงานของบุคลากรให้ทันสมัยและปลอดภัย',
+        '2. วัตถุประสงค์: เพื่อยกระดับประสิทธิภาพการทำงานภายในองค์กรและเชื่อมโยงข้อมูลอย่างเป็นระบบครบถ้วน',
+        '3. คุณสมบัติผู้ยื่นข้อเสนอ: นิติบุคคลที่มีประสบการณ์ด้านการพัฒนาระบบสารสนเทศองค์กรไม่น้อยกว่า 3 ปี',
+      ].join('\n'),
+      revision: 1,
+    });
+    await stub('/api/memories', []);
+
+    const followId = '4'.repeat(32);
+    const mailId = '5'.repeat(32);
+    const muteId = '6'.repeat(32);
+    let followUps = [
+      {
+        id: followId,
+        title: 'รอผลอนุมัติ TOR อาคารนวัตกรรม',
+        waitingOn: 'ฝ่ายพัสดุ',
+        dueAt: new Date(Date.now() - 3_600_000).toISOString(),
+        createdAt: new Date(Date.now() - 26 * 3_600_000).toISOString(),
+      },
+    ];
+    let mutedRules: {
+      id: string;
+      type: 'sender' | 'topic';
+      value: string;
+      label: string;
+      createdAt: string;
+    }[] = [];
+    let modelRequests = 0;
+
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/runs(?:\?|$)/.test(request.url())) modelRequests++;
+    });
+
+    await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.continue();
+      if (request.method() === 'POST' && request.url().endsWith('/api/assistant/mutes')) {
+        const body = request.postDataJSON();
+        mutedRules = [
+          {
+            id: muteId,
+            type: body.type,
+            value: String(body.value).toLowerCase(),
+            label: body.label ?? body.value,
+            createdAt: new Date().toISOString(),
+          },
+        ];
+      }
+      if (request.method() === 'DELETE' && request.url().includes('/api/assistant/mutes/')) {
+        mutedRules = [];
+      }
+      if (request.method() === 'POST' && request.url().endsWith('/api/assistant/followups')) {
+        const body = request.postDataJSON();
+        followUps = [
+          {
+            id: '7'.repeat(32),
+            title: body.title,
+            waitingOn: body.waitingOn,
+            dueAt: new Date(Date.now() + (body.afterHours ?? 24) * 3_600_000).toISOString(),
+            createdAt: new Date().toISOString(),
+          },
+          ...followUps,
+        ];
+      }
+      if (
+        request.method() === 'POST' &&
+        request.url().endsWith(`/api/assistant/followups/${followId}/resolve`)
+      ) {
+        followUps = followUps.filter((f) => f.id !== followId);
+      }
+
+      const suggestions: unknown[] = [];
+      if (followUps.some((f) => f.id === followId)) {
+        suggestions.push({
+          id: followId,
+          kind: 'followup-due',
+          source: 'workspace',
+          priority: 'high',
+          status: 'needs_review',
+          title: 'ครบกำหนดติดตาม: รอผลอนุมัติ TOR อาคารนวัตกรรม',
+          summary: 'รอจาก ฝ่ายพัสดุ · ติดตามมาแล้ว 1 วัน',
+          events: [],
+          meta: { followUpId: followId, waitingOn: 'ฝ่ายพัสดุ' },
+          actions: [
+            {
+              id: 'draft-followup',
+              label: 'ร่างข้อความติดตาม',
+              prompt: 'ช่วยร่างข้อความติดตามงาน: รอผลอนุมัติ TOR อาคารนวัตกรรม (ฝ่ายพัสดุ)',
+              autoSubmit: false,
+            },
+          ],
+        });
+      }
+      if (!mutedRules.length) {
+        suggestions.push({
+          id: mailId,
+          kind: 'email-reply',
+          source: 'gmail',
+          priority: 'normal',
+          title: 'อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์',
+          summary: 'จาก news@vendor.example',
+          events: [],
+          meta: { from: 'news@vendor.example', subject: 'อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์' },
+          actions: [
+            {
+              id: 'draft-email',
+              label: 'ร่างอีเมลตอบกลับ',
+              prompt: 'ช่วยร่างคำตอบอีเมล',
+              autoSubmit: false,
+            },
+          ],
+        });
+      }
+      return route.fulfill({
+        headers,
+        json: {
+          available: true,
+          enabled: true,
+          connectedSources: ['calendar', 'gmail', 'tasks'],
+          automations: [
+            {
+              id: 'morning-brief',
+              enabled: true,
+              available: true,
+              requiredService: 'calendar',
+              scheduleLabel: 'ทุกวัน 08:30 น.',
+            },
+            {
+              id: 'workspace-events',
+              enabled: true,
+              available: true,
+              requiredService: 'workspace',
+              scheduleLabel: 'ทันทีเมื่อถอดเสียงหรือตรวจใบเสร็จเสร็จ',
+            },
+          ],
+          quietHours: { enabled: false, start: '18:00', end: '08:00' },
+          inQuietHours: false,
+          snoozedCount: 0,
+          mutedRules,
+          followUps,
+          lastCheck: { at: new Date().toISOString(), outcome: 'complete' },
+          brief: null,
+          suggestions,
+        },
+      });
+    });
+
+    await page.goto(APP + '/');
+    const captureDir = process.env.STEP_CAPTURE_DIR;
+    const viewportTag = isMobile ? 'mobile' : 'desktop';
+
+    // 1. Open the saved TOR draft task and verify Draft Companion hint bar!
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).tap();
+    }
+    await page.locator('button.session-open', { hasText: 'ร่าง TOR ระบบสารสนเทศ' }).click();
+    await page.getByRole('button', { name: 'เปิดร่าง' }).click();
+    const hintBar = page.getByRole('status', { name: 'คำแนะนำระหว่างร่างเอกสาร' });
+    await expect(hintBar).toBeVisible();
+    await expect(hintBar).toContainText('ผู้ช่วย · เช็ก TOR');
+    await expect(hintBar).toContainText('เกณฑ์การพิจารณา');
+    if (captureDir) {
+      await page.screenshot({ path: join(captureDir, `phase3-draft-hint-${viewportTag}.png`) });
+    }
+    await hintBar.getByRole('button', { name: 'ช่วยเติมหัวข้อที่ขาด' }).click();
+    if (isMobile) {
+      await page.getByRole('button', { name: 'ปิดร่าง' }).click();
+    }
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toHaveValue(/เกณฑ์การพิจารณา/);
+    expect(modelRequests).toBe(0);
+    if (!isMobile) {
+      await hintBar.getByRole('button', { name: 'ซ่อนคำแนะนำนี้' }).click();
+      await expect(hintBar).toHaveCount(0);
+    }
+
+    // 2. Open Assistant drawer -> verify due Follow-up card, Mute sender, and Controls Mute Rules!
+    if (isMobile) {
+      await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).tap();
+    }
+    await page
+      .getByRole('complementary', { name: 'แถบงาน' })
+      .getByRole('button', { name: /ผู้ช่วยของฉัน/ })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    await expect(dialog.getByText('ครบกำหนดติดตาม: รอผลอนุมัติ TOR อาคารนวัตกรรม')).toBeVisible();
+
+    // Expand Follow-up tracker and add a new tracked item
+    await dialog.locator('.assistant-followup-box > summary').click();
+    await dialog.getByLabel('เรื่องที่ต้องการติดตาม').fill('รอลงนามบันทึกข้อความจัดซื้อ');
+    await dialog.getByLabel('ผู้ที่รอคำตอบ').fill('ผอ.');
+    await dialog.getByRole('button', { name: 'บันทึกติดตาม' }).click();
+    await expect(dialog.getByText('รอลงนามบันทึกข้อความจัดซื้อ')).toBeVisible();
+
+    // Expand follow suggestions and mute email sender
+    await dialog.locator('.assistant-follow > summary').click();
+    await dialog.getByRole('button', { name: 'งดเตือนผู้ส่งนี้' }).click();
+    await expect(dialog.getByText('อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์')).toHaveCount(0);
+
+    // Open Controls tab -> verify Mute Rules list & screenshot
+    await dialog.getByRole('button', { name: 'งานอัตโนมัติ' }).click();
+    const muteRegion = dialog.getByRole('region', { name: 'กฎการงดเตือน' });
+    await expect(muteRegion.getByText('news@vendor.example')).toBeVisible();
+    if (captureDir) {
+      await page.screenshot({ path: join(captureDir, `phase3-mutes-controls-${viewportTag}.png`) });
+    }
+    await muteRegion.getByRole('button', { name: 'เลิกซ่อน' }).click();
+    await expect(muteRegion.getByText('ยังไม่มีรายการที่งดเตือน')).toBeVisible();
+    expect(modelRequests).toBe(0);
+  },
+);

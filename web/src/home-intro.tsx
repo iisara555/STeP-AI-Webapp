@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ActiveAssistantBrief } from '@step/harness-core/contracts';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot.tsx';
 import { BrandSymbol } from './components.tsx';
 import { CalendarClock } from './icons.tsx';
@@ -23,6 +24,8 @@ export type Invitation = {
 export type HomeAssistant = {
   activity: MascotActivity;
   brief?: { generatedAt: string; meetingsToday: Slot[] } | null;
+  fullBrief?: ActiveAssistantBrief | null;
+  inQuietHours?: boolean;
   read: (id: string) => Promise<Invitation>;
 };
 

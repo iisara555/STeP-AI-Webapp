@@ -958,6 +958,14 @@ export function App() {
                       )
                         ? assistant.state.brief
                         : null,
+                    fullBrief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    inQuietHours: assistant.state?.inQuietHours,
                     read: (id) => host.call('assistant.meeting', { id }),
                   }}
                   tasks={sessions}
