@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-16 · แก้ปัญหาการเลื่อนบนมือถือและหน้าจอค้างครึ่งจอบน iOS
+
+- **สาเหตุ 1 — Sidebar บนมือถือเลื่อนลงไม่ได้ (`web/src/touch-layout.css`):** `.sidebar` มี scroll ซ้อนกับ `.sessions`, ใช้ `100dvh` เกินขอบ iOS PWA, และคง `transform: translateX(0)` ที่ทำให้ iOS WebKit ล็อกการเลื่อนบน `position: fixed` ตอนนี้เปลี่ยน `.shell` และ `.sidebar` บนมือถือเป็น `top: 0; bottom: 0; height: auto`, ยุบรวมการเลื่อนใน `.sidebar` ชุดเดียว (`touch-action: pan-y`, `-webkit-overflow-scrolling: touch`, `overscroll-behavior: contain`, `.sidebar .sessions { flex: 1 0 auto; overflow: visible }`) และตั้ง `.sidebar.mobile-open { transform: none }`
+- **สาเหตุ 2 — หน้าจอหดค้างครึ่งจอบน iOS หลังปิดคีย์บอร์ด (`web/src/App.tsx`):** `visualViewport` เคยตั้ง `--keyboard-height` / `data-keyboard="open"` ค้างไว้เมื่อไม่มี `resize` ตามมาหลังปิดคีย์บอร์ด ตอนนี้ตรวจโฟกัสของช่องกรอกข้อความร่วมกับ `focusout`, `window.resize`, `pageshow` และ `visibilitychange` เพื่อคืนค่าขนาดหน้าจอเต็มทันที
+- **สาเหตุ 3 — Flex scroll บน WebKit (`web/src/styles.css`):** เพิ่ม `min-height: 0` ให้ `.conversation-col` และ `.conversation` พร้อม `touch-action: pan-y`, `overscroll-behavior-y: contain` และ `-webkit-overflow-scrolling: touch` บน `.page`, `.conversation`, `.chat-stage.home`
+- **การทดสอบ:** เพิ่ม regression test ใน `test/e2e/mobile-scroll-and-viewport.spec.ts` ครอบคลุมการเลื่อน Sidebar จนถึงส่วนโปรไฟล์/การตั้งค่าและการคืนขนาดหน้าจอหลังปิดคีย์บอร์ด
+
 ## 2026-12-15 · แก้บุคลิกผู้ช่วยและเพิ่มระบบเรียนรู้แบบมีผู้ควบคุมบน Webapp
 
 - แก้ปัญหาตั้งค่าบุคลิกผู้ช่วยแล้วไม่คงอยู่/ไม่เปลี่ยนวิธีตอบจริง:

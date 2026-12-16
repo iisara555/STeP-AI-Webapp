@@ -1,0 +1,139 @@
+import { expect, test } from '@playwright/test';
+
+const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
+
+test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
+  test('mobile sidebar scrolls smoothly to bottom profile without transform scroll-lock', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Mobile drawer test');
+    await page.addInitScript(() => {
+      window.localStorage.setItem('step-theme', 'dark');
+    });
+    // Short mobile viewport guarantees sidebar items + profile overflow cleanly without DOM faking.
+    await page.setViewportSize({ width: 390, height: 520 });
+    await page.goto('/?demo=1');
+    await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+
+    await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).click();
+    const sidebar = page.locator('.sidebar.mobile-open');
+    await expect(sidebar).toBeVisible();
+
+    // Wait for slide-in transition to settle, then verify single scroll container and no transform lock.
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const el = document.querySelector('.sidebar.mobile-open');
+          return el ? getComputedStyle(el).transform : '';
+        }),
+      )
+      .toBe('none');
+
+    const layout = await page.evaluate(() => {
+      const aside = document.querySelector('.sidebar.mobile-open') as HTMLElement | null;
+      const sessions = document.querySelector('.sidebar.mobile-open .sessions') as HTMLElement | null;
+      if (!aside || !sessions) return null;
+      const asideStyle = getComputedStyle(aside);
+      const sessionsStyle = getComputedStyle(sessions);
+      return {
+        asideOverflowY: asideStyle.overflowY,
+        asideTouchAction: asideStyle.touchAction,
+        sessionsOverflowY: sessionsStyle.overflowY,
+        scrollHeight: aside.scrollHeight,
+        clientHeight: aside.clientHeight,
+      };
+    });
+
+    expect(layout).not.toBeNull();
+    expect(layout!.asideOverflowY).toBe('auto');
+    expect(layout!.asideTouchAction).toBe('pan-y');
+    expect(layout!.sessionsOverflowY).toBe('visible');
+    expect(layout!.scrollHeight).toBeGreaterThan(layout!.clientHeight);
+
+    const scrollTop = await page.evaluate(() => {
+      const aside = document.querySelector('.sidebar.mobile-open') as HTMLElement;
+      aside.scrollTop = aside.scrollHeight;
+      return aside.scrollTop;
+    });
+    expect(scrollTop).toBeGreaterThan(0);
+
+    const profileRect = await page.evaluate(() => {
+      const profile = document.querySelector('.sidebar.mobile-open .profile')?.getBoundingClientRect();
+      return profile ? { top: profile.top, bottom: profile.bottom, height: profile.height } : null;
+    });
+    expect(profileRect).not.toBeNull();
+    expect(profileRect!.height).toBeGreaterThan(30);
+    expect(profileRect!.bottom).toBeLessThanOrEqual(521);
+
+    const settingsBtn = sidebar.getByRole('button', { name: 'การตั้งค่า', exact: true });
+    await expect(settingsBtn).toBeVisible();
+
+    if (CAPTURE_DIR) {
+      await page.screenshot({ path: `${CAPTURE_DIR}/mobile-sidebar-scrolled.png` });
+    }
+  });
+
+  test('iOS keyboard dismissal clears stale data-keyboard and restores full-height main pane', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Mobile viewport keyboard recovery test');
+    await page.addInitScript(() => {
+      window.localStorage.setItem('step-theme', 'dark');
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?demo=1');
+
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.click();
+
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 370 },
+        offsetTop: { configurable: true, value: 0 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    const shrunk = await page.evaluate(() => {
+      const main = document.querySelector('.main-pane')?.getBoundingClientRect();
+      return main ? Math.round(main.bottom) : 0;
+    });
+    expect(shrunk).toBeLessThanOrEqual(372);
+
+    // Simulate iOS PWA dismissing the keyboard via Done button without firing visualViewport.resize.
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+
+    await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', 'open');
+    const restored = await page.evaluate(() => {
+      const shell = document.querySelector('.shell')?.getBoundingClientRect();
+      const main = document.querySelector('.main-pane')?.getBoundingClientRect();
+      const col = document.querySelector('.conversation-col');
+      const conv = document.querySelector('.conversation');
+      const colStyle = col ? getComputedStyle(col) : null;
+      const convStyle = conv ? getComputedStyle(conv) : null;
+      return {
+        shellHeight: shell ? Math.round(shell.height) : 0,
+        mainBottom: main ? Math.round(main.bottom) : 0,
+        colMinHeight: colStyle?.minHeight ?? '',
+        convMinHeight: convStyle?.minHeight ?? '',
+        convTouchAction: convStyle?.touchAction ?? '',
+      };
+    });
+
+    expect(restored.shellHeight).toBeGreaterThanOrEqual(840);
+    expect(restored.mainBottom).toBeGreaterThanOrEqual(840);
+    expect(restored.colMinHeight).toBe('0px');
+    expect(restored.convMinHeight).toBe('0px');
+    expect(restored.convTouchAction).toBe('pan-y');
+
+    if (CAPTURE_DIR) {
+      await page.screenshot({ path: `${CAPTURE_DIR}/mobile-home-recovered.png` });
+    }
+  });
+});
