@@ -4,6 +4,9 @@ import type {
   ActiveAssistantAutomation,
   ActiveAssistantAutomationId,
   ActiveAssistantBrief,
+  ActiveAssistantPreparedPack,
+  ActiveAssistantQuietHours,
+  ActiveAssistantSnoozePreset,
   ActiveAssistantSource,
   ActiveAssistantState,
   ActiveAssistantSuggestion,
@@ -15,10 +18,18 @@ import { invitation } from './invitation.ts';
 import { UserJsonFile } from './user-json.ts';
 
 const DAY = 86_400_000;
+const MINUTE = 60_000;
 const MAX_PAGES = 8;
 const MAX_SUGGESTIONS = 24;
+const MAX_WORKSPACE_SUGGESTIONS = 12;
 const MAX_MAIL_FETCH = 6;
 const MAX_TASK_LISTS = 3;
+const MAX_AUTO_PREP = 2;
+const DELTA_SWEEP_INTERVAL_MS = 30 * MINUTE;
+const IMMINENT_MEETING_WINDOW_MS = 60 * MINUTE;
+const IMMINENT_RETRY_INTERVAL_MS = 10 * MINUTE;
+const MANUAL_PREP_WINDOW_MS = 4 * 60 * MINUTE;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const Event = z.object({
   id: z.string(),
@@ -44,14 +55,39 @@ const Action = z.object({
   prompt: z.string(),
   autoSubmit: z.boolean().optional(),
 });
+const PreparedPack = z.object({
+  status: z.literal('needs_review'),
+  preparedAt: z.iso.datetime(),
+  topic: z.string().optional(),
+  decision: z.string().optional(),
+  preparation: z.string().optional(),
+  location: z.string().optional(),
+  relatedEmails: z.array(z.object({ subject: z.string(), from: z.string() })).optional(),
+  relatedTasks: z
+    .array(z.object({ title: z.string(), overdue: z.boolean().optional(), listTitle: z.string().optional() }))
+    .optional(),
+  relatedFiles: z.array(z.object({ name: z.string(), workspaceId: z.string().optional() })).optional(),
+  checklist: z.array(z.string()),
+});
 const Suggestion = z.object({
   id: z.string(),
-  kind: z.enum(['overlap', 'invitation', 'meeting-prep', 'email-reply', 'task-due']),
-  source: z.enum(['calendar', 'gmail', 'tasks']).optional(),
+  kind: z.enum([
+    'overlap',
+    'invitation',
+    'meeting-prep',
+    'email-reply',
+    'task-due',
+    'meeting-transcript',
+    'receipt-review',
+  ]),
+  source: z.enum(['calendar', 'gmail', 'tasks', 'workspace']).optional(),
   priority: z.enum(['high', 'normal']).optional(),
+  status: z.enum(['needs_review', 'ready']).optional(),
+  createdAt: z.iso.datetime().optional(),
   title: z.string().optional(),
   summary: z.string().optional(),
   preparedDraft: z.string().optional(),
+  preparedPack: PreparedPack.optional(),
   events: z.array(EventSummary),
   meta: z
     .object({
@@ -61,6 +97,13 @@ const Suggestion = z.object({
       dueAt: z.string().optional(),
       listTitle: z.string().optional(),
       threadId: z.string().optional(),
+      workspaceId: z.string().optional(),
+      fileName: z.string().optional(),
+      durationSec: z.number().optional(),
+      receiptId: z.string().optional(),
+      issueCount: z.number().optional(),
+      missingFields: z.array(z.string()).optional(),
+      meetingKey: z.string().optional(),
     })
     .optional(),
   actions: z.array(Action).optional(),
@@ -94,24 +137,34 @@ const Brief = z.object({
       overdue: z.boolean().optional(),
     }),
   ),
-  sourcesUsed: z.array(z.enum(['calendar', 'gmail', 'tasks'])),
+  sourcesUsed: z.array(z.enum(['calendar', 'gmail', 'tasks', 'workspace'])),
 });
 const AutomationToggles = z.object({
   'calendar-conflicts': z.boolean().default(true),
   'morning-brief': z.boolean().default(true),
   'gmail-triage': z.boolean().default(true),
   'tasks-due': z.boolean().default(true),
+  'workspace-events': z.boolean().default(true),
+  'meeting-auto-prep': z.boolean().default(false),
+});
+export const QuietHoursSchema = z.strictObject({
+  enabled: z.boolean(),
+  start: z.string().regex(HHMM),
+  end: z.string().regex(HHMM),
 });
 const Settings = z.object({
   consent: z.object({ id: z.string(), grant: z.string(), email: z.string() }).optional(),
   automations: AutomationToggles.optional(),
+  quietHours: QuietHoursSchema.optional(),
   lastCheck: z
     .object({ at: z.iso.datetime(), outcome: z.enum(['complete', 'partial', 'failed']) })
     .optional(),
   brief: Brief.nullable().optional(),
   meetingIds: z.record(z.string(), z.string()).optional(),
   suggestions: z.array(Suggestion).default([]),
+  workspaceSuggestions: z.array(Suggestion).default([]),
   dismissed: z.record(z.string(), z.iso.datetime()).default({}),
+  snoozed: z.record(z.string(), z.iso.datetime()).default({}),
 });
 type Settings = z.infer<typeof Settings>;
 type Consent = NonNullable<Settings['consent']>;
@@ -123,11 +176,37 @@ type CalendarEvent = z.infer<typeof EventSummary> & {
   waiting: boolean;
 };
 
+export type WorkspaceAssistantEvent =
+  | {
+      kind: 'meeting-transcript';
+      workspaceId: string;
+      fileName: string;
+      durationSec: number;
+      truncated?: boolean;
+    }
+  | {
+      kind: 'receipt-review';
+      workspaceId: string;
+      receiptId: string;
+      fileName: string;
+      complete: 'complete' | 'incomplete' | 'uncertain';
+      issueCount: number;
+      missingFields: string[];
+    };
+
 const DEFAULT_AUTOMATIONS: AutomationsMap = {
   'morning-brief': true,
   'calendar-conflicts': true,
   'gmail-triage': true,
   'tasks-due': true,
+  'workspace-events': true,
+  'meeting-auto-prep': false,
+};
+
+const DEFAULT_QUIET_HOURS: ActiveAssistantQuietHours = {
+  enabled: true,
+  start: '18:00',
+  end: '08:00',
 };
 
 const AUTOMATION_DEFS: {
@@ -135,10 +214,16 @@ const AUTOMATION_DEFS: {
   requiredService: ActiveAssistantSource;
   scheduleLabel: string;
 }[] = [
-  { id: 'morning-brief', requiredService: 'calendar', scheduleLabel: 'ทุกวัน 08:30 น.' },
-  { id: 'calendar-conflicts', requiredService: 'calendar', scheduleLabel: 'ทุกวัน 08:30 น.' },
-  { id: 'gmail-triage', requiredService: 'gmail', scheduleLabel: 'ทุกวัน 08:30 น.' },
-  { id: 'tasks-due', requiredService: 'tasks', scheduleLabel: 'ทุกวัน 08:30 น.' },
+  { id: 'morning-brief', requiredService: 'calendar', scheduleLabel: 'ทุกวัน 08:30 น. และอัปเดตระหว่างวัน' },
+  { id: 'calendar-conflicts', requiredService: 'calendar', scheduleLabel: 'ทุก 30 นาทีในเวลางาน' },
+  { id: 'meeting-auto-prep', requiredService: 'calendar', scheduleLabel: 'ล่วงหน้า 30–60 นาทีก่อนประชุม' },
+  { id: 'gmail-triage', requiredService: 'gmail', scheduleLabel: 'ทุก 30 นาทีในเวลางาน' },
+  { id: 'tasks-due', requiredService: 'tasks', scheduleLabel: 'ทุกวัน 08:30 น. และอัปเดตระหว่างวัน' },
+  {
+    id: 'workspace-events',
+    requiredService: 'workspace',
+    scheduleLabel: 'ทันทีเมื่อถอดเสียงหรือตรวจใบเสร็จเสร็จ',
+  },
 ];
 
 const thaiIso = (now: number) => new Date(now + 7 * 3_600_000).toISOString();
@@ -335,18 +420,170 @@ const headerValue = (headers: unknown, name: string) => {
   return cleanText(hit?.value, 240);
 };
 
+const TOPIC_STOPWORDS = new Set([
+  'ประชุม',
+  'นัด',
+  'นัดหมาย',
+  'หารือ',
+  'ติดตาม',
+  'ติดตามงาน',
+  'งาน',
+  'เรื่อง',
+  'ประจำวัน',
+  'ประจำสัปดาห์',
+  'รายสัปดาห์',
+  'รายเดือน',
+  'step',
+  'meeting',
+  'sync',
+  'call',
+  'weekly',
+  'daily',
+  'monthly',
+  'update',
+  'review',
+  'check',
+  'team',
+  'project',
+  'draft',
+]);
+
+export function isQuietHours(now: number, quietHours: ActiveAssistantQuietHours): boolean {
+  if (!quietHours.enabled || quietHours.start === quietHours.end) return false;
+  const hhmm = thaiIso(now).slice(11, 16);
+  return quietHours.start > quietHours.end
+    ? hhmm >= quietHours.start || hhmm < quietHours.end
+    : hhmm >= quietHours.start && hhmm < quietHours.end;
+}
+
+function snoozeUntilIso(now: number, preset: ActiveAssistantSnoozePreset): string {
+  if (preset === '15m') return new Date(now + 15 * MINUTE).toISOString();
+  if (preset === '1h') return new Date(now + 60 * MINUTE).toISOString();
+  const nextDay = thaiDay(now + DAY);
+  return new Date(`${nextDay}T08:30:00+07:00`).toISOString();
+}
+
+function extractTopicTokens(...texts: (string | undefined)[]): string[] {
+  const tokens = new Set<string>();
+  for (const text of texts) {
+    if (!text) continue;
+    for (const raw of text.toLowerCase().split(/[\s/()[\]{},.:;!?'"•\-_|]+/u)) {
+      const token = raw.trim();
+      if (token.length < 3 || TOPIC_STOPWORDS.has(token) || /^\d+$/.test(token)) continue;
+      tokens.add(token);
+      if (tokens.size >= 10) return [...tokens];
+    }
+  }
+  return [...tokens];
+}
+
+function matchesAnyToken(text: string, tokens: string[]): boolean {
+  if (!text || !tokens.length) return false;
+  const lower = text.toLowerCase();
+  return tokens.some((token) => lower.includes(token));
+}
+
+function buildWorkspaceSuggestion(event: WorkspaceAssistantEvent, now: number): StoredSuggestion {
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + 3 * DAY).toISOString();
+  const fileName = cleanText(event.fileName, 140) || 'ไฟล์ใน Workspace';
+
+  if (event.kind === 'meeting-transcript') {
+    const minutes = Math.max(1, Math.round(event.durationSec / 60));
+    const prompt = [
+      `ช่วยสรุปรายงานการประชุมจากไฟล์ถอดเสียง "${fileName}" ใน Workspace นี้`,
+      '- แยกประเด็นหลัก มติที่ประชุม และตาราง Action Items (ผู้รับผิดชอบ + กำหนดส่ง)',
+      '- ระบุจุดที่ยังคลุมเครือหรือควรติดตามต่อก่อนส่งให้ผู้เข้าร่วม',
+    ].join('\n');
+    return {
+      id: findingId('meeting-transcript', event.workspaceId, fileName),
+      kind: 'meeting-transcript',
+      source: 'workspace',
+      priority: 'normal',
+      status: 'needs_review',
+      createdAt,
+      title: `ถอดเสียงประชุมเสร็จแล้ว: ${fileName}`,
+      summary: `ความยาวประมาณ ${minutes} นาที${event.truncated ? ' (ตัดบางส่วนตามขีดจำกัด)' : ''} · พร้อมสรุปมติและ Action Items`,
+      preparedDraft: [
+        `ไฟล์ถอดเสียง: ${fileName} (ประมาณ ${minutes} นาที)`,
+        '- สรุปประเด็นสำคัญและมติที่ประชุม',
+        '- แตก Action Items พร้อมผู้รับผิดชอบและกำหนดส่ง',
+        '- ตรวจทานก่อนส่งหรือบันทึกลง Google Tasks',
+      ].join('\n'),
+      events: [],
+      meta: {
+        workspaceId: event.workspaceId,
+        fileName,
+        durationSec: event.durationSec,
+      },
+      actions: [
+        { id: 'summarize-meeting', label: 'สรุปมติและ Action Items', prompt, autoSubmit: false },
+        { id: 'edit-prompt', label: 'แก้ไขคำขอก่อน', prompt, autoSubmit: false },
+      ],
+      expiresAt,
+    };
+  }
+
+  const missingFields = event.missingFields
+    .map((f) => cleanText(f, 60))
+    .filter(Boolean)
+    .slice(0, 6);
+  const issueCount = Math.max(event.issueCount, missingFields.length);
+  const fieldPreview = missingFields.length ? missingFields.slice(0, 3).join(', ') : 'ข้อมูลสำคัญบางรายการ';
+  const prompt = [
+    `ช่วยอธิบายรายการที่ควรตรวจซ้ำสำหรับใบเสร็จ "${fileName}" (สถานะ: ${event.complete === 'incomplete' ? 'ข้อมูลไม่ครบ' : 'มีจุดไม่แน่ชัด'})`,
+    ...(missingFields.length ? [`- ช่องที่ระบบแจ้งให้ตรวจ: ${missingFields.join(', ')}`] : []),
+    '- แนะนำเอกสารหรือหลักฐานเพิ่มเติมตามระเบียบเบิกจ่าย STeP (ไม่สรุปแทนผู้ตรวจสอบ)',
+  ].join('\n');
+  return {
+    id: findingId('receipt-review', event.workspaceId, event.receiptId),
+    kind: 'receipt-review',
+    source: 'workspace',
+    priority: 'high',
+    status: 'needs_review',
+    createdAt,
+    title: `ใบเสร็จมีจุดต้องตรวจ: ${fileName}`,
+    summary:
+      issueCount > 0
+        ? `พบ ${issueCount} จุดที่ควรตรวจซ้ำ (${fieldPreview})`
+        : 'สถานะยังไม่ครบถ้วน · ควรตรวจทานก่อนนำไปเบิกจ่าย',
+    preparedDraft: [
+      `ใบเสร็จ: ${fileName}`,
+      `สถานะการตรวจเบื้องต้น: ${event.complete === 'incomplete' ? 'ข้อมูลไม่ครบ' : 'มีจุดไม่แน่ชัด'}`,
+      ...(missingFields.length ? [`จุดที่ควรตรวจ: ${missingFields.join(', ')}`] : []),
+      '- เปิดหน้าตรวจใบเสร็จเพื่อยืนยันและแก้ไขก่อนนำไปจัดชุดเบิกจ่าย',
+    ].join('\n'),
+    events: [],
+    meta: {
+      workspaceId: event.workspaceId,
+      receiptId: event.receiptId,
+      fileName,
+      issueCount,
+      ...(missingFields.length ? { missingFields } : {}),
+    },
+    actions: [
+      { id: 'review-receipt', label: 'ช่วยสรุปจุดต้องแก้ไข', prompt, autoSubmit: false },
+      { id: 'edit-prompt', label: 'แก้ไขคำขอก่อน', prompt, autoSubmit: false },
+    ],
+    expiresAt,
+  };
+}
+
 function priorityWeight(s: StoredSuggestion) {
   const rankKind: Record<StoredSuggestion['kind'], number> = {
     overlap: 0,
-    'email-reply': 1,
-    invitation: 2,
-    'meeting-prep': 3,
-    'task-due': 4,
+    'meeting-prep': 1,
+    'receipt-review': 2,
+    'email-reply': 3,
+    'meeting-transcript': 4,
+    invitation: 5,
+    'task-due': 6,
   };
-  return (s.priority === 'high' ? 0 : 10) + rankKind[s.kind];
+  return (s.priority === 'high' ? 0 : 10) + (s.preparedPack ? 0 : 2) + rankKind[s.kind];
 }
 
-/** Multi-source Active Assistant (Calendar + Gmail + Tasks) with daily sweep, on-demand run, and Codex-style inbox items. */
+/** Multi-source Active Assistant (Calendar + Gmail + Tasks + STeP Workspace Events) with mid-day delta sweep,
+ * background read-only Meeting Auto-Prep Packs, Snooze, Quiet Hours, and Codex-style inbox items. */
 export class ActiveAssistant {
   private readonly file: UserJsonFile<Settings>;
   private currentSweep?: Promise<void>;
@@ -356,10 +593,14 @@ export class ActiveAssistant {
   constructor(
     private readonly options: {
       dataRoot: string;
-      google: Pick<GoogleService, 'connection' | 'read'> & Partial<Pick<GoogleService, 'readMeeting'>>;
+      google?: Pick<GoogleService, 'connection' | 'read'> & Partial<Pick<GoogleService, 'readMeeting'>>;
       invited: (email: string) => Promise<boolean>;
       audit: Audit;
       now?: () => number;
+      /** Metadata-only list of recent filenames owned by this user for Meeting Auto-Prep correlation. */
+      listWorkspaceFiles?: (
+        userId: string,
+      ) => Promise<{ name: string; workspaceId: string; modifiedAt?: string }[]>;
     },
   ) {
     this.now = options.now ?? Date.now;
@@ -375,6 +616,7 @@ export class ActiveAssistant {
     userId: string,
     email: string,
   ): Promise<{ grant: string; sources: ActiveAssistantSource[] } | undefined> {
+    if (!this.options.google) return;
     const connection = await this.options.google.connection(userId);
     if (connection?.email !== email || !(await this.options.invited(email))) return;
     if (!connection.activeReadGeneration) return;
@@ -392,39 +634,91 @@ export class ActiveAssistant {
     return { ...DEFAULT_AUTOMATIONS, ...(settings.automations ?? {}) };
   }
 
+  private resolvedQuietHours(settings: Settings): ActiveAssistantQuietHours {
+    return settings.quietHours ? { ...settings.quietHours } : { ...DEFAULT_QUIET_HOURS };
+  }
+
+  private isSnoozed(settings: Settings, id: string, nowIso: string): boolean {
+    const until = settings.snoozed[id];
+    return Boolean(until && until > nowIso);
+  }
+
   async state(userId: string, email: string): Promise<ActiveAssistantState> {
     const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
     const available = Boolean(info);
     const enabled = Boolean(
       info && settings.consent?.grant === info.grant && settings.consent.email === email,
     );
-    const now = new Date(this.now()).toISOString();
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const toggles = this.resolvedAutomations(settings);
+    const quietHours = this.resolvedQuietHours(settings);
+    const inQuietHours = isQuietHours(nowMs, quietHours);
+
+    const activeWorkspace = toggles['workspace-events']
+      ? settings.workspaceSuggestions.filter((item) => !expired(item, nowIso) && !settings.dismissed[item.id])
+      : [];
+    const visibleWorkspace = activeWorkspace.filter((item) => !this.isSnoozed(settings, item.id, nowIso));
+    const snoozedWorkspaceCount = activeWorkspace.length - visibleWorkspace.length;
+
     if (!enabled || !info) {
+      if (!visibleWorkspace.length && !snoozedWorkspaceCount) {
+        return {
+          available,
+          enabled: false,
+          lastCheck: null,
+          suggestions: [],
+        };
+      }
+      const automations: ActiveAssistantAutomation[] = AUTOMATION_DEFS.filter(
+        (def) => def.requiredService === 'workspace',
+      ).map((def) => ({
+        id: def.id,
+        enabled: toggles[def.id],
+        available: true,
+        requiredService: def.requiredService,
+        scheduleLabel: def.scheduleLabel,
+      }));
       return {
         available,
         enabled: false,
+        automations,
+        quietHours,
+        inQuietHours,
+        snoozedCount: snoozedWorkspaceCount,
         lastCheck: null,
-        suggestions: [],
+        suggestions: visibleWorkspace.map(stripInternal),
       };
     }
-    const toggles = this.resolvedAutomations(settings);
+
     const automations: ActiveAssistantAutomation[] = AUTOMATION_DEFS.map((def) => ({
       id: def.id,
       enabled: toggles[def.id],
-      available: info.sources.includes(def.requiredService),
+      available: def.requiredService === 'workspace' ? true : info.sources.includes(def.requiredService),
       requiredService: def.requiredService,
       scheduleLabel: def.scheduleLabel,
     }));
+
+    const activeGoogle = settings.suggestions.filter(
+      (item) => !expired(item, nowIso) && !settings.dismissed[item.id],
+    );
+    const combinedActive = [...activeGoogle, ...activeWorkspace].sort(
+      (a, b) => priorityWeight(a) - priorityWeight(b),
+    );
+    const visible = combinedActive.filter((item) => !this.isSnoozed(settings, item.id, nowIso));
+    const snoozedCount = combinedActive.length - visible.length;
+
     return {
       available: true,
       enabled: true,
       connectedSources: info.sources,
       automations,
+      quietHours,
+      inQuietHours,
+      snoozedCount,
       lastCheck: settings.lastCheck ?? null,
       brief: settings.brief ?? null,
-      suggestions: settings.suggestions
-        .filter((item) => !expired(item, now) && !settings.dismissed[item.id])
-        .map(stripInternal),
+      suggestions: visible.map(stripInternal),
     };
   }
 
@@ -433,22 +727,37 @@ export class ActiveAssistant {
     email: string,
     enabled: boolean,
     automationsUpdate?: Partial<AutomationsMap>,
+    quietHoursUpdate?: ActiveAssistantQuietHours,
   ) {
     const info = enabled ? await this.grantInfo(userId, email) : undefined;
     if (enabled && !info) throw new GatewayError('GOOGLE_NOT_CONNECTED');
     await this.file.change(userId, (settings) => {
+      if (quietHoursUpdate) {
+        settings.quietHours = { ...quietHoursUpdate };
+      }
       if (enabled && info && settings.consent?.grant === info.grant && settings.consent.email === email) {
         if (automationsUpdate) {
           settings.automations = { ...this.resolvedAutomations(settings), ...automationsUpdate };
         }
         return;
       }
-      if (!enabled && !settings.consent && !settings.lastCheck && !settings.suggestions.length) return;
-      delete settings.lastCheck;
-      delete settings.brief;
-      delete settings.meetingIds;
-      settings.suggestions = [];
-      settings.dismissed = {};
+      if (
+        !enabled &&
+        !settings.consent &&
+        !settings.lastCheck &&
+        !settings.suggestions.length &&
+        !automationsUpdate &&
+        !quietHoursUpdate
+      )
+        return;
+      if (!enabled || settings.consent?.grant !== info?.grant || settings.consent?.email !== email) {
+        delete settings.lastCheck;
+        delete settings.brief;
+        delete settings.meetingIds;
+        settings.suggestions = [];
+        settings.dismissed = {};
+        settings.snoozed = {};
+      }
       if (automationsUpdate) {
         settings.automations = { ...this.resolvedAutomations(settings), ...automationsUpdate };
       }
@@ -456,10 +765,40 @@ export class ActiveAssistant {
     });
     this.options.audit({
       actor: userId,
-      action: automationsUpdate ? 'assistant.automations' : 'assistant.opt-in',
+      action: quietHoursUpdate
+        ? 'assistant.quiet-hours'
+        : automationsUpdate
+          ? 'assistant.automations'
+          : 'assistant.opt-in',
       outcome: enabled ? 'enabled' : 'disabled',
     });
     return this.state(userId, email);
+  }
+
+  /** Record a metadata-only internal STeP Workspace event (e.g. finished meeting transcript or receipt needing review). */
+  async recordWorkspaceEvent(userId: string, event: WorkspaceAssistantEvent): Promise<void> {
+    const now = this.now();
+    const nowIso = new Date(now).toISOString();
+    let recorded = false;
+    await this.file.change(userId, (settings) => {
+      const toggles = this.resolvedAutomations(settings);
+      if (!toggles['workspace-events']) return;
+      const next = buildWorkspaceSuggestion(event, now);
+      delete settings.dismissed[next.id];
+      delete settings.snoozed[next.id];
+      const kept = settings.workspaceSuggestions.filter(
+        (item) => item.id !== next.id && !expired(item, nowIso),
+      );
+      settings.workspaceSuggestions = [next, ...kept].slice(0, MAX_WORKSPACE_SUGGESTIONS);
+      recorded = true;
+    });
+    if (recorded) {
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.workspace-event',
+        outcome: event.kind,
+      });
+    }
   }
 
   /** Resolve a scoped handle from the current brief, never a Google ID supplied by a client. */
@@ -488,7 +827,7 @@ export class ActiveAssistant {
         return { id, consent, slot };
       };
       const { id, consent, slot } = await resolve();
-      if (!this.options.google.readMeeting) throw new GatewayError('NOT_FOUND');
+      if (!this.options.google?.readMeeting) throw new GatewayError('NOT_FOUND');
       const raw = await this.options.google.readMeeting(userId, id, consent.grant);
       const current = await resolve();
       const detail = Event.extend({
@@ -529,7 +868,7 @@ export class ActiveAssistant {
       await existing;
       return this.state(userId, email);
     }
-    const task = this.check(userId, settings.consent, this.now(), info.sources).finally(() => {
+    const task = this.check(userId, settings.consent, this.now(), info.sources, true).finally(() => {
       this.runningUsers.delete(userId);
     });
     this.runningUsers.set(userId, task);
@@ -541,14 +880,50 @@ export class ActiveAssistant {
     const info = await this.grantInfo(userId, email);
     const defaultUntil = new Date(this.now() + 2 * DAY).toISOString();
     await this.file.change(userId, (settings) => {
+      const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
+      if (wsSuggestion) {
+        settings.dismissed[id] = wsSuggestion.expiresAt ?? defaultUntil;
+        delete settings.snoozed[id];
+        return;
+      }
       if (!info || settings.consent?.grant !== info.grant || settings.consent.email !== email) return;
       const suggestion = settings.suggestions.find((item) => item.id === id);
       if (suggestion) {
         settings.dismissed[id] =
           suggestion.expiresAt ??
           (suggestion.events.length ? suggestion.events.map((event) => event.end).sort()[0] : defaultUntil);
+        delete settings.snoozed[id];
       }
     });
+    return this.state(userId, email);
+  }
+
+  async snooze(userId: string, email: string, id: string, preset: ActiveAssistantSnoozePreset = '15m') {
+    const info = await this.grantInfo(userId, email);
+    const now = this.now();
+    const until = snoozeUntilIso(now, preset);
+    let found = false;
+    await this.file.change(userId, (settings) => {
+      const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
+      if (wsSuggestion) {
+        settings.snoozed[id] = until;
+        found = true;
+        return;
+      }
+      if (!info || settings.consent?.grant !== info.grant || settings.consent.email !== email) return;
+      const suggestion = settings.suggestions.find((item) => item.id === id);
+      if (suggestion) {
+        settings.snoozed[id] = until;
+        found = true;
+      }
+    });
+    if (found) {
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.snooze',
+        outcome: preset,
+      });
+    }
     return this.state(userId, email);
   }
 
@@ -558,9 +933,40 @@ export class ActiveAssistant {
     }));
   }
 
+  private needsSweep(settings: Settings, now: number): boolean {
+    const quiet = this.resolvedQuietHours(settings);
+    if (isQuietHours(now, quiet)) return false;
+    const hhmm = thaiIso(now).slice(11, 16);
+    if (hhmm < '08:30') return false;
+    if (!settings.lastCheck) return true;
+    const lastMs = Date.parse(settings.lastCheck.at);
+    if (!Number.isFinite(lastMs)) return true;
+    if (thaiDay(lastMs) !== thaiDay(now)) return true;
+    const elapsed = now - lastMs;
+    if (elapsed >= DELTA_SWEEP_INTERVAL_MS) return true;
+    const automations = this.resolvedAutomations(settings);
+    if (
+      automations['meeting-auto-prep'] &&
+      elapsed >= IMMINENT_RETRY_INTERVAL_MS &&
+      settings.brief?.meetingsToday.some((m) => {
+        if (m.allDay || !m.meetingKey) return false;
+        const startMs = Date.parse(m.start);
+        const endMs = Date.parse(m.end);
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= now) return false;
+        if (startMs - now > IMMINENT_MEETING_WINDOW_MS) return false;
+        const existing = settings.suggestions.find(
+          (s) => s.kind === 'meeting-prep' && s.meta?.meetingKey === m.meetingKey && s.preparedPack,
+        );
+        return !existing;
+      })
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private async checkDue() {
     const now = this.now();
-    if (thaiIso(now).slice(11, 16) < '08:30') return;
     for (const userId of await this.file.users()) {
       try {
         const settings = await this.file.read(userId);
@@ -576,11 +982,12 @@ export class ActiveAssistant {
             delete latest.meetingIds;
             latest.suggestions = [];
             latest.dismissed = {};
+            latest.snoozed = {};
           });
           continue;
         }
-        if (settings.lastCheck && thaiDay(Date.parse(settings.lastCheck.at)) === thaiDay(now)) continue;
-        await this.check(userId, settings.consent, now, info.sources);
+        if (!this.needsSweep(settings, now)) continue;
+        await this.check(userId, settings.consent, now, info.sources, false);
       } catch (error) {
         this.options.audit({
           actor: userId,
@@ -592,7 +999,14 @@ export class ActiveAssistant {
     }
   }
 
-  private async check(userId: string, consent: Consent, now: number, sources: ActiveAssistantSource[]) {
+  private async check(
+    userId: string,
+    consent: Consent,
+    now: number,
+    sources: ActiveAssistantSource[],
+    manual = false,
+  ) {
+    if (!this.options.google) return;
     const currentSettings = await this.file.read(userId);
     if (currentSettings.consent?.id !== consent.id) return;
     const automations = this.resolvedAutomations(currentSettings);
@@ -880,6 +1294,28 @@ export class ActiveAssistant {
       }
     }
 
+    // 4. Phase 2 Hero Flow: Opt-in Background Read-Only Meeting Auto-Prep Pack
+    if (
+      automations['meeting-auto-prep'] &&
+      sources.includes('calendar') &&
+      meetingsToday.length > 0 &&
+      typeof this.options.google.readMeeting === 'function'
+    ) {
+      await this.prepareMeetingPacks({
+        userId,
+        consent,
+        now,
+        timeMin,
+        manual,
+        meetingsToday,
+        meetingIds,
+        unreadImportantEmails,
+        dueTasks,
+        existingSuggestions: currentSettings.suggestions,
+        nextSuggestions,
+      });
+    }
+
     const outcome: NonNullable<Settings['lastCheck']>['outcome'] = !anyAttempted
       ? 'complete'
       : !anySucceeded
@@ -921,9 +1357,245 @@ export class ActiveAssistant {
         settings.brief = nextBrief;
         settings.meetingIds = nextBrief ? meetingIds : undefined;
       }
+      settings.workspaceSuggestions = settings.workspaceSuggestions.filter((item) => !expired(item, timeMin));
       for (const [id, until] of Object.entries(settings.dismissed)) {
         if (until <= timeMin) delete settings.dismissed[id];
       }
+      for (const [id, until] of Object.entries(settings.snoozed)) {
+        if (until <= timeMin) delete settings.snoozed[id];
+      }
     });
+  }
+
+  private async prepareMeetingPacks(input: {
+    userId: string;
+    consent: Consent;
+    now: number;
+    timeMin: string;
+    manual: boolean;
+    meetingsToday: ActiveAssistantBrief['meetingsToday'];
+    meetingIds: Record<string, string>;
+    unreadImportantEmails: ActiveAssistantBrief['unreadImportantEmails'];
+    dueTasks: ActiveAssistantBrief['dueTasks'];
+    existingSuggestions: StoredSuggestion[];
+    nextSuggestions: StoredSuggestion[];
+  }) {
+    const {
+      userId,
+      consent,
+      now,
+      timeMin,
+      manual,
+      meetingsToday,
+      meetingIds,
+      unreadImportantEmails,
+      dueTasks,
+      existingSuggestions,
+      nextSuggestions,
+    } = input;
+    const readMeeting = this.options.google?.readMeeting;
+    if (!readMeeting) return;
+    const windowMs = manual ? MANUAL_PREP_WINDOW_MS : IMMINENT_MEETING_WINDOW_MS;
+    const candidates = meetingsToday
+      .filter((slot) => {
+        if (slot.allDay || !slot.meetingKey || !meetingIds[slot.meetingKey]) return false;
+        const startMs = Date.parse(slot.start);
+        const endMs = Date.parse(slot.end);
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= now) return false;
+        return startMs - now <= windowMs;
+      })
+      .slice(0, MAX_AUTO_PREP);
+    if (!candidates.length) return;
+
+    const workspaceFiles = this.options.listWorkspaceFiles
+      ? await this.options.listWorkspaceFiles(userId).catch(() => [])
+      : [];
+    const safeFiles = workspaceFiles.slice(0, 30);
+
+    for (const slot of candidates) {
+      const meetingKey = slot.meetingKey!;
+      const googleEventId = meetingIds[meetingKey];
+      const existingPack = existingSuggestions.find(
+        (s) =>
+          s.kind === 'meeting-prep' &&
+          s.meta?.meetingKey === meetingKey &&
+          s.preparedPack &&
+          thaiDay(Date.parse(s.preparedPack.preparedAt)) === thaiDay(now),
+      )?.preparedPack;
+
+      let extracted: { topic?: string; decision?: string; preparation?: string; location?: string } | null =
+        existingPack
+          ? {
+              ...(existingPack.topic ? { topic: existingPack.topic } : {}),
+              ...(existingPack.decision ? { decision: existingPack.decision } : {}),
+              ...(existingPack.preparation ? { preparation: existingPack.preparation } : {}),
+              ...(existingPack.location ? { location: existingPack.location } : {}),
+            }
+          : null;
+
+      if (!extracted) {
+        try {
+          const active = await this.file.read(userId);
+          const latestInfo = await this.grantInfo(userId, consent.email);
+          if (active.consent?.id !== consent.id || latestInfo?.grant !== consent.grant) return;
+          const raw = await readMeeting(userId, googleEventId, consent.grant);
+          const detail = Event.extend({
+            description: z.unknown().optional(),
+            location: z.unknown().optional(),
+          }).safeParse(raw);
+          if (!detail.success || detail.data.id !== googleEventId) continue;
+          // Store ONLY sanitized short excerpts, never raw `original` HTML/description or organizer emails.
+          const parsed = invitation(detail.data.description, detail.data.location);
+          extracted = {
+            ...(parsed.topic ? { topic: parsed.topic } : {}),
+            ...(parsed.decision ? { decision: parsed.decision } : {}),
+            ...(parsed.preparation ? { preparation: parsed.preparation } : {}),
+            ...(parsed.location ? { location: parsed.location } : {}),
+          };
+          this.options.audit({
+            actor: userId,
+            action: 'assistant.meeting-prep',
+            outcome: 'prepared',
+          });
+        } catch (error) {
+          this.options.audit({
+            actor: userId,
+            action: 'assistant.meeting-prep',
+            outcome: 'failed',
+            code: codeOf(error),
+          });
+          continue;
+        }
+      }
+
+      const tokens = extractTopicTokens(slot.title, extracted.topic);
+      const relatedEmails = unreadImportantEmails
+        .filter((mail) => matchesAnyToken(`${mail.subject} ${mail.snippet}`, tokens))
+        .slice(0, 2)
+        .map((mail) => ({ subject: mail.subject, from: mail.from }));
+      const relatedTasks = dueTasks
+        .filter((task) => matchesAnyToken(task.title, tokens))
+        .slice(0, 2)
+        .map((task) => ({
+          title: task.title,
+          ...(task.overdue ? { overdue: true } : {}),
+          ...(task.listTitle ? { listTitle: task.listTitle } : {}),
+        }));
+      const relatedFiles = safeFiles
+        .filter((f) => matchesAnyToken(f.name, tokens))
+        .slice(0, 2)
+        .map((f) => ({ name: cleanText(f.name, 120), workspaceId: f.workspaceId }));
+
+      const checklist: string[] = [];
+      if (extracted.decision) checklist.push(`เตรียมข้อสรุป/การตัดสินใจ: ${extracted.decision}`);
+      if (extracted.preparation) checklist.push(`ตรวจสิ่งที่ต้องเตรียมล่วงหน้า: ${extracted.preparation}`);
+      if (relatedEmails.length) checklist.push(`ทบทวนอีเมลที่เกี่ยวข้อง ${relatedEmails.length} ฉบับ`);
+      if (relatedTasks.length) checklist.push(`อัปเดตสถานะงานที่เชื่อมโยง ${relatedTasks.length} รายการ`);
+      if (relatedFiles.length) checklist.push(`เปิดเอกสารอ้างอิงใน Workspace (${relatedFiles[0].name})`);
+      if (!checklist.length) {
+        checklist.push(
+          'สรุปประเด็นหลักและผลลัพธ์ที่ต้องการจากการประชุมนี้',
+          'ตรวจงานค้างหรือเอกสารอ้างอิงที่เกี่ยวข้องก่อนเข้าห้อง',
+        );
+      }
+
+      const preparedPack: ActiveAssistantPreparedPack = {
+        status: 'needs_review',
+        preparedAt: existingPack?.preparedAt ?? timeMin,
+        ...(extracted.topic ? { topic: extracted.topic } : {}),
+        ...(extracted.decision ? { decision: extracted.decision } : {}),
+        ...(extracted.preparation ? { preparation: extracted.preparation } : {}),
+        ...(extracted.location ? { location: extracted.location } : {}),
+        ...(relatedEmails.length ? { relatedEmails } : {}),
+        ...(relatedTasks.length ? { relatedTasks } : {}),
+        ...(relatedFiles.length ? { relatedFiles } : {}),
+        checklist: checklist.slice(0, 4),
+      };
+
+      const startMs = Date.parse(slot.start);
+      const minsLeft = Math.max(0, Math.round((startMs - now) / MINUTE));
+      const imminent = minsLeft <= 30;
+      const cleanEvent = {
+        title: slot.title,
+        start: slot.start,
+        end: slot.end,
+        allDay: slot.allDay,
+      };
+      const timeLabel = `${thaiTimeFormatter.format(new Date(slot.start))}–${thaiTimeFormatter.format(new Date(slot.end))}`;
+      const summaryParts = [
+        minsLeft === 0 ? `กำลังประชุม (${timeLabel})` : `อีก ${minsLeft} นาที (${timeLabel})`,
+        extracted.location ? `สถานที่: ${extracted.location}` : '',
+        relatedEmails.length + relatedTasks.length + relatedFiles.length > 0
+          ? `เชื่อมโยงข้อมูลที่เกี่ยวข้อง ${relatedEmails.length + relatedTasks.length + relatedFiles.length} รายการ`
+          : 'เตรียมบรีฟเบื้องต้นพร้อมตรวจแล้ว',
+      ].filter(Boolean);
+
+      const draftLines = [
+        `บรีฟก่อนเข้าประชุม: ${slot.title || 'นัดไม่มีชื่อ'} (${timeLabel})`,
+        ...(extracted.topic ? [`- วาระ/หัวข้อ: ${extracted.topic}`] : []),
+        ...(extracted.decision ? [`- ประเด็นที่ต้องตัดสินใจ: ${extracted.decision}`] : []),
+        ...(extracted.preparation ? [`- สิ่งที่ต้องเตรียม: ${extracted.preparation}`] : []),
+        ...(extracted.location ? [`- สถานที่/ช่องทาง: ${extracted.location}`] : []),
+        ...relatedEmails.map((m) => `- อีเมลเกี่ยวข้อง: ${m.subject} (จาก ${m.from})`),
+        ...relatedTasks.map((t) => `- งานเกี่ยวข้อง: ${t.title}${t.overdue ? ' [เลยกำหนด]' : ''}`),
+        ...relatedFiles.map((f) => `- เอกสารใน Workspace: ${f.name}`),
+      ];
+
+      const untrustedLines = [
+        `การประชุม: ${formatSlot(cleanEvent)}`,
+        ...(extracted.topic ? [`วาระ: ${extracted.topic}`] : []),
+        ...(extracted.decision ? [`ประเด็นตัดสินใจ: ${extracted.decision}`] : []),
+        ...(extracted.preparation ? [`สิ่งที่ต้องเตรียม: ${extracted.preparation}`] : []),
+        ...(extracted.location ? [`สถานที่: ${extracted.location}`] : []),
+        ...relatedEmails.map((m) => `อีเมลเกี่ยวข้อง: ${m.subject} (${m.from})`),
+        ...relatedTasks.map((t) => `งานเกี่ยวข้อง: ${t.title}`),
+      ];
+      const prompt = [
+        'ช่วยจัดทำบรีฟก่อนเข้าประชุมฉบับกระชับ พร้อมประเด็นคำถามและข้อเสนอแนะจากข้อมูลอ้างอิงด้านล่าง',
+        ...(relatedFiles.length
+          ? [`เอกสารใน Workspace ที่ชื่อตรงกัน: ${relatedFiles.map((f) => f.name).join(', ')}`]
+          : []),
+        untrustedBlock('google-calendar', untrustedLines),
+      ].join('\n');
+
+      const existingIdx = nextSuggestions.findIndex(
+        (s) =>
+          s.kind === 'meeting-prep' &&
+          s.events.length === 1 &&
+          s.events[0].start === slot.start &&
+          s.events[0].end === slot.end &&
+          s.events[0].title === slot.title,
+      );
+      const packSuggestion: StoredSuggestion = {
+        id:
+          existingIdx >= 0
+            ? nextSuggestions[existingIdx].id
+            : findingId(
+                'meeting-prep',
+                findingId(googleEventId, String(startMs), String(Date.parse(slot.end))),
+              ),
+        kind: 'meeting-prep',
+        source: 'calendar',
+        priority: imminent ? 'high' : 'normal',
+        status: 'needs_review',
+        createdAt: preparedPack.preparedAt,
+        title: `เตรียมประชุม: ${slot.title || 'นัดไม่มีชื่อ'}`,
+        summary: summaryParts.join(' · '),
+        preparedDraft: draftLines.join('\n'),
+        preparedPack,
+        events: [cleanEvent],
+        meta: { meetingKey },
+        actions: [
+          { id: 'prep', label: 'ใช้บรีฟนี้ถามต่อในแชต', prompt, autoSubmit: false },
+          { id: 'draft', label: 'แก้ไขคำขอก่อน', prompt, autoSubmit: false },
+        ],
+        expiresAt: slot.end,
+      };
+      if (existingIdx >= 0) {
+        nextSuggestions[existingIdx] = packSuggestion;
+      } else if (nextSuggestions.length < MAX_SUGGESTIONS) {
+        nextSuggestions.push(packSuggestion);
+      }
+    }
   }
 }

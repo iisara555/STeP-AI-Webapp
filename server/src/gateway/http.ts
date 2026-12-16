@@ -38,7 +38,7 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
-import type { ActiveAssistant } from './active-assistant.ts';
+import { QuietHoursSchema, type ActiveAssistant } from './active-assistant.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
@@ -1883,7 +1883,7 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       /^\/api\/assistant$/,
       async ({ req, who }) => {
-        const { enabled, automations } = parseBody(
+        const { enabled, automations, quietHours } = parseBody(
           z.strictObject({
             enabled: z.boolean(),
             automations: z
@@ -1892,12 +1892,15 @@ export function createGateway(options: GatewayOptions) {
                 'morning-brief': z.boolean().optional(),
                 'gmail-triage': z.boolean().optional(),
                 'tasks-due': z.boolean().optional(),
+                'workspace-events': z.boolean().optional(),
+                'meeting-auto-prep': z.boolean().optional(),
               })
               .optional(),
+            quietHours: QuietHoursSchema.optional(),
           }),
           await readJson(req),
         );
-        return assistantService().setEnabled(who.userId, who.email, enabled, automations);
+        return assistantService().setEnabled(who.userId, who.email, enabled, automations, quietHours);
       },
     ],
     [
@@ -1910,6 +1913,17 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/dismiss$/,
       async ({ who, params: [id] }) => assistantService().dismiss(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/snooze$/,
+      async ({ req, who, params: [id] }) => {
+        const { preset } = parseBody(
+          z.strictObject({ preset: z.enum(['15m', '1h', 'tomorrow']).default('15m') }),
+          await readJson(req),
+        );
+        return assistantService().snooze(who.userId, who.email, id, preset);
+      },
     ],
     ['GET', /^\/api\/brief$/, async ({ who }) => briefService().state(who.userId)],
     [
@@ -2426,7 +2440,7 @@ export function createGateway(options: GatewayOptions) {
         (req.method === 'POST' &&
           (url.pathname === '/api/assistant/run' ||
             /^\/api\/assistant\/meetings\/[a-f0-9]{32}$/.test(url.pathname) ||
-            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname)));
+            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/(dismiss|snooze)$/.test(url.pathname)));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);

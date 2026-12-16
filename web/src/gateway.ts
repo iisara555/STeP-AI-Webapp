@@ -1113,6 +1113,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('PUT', '/api/assistant', {
               enabled: input.enabled,
               ...(input.automations ? { automations: input.automations } : {}),
+              ...(input.quietHours ? { quietHours: input.quietHours } : {}),
             });
           case 'assistant.run':
             return request('POST', '/api/assistant/run');
@@ -1123,6 +1124,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
+          case 'assistant.snooze':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/snooze`, {
+              preset: input.preset === '1h' || input.preset === 'tomorrow' ? input.preset : '15m',
+            });
           case 'onboarding.state':
             return request('GET', '/api/onboarding');
           case 'onboarding.seen':

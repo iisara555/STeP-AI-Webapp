@@ -77,6 +77,16 @@ export type ReceiptOptions = {
   /** The OCR service gives up after 15 minutes on one file. */
   ocrTimeoutMs?: number;
   aiTimeoutMs?: number;
+  /** Called after a receipt check finishes (metadata & field labels only, never OCR text or image bytes). */
+  onReceiptChecked?: (event: {
+    userId: string;
+    workspaceId: string;
+    receiptId: string;
+    fileName: string;
+    complete: ReceiptResult['complete'];
+    issueCount: number;
+    missingFields: string[];
+  }) => void | Promise<void>;
 };
 
 /** Checks kept per person; older ones are dropped first. */
@@ -301,16 +311,36 @@ export class ReceiptService {
   }
 
   private async finish(userId: string, id: string, outcome: Partial<ReceiptCheck>) {
+    let saved: ReceiptCheck | undefined;
     try {
       await this.change(userId, (rows) => {
         const check = rows.find((row) => row.id === id);
-        if (check) Object.assign(check, outcome, { finishedAt: new Date(this.now()).toISOString() });
+        if (check) {
+          Object.assign(check, outcome, { finishedAt: new Date(this.now()).toISOString() });
+          saved = { ...check };
+        }
       });
     } catch {
       // The check reads as interrupted once it is no longer running here.
     } finally {
       this.running.delete(id);
       this.busy.delete(userId);
+    }
+    if (saved?.status === 'done' && saved.result) {
+      const flagged = saved.result.checks.filter((c) => c.status !== 'found');
+      if (saved.result.complete !== 'complete' || flagged.length > 0) {
+        void Promise.resolve(
+          this.options.onReceiptChecked?.({
+            userId,
+            workspaceId: saved.workspaceId,
+            receiptId: saved.id,
+            fileName: saved.file,
+            complete: saved.result.complete,
+            issueCount: flagged.length,
+            missingFields: flagged.map((c) => c.field).slice(0, 6),
+          }),
+        ).catch(() => {});
+      }
     }
   }
 
