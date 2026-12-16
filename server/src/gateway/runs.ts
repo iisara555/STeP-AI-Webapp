@@ -151,6 +151,7 @@ export class RunService {
       | 'sourceText'
       | 'memories'
       | 'preferences'
+      | 'lessons'
       | 'scheduled'
       | 'google'
       | 'aiSource'
@@ -219,6 +220,7 @@ export class RunService {
           documentTool: input.documentTool,
           memories: input.memories,
           preferences: input.preferences,
+          ...(input.lessons ? { lessons: input.lessons } : {}),
           scheduled: input.scheduled,
           google: input.google,
           aiSource: input.aiSource,

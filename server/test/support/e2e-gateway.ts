@@ -16,6 +16,7 @@ import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
+import { LearningStore } from '../../src/gateway/learning.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
 import { PushService } from '../../src/gateway/push.ts';
@@ -438,6 +439,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  const personaActor = ['e2e-persona-desktop', 'e2e-persona-mobile'].indexOf(claims.sub);
+  if (personaActor >= 0)
+    return { userId: `g9000000000000000002${personaActor}`, email: 'e2e@step.example', admin: false };
   // A brand-new person each, for the first-time tour (no one else uses these accounts).
   const tourActor = /^e2e-tour-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
   if (tourActor) return { userId: `g9tour-${tourActor}`, email: 'e2e@step.example', admin: false };
@@ -515,6 +519,8 @@ for (const userId of [
   'g90000000000000000002',
   'g90000000000000000003',
   ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
+  'g90000000000000000020',
+  'g90000000000000000021',
 ])
   await onboarding.seeTour(userId, 1000);
 // The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
@@ -534,6 +540,7 @@ const syntheticPhoto = (hue: number) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="hsl(${hue} 45% 62%)"/><circle cx="48" cy="38" r="17" fill="hsl(${hue} 40% 88%)"/><path d="M14 96c4-22 18-31 34-31s30 9 34 31z" fill="hsl(${hue} 40% 88%)"/></svg>`,
   ).toString('base64');
 const memories = new MemoryStore(dataRoot);
+const learning = new LearningStore(dataRoot);
 // The start page headline: a fixed synthetic batch stands in for the organization's AI.
 const greetings = new GreetingService({
   dataRoot,
@@ -594,6 +601,7 @@ createGateway({
     },
   }),
   memories,
+  learning,
   greetings,
   profiles,
   push: new PushService({

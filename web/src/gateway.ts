@@ -1279,6 +1279,25 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'knowledge.list':
             return request('GET', '/api/knowledge');
+          case 'learning.list':
+            return request('GET', '/api/learning');
+          case 'learning.create':
+            return request('POST', '/api/learning', {
+              kind: input.kind ?? 'preference',
+              title: input.title,
+              rule: input.rule,
+              mode: input.mode ?? 'active',
+            });
+          case 'learning.update':
+            return request('PATCH', `/api/learning/${encodeURIComponent(String(input.id ?? ''))}`, {
+              action: input.action,
+              ...(input.kind ? { kind: input.kind } : {}),
+              ...(input.title !== undefined ? { title: input.title } : {}),
+              ...(input.rule !== undefined ? { rule: input.rule } : {}),
+              ...(input.revisionIndex !== undefined ? { revisionIndex: input.revisionIndex } : {}),
+            });
+          case 'learning.delete':
+            return request('DELETE', `/api/learning/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'knowledge.read':
             return request('GET', `/api/knowledge/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'search.query': {

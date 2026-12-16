@@ -22,6 +22,7 @@ import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
+import { LearningStore } from './learning.ts';
 import { ProfileStore, runPreferences } from './profiles.ts';
 import { PushService } from './push.ts';
 import { OnboardingStore } from './onboarding.ts';
@@ -256,6 +257,7 @@ const push = new PushService({
 });
 runs.setNotifier((userId, kind) => void push.notify(userId, kind));
 const memories = new MemoryStore(dataRoot);
+const learning = new LearningStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
   pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
@@ -382,6 +384,7 @@ const server = createGateway({
   skills,
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
+  learning,
   profiles,
   push,
   onboarding: new OnboardingStore(dataRoot),

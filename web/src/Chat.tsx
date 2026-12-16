@@ -1025,6 +1025,14 @@ export function Chat({
   const greeting =
     (called ? 'สวัสดีครับ คุณ' + called : 'สวัสดีครับ') +
     (memberProfile?.team ? ' · ' + teamLabel(memberProfile.team) : '');
+  const assistantLabel = memberProfile?.assistant_name?.trim();
+  const personaCue = [
+    assistantLabel ? 'ผู้ช่วย ' + assistantLabel : '',
+    memberProfile?.language_style === 'northern-thai' ? 'สำเนียงภาษาเหนือ' : '',
+    memberProfile?.chat_language === 'en' ? 'English' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const starters = startersFor(starterTeam);
   // Every source the answers in this task cited, once each, so the draft keeps its provenance in view.
   const draftSources = [
@@ -1427,6 +1435,7 @@ export function Chat({
               <HomeIntro compact={compact} assistant={homeAssistant}>
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
+                  {personaCue && <p className="small muted">{personaCue}</p>}
                   <StartHeadline host={host} enabled={cloud && !host.demo} typing={Boolean(text.trim())} />
                 </div>
               </HomeIntro>

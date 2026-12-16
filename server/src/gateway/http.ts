@@ -30,6 +30,7 @@ import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
+import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenTour, type OnboardingStore } from './onboarding.ts';
@@ -82,6 +83,8 @@ export type GatewayOptions = {
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
   memories?: MemoryStore;
+  /** Governed self-improvement lessons per user (pending human approval + revisions). */
+  learning?: LearningStore;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
   /** Content-free Web Push notifications for mobile and PWA clients. */
@@ -364,6 +367,10 @@ const STATUS: Record<string, number> = {
   INVALID_EXPORT: 400,
   PACKET_SOURCE_NOT_FOUND: 404,
   RATE_LIMITED: 429,
+  LEARNING_INVALID: 400,
+  LEARNING_POLICY_BLOCKED: 400,
+  LEARNING_NOT_FOUND: 404,
+  LEARNING_LIMIT: 409,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -385,6 +392,7 @@ export function createGateway(options: GatewayOptions) {
     skills,
     files,
     memories,
+    learning,
     profiles,
     push,
     onboarding,
@@ -637,6 +645,10 @@ export function createGateway(options: GatewayOptions) {
   const memoryStore = () => {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
+  };
+  const learningService = () => {
+    if (!learning) throw new GatewayError('NOT_FOUND');
+    return learning;
   };
   const knowledgeService = () => {
     if (!knowledge) throw new GatewayError('NOT_FOUND');
@@ -1738,8 +1750,23 @@ export function createGateway(options: GatewayOptions) {
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
           throw new GatewayError(google ? 'GOOGLE_NOT_CONNECTED' : 'GOOGLE_NOT_CONFIGURED');
-        // Only the Gateway picks memories, from the person's own; a browser cannot hand a run memories to trust.
+        // Only the Gateway picks memories & active learned lessons for the owner; never from the request body.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
+        const matchedLessons = learning ? await learning.matchForRun(who.userId, input.text) : [];
+        if (matchedLessons.length && learning) {
+          void learning
+            .recordUsage(
+              who.userId,
+              matchedLessons.map((l) => l.id),
+            )
+            .catch(() => {});
+        }
+        if (learning) {
+          const candidate = extractLearningCandidate(input.text);
+          if (candidate) {
+            void learning.propose(who.userId, { ...candidate, source: 'auto' }).catch(() => {});
+          }
+        }
         const preferences = runPreferences((await profiles?.get(who.userId)) ?? null);
         res.statusCode = 202;
         return runs.start(who.userId, params[0], {
@@ -1753,6 +1780,11 @@ export function createGateway(options: GatewayOptions) {
               }
             : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
+          ...(matchedLessons.length
+            ? {
+                lessons: matchedLessons.map(({ id, kind, title, rule }) => ({ id, kind, title, rule })),
+              }
+            : {}),
           ...(preferences ? { preferences } : {}),
           ...(connection ? { google: { account: connection.email, services: connection.services } } : {}),
         });
@@ -2190,6 +2222,85 @@ export function createGateway(options: GatewayOptions) {
           id,
           title,
         }));
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/learning$/,
+      async ({ who }) =>
+        learning ? learning.list(who.userId) : { items: [], pendingCount: 0, activeCount: 0 },
+    ],
+    [
+      'POST',
+      /^\/api\/learning$/,
+      async ({ req, res, who }) => {
+        const body = parseBody(
+          z.object({
+            kind: z.enum(LEARNING_KINDS).default('preference'),
+            title: z.string().max(120),
+            rule: z.string().max(1200),
+            mode: z.enum(['pending', 'active']).default('active'),
+          }),
+          await readJson(req),
+        );
+        const svc = learningService();
+        const item =
+          body.mode === 'pending'
+            ? await svc.propose(who.userId, { ...body, source: 'auto' })
+            : await svc.createActive(who.userId, body);
+        audit({ actor: who.userId, action: `learning.create.${body.mode}`, outcome: 'saved' });
+        res.statusCode = 201;
+        return item;
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/learning\/([0-9a-f-]{36})$/,
+      async ({ req, who, params }) => {
+        const body = parseBody(
+          z.object({
+            action: z.enum(['approve', 'reject', 'edit', 'rollback', 'archive']),
+            kind: z.enum(LEARNING_KINDS).optional(),
+            title: z.string().max(120).optional(),
+            rule: z.string().max(1200).optional(),
+            revisionIndex: z.number().int().min(0).max(20).optional(),
+          }),
+          await readJson(req),
+        );
+        const svc = learningService();
+        const id = params[0];
+        let updated;
+        if (body.action === 'approve') {
+          updated = await svc.approve(who.userId, id, {
+            ...(body.kind ? { kind: body.kind } : {}),
+            ...(body.title !== undefined ? { title: body.title } : {}),
+            ...(body.rule !== undefined ? { rule: body.rule } : {}),
+          });
+        } else if (body.action === 'reject') {
+          updated = await svc.reject(who.userId, id);
+        } else if (body.action === 'archive') {
+          updated = await svc.archive(who.userId, id);
+        } else if (body.action === 'rollback') {
+          if (body.revisionIndex === undefined) throw new GatewayError('LEARNING_INVALID');
+          updated = await svc.rollback(who.userId, id, body.revisionIndex);
+        } else {
+          updated = await svc.update(who.userId, id, {
+            ...(body.kind ? { kind: body.kind } : {}),
+            ...(body.title !== undefined ? { title: body.title } : {}),
+            ...(body.rule !== undefined ? { rule: body.rule } : {}),
+          });
+        }
+        audit({ actor: who.userId, action: `learning.${body.action}`, outcome: 'saved' });
+        return updated;
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/learning\/([0-9a-f-]{36})$/,
+      async ({ res, who, params }) => {
+        await learningService().remove(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'learning.delete', outcome: 'deleted' });
+        res.statusCode = 204;
       },
     ],
     [
