@@ -166,24 +166,56 @@ export function App() {
     const viewport = window.visualViewport;
     if (!isNarrow || !viewport) return;
     const root = document.documentElement;
+    let blurTimer: number | undefined;
+    const isEditableFocused = () => {
+      const el = document.activeElement;
+      return (
+        el instanceof HTMLElement &&
+        (el.isContentEditable ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'INPUT' ||
+          el.tagName === 'SELECT')
+      );
+    };
     // Safari resizes its visual viewport for the keyboard while the layout viewport stays full height.
     const clear = () => {
       root.style.removeProperty('--keyboard-height');
       root.style.removeProperty('--keyboard-top');
       delete root.dataset.keyboard;
+      if (window.scrollY > 0) window.scrollTo(0, 0);
     };
     const sync = () => {
-      if (Math.abs(viewport.scale - 1) > 0.01 || window.innerHeight - viewport.height < 100) return clear();
+      if (
+        Math.abs(viewport.scale - 1) > 0.01 ||
+        window.innerHeight - viewport.height < 100 ||
+        !isEditableFocused()
+      )
+        return clear();
       root.style.setProperty('--keyboard-height', viewport.height + 'px');
       root.style.setProperty('--keyboard-top', viewport.offsetTop + 'px');
       root.dataset.keyboard = 'open';
     };
+    const onFocusOut = () => {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        if (!isEditableFocused()) clear();
+      }, 120);
+    };
     sync();
     viewport.addEventListener('resize', sync);
     viewport.addEventListener('scroll', sync);
+    window.addEventListener('resize', sync);
+    window.addEventListener('pageshow', sync);
+    document.addEventListener('visibilitychange', sync);
+    document.addEventListener('focusout', onFocusOut);
     return () => {
+      window.clearTimeout(blurTimer);
       viewport.removeEventListener('resize', sync);
       viewport.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      window.removeEventListener('pageshow', sync);
+      document.removeEventListener('visibilitychange', sync);
+      document.removeEventListener('focusout', onFocusOut);
       clear();
     };
   }, [isNarrow]);
