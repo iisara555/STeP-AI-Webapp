@@ -1120,3 +1120,195 @@ test('A4: the same Google write again in a chat says it was done before, and run
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('Active reads meetings missing description or location, after title/time edits, and with external IDs while auditing failures cleanly', async () => {
+  const eventsById: Record<string, Record<string, unknown>> = {
+    'plain-1': {
+      id: 'plain-1',
+      summary: 'นัดไม่มีรายละเอียด',
+      start: { dateTime: '2026-11-30T10:00:00+07:00' },
+      end: { dateTime: '2026-11-30T11:00:00+07:00' },
+    },
+    'desc-only': {
+      id: 'desc-only',
+      summary: 'นัดมีเฉพาะคำอธิบาย',
+      description: 'วาระ ตรวจแผน\nเตรียม ตัวเลขไตรมาส',
+      start: { dateTime: '2026-11-30T11:30:00+07:00' },
+      end: { dateTime: '2026-11-30T12:00:00+07:00' },
+    },
+    'loc-only': {
+      id: 'loc-only',
+      summary: 'นัดมีเฉพาะสถานที่',
+      location: 'ห้องประชุม 401',
+      start: { dateTime: '2026-11-30T13:00:00+07:00' },
+      end: { dateTime: '2026-11-30T13:30:00+07:00' },
+    },
+    'edited-after-scan': {
+      id: 'edited-after-scan',
+      summary: 'ชื่อเดิมก่อนแก้',
+      description: 'ตัดสินใจ เลือกระบบ',
+      start: { dateTime: '2026-11-30T14:00:00+07:00' },
+      end: { dateTime: '2026-11-30T15:00:00+07:00' },
+    },
+    'ext.meeting_20261130T080000Z@calendar.example': {
+      id: 'ext.meeting_20261130T080000Z@calendar.example',
+      summary: 'นัดจากปฏิทินภายนอก',
+      location: 'Zoom',
+      start: { dateTime: '2026-11-30T15:00:00+07:00' },
+      end: { dateTime: '2026-11-30T16:00:00+07:00' },
+    },
+    'cancelled-later': {
+      id: 'cancelled-later',
+      summary: 'นัดที่ยกเลิกทีหลัง',
+      start: { dateTime: '2026-11-30T16:00:00+07:00' },
+      end: { dateTime: '2026-11-30T17:00:00+07:00' },
+    },
+  };
+  let scanPhase = true;
+  const externalIdEncoded = encodeURIComponent('ext.meeting_20261130T080000Z@calendar.example');
+  const { dataRoot, service, audit } = await setup({
+    fetcher: (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return json(200, {
+          access_token: 'access-1',
+          refresh_token: REFRESH,
+          expires_in: 3600,
+          scope:
+            'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly',
+          id_token: jwt({ aud: CLIENT, email: 'alice@step.example', email_verified: true }),
+        });
+      }
+      const single =
+        /^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events\/([^?]+)\?/.exec(url);
+      if (single) {
+        const requestedId = decodeURIComponent(single[1]);
+        const item = eventsById[requestedId];
+        if (!item) return json(404, {});
+        if (requestedId === 'edited-after-scan' && !scanPhase) {
+          return json(200, {
+            ...item,
+            summary: 'ชื่อใหม่หลังผู้จัดแก้ไข',
+            start: { dateTime: '2026-11-30T14:15:00+07:00' },
+            end: { dateTime: '2026-11-30T15:30:00+07:00' },
+          });
+        }
+        if (requestedId === 'cancelled-later' && !scanPhase) {
+          return json(200, { ...item, status: 'cancelled' });
+        }
+        return json(200, item);
+      }
+      if (url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events')) {
+        return json(200, { items: Object.values(eventsById) });
+      }
+      void init;
+      return json(404, {});
+    }) as typeof fetch,
+    calls: [],
+    revoked: [],
+    failRefresh() {},
+  });
+
+  const now = { value: Date.parse('2026-11-30T08:30:00+07:00') };
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  const email = 'alice@step.example';
+  const identity = { userId: 'alice', email, admin: false };
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    assistant: active,
+    authenticate: async (h) => (h === 'Bearer web' ? identity : null),
+    origin: 'https://app.example',
+    audit: () => {},
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const readKey = (key: string) =>
+    fetch(base + '/api/assistant/meetings/' + key, {
+      method: 'POST',
+      headers: { authorization: 'Bearer web', origin: 'https://app.example' },
+    });
+
+  try {
+    await connect(service, ['calendar-read']);
+    await active.setEnabled('alice', email, true);
+    const state = await active.runNow('alice', email);
+    scanPhase = false;
+    const byTitle = new Map(state.brief!.meetingsToday.map((m) => [m.title, m.meetingKey!]));
+
+    const plainRes = await readKey(byTitle.get('นัดไม่มีรายละเอียด')!);
+    assert.equal(plainRes.status, 200);
+    assert.deepEqual(await plainRes.json(), {
+      location: '',
+      original: '',
+      truncated: false,
+    });
+
+    const descRes = await readKey(byTitle.get('นัดมีเฉพาะคำอธิบาย')!);
+    assert.equal(descRes.status, 200);
+    assert.deepEqual(await descRes.json(), {
+      topic: 'วาระ ตรวจแผน',
+      preparation: 'เตรียม ตัวเลขไตรมาส',
+      location: '',
+      original: 'วาระ ตรวจแผน\nเตรียม ตัวเลขไตรมาส',
+      truncated: false,
+    });
+
+    const locRes = await readKey(byTitle.get('นัดมีเฉพาะสถานที่')!);
+    assert.equal(locRes.status, 200);
+    assert.deepEqual(await locRes.json(), {
+      location: 'ห้องประชุม 401',
+      original: '',
+      truncated: false,
+    });
+
+    const editedRes = await readKey(byTitle.get('ชื่อเดิมก่อนแก้')!);
+    assert.equal(editedRes.status, 200);
+    assert.deepEqual(await editedRes.json(), {
+      decision: 'ตัดสินใจ เลือกระบบ',
+      location: '',
+      original: 'ตัดสินใจ เลือกระบบ',
+      truncated: false,
+    });
+
+    const extRes = await readKey(byTitle.get('นัดจากปฏิทินภายนอก')!);
+    assert.equal(extRes.status, 200);
+    assert.deepEqual(await extRes.json(), {
+      location: 'Zoom',
+      original: '',
+      truncated: false,
+    });
+    assert.equal(externalIdEncoded.includes('%40'), true);
+
+    for (const badId of ['../other', 'a/b', 'a?x=1', '.', '..']) {
+      await assert.rejects(() => service.readMeeting('alice', badId, 'unused'), { code: 'INVALID_INPUT' });
+    }
+
+    const cancelledRes = await readKey(byTitle.get('นัดที่ยกเลิกทีหลัง')!);
+    assert.equal(cancelledRes.status, 400);
+    await assert.rejects(active.meeting('bob', email, byTitle.get('นัดไม่มีรายละเอียด')!));
+    await assert.rejects(active.meeting('alice', 'bob@step.example', byTitle.get('นัดไม่มีรายละเอียด')!));
+
+    const meetingFailAudits = audit.filter((e) => e.action === 'assistant.meeting');
+    assert.ok(meetingFailAudits.length >= 3);
+    assert.ok(meetingFailAudits.every((e) => e.outcome === 'failed' && e.code === 'INVALID_INPUT'));
+    assert.doesNotMatch(
+      JSON.stringify(audit),
+      /นัดไม่มีรายละเอียด|นัดจากปฏิทินภายนอก|ตัวเลขไตรมาส|ห้องประชุม 401|alice@step\.example/,
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

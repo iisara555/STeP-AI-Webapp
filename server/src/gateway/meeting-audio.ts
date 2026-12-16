@@ -72,6 +72,14 @@ export type MeetingAudioOptions = {
   /** Recordings waiting at once across everyone. */
   queueLimit?: number;
   now?: () => number;
+  /** Called after a non-dictation meeting transcript file has been saved (metadata only, never transcript text). */
+  onTranscriptSaved?: (event: {
+    userId: string;
+    workspaceId: string;
+    fileName: string;
+    durationSec: number;
+    truncated: boolean;
+  }) => void | Promise<void>;
 };
 
 export const MEETING_AUDIO_MAX_BYTES = 200 * 1024 * 1024;
@@ -442,6 +450,15 @@ export class MeetingAudioService {
         durationSec: done.durationSec,
         truncated: done.truncated,
       });
+      void Promise.resolve(
+        this.options.onTranscriptSaved?.({
+          userId: job.ownerId,
+          workspaceId: job.workspaceId,
+          fileName: file.name,
+          durationSec: done.durationSec,
+          truncated: done.truncated,
+        }),
+      ).catch(() => {});
     } catch (error) {
       const cancelled = job.controller.signal.aborted;
       const code = cancelled

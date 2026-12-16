@@ -260,6 +260,26 @@ button.staff-next {
   color: var(--danger);
   font-weight: 600;
 }
+.staff-meeting-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+}
+.staff-meeting-error p {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.staff-meeting-error button {
+  background: var(--paper);
+}
 .staff-instruction {
   position: fixed;
   top: 14%;
