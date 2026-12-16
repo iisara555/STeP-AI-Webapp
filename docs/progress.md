@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-16 · ระบบ Cache สลับหน้าเร็วแบบปลอดภัยใน RAM (Keep-Alive Chat + SWR + Prefetch)
+
+- **Keep-Alive `<Chat>` (`web/src/App.tsx`, `web/src/styles.css`):** คง `<Chat>` ใน DOM ด้วย `hidden={page !== 'chat'}` เมื่อสลับไปหน้าอื่น (ความจำ เอกสาร ตั้งค่า ฯลฯ) แล้วซ่อน `.artifact-slot` ด้วยเช่นกัน ทำให้สลับกลับมาหน้าแชตได้ทันที (~0 ms) พร้อมคงข้อความที่พิมพ์ค้างและตำแหน่ง scroll โดยยังคงทำลายทุกอย่างเมื่อออกจากระบบหรือ session หมดอายุ
+- **In-Memory SWR Session Cache & Dedupe (`web/src/ram-cache.ts`, `web/src/Chat.tsx`, `web/src/gateway.ts`):**
+  - แคช `session.read` ใน JS heap สูงสุด 25 งานล่าสุดด้วย `RamCache` เพื่อแสดงผลทันทีเมื่อสลับงานแล้วดึงข้อมูลล่าสุดจาก Server มาอัปเดตเบื้องหลัง
+  - รวมคำขออ่านที่ซ้ำกันขณะกำลังโหลด (`InFlightMap`) และแคชค่าอ่าน `cloud.aiSources` / `feedback.state` อายุสั้น โดยล้างทันทีเมื่อ `signOut()` หรือพบ `401 UNAUTHORIZED` และไม่เขียนข้อมูลส่วนตัวลง `localStorage`/`sessionStorage`/Service Worker
+- **Idle & Hover Chunk Prefetch (`web/src/page-loaders.ts`, `web/src/Sidebar.tsx`):** พรีโหลด JS chunks ของหน้าหลักช่วง idle (`requestIdleCallback`, ข้ามเมื่อ `saveData`) และเมื่อชี้/โฟกัสเมนูแถบข้าง
+- **การทดสอบ:** เพิ่ม unit test (`test/ram-cache.test.ts`) และ Playwright E2E (`test/e2e/fast-navigation-cache.spec.ts`)
+
 ## 2026-12-16 · แก้ปัญหาการเลื่อนบนมือถือและหน้าจอค้างครึ่งจอบน iOS
 
 - **สาเหตุ 1 — Sidebar บนมือถือเลื่อนลงไม่ได้ (`web/src/touch-layout.css`):** `.sidebar` มี scroll ซ้อนกับ `.sessions`, ใช้ `100dvh` เกินขอบ iOS PWA, และคง `transform: translateX(0)` ที่ทำให้ iOS WebKit ล็อกการเลื่อนบน `position: fixed` ตอนนี้เปลี่ยน `.shell` และ `.sidebar` บนมือถือเป็น `top: 0; bottom: 0; height: auto`, ยุบรวมการเลื่อนใน `.sidebar` ชุดเดียว (`touch-action: pan-y`, `-webkit-overflow-scrolling: touch`, `overscroll-behavior: contain`, `.sidebar .sessions { flex: 1 0 auto; overflow: visible }`) และตั้ง `.sidebar.mobile-open { transform: none }`

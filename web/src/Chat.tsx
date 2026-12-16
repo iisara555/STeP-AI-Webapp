@@ -12,6 +12,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
+import { RamCache } from './ram-cache.ts';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
@@ -363,9 +364,12 @@ export function Chat({
   }, [cloud, host, session?.id, tenant]);
   const memberProfile = data.profiles?.find((p) => p.tenant_id === tenant);
   const assistant = assistantName(memberProfile);
-  const [starterTeam, setStarterTeam] = useState(
-    memberProfile?.team && starterTeams.includes(memberProfile.team) ? memberProfile.team : '',
-  );
+  const profileTeam =
+    memberProfile?.team && starterTeams.includes(memberProfile.team) ? memberProfile.team : '';
+  const [starterTeam, setStarterTeam] = useState(profileTeam);
+  useEffect(() => {
+    setStarterTeam(profileTeam);
+  }, [profileTeam]);
   // Export layout follows the document tool, as on Desktop: official drafts start on the สารบรรณ page with page numbers.
   const [presentation, setPresentation] = useState(() => resolvePresentation()),
     [exportChoice, setExportChoice] = useState<ExportChoice>({ font: 'auto', garuda: 'auto' }),
@@ -428,9 +432,11 @@ export function Chat({
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
     if (code === 'UNAUTHENTICATED') {
+      sessionCache.current.clear();
       drafts.clear();
       unsent.current.clear();
     } else {
+      sessionCache.current.delete(id);
       drafts.forget(id);
       unsent.current.delete(id);
     }
@@ -439,6 +445,8 @@ export function Chat({
     setSession((current) => (current?.id === id ? null : current));
   };
   type SessionRead = { session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string };
+  const sessionCache = useRef(new RamCache<SessionRead>({ maxEntries: 25, ttlMs: 60_000 }));
+  useEffect(() => () => sessionCache.current.clear(), [tenant, host, data.user.id]);
   const receiveConversation = useCallback(
     (result: SessionRead, preparedTool?: string) => {
       setMessages(result.messages);
@@ -490,13 +498,18 @@ export function Chat({
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
     if (!handoff?.submit) setPending(null);
-    setMessages([]);
-    setRun(null);
+    const cached = session && !handoff?.submit ? sessionCache.current.get(session.id)?.value : undefined;
+    if (cached) {
+      receiveConversation(cached, handoff?.documentTool);
+    } else {
+      setMessages([]);
+      setRun(null);
+      setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
+    }
     setBusy(Boolean(handoff?.submit));
     setText(handoff ? handoff.text : (unsent.current.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
-    setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
@@ -508,13 +521,17 @@ export function Chat({
     setDraftReplacement(undefined);
     setDraftView('edit');
     setWorkPanel('draft');
-    setDraftOpen(Boolean(session && ((handoff && session.draft) || draftDirty(drafts.get(session)))));
+    const draftSource = cached?.session ?? session;
+    setDraftOpen(
+      Boolean(draftSource && ((handoff && draftSource.draft) || draftDirty(drafts.get(draftSource)))),
+    );
     if (!session) return;
     const id = session.id;
     let active = true;
     void host
       .call<SessionRead>('session.read', { tenant, id })
       .then((result) => {
+        sessionCache.current.set(id, result);
         if (!active) return;
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
         const tool = receiveConversation(result, handoff?.documentTool);
@@ -559,7 +576,7 @@ export function Chat({
         }
         if (session) {
           const result = await host
-            .call<{ session: Conversation; messages: ChatMessage[] }>('session.read', {
+            .call<SessionRead>('session.read', {
               tenant,
               id: session.id,
             })
@@ -567,6 +584,7 @@ export function Chat({
               if (!stopped) denyRead(error, session.id);
               throw error;
             });
+          sessionCache.current.set(session.id, result);
           if (!stopped) {
             setMessages(result.messages);
             drafts.receive(result.session);
@@ -614,6 +632,7 @@ export function Chat({
       void host
         .call<SessionRead>('session.read', { tenant, id })
         .then((result) => {
+          sessionCache.current.set(id, result);
           if (closed || currentSession.current !== id) return;
           receiveConversation(result);
         })
@@ -906,7 +925,7 @@ export function Chat({
       }
       setRun(result);
       const state = await host
-        .call<{ session: Conversation; messages: ChatMessage[] }>('session.read', {
+        .call<SessionRead>('session.read', {
           tenant,
           id,
         })
@@ -914,6 +933,7 @@ export function Chat({
           if (navigation.current === generation) denyRead(error, id);
           throw error;
         });
+      sessionCache.current.set(id, state);
       if (currentSession.current !== id || navigation.current !== generation) return;
       setMessages(state.messages);
       setPending(null);
@@ -983,6 +1003,7 @@ export function Chat({
     const id = session.id;
     try {
       await host.call('session.delete', { tenant, id });
+      sessionCache.current.delete(id);
       drafts.forget(id);
       setSession((current) => (current?.id === id ? null : current));
       await refresh();

@@ -22,6 +22,7 @@ import {
   type ChatNotebook,
 } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
+import { InFlightMap, RamCache } from './ram-cache.ts';
 import type { Page } from './routes.ts';
 
 export type GatewayConfig = { baseUrl: string; clientId: string };
@@ -328,6 +329,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
    */
   const pendingCopies = new Map<string, string>();
   const preparedCopies = new Map<string, Blob>();
+  /** Short-lived RAM-only read cache and in-flight request coalescing (never persisted; wiped on 401/signOut). */
+  const readCache = new RamCache<unknown>({ maxEntries: 40, ttlMs: 30_000 });
+  const inFlight = new InFlightMap();
+  const clearTransientCaches = () => {
+    readCache.clear();
+    inFlight.clear();
+  };
   /** The signed-in employee, as the Gateway sees them; the chat lets only a run's owner stop it. */
   let identity: Promise<{ userId: string; email: string; admin: boolean }> | undefined;
   const whoAmI = () => {
@@ -375,6 +383,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       const code = typeof result.code === 'string' ? result.code : 'UNAUTHENTICATED';
       if (code === 'UNAUTHENTICATED') {
         recentGoogleToken = null;
+        clearTransientCaches();
         options.onUnauthorized?.();
       }
       throw new ApiError(code);
@@ -767,6 +776,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       ])
         map.clear();
       identity = undefined;
+      clearTransientCaches();
       await clearGatewaySession(options.baseUrl, http);
     },
     async upload(path: string, file: File) {
@@ -826,37 +836,46 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return row;
           }
           case 'session.read': {
-            const { workspaceId, sessionId } = splitConversation(input.id);
-            const [rows, runs, list, draft, conversations] = await Promise.all([
-              messages(workspaceId, sessionId),
-              request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`),
-              request<GatewayWorkspace[]>('GET', '/api/workspaces'),
-              request<GatewayDraft>('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`),
-              request<{ id: string; title: string }[]>('GET', `/api/workspaces/${workspaceId}/conversations`),
-            ]);
-            const mine = runs.filter((run) => run.sessionId === sessionId).reverse();
-            for (const run of mine) runWorkspace.set(run.id, workspaceId);
-            if (mine.some((run) => run.status === 'running')) follow(workspaceId);
-            return {
-              session: {
-                id: String(input.id),
-                tenant_id: CLOUD_TENANT,
-                owner_id: '',
-                workspace_id: list[0]?.id === workspaceId ? null : workspaceId,
-                visibility: 'private',
-                title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
-                ...draftFields(draft),
-              } satisfies Conversation,
-              messages: rows,
-              documentTool: draft.documentTool,
-              // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
-              runs: await Promise.all(
-                mine.map(async (run) => ({
-                  ...(await toRun(run)),
-                  document_tool: draft.documentTool ?? null,
-                })),
-              ),
-            };
+            const cacheKey = `session.read:${String(input.id ?? '')}`;
+            return inFlight.dedupe(cacheKey, async () => {
+              const { workspaceId, sessionId } = splitConversation(input.id);
+              const [rows, runs, list, draft, conversations] = await Promise.all([
+                messages(workspaceId, sessionId),
+                request<GatewayRun[]>('GET', `/api/workspaces/${workspaceId}/runs`),
+                request<GatewayWorkspace[]>('GET', '/api/workspaces'),
+                request<GatewayDraft>(
+                  'GET',
+                  `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft`,
+                ),
+                request<{ id: string; title: string }[]>(
+                  'GET',
+                  `/api/workspaces/${workspaceId}/conversations`,
+                ),
+              ]);
+              const mine = runs.filter((run) => run.sessionId === sessionId).reverse();
+              for (const run of mine) runWorkspace.set(run.id, workspaceId);
+              if (mine.some((run) => run.status === 'running')) follow(workspaceId);
+              return {
+                session: {
+                  id: String(input.id),
+                  tenant_id: CLOUD_TENANT,
+                  owner_id: '',
+                  workspace_id: list[0]?.id === workspaceId ? null : workspaceId,
+                  visibility: 'private',
+                  title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
+                  ...draftFields(draft),
+                } satisfies Conversation,
+                messages: rows,
+                documentTool: draft.documentTool,
+                // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
+                runs: await Promise.all(
+                  mine.map(async (run) => ({
+                    ...(await toRun(run)),
+                    document_tool: draft.documentTool ?? null,
+                  })),
+                ),
+              };
+            });
           }
           case 'session.fork': {
             const { workspaceId, sessionId } = splitConversation(input.id);
@@ -935,8 +954,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             );
           }
           // Desktop's "แจ้งปัญหา / เสนอแนะ", sent by the Gateway to the same intake as Desktop.
-          case 'feedback.state':
-            return request<{ available: boolean; host?: string }>('GET', '/api/feedback');
+          case 'feedback.state': {
+            const hit = readCache.peekFresh('feedback.state');
+            if (hit !== undefined) return hit;
+            return inFlight.dedupe('feedback.state', async () => {
+              const res = await request<{ available: boolean; host?: string }>('GET', '/api/feedback');
+              readCache.set('feedback.state', res, 60_000);
+              return res;
+            });
+          }
           case 'feedback.send': {
             const answer =
               typeof input.answerOf === 'string' && typeof input.index === 'number'
@@ -1031,8 +1057,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return request('GET', path + '/images/' + encodeURIComponent(String(input.assetId ?? '')));
             return request('GET', path + '/versions/' + encodeURIComponent(String(input.revision ?? '')));
           }
-          case 'cloud.aiSources':
-            return request('GET', '/api/ai-sources');
+          case 'cloud.aiSources': {
+            const hit = readCache.peekFresh('cloud.aiSources');
+            if (hit !== undefined) return hit;
+            return inFlight.dedupe('cloud.aiSources', async () => {
+              const res = await request('GET', '/api/ai-sources');
+              readCache.set('cloud.aiSources', res, 30_000);
+              return res;
+            });
+          }
           case 'cloud.usage':
             return request('GET', '/api/usage');
           case 'cloud.members':
@@ -1120,7 +1153,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             );
           }
           case 'google.state':
-            return request('GET', '/api/google');
+            return inFlight.dedupe('google.state', () => request('GET', '/api/google'));
           case 'google.connect':
             return request<{ url: string }>('POST', '/api/google/connect', {
               services: Array.isArray(input.services) ? input.services : [],
@@ -1194,19 +1227,20 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.time === 'string' ? { time: input.time } : {}),
               ...(input.remembered === false ? { remembered: false } : {}),
             });
-          case 'schedule.list': {
-            const listed = await request<{ tasks: ScheduledTask[]; runs: GatewayScheduledRun[] }>(
-              'GET',
-              '/api/schedules',
-            );
-            return {
-              tasks: listed.tasks,
-              runs: listed.runs.map(({ workspaceId, sessionId, runId: _runId, ...run }): ScheduledRun => ({
-                ...run,
-                ...(sessionId ? { conversation: conversationId(workspaceId, sessionId) } : {}),
-              })),
-            };
-          }
+          case 'schedule.list':
+            return inFlight.dedupe('schedule.list', async () => {
+              const listed = await request<{ tasks: ScheduledTask[]; runs: GatewayScheduledRun[] }>(
+                'GET',
+                '/api/schedules',
+              );
+              return {
+                tasks: listed.tasks,
+                runs: listed.runs.map(({ workspaceId, sessionId, runId: _runId, ...run }): ScheduledRun => ({
+                  ...run,
+                  ...(sessionId ? { conversation: conversationId(workspaceId, sessionId) } : {}),
+                })),
+              };
+            });
           case 'schedule.save':
             return request<ScheduledTask>('POST', '/api/schedules', {
               ...(isTaskId(input.id) ? { id: input.id } : {}),
@@ -1278,9 +1312,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return check.review ? { review: check.review, reviewed_at: check.reviewedAt } : null;
           }
           case 'knowledge.list':
-            return request('GET', '/api/knowledge');
+            return inFlight.dedupe('knowledge.list', () => request('GET', '/api/knowledge'));
           case 'learning.list':
-            return request('GET', '/api/learning');
+            return inFlight.dedupe('learning.list', () => request('GET', '/api/learning'));
           case 'learning.create':
             return request('POST', '/api/learning', {
               kind: input.kind ?? 'preference',
