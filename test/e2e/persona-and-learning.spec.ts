@@ -4,24 +4,26 @@ const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
 const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
 
-function credential(subject = 'e2e-employee') {
+function credential(subject: string, email: string) {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${part({ alg: 'RS256' })}.${part({
     sub: subject,
-    email: 'e2e@step.example',
+    email,
     name: 'E2E Staff',
     exp: Math.floor(Date.now() / 1000) + 3600,
   })}.synthetic`;
 }
 
-async function signInDark(page: Page) {
+async function signInDark(page: Page, isMobile: boolean) {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript(() => {
     window.localStorage.setItem('step-theme', 'dark');
   });
+  const subject = isMobile ? 'e2e-persona-mobile' : 'e2e-persona-desktop';
+  const email = 'e2e@step.example';
   const res = await page.request.post(`${GATEWAY}/api/auth/session`, {
     headers: { Origin: APP, 'X-Step-Request': '1' },
-    data: { credential: credential() },
+    data: { credential: credential(subject, email) },
   });
   expect(res.ok()).toBe(true);
 }
@@ -30,7 +32,7 @@ test('Persona persistence + adapted home greeting + governed learning approval/r
   page,
   isMobile,
 }) => {
-  await signInDark(page);
+  await signInDark(page, isMobile);
 
   // Seed one distinct pending proposal per viewport so parallel Desktop/Mobile workers never collide
   const pendingTitle = isMobile ? 'สรุปประเด็นสำคัญ (มือถือ)' : 'รูปแบบสรุปเอกสารองค์กร';
@@ -61,7 +63,8 @@ test('Persona persistence + adapted home greeting + governed learning approval/r
 
   // Reload to confirm persistence & check adapted home greeting
   await page.goto(APP, { waitUntil: 'networkidle' });
-  await expect(page.getByText(/สวัสดีเจ้า คุณต้น · น้องเหนือ/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('สวัสดีครับ คุณต้น')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('ผู้ช่วย น้องเหนือ · สำเนียงภาษาเหนือ')).toBeVisible({ timeout: 10_000 });
 
   // Open Memory & Governed Learning page, switch to learning tab
   await page.goto(`${APP}/memory`, { waitUntil: 'networkidle' });

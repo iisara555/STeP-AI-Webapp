@@ -39,7 +39,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
     <>
       <div className="page-heading">
         <div>
-          <h1>ความจำและการเรียนรู้ของผู้ช่วย</h1>
+          <h1>ความจำ</h1>
           <p>
             {cloud
               ? 'แก้ไข อนุมัติ หรือย้อนกลับได้เสมอ ใช้กับงานของคุณที่เกี่ยวข้อง'

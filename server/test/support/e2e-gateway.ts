@@ -439,6 +439,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  const personaActor = ['e2e-persona-desktop', 'e2e-persona-mobile'].indexOf(claims.sub);
+  if (personaActor >= 0)
+    return { userId: `g9000000000000000002${personaActor}`, email: 'e2e@step.example', admin: false };
   // A brand-new person each, for the first-time tour (no one else uses these accounts).
   const tourActor = /^e2e-tour-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
   if (tourActor) return { userId: `g9tour-${tourActor}`, email: 'e2e@step.example', admin: false };
@@ -516,6 +519,8 @@ for (const userId of [
   'g90000000000000000002',
   'g90000000000000000003',
   ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
+  'g90000000000000000020',
+  'g90000000000000000021',
 ])
   await onboarding.seeTour(userId, 1000);
 // The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
