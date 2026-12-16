@@ -34,7 +34,7 @@ import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
-import { Chat, type PreparedText } from './Chat.tsx';
+import { Chat, type ChatSessionRead, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
 import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
@@ -68,18 +68,20 @@ import {
 export type { Page } from './routes.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
 import { DraftBook } from './drafts.ts';
+import { createChatViewCache } from './ram-cache.ts';
+import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
-// Tool pages load on first open, so the first screen does not wait for the Desktop reference or Word export.
-const Documents = lazy(() => import('./Documents.tsx').then((m) => ({ default: m.Documents })));
-const Memories = lazy(() => import('./Memories.tsx').then((m) => ({ default: m.Memories })));
-const ReceiptView = lazy(() => import('./ReceiptView.tsx').then((m) => ({ default: m.ReceiptView })));
-const SettingsView = lazy(() => import('./SettingsView.tsx').then((m) => ({ default: m.SettingsView })));
-const SkillsHub = lazy(() => import('./SkillsHub.tsx').then((m) => ({ default: m.SkillsHub })));
-const DocumentTools = lazy(() => import('./DocumentTools.tsx').then((m) => ({ default: m.DocumentTools })));
-const MediaStudio = lazy(() => import('./MediaStudio.tsx').then((m) => ({ default: m.MediaStudio })));
-const Help = lazy(() => import('./Help.tsx').then((m) => ({ default: m.Help })));
-const Schedules = lazy(() => import('./Schedules.tsx').then((m) => ({ default: m.Schedules })));
-const History = lazy(() => import('./History.tsx').then((m) => ({ default: m.History })));
+// Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
+const Documents = lazy(pageLoaders.documents);
+const Memories = lazy(pageLoaders.memory);
+const ReceiptView = lazy(pageLoaders.receipt);
+const SettingsView = lazy(pageLoaders.settings);
+const SkillsHub = lazy(pageLoaders.skills);
+const DocumentTools = lazy(pageLoaders['document-tools']);
+const MediaStudio = lazy(pageLoaders.media);
+const Help = lazy(pageLoaders.help);
+const Schedules = lazy(pageLoaders.schedules);
+const History = lazy(pageLoaders.history);
 export interface ViewProps {
   host: Host;
   data: Snapshot;
@@ -232,11 +234,16 @@ export function App() {
   const authenticatedUser = useRef('');
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
+  const chatCache = useMemo(
+    () => createChatViewCache<ChatSessionRead>(),
+    [host, tenant, authGeneration, data?.user.id],
+  );
   const draftScope = useRef(drafts);
   draftScope.current = drafts;
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
+  useEffect(() => () => chatCache.clear(), [chatCache]);
   // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
   useEffect(() => {
     if (!gateway || !data?.user.id) return;
@@ -582,6 +589,10 @@ export function App() {
     setAssistantOpen(false);
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
+  useEffect(() => {
+    if (!signedIn || !data) return;
+    return prefetchCommonPages();
+  }, [signedIn, data]);
   const assistantCount = assistant.state
     ? assistant.state.inQuietHours
       ? 0
@@ -686,6 +697,7 @@ export function App() {
     setSignedIn(false);
     epoch.current++;
     drafts.clear();
+    chatCache.clear();
     setDiscardAction(null);
     setLoading(true);
     setData(null);
@@ -1068,6 +1080,7 @@ export function App() {
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
                   drafts={drafts}
+                  viewCache={chatCache}
                   onSkill={setSkill}
                   onOpenPage={changePage}
                   onReport={intake ? setReport : undefined}
@@ -1107,6 +1120,7 @@ export function App() {
                     protectDrafts(() => {
                       epoch.current++;
                       drafts.clear();
+                      chatCache.clear();
                       setSession(null);
                       setSettingsTab('profile');
                       setTenant(id);

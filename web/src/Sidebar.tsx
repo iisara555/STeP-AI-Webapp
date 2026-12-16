@@ -31,6 +31,7 @@ import {
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import { Avatar, BrandSymbol } from './components.tsx';
 import type { Page } from './App.tsx';
+import { prefetchPage } from './page-loaders.ts';
 import { useReducedMotion } from './reduced-motion.ts';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import { hasDraft } from './drafts.ts';
@@ -265,6 +266,8 @@ export function Sidebar({
               data-tour={t.id}
               className={page === t.id ? 'nav-active' : ''}
               aria-current={page === t.id ? 'page' : undefined}
+              onPointerEnter={() => prefetchPage(t.id)}
+              onFocus={() => prefetchPage(t.id)}
               onClick={() => onPage(t.id)}
             >
               <t.icon size={17} />
@@ -410,6 +413,8 @@ export function Sidebar({
             aria-current={page === 'settings' ? 'page' : undefined}
             aria-label="การตั้งค่า"
             title="การตั้งค่า"
+            onPointerEnter={() => prefetchPage('settings')}
+            onFocus={() => prefetchPage('settings')}
             onClick={() => onPage('settings')}
           >
             <SlidersHorizontal size={18} />
@@ -429,6 +434,7 @@ function RailButton({
   className = '',
   tour,
   current,
+  onPrefetch,
   onClick,
 }: {
   icon: AnimatedIcon;
@@ -439,11 +445,15 @@ function RailButton({
   /** Marks the button for the first-time tour. */
   tour?: string;
   current?: boolean;
+  onPrefetch?: () => void;
   onClick: () => void;
 }) {
   const reduced = useReducedMotion();
   const icon = useRef<Handle>(null);
-  const start = () => !reduced && icon.current?.startAnimation();
+  const start = () => {
+    onPrefetch?.();
+    if (!reduced) icon.current?.startAnimation();
+  };
   const stop = () => icon.current?.stopAnimation();
   return (
     <button
@@ -509,6 +519,7 @@ export function SidebarRail({
               label={t.label}
               tour={t.id}
               current={page === t.id}
+              onPrefetch={() => prefetchPage(t.id)}
               onClick={() => onPage(t.id)}
             />
           ))}
@@ -521,6 +532,7 @@ export function SidebarRail({
             size={18}
             label="การตั้งค่า"
             current={page === 'settings'}
+            onPrefetch={() => prefetchPage('settings')}
             onClick={() => onPage('settings')}
           />
         )}
@@ -528,6 +540,8 @@ export function SidebarRail({
           className="rail-profile"
           aria-label={'บัญชีของฉัน · ' + profile.name}
           title={profile.name}
+          onPointerEnter={() => prefetchPage('settings')}
+          onFocus={() => prefetchPage('settings')}
           onClick={() => onPage('settings')}
         >
           <Avatar id={profile.avatar} picture={profile.picture} fallback={profile.initial} />

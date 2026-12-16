@@ -1,0 +1,104 @@
+/**
+ * Bounded in-memory LRU + TTL cache strictly in JS heap (RAM only).
+ * Never persists to localStorage, sessionStorage, IndexedDB, or CacheStorage so sign-out/401 wipes everything.
+ */
+export class RamCache<V> {
+  private readonly maxEntries: number;
+  private readonly defaultTtlMs: number;
+  private readonly entries = new Map<string, { value: V; expiresAt: number }>();
+
+  constructor(options?: { maxEntries?: number; ttlMs?: number }) {
+    this.maxEntries = Math.max(1, options?.maxEntries ?? 30);
+    this.defaultTtlMs = Math.max(0, options?.ttlMs ?? 30_000);
+  }
+
+  /** Returns the cached entry and whether its TTL is still fresh, promoting it as most-recently-used. */
+  get(key: string): { value: V; fresh: boolean } | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return { value: entry.value, fresh: Date.now() <= entry.expiresAt };
+  }
+
+  /** Returns the cached value only when still within its TTL. */
+  peekFresh(key: string): V | undefined {
+    const hit = this.get(key);
+    return hit?.fresh ? hit.value : undefined;
+  }
+
+  set(key: string, value: V, ttlMs = this.defaultTtlMs): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, { value, expiresAt: Date.now() + Math.max(0, ttlMs) });
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+
+  deletePrefix(prefix: string): void {
+    for (const key of this.entries.keys()) {
+      if (key.startsWith(prefix)) this.entries.delete(key);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+}
+
+/** Coalesces concurrent identical in-flight async reads so rapid clicks/tabs do not duplicate requests. */
+export class InFlightMap {
+  private readonly pending = new Map<string, Promise<unknown>>();
+
+  dedupe<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const existing = this.pending.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const promise = fn().finally(() => {
+      if (this.pending.get(key) === promise) this.pending.delete(key);
+    });
+    this.pending.set(key, promise);
+    return promise;
+  }
+
+  clear(): void {
+    this.pending.clear();
+  }
+
+  get size(): number {
+    return this.pending.size;
+  }
+}
+
+/** App-scoped RAM cache for Chat state so returning from other pages renders at 0ms without keeping hidden DOM. */
+export type ChatViewCache<TSessionRead = unknown> = {
+  sessions: RamCache<TSessionRead>;
+  unsent: Map<string, string>;
+  scrollTop: Map<string, number>;
+  clear: () => void;
+};
+
+export function createChatViewCache<TSessionRead = unknown>(): ChatViewCache<TSessionRead> {
+  const sessions = new RamCache<TSessionRead>({ maxEntries: 25, ttlMs: 60_000 });
+  const unsent = new Map<string, string>();
+  const scrollTop = new Map<string, number>();
+  return {
+    sessions,
+    unsent,
+    scrollTop,
+    clear() {
+      sessions.clear();
+      unsent.clear();
+      scrollTop.clear();
+    },
+  };
+}
