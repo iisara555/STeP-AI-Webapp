@@ -74,3 +74,63 @@ test('Antigravity deep-dark zones render with distinct surfaces and mobile back/
     await expect(page).toHaveURL(/\/settings/);
   }
 });
+
+test('dark-mode user question bubble wraps only the text pill without an outer full-width bar', async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('step-theme', 'dark');
+  });
+
+  await page.goto('/?demo=1');
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(composer).toBeVisible({ timeout: 20_000 });
+
+  await composer.fill('ทดลองอีกรอบ');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+
+  const startWorkBtn = page.getByRole('button', { name: 'เริ่มงาน', exact: true });
+  if (await startWorkBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await startWorkBtn.click();
+  }
+
+  const body = page.locator('.message.user .message-body').first();
+  await expect(body).toBeVisible({ timeout: 10_000 });
+
+  const metrics = await page.evaluate(() => {
+    const outer = document.querySelector('.message.user');
+    const inner = document.querySelector('.message.user .message-body');
+    if (!outer || !inner) return null;
+    const outerStyle = getComputedStyle(outer);
+    const innerStyle = getComputedStyle(inner);
+    const outerRect = outer.getBoundingClientRect();
+    const innerRect = inner.getBoundingClientRect();
+    return {
+      outerBg: outerStyle.backgroundColor,
+      outerBorderTopWidth: outerStyle.borderTopWidth,
+      innerBg: innerStyle.backgroundColor,
+      innerBorderTopWidth: innerStyle.borderTopWidth,
+      innerBorderTopColor: innerStyle.borderTopColor,
+      outerWidth: outerRect.width,
+      innerWidth: innerRect.width,
+      rightAlignedDelta: Math.abs(outerRect.right - innerRect.right),
+    };
+  });
+
+  expect(metrics).not.toBeNull();
+  expect(metrics!.outerBg).toBe('rgba(0, 0, 0, 0)');
+  expect(metrics!.outerBorderTopWidth).toBe('0px');
+  expect(metrics!.innerBg).toBe('rgb(24, 28, 37)');
+  expect(metrics!.innerBorderTopWidth).toBe('1px');
+  expect(metrics!.innerBorderTopColor).toBe('rgb(38, 44, 57)');
+  expect(metrics!.innerWidth).toBeLessThan(metrics!.outerWidth * 0.7);
+  expect(metrics!.rightAlignedDelta).toBeLessThanOrEqual(2);
+
+  if (process.env.STEP_AUDIT_SHOT_DIR) {
+    const variant = testInfo.project.name === 'desktop' ? 'desktop' : 'mobile';
+    await page.screenshot({
+      path: `${process.env.STEP_AUDIT_SHOT_DIR}/dark-user-bubble-fixed-${variant}.png`,
+      fullPage: false,
+    });
+  }
+});

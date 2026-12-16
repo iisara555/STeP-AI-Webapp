@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-16 · แก้แถบสี่เหลี่ยมเต็มความกว้างหลังข้อความคำถามในธีมมืด
+
+- **สาเหตุและแนวทางแก้ (`web/src/zones-dark.css`):** Selector สำหรับธีมมืด (`[data-theme='dark']` และ `@media (prefers-color-scheme: dark)` `[data-theme='system']`) เคยใส่ `background: #181c25` และ `border` บน `.message.user` (กรอบนอกกว้าง `86%`) แทน `.message.user .message-body` (`width: fit-content`) จึงเกิดแถบยาวด้านหลังกล่องคำถาม ตอนนี้ย้ายสไตล์ไปที่ `.message.user .message-body` ทั้งสองจุดแล้ว
+- **การทดสอบ:** เพิ่ม regression check ใน `test/e2e/dark-zones-mobile-nav.spec.ts` เพื่อตรวจว่า `.message.user` ไม่มีพื้นหลัง/เส้นขอบภายนอก และ `.message.user .message-body` แสดงเป็นกล่องข้อความกระชับชิดขวาทั้ง Desktop และมือถือ
+
 ## 2026-12-16 · ระบบ Cache สลับหน้าเร็วแบบปลอดภัยใน RAM (ChatViewCache + SWR + Prefetch)
 
 - **App-scoped `ChatViewCache` (`web/src/ram-cache.ts`, `web/src/App.tsx`, `web/src/Chat.tsx`):** แคชผล `session.read` (สูงสุด 25 งานล่าสุด), ข้อความที่พิมพ์ค้าง (`unsent`), และตำแหน่ง scroll (`scrollTop`) ไว้ใน JS heap ระดับ `App` โดยยัง unmount `<Chat>` เมื่อสลับไปหน้าอื่น (ไม่มี hidden DOM กวนโฟกัส/test) พอกลับมาหน้าแชตจะ hydrate ข้อความและสถานะบน Frame 0 ทันทีแล้วรีเฟรชข้อมูลล่าสุดจาก Server เบื้องหลัง (SWR) และล้างแคชทั้งหมดทันทีเมื่อออกจากระบบ เปลี่ยน workspace/tenant หรือพบ `401`
