@@ -28,6 +28,7 @@ import {
   DraftVersionRef,
   MessageFeedback,
   ChatNotesSave,
+  PlanTaskComment,
   ProviderGrant,
   SessionRef,
   type AskResult,
@@ -100,6 +101,7 @@ const sendPlan = (sessionId: string, plan: PlanView | null) => {
 };
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const runAllowWeb = new AsyncLocalStorage<boolean>();
+const runPlanWorkflow = new AsyncLocalStorage<boolean>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
 // Web stays a client. STEP_WORKSPACE_TOOLS=0 turns it off without a deploy of new code.
@@ -116,6 +118,7 @@ const engine = await createEngine({
           filesDir: join(dir, 'files'),
           ...(browserUrl ? { browserUrl, browserToken: () => grant?.browserToken } : {}),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
+          inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&
             runSource.getStore() !== 'local' &&
@@ -399,11 +402,13 @@ const methods: Record<string, (params: unknown) => unknown> = {
       aiSource = 'organization',
       images,
       continuePlan,
+      workflow,
       allowWeb = true,
     } = AskInput.parse(params);
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
     if (images && scheduled) throw new Error('INVALID_INPUT');
+    if (workflow === 'plan' && (continuePlan || scheduled)) throw new Error('INVALID_INPUT');
     const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
@@ -479,6 +484,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
         );
       };
       const afterAnswer = async () => {
+        if (workflow === 'plan') return;
         const now = engine.store.session(id);
         // A plan approved in this answer goes on by itself; an older plan waits for the employee's "ทำต่อ".
         if (
@@ -493,21 +499,28 @@ const methods: Record<string, (params: unknown) => unknown> = {
       const run = async () =>
         continuePlan
           ? carryOutPlan()
-          : scheduled
-            ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
-              engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
-                draftOnly: true,
-                allowKnowledge: true,
-              })
-            : drafting
-              ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
-                  ...(documentTool ? { documentTool } : {}),
+          : workflow === 'plan'
+            ? runPlanWorkflow.run(true, () =>
+                engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], {
+                  workflow: 'plan',
                   ...(images ? { images } : {}),
+                }),
+              )
+            : scheduled
+              ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
+                engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
+                  draftOnly: true,
+                  allowKnowledge: true,
                 })
-              : images
-                ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
-                  engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
-                : engine.work.run(id, text, sourceText, true, skill, 'chat');
+              : drafting
+                ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
+                    ...(documentTool ? { documentTool } : {}),
+                    ...(images ? { images } : {}),
+                  })
+                : images
+                  ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
+                    engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
+                  : engine.work.run(id, text, sourceText, true, skill, 'chat');
       const answerThenPlan = async () => {
         await run();
         runPersonalSkills.delete(id);
@@ -524,13 +537,13 @@ const methods: Record<string, (params: unknown) => unknown> = {
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
       await runAllowWeb.run(allowWeb, async () => {
-        if (publicQuestion) await runWebFirst(run);
+        if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
         else if (google)
           await withGoogle(
             google,
             {
               read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-              ...(scheduled || continuePlan
+              ...(scheduled || continuePlan || workflow === 'plan'
                 ? {}
                 : {
                     gatewayConfirmed: true,
@@ -632,6 +645,46 @@ const methods: Record<string, (params: unknown) => unknown> = {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
     return planView(engine.store.session(sessionId));
+  },
+  approvePlan(params): PlanView {
+    const { sessionId } = SessionRef.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const session = engine.store.session(sessionId);
+    if (!session.workPlan?.tasks?.length) throw new Error('PLAN_REQUIRED');
+    if (!session.workPlan.approvedAt) {
+      session.workPlan = { ...session.workPlan, approvedAt: new Date().toISOString() };
+      engine.store.save(session);
+    }
+    const view = planView(session)!;
+    sendPlan(sessionId, view);
+    return view;
+  },
+  commentPlanTask(params): PlanView {
+    const { sessionId, taskIndex, comment } = PlanTaskComment.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const session = engine.store.session(sessionId);
+    if (!session.workPlan?.tasks?.[taskIndex]) throw new Error('PLAN_TASK_UNKNOWN');
+    const cleaned = comment.trim();
+    let safeComment = '';
+    if (cleaned) {
+      const scan = engine.harness.privacy(cleaned);
+      if (scan.action === 'block-external') throw new Error('PRIVACY_REVIEW_REQUIRED');
+      safeComment = scan.redactedText.trim().slice(0, 500);
+    }
+    const tasks = session.workPlan.tasks.map((task, idx) => {
+      if (idx !== taskIndex) return task;
+      const next = { ...task };
+      if (safeComment) next.comment = safeComment;
+      else delete next.comment;
+      return next;
+    });
+    session.workPlan = { ...session.workPlan, tasks };
+    engine.store.save(session);
+    const view = planView(session)!;
+    sendPlan(sessionId, view);
+    return view;
   },
   draft(params): DraftState {
     const { sessionId } = SessionRef.parse(params);

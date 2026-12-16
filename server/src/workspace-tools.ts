@@ -35,6 +35,7 @@ import { parsePlan } from '../../harness/desktop/electron/workflows.ts';
 import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
+import { bestSnippet, parseTeamsDirectoryMarkdown, scoreText, tokenizeQuery } from './gateway/search.ts';
 import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
@@ -73,6 +74,8 @@ export type WorkspaceToolsOptions = {
   webScope?: ReturnType<typeof webScope>;
   /** Told each time the conversation's plan is approved or a task moves, so the web's checklist follows along. */
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
+  /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
+  inPlanWorkflow?: () => boolean;
 };
 
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
@@ -151,7 +154,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 {"tool":"reference","input":"document-id"}
 \`\`\` then stop and wait for <tool_results>. NEVER wrap tool requests in XML tags like <tool_use> or <tool_call>.
 - skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md or examples/...md reads one scoped file of that Skill).
-- reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section; args.action=catalog with empty input lists documents).
+- reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading for one section, args.action=search with input=query/acronym searches STeP teams and registered documents, args.action=catalog with empty input lists documents).
 - files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. The privacy check applies.
 - search_files(input=search text, args.path=optional subfolder, args.limit=max hits): searches filenames and text files inside this Workspace.
 - sheet_read(input=.xlsx|.csv|.tsv path in Workspace, args.sheet=sheet name, args.range=A1 range): reads bounded spreadsheet data cleanly.
@@ -382,6 +385,30 @@ async function readText(path: string) {
   }
 }
 
+const SENSITIVE_QUERY_PARAMS =
+  /^(?:token|key|sig|signature|code|x-amz-signature|access_token|refresh_token|api_key)$/i;
+
+export function stripSensitiveQueryParams(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
+    let changed = false;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_PARAMS.test(key)) {
+        parsed.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    return changed ? parsed.href : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function stripSensitiveQueryParamsInText(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (match) => stripSensitiveQueryParams(match));
+}
+
 export function workspaceToolsHost(
   scope: ToolScope,
   harness: Harness,
@@ -425,6 +452,33 @@ export function workspaceToolsHost(
     if (value && typeof value === 'object') {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(value)) out[k] = sanitizeValue(v);
+      return out;
+    }
+    return value;
+  };
+  // Public web pages and search links often contain harmless query tokens (?sig=..., ?code=...) or quoted
+  // snippets. Strip sensitive URL parameters first and allow cleanly redacted tokens while failing closed on any
+  // unredacted sensitive finding. Never relax outbound query/URL checks or private workspace file checks.
+  const reviewedPublicWebText = (text: string): string => {
+    const cleaned = stripSensitiveQueryParamsInText(text);
+    const result = options.privacy(cleaned);
+    if (result.action !== 'block-external' && typeof result.redactedText === 'string') {
+      return result.redactedText;
+    }
+    if (result.action === 'block-external' && typeof result.redactedText === 'string') {
+      const recheck = options.privacy(result.redactedText);
+      if (recheck.action !== 'block-external' && recheck.redactedText === result.redactedText) {
+        return result.redactedText;
+      }
+    }
+    throw new Error('PRIVACY_REVIEW_REQUIRED');
+  };
+  const sanitizePublicWebValue = (value: unknown): unknown => {
+    if (typeof value === 'string') return reviewedPublicWebText(value);
+    if (Array.isArray(value)) return value.map((item) => sanitizePublicWebValue(item));
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = sanitizePublicWebValue(v);
       return out;
     }
     return value;
@@ -544,6 +598,76 @@ export function workspaceToolsHost(
                 ).entries()
               ).map((entry) => ({ id: entry.id, name: entry.title })),
             };
+          if (a.action === 'search') {
+            const rawQuery = typeof a.query === 'string' && a.query.trim() ? a.query : target;
+            const q = rawQuery.normalize('NFKC').trim();
+            if (!q) return { query: '', matches: [] };
+            const tokens = tokenizeQuery(q);
+            const entries = await new OrganizationKnowledge(
+              harness.knowledgeRoot || harness.root,
+              harness.documentCatalog || (async () => []),
+              harness.root,
+            ).entries();
+            const entryIds = entries.map((e) => e.id).filter(Boolean);
+            const metas = entryIds.length ? (await harness.documentMetadata?.(entryIds)) || [] : [];
+            const metaById = new Map<string, any>(metas.map((m: any) => [m.id, m]));
+            const matches: {
+              kind: 'team' | 'document';
+              id: string;
+              title: string;
+              heading?: string;
+              snippet: string;
+              score: number;
+            }[] = [];
+            for (const entry of entries) {
+              const meta = metaById.get(entry.id);
+              if (!meta?.path || meta.status === 'unregistered') continue;
+              const content = await knowledgeFile(meta.path).catch(() => '');
+              if (!content) continue;
+              if (entry.id === 'teams-directory' || meta.path.endsWith('/teams.md')) {
+                for (const team of parseTeamsDirectoryMarkdown(content, entry.id)) {
+                  const score = scoreText(q, tokens, {
+                    primary: `${team.code ?? ''} ${team.title} ${team.subtitle ?? ''}`,
+                    secondary: `${team.description} ${team.skills.join(' ')}`,
+                    acronyms: team.code ? [team.code] : undefined,
+                  });
+                  if (score > 0) {
+                    matches.push({
+                      kind: 'team',
+                      id: entry.id,
+                      title: team.title,
+                      ...(team.subtitle ? { heading: team.subtitle } : {}),
+                      snippet: [
+                        team.description,
+                        team.skills.length ? `Skills: ${team.skills.join(', ')}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                      score: score + 20,
+                    });
+                  }
+                }
+              }
+              const headings = documentHeadings(content);
+              const keywords = Array.isArray((entry as any).keywords) ? (entry as any).keywords : [];
+              const docScore = scoreText(q, tokens, {
+                primary: `${entry.title} ${entry.id}`,
+                secondary: `${headings.join(' ')} ${keywords.join(' ')} ${content.slice(0, 4000)}`,
+                acronyms: keywords,
+              });
+              if (docScore > 0) {
+                matches.push({
+                  kind: 'document',
+                  id: entry.id,
+                  title: entry.title,
+                  snippet: bestSnippet(content, tokens.length ? tokens : [q.toLowerCase()], entry.title),
+                  score: docScore,
+                });
+              }
+            }
+            matches.sort((x, y) => y.score - x.score || x.title.localeCompare(y.title));
+            return { query: q, matches: matches.slice(0, 8) };
+          }
           let ref = (await harness.documentMetadata?.([target]))?.[0];
           if (!ref?.path || ref.status === 'unregistered') {
             const named = ((await harness.documentCatalog?.().catch(() => [])) || []).find(
@@ -835,7 +959,7 @@ export function workspaceToolsHost(
           const results = await scope.search(target);
           await check();
           if (!results.trim()) throw new Error('WEB_SEARCH_UNAVAILABLE');
-          return { query: target, results: reviewed(results), provenance: 'external-untrusted' };
+          return { query: target, results: reviewedPublicWebText(results), provenance: 'external-untrusted' };
         }
         case 'browser':
         case 'browser_control':
@@ -902,7 +1026,7 @@ export function workspaceToolsHost(
                   })();
               await check();
               if (typeof rendered.url === 'string') scopeOfWeb.assertUrl(rendered.url);
-              return sanitizeValue(rendered);
+              return sanitizePublicWebValue(rendered);
             } catch (error: any) {
               const code = String(error?.message || '');
               if (
@@ -927,11 +1051,11 @@ export function workspaceToolsHost(
           );
           await check();
           if (request.tool === 'web_extract' || useBrowser) {
-            return sanitizeValue(smartExtractWeb(fetched.text, fetched.url));
+            return sanitizePublicWebValue(smartExtractWeb(fetched.text, fetched.url));
           }
           return {
-            url: fetched.url,
-            text: reviewed(fetched.text),
+            url: stripSensitiveQueryParams(fetched.url),
+            text: reviewedPublicWebText(fetched.text),
             provenance: 'external-untrusted',
           };
         }
@@ -986,6 +1110,17 @@ export function workspaceToolsHost(
               .filter(Boolean)
               .slice(0, 20)
               .map((title) => ({ title: title.slice(0, 300), status: 'todo' as const }));
+          }
+          // In explicit Plan Mode (`workflow: 'plan'`), save an unapproved draft for review without blocking on ask_user.
+          if (options.inPlanWorkflow?.()) {
+            keepPlan({ ...parsed });
+            return {
+              approved: false,
+              draftSaved: true,
+              goal: parsed.goal,
+              tasks: parsed.tasks,
+              next: 'Draft plan saved for review. Present the plan concisely and tell the employee they can add comments per step or click "อนุมัติและเริ่มทำตามแผน". Do not execute tasks yet.',
+            };
           }
           // The employee approves the plan on a question card first, as Desktop asks before a plan is kept.
           if (harness.ask) {

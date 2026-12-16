@@ -8,7 +8,12 @@ export function planView(session: Pick<Session, 'workPlan' | 'longTask'>): PlanV
   const run = session.longTask;
   return {
     goal: plan.goal,
-    tasks: plan.tasks.map((t) => ({ title: t.title, status: t.status, ...(t.note ? { note: t.note } : {}) })),
+    tasks: plan.tasks.map((t) => ({
+      title: t.title,
+      status: t.status,
+      ...(t.note ? { note: t.note } : {}),
+      ...(t.comment ? { comment: t.comment } : {}),
+    })),
     ...(plan.approvedAt ? { approvedAt: plan.approvedAt } : {}),
     ...(run
       ? {

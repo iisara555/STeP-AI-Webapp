@@ -43,6 +43,18 @@ import { useTheme } from './ThemeSelect.tsx';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { exchangeCodeOnce, verifiedIdentity } from './auth.ts';
 import {
+  canStepBack,
+  canStepForward,
+  createHistoryState,
+  currentNavEntry,
+  pushNavEntry,
+  sameNavEntry,
+  stepNavBack,
+  stepNavForward,
+  type NavEntry,
+  type NavHistoryState,
+} from './nav-history.ts';
+import {
   currentRoute,
   loginPath,
   navigate,
@@ -133,6 +145,7 @@ export function App() {
     [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
     [removing, setRemoving] = useState<Conversation | null>(null),
     [report, setReport] = useState<ReportAsk | null>(null),
+    [knowledgeDoc, setKnowledgeDoc] = useState<{ title: string; body: string } | null>(null),
     [intake, setIntake] = useState('');
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
@@ -142,6 +155,10 @@ export function App() {
     // The newest tour this account has seen, kept by the Gateway; undefined until read, null where none is kept.
     [tourSeen, setTourSeen] = useState<number | null>(),
     [historyQuery, setHistoryQuery] = useState('');
+  const [navHistory, setNavHistory] = useState<NavHistoryState>(() =>
+    createHistoryState({ page: routePage(pathname), sessionId: null }),
+  );
+  const navRestoreTarget = useRef<NavEntry | null>(null);
   const [theme, setTheme] = useTheme();
   const zoom = useZoom();
   const isNarrow = useSyncExternalStore(subscribeNarrow, () => narrow.matches);
@@ -465,10 +482,50 @@ export function App() {
     setSession(null);
     setSkill(null);
     setWorkspaceId('');
+    setNavHistory(createHistoryState({ page: 'chat', sessionId: null }));
     if (tenant) setError(null);
   }, [tenant]);
   const workspaces = data?.workspaces.filter((w) => w.tenant_id === tenant) || [];
   const workspace = workspaces.find((w) => w.id === workspaceId) || null;
+  const sessionsForNav = useMemo(
+    () =>
+      data?.sessions.filter(
+        (s) => s.tenant_id === tenant && (!workspace || s.workspace_id === workspace.id),
+      ) || [],
+    [data?.sessions, tenant, workspace],
+  );
+  const currentSessionId = session?.id ?? null;
+  useEffect(() => {
+    if (!signedIn || !data) return;
+    const entry: NavEntry = { page, sessionId: currentSessionId };
+    if (navRestoreTarget.current && sameNavEntry(navRestoreTarget.current, entry)) {
+      navRestoreTarget.current = null;
+      return;
+    }
+    setNavHistory((prev) => pushNavEntry(prev, entry));
+  }, [signedIn, data, page, currentSessionId]);
+  const applyNav = useCallback(
+    (nextState: NavHistoryState) => {
+      const target = currentNavEntry(nextState);
+      if (!target) return;
+      navRestoreTarget.current = target;
+      setNavHistory(nextState);
+      setMobile(false);
+      setSession(target.sessionId ? sessionsForNav.find((s) => s.id === target.sessionId) || null : null);
+      navigate(pagePaths[target.page] + (demo ? '?demo=1' : ''), true);
+    },
+    [sessionsForNav, demo],
+  );
+  const canBack = canStepBack(navHistory);
+  const canForward = canStepForward(navHistory);
+  const goBack = useCallback(() => {
+    if (!canBack) return;
+    applyNav(stepNavBack(navHistory));
+  }, [canBack, navHistory, applyNav]);
+  const goForward = useCallback(() => {
+    if (!canForward) return;
+    applyNav(stepNavForward(navHistory));
+  }, [canForward, navHistory, applyNav]);
   const changePage = (p: Page) => {
     setMobile(false);
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
@@ -493,7 +550,13 @@ export function App() {
     setAssistantOpen(false);
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
-  const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
+  const assistantCount = assistant.state
+    ? assistant.state.inQuietHours
+      ? 0
+      : assistant.state.enabled
+        ? assistant.state.suggestions.length
+        : assistant.state.suggestions.filter((s) => s.source === 'workspace').length
+    : 0;
   const mascotActivity = useMascotActivityMood({
     assistantState: assistant.state,
     assistantBusy: assistant.busy,
@@ -520,7 +583,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'> = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images' | 'workflow'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -870,6 +933,10 @@ export function App() {
         onSidebar={toggleSidebar}
         onMobileMenu={() => setMobile(true)}
         onPalette={() => setPalette(true)}
+        canBack={canBack}
+        canForward={canForward}
+        onBack={goBack}
+        onForward={goForward}
         onFeedback={intake ? () => setReport({}) : undefined}
         presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
@@ -952,6 +1019,14 @@ export function App() {
                       )
                         ? assistant.state.brief
                         : null,
+                    fullBrief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    inQuietHours: assistant.state?.inQuietHours,
                     read: (id) => host.call('assistant.meeting', { id }),
                   }}
                   tasks={sessions}
@@ -1192,10 +1267,16 @@ export function App() {
           data={data}
           tenant={tenant}
           sessions={sessions}
+          host={host}
+          workspaceId={workspace?.id}
           onClose={() => setPalette(false)}
           onNew={newTask}
           onTheme={setTheme}
           onTour={gateway && !demo ? startTour : undefined}
+          onOpenDocument={(doc) => setKnowledgeDoc(doc)}
+          onAskPrompt={(prompt) => {
+            void prepareWork({ title: 'ค้นข้อมูล STeP', draft: '', message: prompt }).catch(fail);
+          }}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');
@@ -1215,6 +1296,30 @@ export function App() {
             setPalette(false);
           }}
         />
+      )}
+      {knowledgeDoc && (
+        <Modal title={knowledgeDoc.title} onClose={() => setKnowledgeDoc(null)}>
+          <div className="knowledge-preview-body">
+            <pre>{knowledgeDoc.body}</pre>
+          </div>
+          <footer>
+            <button onClick={() => setKnowledgeDoc(null)}>ปิด</button>
+            <button
+              className="primary"
+              onClick={() => {
+                const doc = knowledgeDoc;
+                setKnowledgeDoc(null);
+                void prepareWork({
+                  title: doc.title,
+                  draft: '',
+                  message: `ช่วยสรุปและตอบคำถามจากเอกสารองค์กรเรื่อง “${doc.title}”`,
+                }).catch(fail);
+              }}
+            >
+              ถามผู้ช่วยต่อจากเอกสารนี้
+            </button>
+          </footer>
+        </Modal>
       )}
       {dialog === 'update' && (
         <Modal title="อัปเดตแอป" onClose={() => setDialog(null)}>

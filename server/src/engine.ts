@@ -42,6 +42,7 @@ export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: bo
   ] as const)
     policy.features[off] = false;
   policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
+  policy.features.hybridSkillSelection = options.workspaceTools === true;
   // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
   // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
   policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
@@ -72,6 +73,7 @@ export type EngineOptions = {
     fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+    inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
@@ -182,6 +184,7 @@ export async function createEngine({
                 ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
                 ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
+                ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
               }),
           }
         : {}),

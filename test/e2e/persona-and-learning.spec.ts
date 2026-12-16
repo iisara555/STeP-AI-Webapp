@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
-const ARTIFACT_DIR = 'C:\\Users\\Itsara\\.gemini\\antigravity\\brain\\cd2f8387-88b7-43c1-9c7d-ca4629253a69';
+const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
 
 function credential(subject = 'e2e-employee') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -72,9 +72,11 @@ test('Persona persistence + adapted home greeting + governed learning approval/r
   });
   await expect(page.getByText(pendingTitle)).toBeVisible();
 
-  await page.screenshot({
-    path: `${ARTIFACT_DIR}\\${isMobile ? 'pr5-persona-learning-mobile.png' : 'pr5-persona-learning-desktop.png'}`,
-  });
+  if (CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${CAPTURE_DIR}/${isMobile ? 'pr5-persona-learning-mobile.png' : 'pr5-persona-learning-desktop.png'}`,
+    });
+  }
 
   // Approve the seeded pending proposal card specifically -> active, then edit -> revision button appears
   const card = page.locator('article.learning-card').filter({ hasText: pendingTitle }).first();

@@ -107,6 +107,8 @@ export function runtimeSandboxConfig(env: Record<string, string | undefined>) {
   return { sandbox: sandbox as RuntimeSandbox, limits: { memoryMax, cpuQuota, tasksMax } };
 }
 
+const NETWORK_RO_BINDS = ['/etc/resolv.conf', '/etc/hosts', '/etc/nsswitch.conf', '/etc/ssl/certs'] as const;
+
 /**
  * Bubblewrap mounts for one runtime: system and app code read-only, its own Workspace folder writable, nothing else
  * of the data root, no /home. Its own PID namespace hides the Gateway, so /proc/<gateway>/environ is out of reach.
@@ -121,6 +123,7 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec, { shareNet = false } = {}
     '/lib',
     ...(existsSync('/lib64') ? ['/lib64'] : []),
     '/bin',
+    ...(shareNet ? NETWORK_RO_BINDS.filter((path) => existsSync(path)) : []),
     nodeDir,
     resolve(appRoot, 'node_modules'),
     resolve(appRoot, 'server/src'),

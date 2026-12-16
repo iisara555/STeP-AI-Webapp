@@ -889,6 +889,26 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               )
             ).plan;
           }
+          case 'session.plan.approve': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return (
+              await request<{ plan: WorkPlanView }>(
+                'POST',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan/approve`,
+              )
+            ).plan;
+          }
+          case 'session.plan.comment': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const taskIndex = Number(input.taskIndex);
+            return (
+              await request<{ plan: WorkPlanView }>(
+                'PATCH',
+                `/api/workspaces/${workspaceId}/conversations/${sessionId}/plan/tasks/${taskIndex}`,
+                { comment: String(input.comment ?? '') },
+              )
+            ).plan;
+          }
           case 'session.notes': {
             const { workspaceId, sessionId } = splitConversation(input.id);
             return request<ChatNotebook>(
@@ -1113,6 +1133,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('PUT', '/api/assistant', {
               enabled: input.enabled,
               ...(input.automations ? { automations: input.automations } : {}),
+              ...(input.quietHours ? { quietHours: input.quietHours } : {}),
             });
           case 'assistant.run':
             return request('POST', '/api/assistant/run');
@@ -1123,6 +1144,34 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
+          case 'assistant.snooze':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/snooze`, {
+              preset: input.preset === '1h' || input.preset === 'tomorrow' ? input.preset : '15m',
+            });
+          case 'assistant.mute':
+            return request('POST', '/api/assistant/mutes', {
+              type: input.type === 'sender' ? 'sender' : 'topic',
+              value: String(input.value ?? ''),
+              ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
+            });
+          case 'assistant.unmute':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('DELETE', `/api/assistant/mutes/${input.id}`);
+          case 'assistant.addFollowUp':
+            return request('POST', '/api/assistant/followups', {
+              title: String(input.title ?? ''),
+              ...(typeof input.waitingOn === 'string' && input.waitingOn.trim()
+                ? { waitingOn: input.waitingOn.trim() }
+                : {}),
+              ...(typeof input.afterHours === 'number' ? { afterHours: input.afterHours } : {}),
+              ...(typeof input.sourceKind === 'string' ? { sourceKind: input.sourceKind } : {}),
+              ...(typeof input.workspaceId === 'string' ? { workspaceId: input.workspaceId } : {}),
+              ...(typeof input.sessionId === 'string' ? { sessionId: input.sessionId } : {}),
+            });
+          case 'assistant.resolveFollowUp':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/followups/${input.id}/resolve`);
           case 'onboarding.state':
             return request('GET', '/api/onboarding');
           case 'onboarding.seen':
@@ -1251,6 +1300,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('DELETE', `/api/learning/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'knowledge.read':
             return request('GET', `/api/knowledge/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'search.query': {
+            const params = new URLSearchParams({ q: String(input.q ?? '') });
+            if (typeof input.workspaceId === 'string' && input.workspaceId)
+              params.set('workspaceId', input.workspaceId);
+            if (typeof input.limit === 'number') params.set('limit', String(input.limit));
+            return request('GET', `/api/search?${params.toString()}`);
+          }
           case 'knowledge.refresh':
             return request('POST', '/api/knowledge/refresh', {});
           case 'knowledge.reset':
@@ -1503,6 +1559,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),
+                ...(input.workflow === 'plan' || input.workflow === 'execute'
+                  ? { workflow: input.workflow }
+                  : {}),
               },
               // Pictures of a scanned PDF can be several megabytes on a slow connection.
               pictures ? 120_000 : undefined,
@@ -1613,6 +1672,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             await request('POST', `/api/workspaces/${workspaceId}/runs/${id}/cancel`);
             return { ok: true };
           }
+          case 'push.config':
+            return request('GET', '/api/push/config');
+          case 'push.subscribe':
+            return request('POST', '/api/push/subscriptions', {
+              endpoint: input.endpoint,
+              keys: input.keys,
+              ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
+            });
+          case 'push.preferences':
+            return request('PATCH', '/api/push/preferences', input);
+          case 'push.unsubscribe':
+            return request(
+              'DELETE',
+              '/api/push/subscriptions',
+              input.endpoint ? { endpoint: input.endpoint } : {},
+            );
+          case 'push.test':
+            return request('POST', '/api/push/test', {});
           default:
             throw new ApiError('CLOUD_NOT_AVAILABLE');
         }

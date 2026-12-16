@@ -19,6 +19,7 @@ import { MemoryStore } from '../../src/gateway/memories.ts';
 import { LearningStore } from '../../src/gateway/learning.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
+import { PushService } from '../../src/gateway/push.ts';
 import { GreetingService } from '../../src/gateway/greetings.ts';
 import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
@@ -182,6 +183,30 @@ function scriptedDriver(): RuntimeDriver {
             };
           }
           if (method === 'plan') return plans.get(params.sessionId) ?? null;
+          if (method === 'approvePlan') {
+            const current = plans.get(params.sessionId) as any;
+            if (!current?.tasks?.length) throw new Error('PLAN_REQUIRED');
+            const nextPlan = { ...current, approvedAt: current.approvedAt || new Date().toISOString() };
+            plans.set(params.sessionId, nextPlan);
+            emit({ sessionId: params.sessionId, type: 'plan', plan: nextPlan } as any);
+            return nextPlan;
+          }
+          if (method === 'commentPlanTask') {
+            const current = plans.get(params.sessionId) as any;
+            if (!current?.tasks?.[params.taskIndex]) throw new Error('PLAN_TASK_UNKNOWN');
+            const comment = String(params.comment || '').trim();
+            const tasks = current.tasks.map((t: any, i: number) => {
+              if (i !== params.taskIndex) return t;
+              const copy = { ...t };
+              if (comment) copy.comment = comment;
+              else delete copy.comment;
+              return copy;
+            });
+            const nextPlan = { ...current, tasks };
+            plans.set(params.sessionId, nextPlan);
+            emit({ sessionId: params.sessionId, type: 'plan', plan: nextPlan } as any);
+            return nextPlan;
+          }
           if (method === 'chatNotes' || method === 'chatNotesSave') {
             if (method === 'chatNotesSave')
               notebooks.set(
@@ -212,6 +237,23 @@ function scriptedDriver(): RuntimeDriver {
             const started = Date.now();
             // An approved plan the AI could not finish in one request (phase 4 of the long-chat plan), then carried on
             // with "ทำต่อตามแผน" (continuePlan): no new message, the checklist follows the plan events.
+            if (params.workflow === 'plan') {
+              const plan = {
+                goal: params.text.slice(0, 80) || 'วางแผนงานสังเคราะห์',
+                tasks: [
+                  { title: 'สำรวจข้อมูลและเอกสารอ้างอิงที่เกี่ยวข้อง', status: 'todo' as const },
+                  { title: 'สรุปข้อเสนอและร่างเอกสารฉบับแรก', status: 'todo' as const },
+                  { title: 'ตรวจสอบความถูกต้องก่อนอนุมัติส่งต่อ (ผู้มีอำนาจ)', status: 'todo' as const },
+                ],
+              };
+              plans.set(params.sessionId, plan);
+              emit({ sessionId: params.sessionId, type: 'plan', plan } as any);
+              const answer =
+                'ร่างแผนงาน 3 ขั้นตอนให้ตรวจสอบแล้ว สามารถเพิ่มหมายเหตุในแต่ละข้อหรือกด "อนุมัติและเริ่มทำตามแผน" ได้ทันทีครับ';
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             if (params.continuePlan || String(params.text || '').includes('__E2E_PLAN__')) {
               if (params.continuePlan) conversation.messages.pop();
               const finished = Boolean(params.continuePlan);
@@ -557,6 +599,11 @@ createGateway({
   learning,
   greetings,
   profiles,
+  push: new PushService({
+    dataRoot,
+    audit,
+    fetcher: async () => new Response('', { status: 201 }),
+  }),
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
   // was attached, so the browser check can see what was sent.
   feedback: new FeedbackService({

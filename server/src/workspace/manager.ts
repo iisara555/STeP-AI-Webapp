@@ -12,6 +12,7 @@ import {
   DraftVersionRef,
   MessageFeedback,
   ChatNotesSave,
+  PlanTaskComment,
   newWorkspaceId,
   ProviderGrant,
   parse,
@@ -406,6 +407,20 @@ export class RuntimeManager {
     const saved = await this.saved(actor, workspaceId, ref.sessionId, 'plan');
     if (saved !== undefined) return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
+  }
+
+  async approvePlan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('approvePlan', ref));
+  }
+
+  async commentPlanTask(
+    actor: string,
+    workspaceId: string,
+    params: z.infer<typeof PlanTaskComment>,
+  ): Promise<PlanView> {
+    const checked = parse(PlanTaskComment, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('commentPlanTask', checked));
   }
 
   async draft(actor: string, workspaceId: string, sessionId: string): Promise<DraftState> {

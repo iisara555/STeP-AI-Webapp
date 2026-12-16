@@ -153,6 +153,7 @@ test('HTTP /api/learning enforces per-user isolation and POST runs attach active
       authenticate,
       audit: (e) => audit.push(e),
       origin: 'https://step.example',
+      heartbeatMs: 60_000,
       learning,
       profiles,
     });
@@ -196,15 +197,18 @@ test('HTTP /api/learning enforces per-user isolation and POST runs attach active
       for (let i = 0; i < 20 && runtime.asks.length === 0; i++) {
         await new Promise((r) => setTimeout(r, 25));
       }
-      const askCall = runtime.asks.at(-1) as { lessons?: { id: string }[] } | undefined;
+      const askCall = runtime.asks.at(-1) as { sessionId?: string; lessons?: { id: string }[] } | undefined;
       assert.ok(askCall);
       assert.ok(askCall.lessons?.some((l) => l.id === lesson.id));
+      runtime.answer(String(askCall.sessionId ?? 'c1'), 'รับทราบครับ');
       const aliceList = (await (
         await fetch(`${base}/api/learning`, { headers: { Authorization: 'Bearer alice' } })
       ).json()) as { pendingCount: number; activeCount: number };
       assert.equal(aliceList.activeCount, 1);
       assert.equal(aliceList.pendingCount, 1);
     } finally {
+      await manager.shutdown();
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {

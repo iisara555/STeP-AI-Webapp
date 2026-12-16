@@ -25,6 +25,7 @@ import {
   Download,
   FileAudio,
   FileText,
+  ListChecks,
   LoaderCircle,
   Mic,
   Paperclip,
@@ -116,6 +117,7 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
   const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
+import { DraftHintBar } from './DraftHintBar.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
@@ -142,6 +144,8 @@ export type PreparedText = {
   documentTool?: string;
   /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
   images?: VisionImage[];
+  /** Explicit workflow (`plan` drafts and holds for employee approval before execution). */
+  workflow?: 'plan' | 'execute';
 };
 /** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
 const trailingSkillToken = (value: string) => {
@@ -292,6 +296,7 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
+  const [planMode, setPlanMode] = useState(false);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
@@ -522,6 +527,7 @@ export function Chat({
               hasAnswer: false,
               source: handoff.aiSource,
               images: handoff.images,
+              workflow: handoff.workflow,
             });
           } else void preview(id, handoff.text, handoff.documents || []);
         }
@@ -744,8 +750,8 @@ export function Chat({
       if (current()) setAttaching(false);
     }
   };
-  const request = () =>
-    attached.length ? `${text.trim()}\n\nไฟล์แนบ: ${attached.map((f) => f.name).join(', ')}` : text;
+  const request = (base = text) =>
+    attached.length ? `${base.trim()}\n\nไฟล์แนบ: ${attached.map((f) => f.name).join(', ')}` : base;
   const visibleDocs = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
@@ -780,7 +786,16 @@ export function Chat({
   const send = async () => {
     if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
       return;
-    if (!attached.length && !documents.length && !skill && guide.ask(text)) {
+    const slashPlan = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim());
+    if (slashPlan && !slashPlan[1]?.trim()) {
+      setPlanMode(true);
+      setText('');
+      composer.current?.focus();
+      return;
+    }
+    const workflow = cloud && (planMode || Boolean(slashPlan)) ? 'plan' : undefined;
+    const rawBody = slashPlan ? (slashPlan[1] || '').trim() : text;
+    if (!attached.length && !documents.length && !skill && !workflow && guide.ask(rawBody)) {
       setText('');
       return;
     }
@@ -797,23 +812,35 @@ export function Chat({
       }
       setBusy(false);
     }
+    const body = request(rawBody);
     if (session)
-      return images.length
-        ? submit(request(), { id: session.id, documentIds: documents, images })
-        : preview(session.id, request(), documents);
+      return images.length || workflow
+        ? submit(body, {
+            id: session.id,
+            documentIds: documents,
+            ...(images.length ? { images } : {}),
+            workflow,
+          })
+        : preview(session.id, body, documents);
     setBusy(true);
     if (cloud)
       setPending({
         id: 'pending',
         role: 'user',
-        body: request(),
+        body,
         sources: [],
         created_at: new Date().toISOString(),
       });
     try {
       await onPrepare(
-        { title: titleFrom(text), draft: '', message: request(), skillKey: skill?.skill_key },
-        { submit: true, documents, aiSource, ...(images.length ? { images } : {}) },
+        { title: titleFrom(rawBody), draft: '', message: body, skillKey: skill?.skill_key },
+        {
+          submit: true,
+          documents,
+          aiSource,
+          ...(images.length ? { images } : {}),
+          ...(workflow ? { workflow } : {}),
+        },
       );
     } catch (e) {
       setPending(null);
@@ -833,6 +860,7 @@ export function Chat({
       hasAnswer = messages.some((m) => m.role === 'assistant'),
       images,
       continuePlan,
+      workflow,
     }: {
       id?: string;
       documentIds?: string[];
@@ -843,6 +871,7 @@ export function Chat({
       images?: VisionImage[];
       /** Carry on with the approved plan's open tasks instead of a new request. */
       continuePlan?: boolean;
+      workflow?: 'plan' | 'execute';
     } = {},
   ) => {
     if (!id) return;
@@ -864,6 +893,7 @@ export function Chat({
         ...(cloud ? { aiSource: source } : { googleConsent }),
         ...(cloud && images?.length ? { images } : {}),
         ...(cloud && continuePlan ? { continuePlan: true } : {}),
+        ...(cloud && !continuePlan && workflow ? { workflow } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       if (!continuePlan && skill?.metadata.personal === true) clearSkill();
@@ -872,6 +902,7 @@ export function Chat({
       if (!continuePlan) {
         setText('');
         setAttached([]);
+        setPlanMode(false);
       }
       setRun(result);
       const state = await host
@@ -1017,6 +1048,17 @@ export function Chat({
   const example = 'พิมพ์งานที่อยากให้ช่วย เช่น สรุปบันทึกประชุมนี้เป็นตาราง หรือพิมพ์ / เพื่อเลือก Skill';
   const chatOptions = cloud && (
     <>
+      <button
+        type="button"
+        className={'pill composer-plan-toggle' + (planMode ? ' active' : '')}
+        aria-pressed={planMode}
+        title="โหมดวางแผน: ให้ AI ร่างแผนงานเป็นขั้นตอนเพื่อตรวจและอนุมัติก่อนลงมือทำ"
+        disabled={active || busy}
+        onClick={() => setPlanMode((v) => !v)}
+      >
+        <ListChecks size={15} aria-hidden="true" />
+        <span>วางแผน</span>
+      </button>
       <select
         className="composer-ai-source"
         aria-label="แหล่ง AI สำหรับแชต"
@@ -1423,11 +1465,61 @@ export function Chat({
                 plan={workPlan}
                 running={active || busy}
                 onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
+                onApproveAndExecute={
+                  cloud
+                    ? async () => {
+                        try {
+                          const approved = await host.call<WorkPlanView>('session.plan.approve', {
+                            tenant,
+                            id: session.id,
+                          });
+                          setWorkPlan(approved);
+                          await submit('อนุมัติและเริ่มทำตามแผน', { continuePlan: true });
+                        } catch (e) {
+                          fail(e);
+                        }
+                      }
+                    : undefined
+                }
+                onComment={
+                  cloud
+                    ? async (taskIndex, comment) => {
+                        try {
+                          const updated = await host.call<WorkPlanView>('session.plan.comment', {
+                            tenant,
+                            id: session.id,
+                            taskIndex,
+                            comment,
+                          });
+                          setWorkPlan(updated);
+                        } catch (e) {
+                          fail(e);
+                        }
+                      }
+                    : undefined
+                }
+                onRevise={
+                  cloud
+                    ? (hasComments) => {
+                        if (hasComments) {
+                          void submit('ปรับแผนตามหมายเหตุที่ระบุในแต่ละขั้นตอน', { workflow: 'plan' });
+                        } else {
+                          setPlanMode(true);
+                          setText('ช่วยปรับแผนงานนี้โดย ');
+                          composer.current?.focus();
+                        }
+                      }
+                    : undefined
+                }
               />
             )}
             <form
               data-tour="composer"
-              className={'composer' + (draggingFiles && canAttach ? ' composer-drop-active' : '')}
+              className={
+                'composer' +
+                (draggingFiles && canAttach ? ' composer-drop-active' : '') +
+                (planMode ? ' composer-plan-mode' : '')
+              }
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!dictating) void send();
@@ -1437,6 +1529,20 @@ export function Chat({
                 <div className="composer-drop-hint" role="status">
                   <Paperclip size={18} aria-hidden="true" />
                   วางไฟล์เพื่อแนบ
+                </div>
+              )}
+              {planMode && (
+                <div className="composer-plan-banner" role="status">
+                  <ListChecks size={14} aria-hidden="true" />
+                  <span>โหมดวางแผน: AI จะร่างแผนเป็นขั้นตอนให้คุณตรวจและอนุมัติก่อนลงมือทำ</span>
+                  <button
+                    type="button"
+                    className="quiet"
+                    aria-label="ปิดโหมดวางแผน"
+                    onClick={() => setPlanMode(false)}
+                  >
+                    <X size={13} />
+                  </button>
                 </div>
               )}
               {skill && (
@@ -1878,6 +1984,18 @@ export function Chat({
                   { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
                   ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
                 ]}
+              />
+              <DraftHintBar
+                sessionId={session.id}
+                title={session.title}
+                draft={draft}
+                documentTool={documentTool}
+                brief={homeAssistant?.fullBrief}
+                quietHours={homeAssistant?.inQuietHours}
+                onUsePrompt={(prompt) => {
+                  setText((current) => [current, prompt].filter(Boolean).join('\n\n'));
+                  requestAnimationFrame(() => composer.current?.focus());
+                }}
               />
               <div className="draft-body">
                 {richDraft && (
