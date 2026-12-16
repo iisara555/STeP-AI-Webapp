@@ -1,5 +1,6 @@
-import { Check, Circle, ListChecks, LoaderCircle, OctagonAlert, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Check, Circle, ListChecks, LoaderCircle, OctagonAlert, Play } from 'lucide-react';
+import { MessageSquare } from './icons.tsx';
 import type { WorkPlanView } from './host.ts';
 
 const RUN_STATUS: Record<NonNullable<WorkPlanView['run']>['status'], string> = {
@@ -12,33 +13,65 @@ const RUN_STATUS: Record<NonNullable<WorkPlanView['run']>['status'], string> = {
 };
 
 /**
- * The conversation's approved plan, ticked off live while the AI works through it (Desktop's WorkPlanCard, src/work-plan.tsx,
- * and its styles). Tasks left open after an automatic run go on with "ทำต่อตามแผน".
+ * The conversation's draft or approved plan, ticked off live while the AI works through it
+ * (Desktop's WorkPlanCard, src/work-plan.tsx). Draft plans support per-step comments,
+ * revision, and explicit approval before execution.
  */
 export function WorkPlanChecklist({
   plan,
   running,
   onContinue,
+  onApproveAndExecute,
+  onComment,
+  onRevise,
 }: {
   plan: WorkPlanView;
   running: boolean;
   onContinue: () => void;
+  onApproveAndExecute?: () => Promise<void> | void;
+  onComment?: (taskIndex: number, comment: string) => Promise<void> | void;
+  onRevise?: (hasComments: boolean) => void;
 }) {
+  const draft = !plan.approvedAt;
   const done = plan.tasks.filter((task) => task.status === 'done').length;
   const open = plan.tasks.some((task) => task.status === 'todo' || task.status === 'doing');
-  // A blocked task waits for the employee (an answer, an approval); once given, "ทำต่อตามแผน" picks it up again.
   const blocked = plan.tasks.some((task) => task.status === 'blocked');
+  const hasComments = plan.tasks.some((task) => Boolean(task.comment?.trim()));
   const continuable = open || blocked;
-  const [expanded, setExpanded] = useState(continuable);
-  useEffect(() => setExpanded(continuable), [continuable, plan.approvedAt]);
+  const shouldOpen = draft || continuable;
+  const [expanded, setExpanded] = useState(shouldOpen);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [draftComment, setDraftComment] = useState('');
+  const [savingComment, setSavingComment] = useState(false);
+
+  useEffect(() => setExpanded(shouldOpen), [shouldOpen, plan.approvedAt]);
+
   const working = running || plan.run?.status === 'running';
+
+  const startComment = (index: number, current = '') => {
+    setEditingIndex(index);
+    setDraftComment(current);
+  };
+
+  const commitComment = async (index: number, text: string) => {
+    if (!onComment || savingComment) return;
+    setSavingComment(true);
+    try {
+      await onComment(index, text);
+      setEditingIndex(null);
+      setDraftComment('');
+    } finally {
+      setSavingComment(false);
+    }
+  };
+
   return (
     <details className="work-plan" open={expanded} onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary>
         <ListChecks size={16} aria-hidden="true" />
-        <strong>แผนงาน</strong>
+        <strong>{draft ? 'ร่างแผนงาน' : 'แผนงาน'}</strong>
         <span className="muted">
-          เสร็จ {done}/{plan.tasks.length}
+          {draft ? `รอตรวจและอนุมัติ · ${plan.tasks.length} ขั้น` : `เสร็จ ${done}/${plan.tasks.length}`}
         </span>
       </summary>
       {plan.goal && <p className="work-plan-goal">{plan.goal}</p>}
@@ -57,7 +90,66 @@ export function WorkPlanChecklist({
             <span>
               {task.title}
               {task.note && <small>{task.note}</small>}
+              {task.comment && (
+                <small className="work-plan-comment">
+                  <MessageSquare size={12} aria-hidden="true" />
+                  {task.comment}
+                </small>
+              )}
+              {editingIndex === index && (
+                <div className="work-plan-comment-box">
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    placeholder="ระบุหมายเหตุหรือสิ่งที่อยากปรับในขั้นตอนนี้…"
+                    value={draftComment}
+                    disabled={savingComment}
+                    onChange={(e) => setDraftComment(e.target.value)}
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={savingComment}
+                      onClick={() => void commitComment(index, draftComment)}
+                    >
+                      บันทึกหมายเหตุ
+                    </button>
+                    {task.comment && (
+                      <button
+                        type="button"
+                        className="quiet"
+                        disabled={savingComment}
+                        onClick={() => void commitComment(index, '')}
+                      >
+                        ลบ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={savingComment}
+                      onClick={() => setEditingIndex(null)}
+                    >
+                      ยกเลิก
+                    </button>
+                  </div>
+                </div>
+              )}
             </span>
+            {onComment && !working && task.status !== 'done' && editingIndex !== index && (
+              <button
+                type="button"
+                className="quiet work-plan-comment-button"
+                aria-label={
+                  task.comment ? `แก้หมายเหตุขั้นที่ ${index + 1}` : `เพิ่มหมายเหตุขั้นที่ ${index + 1}`
+                }
+                title={task.comment ? 'แก้หมายเหตุ' : 'เพิ่มหมายเหตุ'}
+                onClick={() => startComment(index, task.comment || '')}
+              >
+                <MessageSquare size={13} aria-hidden="true" />
+              </button>
+            )}
           </li>
         ))}
       </ol>
@@ -66,20 +158,53 @@ export function WorkPlanChecklist({
           {RUN_STATUS[plan.run.status]} · รอบ {plan.run.rounds}/{plan.run.maxRounds}
         </p>
       )}
-      {continuable && !working && (
+      {!working && (draft || continuable) && (
         <div className="work-plan-actions">
-          <button type="button" className="work-plan-run" onClick={onContinue}>
-            <Play size={14} aria-hidden="true" />
-            ทำต่อตามแผน
-          </button>
+          {draft ? (
+            <>
+              {onApproveAndExecute && (
+                <button
+                  type="button"
+                  className="primary work-plan-run"
+                  onClick={() => void onApproveAndExecute()}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  อนุมัติและเริ่มทำตามแผน
+                </button>
+              )}
+              {onRevise && (
+                <button type="button" className="quiet work-plan-run" onClick={() => onRevise(hasComments)}>
+                  {hasComments ? 'ปรับแผนตามหมายเหตุ' : 'ขอแก้แผน'}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button type="button" className="work-plan-run" onClick={onContinue}>
+                <Play size={14} aria-hidden="true" />
+                ทำต่อตามแผน
+              </button>
+              {hasComments && onRevise && (
+                <button type="button" className="quiet work-plan-run" onClick={() => onRevise(true)}>
+                  ปรับแผนตามหมายเหตุ
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
-      {continuable && (
+      {draft ? (
         <p className="work-plan-hint small muted">
-          {open
-            ? 'ทำต่อได้ครั้งละไม่เกิน 3 รอบ / 10 นาที'
-            : 'ข้อที่ติดรอคุณ: ตอบในแชตหรือทำส่วนของคุณก่อน แล้วกดทำต่อ'}
+          ตรวจขั้นตอนและเพิ่มหมายเหตุในแต่ละข้อได้ก่อนกดอนุมัติ หรือขอปรับแผนใหม่ก่อนลงมือทำ
         </p>
+      ) : (
+        continuable && (
+          <p className="work-plan-hint small muted">
+            {open
+              ? 'ทำต่อได้ครั้งละไม่เกิน 3 รอบ / 10 นาที'
+              : 'ข้อที่ติดรอคุณ: ตอบในแชตหรือทำส่วนของคุณก่อน แล้วกดทำต่อ'}
+          </p>
+        )
       )}
     </details>
   );

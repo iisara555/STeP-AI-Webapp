@@ -582,7 +582,7 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'> = {},
+    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images' | 'workflow'> = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>

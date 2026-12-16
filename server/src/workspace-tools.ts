@@ -73,6 +73,8 @@ export type WorkspaceToolsOptions = {
   webScope?: ReturnType<typeof webScope>;
   /** Told each time the conversation's plan is approved or a task moves, so the web's checklist follows along. */
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
+  /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
+  inPlanWorkflow?: () => boolean;
 };
 
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
@@ -1037,6 +1039,17 @@ export function workspaceToolsHost(
               .filter(Boolean)
               .slice(0, 20)
               .map((title) => ({ title: title.slice(0, 300), status: 'todo' as const }));
+          }
+          // In explicit Plan Mode (`workflow: 'plan'`), save an unapproved draft for review without blocking on ask_user.
+          if (options.inPlanWorkflow?.()) {
+            keepPlan({ ...parsed });
+            return {
+              approved: false,
+              draftSaved: true,
+              goal: parsed.goal,
+              tasks: parsed.tasks,
+              next: 'Draft plan saved for review. Present the plan concisely and tell the employee they can add comments per step or click "อนุมัติและเริ่มทำตามแผน". Do not execute tasks yet.',
+            };
           }
           // The employee approves the plan on a question card first, as Desktop asks before a plan is kept.
           if (harness.ask) {

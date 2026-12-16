@@ -1640,6 +1640,37 @@ summary {
   background: var(--hover);
   color: var(--text);
 }
+.composer-plan-toggle.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.composer.composer-plan-mode {
+  border-color: var(--accent);
+}
+.composer-plan-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: var(--text-xs);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+.composer-plan-banner > svg {
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+.composer-plan-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+.composer-plan-banner > button {
+  padding: 2px;
+  border: 0;
+}
 .pill input {
   margin: 0;
   width: 14px;

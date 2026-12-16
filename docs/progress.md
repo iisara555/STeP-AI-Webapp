@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-15 · โหมดวางแผน (Plan Mode) ใน Webapp
+
+- เพิ่มปุ่มสลับ **วางแผน** ในกล่องพิมพ์ (`web/src/Chat.tsx`, รองรับทั้ง Desktop/Mobile และคำสั่ง `/plan`) เพื่อส่ง `workflow: 'plan'` ไปยัง Gateway และ Workspace runtime (`server/src/workspace/contract.ts`, `runs.ts`, `runtime-main.ts`, `workspace-tools.ts`)
+- เมื่อรันในโหมดวางแผน ระบบจะบันทึกร่างแผนงาน (`approvedAt` ว่าง) โดยไม่บล็อกที่ `ask_user` และไม่ลงมือทำทันที พร้อมคงการป้องกันไม่ให้เรียก write tools (`googleWrite`) ในขั้นวางแผน
+- ปรับปรุง `WorkPlanChecklist.tsx` ให้แสดงสถานะ **รอตรวจและอนุมัติแผน**, เพิ่ม/แก้หมายเหตุรายข้อ (`PATCH .../plan/tasks/:idx`, ตรวจผ่าน privacy gate), ขอปรับแผนตามหมายเหตุ หรือกด **อนุมัติและเริ่มทำตามแผน** (`POST .../plan/approve` + `continuePlan`)
+- เพิ่มการทดสอบใน `server/test/web-plan.test.ts` และ `test/e2e/plan-mode.spec.ts` (Desktop & Mobile) ยังไม่ได้ merge หรือ deploy ขึ้น `:10000`
+
 ## 2026-12-15 · ธีมมืดแยก Zone แบบ Antigravity และปุ่มย้อนกลับ/ไปข้างหน้าบนมือถือ
 
 - ปรับพื้นหลังโหมดมืด (`web/src/zones-dark.css`) ให้เป็นโทนดำเข้มแบบ Antigravity พร้อมแยก 5 Zone ชัดเจน (แถบบน/แถบสถานะ `#090a0d`, แถบงานซ้าย `#0d0f13`, พื้นที่สนทนาหลัก `#111318`, แผงร่าง/เครื่องมือขวา `#0e1015`, กล่องพิมพ์/การ์ด `#171a22` พร้อมเส้นขอบแยก) โดยไม่แก้ `web/src/theme.css` เพื่อให้ผ่านการเทียบธีมกับ Desktop

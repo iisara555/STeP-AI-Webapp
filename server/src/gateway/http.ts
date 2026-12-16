@@ -266,6 +266,7 @@ const STATUS: Record<string, number> = {
   SECRET_DETECTED: 400,
   MEMORY_LIMIT: 409,
   FILE_EMPTY: 400,
+  PLAN_TASK_UNKNOWN: 404,
   FILE_NAME_TAKEN: 409,
   FILE_TOO_LARGE: 413,
   FILE_UNSUPPORTED: 415,
@@ -1483,6 +1484,35 @@ export function createGateway(options: GatewayOptions) {
       async ({ who, params }) => ({ plan: await manager.plan(who.userId, params[0], params[1]) }),
     ],
     [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan/approve$`),
+      async ({ who, params }) => {
+        const plan = await manager.approvePlan(who.userId, params[0], params[1]);
+        audit({ actor: who.userId, action: 'plan.approve', workspaceId: params[0], outcome: 'approved' });
+        return { plan };
+      },
+    ],
+    [
+      'PATCH',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan/tasks/([0-9]{1,2})$`),
+      async ({ req, who, params }) => {
+        const taskIndex = Number(params[2]);
+        if (!Number.isSafeInteger(taskIndex) || taskIndex < 0 || taskIndex > 19)
+          throw new GatewayError('PLAN_TASK_UNKNOWN');
+        const { comment } = parseBody(
+          z.object({ comment: z.string().max(500) }).strict(),
+          await readJson(req),
+        );
+        const plan = await manager.commentPlanTask(who.userId, params[0], {
+          sessionId: params[1],
+          taskIndex,
+          comment,
+        });
+        audit({ actor: who.userId, action: 'plan.comment', workspaceId: params[0], outcome: 'saved' });
+        return { plan };
+      },
+    ],
+    [
       'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
       async ({ who, params }) => manager.chatNotes(who.userId, params[0], params[1]),
@@ -1680,6 +1710,7 @@ export function createGateway(options: GatewayOptions) {
         if (input.skill && !personal && !(await skills?.usable(input.skill)))
           throw new GatewayError('SKILL_NOT_FOUND');
         if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
+        if (input.workflow === 'plan' && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
