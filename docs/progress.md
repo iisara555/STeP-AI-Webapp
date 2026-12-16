@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-15 · การแจ้งเตือนบนมือถือ (PWA Web Push) แบบไม่ส่งเนื้อหาลับ
+
+- เพิ่ม `PushService` (`server/src/gateway/push.ts`) เข้ารหัส RFC 8291 (`aes128gcm`) + VAPID ES256 ด้วย Node `node:crypto` โดยไม่เพิ่ม dependency ภายนอก เก็บ subscription แยกต่อผู้ใช้ใน `push-subscriptions.json` (`0600`) และตรวจ SSRF ของปลายทาง Push (บังคับ `https://` และปฏิเสธ loopback/private IP/metadata)
+- ข้อความแจ้งเตือนใช้รูปแบบตายตัวแบบไม่ส่งเนื้อหาแชต ชื่อเอกสาร หรือ PII ออกผ่าน Push relay ภายนอก พร้อมต่อเข้ากับ `RunService` (งานเสร็จ / รอการยืนยัน) และ `ActiveAssistant` (รายการเร่งด่วน)
+- เพิ่ม handler `push` และ `notificationclick` ใน `web/sw-template.js` และเพิ่มแผงตั้งค่า **การแจ้งเตือนบนมือถือและเบราว์เซอร์** (`web/src/PushSettings.tsx`) ใน ตั้งค่า › บัญชีและองค์กร พร้อมคำแนะนำ "เพิ่มไปยังหน้าจอโฮม" สำหรับ iPhone/iPad
+- ทดสอบแล้วด้วย `server/test/gateway-push.test.ts`, `test/pwa.test.ts` และ `test/e2e/push-settings.spec.ts` ยังไม่ได้ทดลองบน Safari/Chrome บนมือถือจริงและยังไม่ deploy `:10000`
+
 ## 2026-12-15 · โหมดวางแผน (Plan Mode) ใน Webapp
 
 - เพิ่มปุ่มสลับ **วางแผน** ในกล่องพิมพ์ (`web/src/Chat.tsx`, รองรับทั้ง Desktop/Mobile และคำสั่ง `/plan`) เพื่อส่ง `workflow: 'plan'` ไปยัง Gateway และ Workspace runtime (`server/src/workspace/contract.ts`, `runs.ts`, `runtime-main.ts`, `workspace-tools.ts`)

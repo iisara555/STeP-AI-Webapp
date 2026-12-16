@@ -695,6 +695,7 @@ export class ActiveAssistant {
       invited: (email: string) => Promise<boolean>;
       audit: Audit;
       now?: () => number;
+      onNotify?: (userId: string) => void;
       /** Metadata-only list of recent filenames owned by this user for Meeting Auto-Prep correlation. */
       listWorkspaceFiles?: (
         userId: string,
@@ -1582,10 +1583,15 @@ export class ActiveAssistant {
           }
         : null;
 
+    let hasNewHighPriority = false;
     await this.file.change(userId, (settings) => {
       if (settings.consent?.id !== consent.id) return;
       settings.lastCheck = { at: timeMin, outcome };
       if (outcome !== 'failed') {
+        const previousIds = new Set(settings.suggestions.map((s) => s.id));
+        hasNewHighPriority = boundedSuggestions.some(
+          (s) => s.priority === 'high' && !previousIds.has(s.id) && !(settings.dismissed[s.id] > timeMin),
+        );
         settings.suggestions = boundedSuggestions;
         settings.brief = nextBrief;
         settings.meetingIds = nextBrief ? meetingIds : undefined;
@@ -1598,6 +1604,7 @@ export class ActiveAssistant {
         if (until <= timeMin) delete settings.snoozed[id];
       }
     });
+    if (hasNewHighPriority) this.options.onNotify?.(userId);
   }
 
   private async prepareMeetingPacks(input: {

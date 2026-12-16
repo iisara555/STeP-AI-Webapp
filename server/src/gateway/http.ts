@@ -31,6 +31,7 @@ import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } fr
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
+import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import type { SkillLibrary } from './skills.ts';
@@ -82,6 +83,8 @@ export type GatewayOptions = {
   memories?: MemoryStore;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
+  /** Content-free Web Push notifications for mobile and PWA clients. */
+  push?: PushService;
   /** Whether each person has seen the first-time tour; without it the web never opens the tour by itself. */
   onboarding?: OnboardingStore;
   /** The start page headline written from each person's memories after their OK; without it the fixed text shows. */
@@ -271,6 +274,9 @@ const STATUS: Record<string, number> = {
   FILE_TOO_LARGE: 413,
   FILE_UNSUPPORTED: 415,
   STORAGE_FULL: 507,
+  PUSH_NOT_CONFIGURED: 503,
+  PUSH_SUBSCRIPTION_MISSING: 400,
+  PUSH_TEST_LIMIT: 429,
   RECEIPT_NOT_FOUND: 404,
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
@@ -377,6 +383,7 @@ export function createGateway(options: GatewayOptions) {
     files,
     memories,
     profiles,
+    push,
     onboarding,
     greetings,
     receipts,
@@ -2081,6 +2088,58 @@ export function createGateway(options: GatewayOptions) {
         const saved = await profiles.save(who.userId, parseBody(SaveProfile, await readJson(req)));
         audit({ actor: who.userId, action: 'profile.save', outcome: 'saved' });
         return saved;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/push\/config$/,
+      async ({ who }) =>
+        push
+          ? push.config(who.userId)
+          : {
+              enabled: false,
+              publicKey: null,
+              preferences: DEFAULT_PUSH_PREFERENCES,
+              deviceCount: 0,
+            },
+    ],
+    [
+      'POST',
+      /^\/api\/push\/subscriptions$/,
+      async ({ req, res, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        const result = await push.subscribe(who.userId, await readJson(req));
+        res.statusCode = 201;
+        return result;
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/push\/preferences$/,
+      async ({ req, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        return push.updatePreferences(who.userId, await readJson(req));
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/push\/subscriptions$/,
+      async ({ req, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        const raw = await readJson(req).catch(() => ({}));
+        const endpoint =
+          raw && typeof raw === 'object' && typeof (raw as { endpoint?: unknown }).endpoint === 'string'
+            ? (raw as { endpoint: string }).endpoint
+            : undefined;
+        return push.unsubscribe(who.userId, endpoint);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/push\/test$/,
+      async ({ who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        return push.sendTest(who.userId);
       },
     ],
     ['GET', /^\/api\/memories$/, async ({ who }) => (memories ? memories.list(who.userId) : [])],

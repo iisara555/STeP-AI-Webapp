@@ -18,6 +18,7 @@ import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
+import { PushService } from '../../src/gateway/push.ts';
 import { GreetingService } from '../../src/gateway/greetings.ts';
 import { PersonalSkillStore } from '../../src/gateway/personal-skills.ts';
 import { FeedbackService } from '../../src/gateway/feedback.ts';
@@ -595,6 +596,11 @@ createGateway({
   memories,
   greetings,
   profiles,
+  push: new PushService({
+    dataRoot,
+    audit,
+    fetcher: async () => new Response('', { status: 201 }),
+  }),
   // Desktop's intake is never called: this one answers as it does, with a reference that says whether an answer
   // was attached, so the browser check can see what was sent.
   feedback: new FeedbackService({

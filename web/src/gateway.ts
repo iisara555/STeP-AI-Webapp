@@ -1646,6 +1646,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             await request('POST', `/api/workspaces/${workspaceId}/runs/${id}/cancel`);
             return { ok: true };
           }
+          case 'push.config':
+            return request('GET', '/api/push/config');
+          case 'push.subscribe':
+            return request('POST', '/api/push/subscriptions', {
+              endpoint: input.endpoint,
+              keys: input.keys,
+              ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
+            });
+          case 'push.preferences':
+            return request('PATCH', '/api/push/preferences', input);
+          case 'push.unsubscribe':
+            return request(
+              'DELETE',
+              '/api/push/subscriptions',
+              input.endpoint ? { endpoint: input.endpoint } : {},
+            );
+          case 'push.test':
+            return request('POST', '/api/push/test', {});
           default:
             throw new ApiError('CLOUD_NOT_AVAILABLE');
         }

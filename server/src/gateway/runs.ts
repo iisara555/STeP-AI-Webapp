@@ -107,6 +107,7 @@ export class RunService {
   private readonly questions = new Map<string, QuestionPrompt>();
   /** Gateway-owned human approvals (e.g. external Google writes), never controllable by a runtime. */
   private readonly hostApprovals = new Map<string, PendingHostApproval>();
+  private onNotify?: (userId: string, kind: 'run-complete' | 'approval-needed') => void;
   private today = {
     day: '',
     started: 0,
@@ -127,6 +128,10 @@ export class RunService {
     /** Persists run metadata across restarts so interrupted/past runs remain visible (PERF-001). */
     private readonly runStore?: RunStore,
   ) {}
+
+  setNotifier(listener: (userId: string, kind: 'run-complete' | 'approval-needed') => void) {
+    this.onNotify = listener;
+  }
 
   private limitsFor(actor: string, email?: string): Quotas {
     return this.quotasFor ? this.quotasFor(actor, email) : this.quotas;
@@ -397,6 +402,7 @@ export class RunService {
       this.hostApprovals.set(id, approval);
       this.questions.set(sKey, prompt);
       feed.push('question', { runId, sessionId, question: prompt });
+      this.onNotify?.(actor, 'approval-needed');
     });
   }
 
@@ -521,6 +527,13 @@ export class RunService {
       outcome: status,
       ...(run.code ? { code: run.code } : {}),
     });
+    if (
+      !run.scheduled &&
+      (status === 'done' || status === 'failed') &&
+      (feed.listeners.size === 0 || this.now() - Date.parse(run.startedAt) >= 3_000)
+    ) {
+      this.onNotify?.(run.ownerId, 'run-complete');
+    }
     this.prune();
   }
 
@@ -542,7 +555,10 @@ export class RunService {
     const sKey = this.sessionKey(actor, workspaceId, event.sessionId);
     const runId = this.active.get(sKey);
     if (!runId || event.type === 'status') return;
-    if (event.type === 'question' && event.question) this.questions.set(sKey, event.question);
+    if (event.type === 'question' && event.question) {
+      this.questions.set(sKey, event.question);
+      this.onNotify?.(actor, 'approval-needed');
+    }
     if (event.type === 'question-close' && event.questionId) {
       if (this.questions.get(sKey)?.id === event.questionId) this.questions.delete(sKey);
     }
