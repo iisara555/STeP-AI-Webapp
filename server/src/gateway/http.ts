@@ -31,6 +31,7 @@ import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } fr
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
+import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import type { SkillLibrary } from './skills.ts';
@@ -38,7 +39,12 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
-import type { ActiveAssistant } from './active-assistant.ts';
+import {
+  FollowUpInputSchema,
+  MuteRuleInputSchema,
+  QuietHoursSchema,
+  type ActiveAssistant,
+} from './active-assistant.ts';
 import type { InviteList } from './invites.ts';
 import type { AccountUsage } from './quota-store.ts';
 import type { SystemStatus } from './system-status.ts';
@@ -78,6 +84,8 @@ export type GatewayOptions = {
   memories?: MemoryStore;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
+  /** Content-free Web Push notifications for mobile and PWA clients. */
+  push?: PushService;
   /** Whether each person has seen the first-time tour; without it the web never opens the tour by itself. */
   onboarding?: OnboardingStore;
   /** The start page headline written from each person's memories after their OK; without it the fixed text shows. */
@@ -264,10 +272,14 @@ const STATUS: Record<string, number> = {
   SECRET_DETECTED: 400,
   MEMORY_LIMIT: 409,
   FILE_EMPTY: 400,
+  PLAN_TASK_UNKNOWN: 404,
   FILE_NAME_TAKEN: 409,
   FILE_TOO_LARGE: 413,
   FILE_UNSUPPORTED: 415,
   STORAGE_FULL: 507,
+  PUSH_NOT_CONFIGURED: 503,
+  PUSH_SUBSCRIPTION_MISSING: 400,
+  PUSH_TEST_LIMIT: 429,
   RECEIPT_NOT_FOUND: 404,
   RECEIPT_NOT_DONE: 409,
   RECEIPT_ALREADY_RUNNING: 409,
@@ -374,6 +386,7 @@ export function createGateway(options: GatewayOptions) {
     files,
     memories,
     profiles,
+    push,
     onboarding,
     greetings,
     receipts,
@@ -1494,6 +1507,35 @@ export function createGateway(options: GatewayOptions) {
       async ({ who, params }) => ({ plan: await manager.plan(who.userId, params[0], params[1]) }),
     ],
     [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan/approve$`),
+      async ({ who, params }) => {
+        const plan = await manager.approvePlan(who.userId, params[0], params[1]);
+        audit({ actor: who.userId, action: 'plan.approve', workspaceId: params[0], outcome: 'approved' });
+        return { plan };
+      },
+    ],
+    [
+      'PATCH',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/plan/tasks/([0-9]{1,2})$`),
+      async ({ req, who, params }) => {
+        const taskIndex = Number(params[2]);
+        if (!Number.isSafeInteger(taskIndex) || taskIndex < 0 || taskIndex > 19)
+          throw new GatewayError('PLAN_TASK_UNKNOWN');
+        const { comment } = parseBody(
+          z.object({ comment: z.string().max(500) }).strict(),
+          await readJson(req),
+        );
+        const plan = await manager.commentPlanTask(who.userId, params[0], {
+          sessionId: params[1],
+          taskIndex,
+          comment,
+        });
+        audit({ actor: who.userId, action: 'plan.comment', workspaceId: params[0], outcome: 'saved' });
+        return { plan };
+      },
+    ],
+    [
       'GET',
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/notes$`),
       async ({ who, params }) => manager.chatNotes(who.userId, params[0], params[1]),
@@ -1691,6 +1733,7 @@ export function createGateway(options: GatewayOptions) {
         if (input.skill && !personal && !(await skills?.usable(input.skill)))
           throw new GatewayError('SKILL_NOT_FOUND');
         if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
+        if (input.workflow === 'plan' && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
@@ -1899,7 +1942,7 @@ export function createGateway(options: GatewayOptions) {
       'PUT',
       /^\/api\/assistant$/,
       async ({ req, who }) => {
-        const { enabled, automations } = parseBody(
+        const { enabled, automations, quietHours } = parseBody(
           z.strictObject({
             enabled: z.boolean(),
             automations: z
@@ -1908,12 +1951,15 @@ export function createGateway(options: GatewayOptions) {
                 'morning-brief': z.boolean().optional(),
                 'gmail-triage': z.boolean().optional(),
                 'tasks-due': z.boolean().optional(),
+                'workspace-events': z.boolean().optional(),
+                'meeting-auto-prep': z.boolean().optional(),
               })
               .optional(),
+            quietHours: QuietHoursSchema.optional(),
           }),
           await readJson(req),
         );
-        return assistantService().setEnabled(who.userId, who.email, enabled, automations);
+        return assistantService().setEnabled(who.userId, who.email, enabled, automations, quietHours);
       },
     ],
     [
@@ -1926,6 +1972,43 @@ export function createGateway(options: GatewayOptions) {
       'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/dismiss$/,
       async ({ who, params: [id] }) => assistantService().dismiss(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/snooze$/,
+      async ({ req, who, params: [id] }) => {
+        const { preset } = parseBody(
+          z.strictObject({ preset: z.enum(['15m', '1h', 'tomorrow']).default('15m') }),
+          await readJson(req),
+        );
+        return assistantService().snooze(who.userId, who.email, id, preset);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/mutes$/,
+      async ({ req, who }) => {
+        const input = parseBody(MuteRuleInputSchema, await readJson(req));
+        return assistantService().addMuteRule(who.userId, who.email, input);
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/assistant\/mutes\/([a-f0-9]{32})$/,
+      async ({ who, params: [id] }) => assistantService().removeMuteRule(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/followups$/,
+      async ({ req, who }) => {
+        const input = parseBody(FollowUpInputSchema, await readJson(req));
+        return assistantService().addFollowUp(who.userId, who.email, input);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/followups\/([a-f0-9]{32})\/resolve$/,
+      async ({ who, params: [id] }) => assistantService().resolveFollowUp(who.userId, who.email, id),
     ],
     ['GET', /^\/api\/brief$/, async ({ who }) => briefService().state(who.userId)],
     [
@@ -2021,6 +2104,58 @@ export function createGateway(options: GatewayOptions) {
         const saved = await profiles.save(who.userId, parseBody(SaveProfile, await readJson(req)));
         audit({ actor: who.userId, action: 'profile.save', outcome: 'saved' });
         return saved;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/push\/config$/,
+      async ({ who }) =>
+        push
+          ? push.config(who.userId)
+          : {
+              enabled: false,
+              publicKey: null,
+              preferences: DEFAULT_PUSH_PREFERENCES,
+              deviceCount: 0,
+            },
+    ],
+    [
+      'POST',
+      /^\/api\/push\/subscriptions$/,
+      async ({ req, res, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        const result = await push.subscribe(who.userId, await readJson(req));
+        res.statusCode = 201;
+        return result;
+      },
+    ],
+    [
+      'PATCH',
+      /^\/api\/push\/preferences$/,
+      async ({ req, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        return push.updatePreferences(who.userId, await readJson(req));
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/push\/subscriptions$/,
+      async ({ req, who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        const raw = await readJson(req).catch(() => ({}));
+        const endpoint =
+          raw && typeof raw === 'object' && typeof (raw as { endpoint?: unknown }).endpoint === 'string'
+            ? (raw as { endpoint: string }).endpoint
+            : undefined;
+        return push.unsubscribe(who.userId, endpoint);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/push\/test$/,
+      async ({ who }) => {
+        if (!push) throw new GatewayError('NOT_FOUND');
+        return push.sendTest(who.userId);
       },
     ],
     ['GET', /^\/api\/memories$/, async ({ who }) => (memories ? memories.list(who.userId) : [])],
@@ -2463,10 +2598,14 @@ export function createGateway(options: GatewayOptions) {
       }
       const assistantRequest =
         (['GET', 'PUT'].includes(req.method ?? '') && url.pathname === '/api/assistant') ||
+        (req.method === 'DELETE' && /^\/api\/assistant\/mutes\/[a-f0-9]{32}$/.test(url.pathname)) ||
         (req.method === 'POST' &&
           (url.pathname === '/api/assistant/run' ||
+            url.pathname === '/api/assistant/mutes' ||
+            url.pathname === '/api/assistant/followups' ||
+            /^\/api\/assistant\/followups\/[a-f0-9]{32}\/resolve$/.test(url.pathname) ||
             /^\/api\/assistant\/meetings\/[a-f0-9]{32}$/.test(url.pathname) ||
-            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/dismiss$/.test(url.pathname)));
+            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/(dismiss|snooze)$/.test(url.pathname)));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);

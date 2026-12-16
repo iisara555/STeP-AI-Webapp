@@ -268,9 +268,19 @@ export class GoogleService {
   }
 
   /** Only the assistant may request an individual invitation. No new tool or general Google operation. */
-  readMeeting(userId: string, eventId: string, grant: string) {
-    if (!grant || !/^[a-zA-Z0-9_-]{1,1024}$/.test(eventId)) throw new GatewayError('INVALID_INPUT');
-    const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events/' + eventId);
+  async readMeeting(userId: string, eventId: string, grant: string) {
+    if (
+      !grant ||
+      eventId.length === 0 ||
+      eventId.length > 1024 ||
+      eventId === '.' ||
+      eventId.includes('..') ||
+      !/^[a-zA-Z0-9_.@:=+-]+$/.test(eventId)
+    )
+      throw new GatewayError('INVALID_INPUT');
+    const url = new URL(
+      'https://www.googleapis.com/calendar/v3/calendars/primary/events/' + encodeURIComponent(eventId),
+    );
     url.searchParams.set(
       'fields',
       'id,status,summary,start,end,description,location,attendees(self,responseStatus)',

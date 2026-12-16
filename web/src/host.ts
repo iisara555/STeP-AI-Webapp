@@ -23,7 +23,7 @@ export type HostWorkspaceEvent = {
 /** A conversation's approved plan and its progress, as the Gateway's PlanView. */
 export type WorkPlanView = {
   goal: string;
-  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string; comment?: string }[];
   approvedAt?: string;
   run?: {
     status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';

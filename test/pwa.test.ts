@@ -104,6 +104,65 @@ test('application has install icons and never precaches API URLs', async () => {
   assert.ok(sw.includes("event.request.headers.has('authorization')"));
 });
 
+test('service worker handles push and notificationclick safely with same-origin relative URLs', async () => {
+  const events = new Map<string, (event: any) => void>();
+  const shown: { title: string; options: any }[] = [];
+  const opened: string[] = [];
+  const source = (await readFile('web/sw-template.js', 'utf8'))
+    .replace('__APP_SHELL__', '[]')
+    .replace('__DOCUMENT_TOOLS__', '[]')
+    .replace('__CACHE_VERSION__', 'synthetic');
+  runInNewContext(source, {
+    self: {
+      location: { origin: 'https://app.example.test' },
+      addEventListener: (name: string, handler: (e: any) => void) => events.set(name, handler),
+      registration: {
+        showNotification: async (title: string, options: any) => {
+          shown.push({ title, options });
+        },
+      },
+      clients: {
+        matchAll: async () => [],
+        openWindow: async (url: string) => {
+          opened.push(url);
+        },
+      },
+    },
+    URL,
+  });
+
+  let pushWait!: Promise<void>;
+  events.get('push')!({
+    data: {
+      json: () => ({
+        title: 'STeP AI ทำงานเสร็จแล้ว',
+        body: 'เปิดดูคำตอบ',
+        url: 'https://evil.example/phish',
+        tag: 'step-run-complete',
+      }),
+    },
+    waitUntil: (p: Promise<void>) => {
+      pushWait = p;
+    },
+  });
+  await pushWait;
+  assert.equal(shown[0].title, 'STeP AI ทำงานเสร็จแล้ว');
+  assert.equal(shown[0].options.data.url, '/');
+
+  let clickWait!: Promise<void>;
+  events.get('notificationclick')!({
+    notification: {
+      close: () => {},
+      data: { url: '/settings' },
+    },
+    waitUntil: (p: Promise<void>) => {
+      clickWait = p;
+    },
+  });
+  await clickWait;
+  assert.deepEqual(opened, ['https://app.example.test/settings']);
+});
+
 test('PWA uses the official STeP logo icons and white top bar theme colour', async () => {
   const manifest = JSON.parse(await readFile('web/public/manifest.webmanifest', 'utf8'));
   assert.equal(manifest.theme_color, '#ffffff');

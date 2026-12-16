@@ -74,6 +74,8 @@ export type WorkspaceToolsOptions = {
   webScope?: ReturnType<typeof webScope>;
   /** Told each time the conversation's plan is approved or a task moves, so the web's checklist follows along. */
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
+  /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
+  inPlanWorkflow?: () => boolean;
 };
 
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
@@ -383,6 +385,30 @@ async function readText(path: string) {
   }
 }
 
+const SENSITIVE_QUERY_PARAMS =
+  /^(?:token|key|sig|signature|code|x-amz-signature|access_token|refresh_token|api_key)$/i;
+
+export function stripSensitiveQueryParams(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return rawUrl;
+    let changed = false;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_PARAMS.test(key)) {
+        parsed.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    return changed ? parsed.href : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function stripSensitiveQueryParamsInText(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (match) => stripSensitiveQueryParams(match));
+}
+
 export function workspaceToolsHost(
   scope: ToolScope,
   harness: Harness,
@@ -426,6 +452,33 @@ export function workspaceToolsHost(
     if (value && typeof value === 'object') {
       const out: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(value)) out[k] = sanitizeValue(v);
+      return out;
+    }
+    return value;
+  };
+  // Public web pages and search links often contain harmless query tokens (?sig=..., ?code=...) or quoted
+  // snippets. Strip sensitive URL parameters first and allow cleanly redacted tokens while failing closed on any
+  // unredacted sensitive finding. Never relax outbound query/URL checks or private workspace file checks.
+  const reviewedPublicWebText = (text: string): string => {
+    const cleaned = stripSensitiveQueryParamsInText(text);
+    const result = options.privacy(cleaned);
+    if (result.action !== 'block-external' && typeof result.redactedText === 'string') {
+      return result.redactedText;
+    }
+    if (result.action === 'block-external' && typeof result.redactedText === 'string') {
+      const recheck = options.privacy(result.redactedText);
+      if (recheck.action !== 'block-external' && recheck.redactedText === result.redactedText) {
+        return result.redactedText;
+      }
+    }
+    throw new Error('PRIVACY_REVIEW_REQUIRED');
+  };
+  const sanitizePublicWebValue = (value: unknown): unknown => {
+    if (typeof value === 'string') return reviewedPublicWebText(value);
+    if (Array.isArray(value)) return value.map((item) => sanitizePublicWebValue(item));
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = sanitizePublicWebValue(v);
       return out;
     }
     return value;
@@ -906,7 +959,7 @@ export function workspaceToolsHost(
           const results = await scope.search(target);
           await check();
           if (!results.trim()) throw new Error('WEB_SEARCH_UNAVAILABLE');
-          return { query: target, results: reviewed(results), provenance: 'external-untrusted' };
+          return { query: target, results: reviewedPublicWebText(results), provenance: 'external-untrusted' };
         }
         case 'browser':
         case 'browser_control':
@@ -973,7 +1026,7 @@ export function workspaceToolsHost(
                   })();
               await check();
               if (typeof rendered.url === 'string') scopeOfWeb.assertUrl(rendered.url);
-              return sanitizeValue(rendered);
+              return sanitizePublicWebValue(rendered);
             } catch (error: any) {
               const code = String(error?.message || '');
               if (
@@ -998,11 +1051,11 @@ export function workspaceToolsHost(
           );
           await check();
           if (request.tool === 'web_extract' || useBrowser) {
-            return sanitizeValue(smartExtractWeb(fetched.text, fetched.url));
+            return sanitizePublicWebValue(smartExtractWeb(fetched.text, fetched.url));
           }
           return {
-            url: fetched.url,
-            text: reviewed(fetched.text),
+            url: stripSensitiveQueryParams(fetched.url),
+            text: reviewedPublicWebText(fetched.text),
             provenance: 'external-untrusted',
           };
         }
@@ -1057,6 +1110,17 @@ export function workspaceToolsHost(
               .filter(Boolean)
               .slice(0, 20)
               .map((title) => ({ title: title.slice(0, 300), status: 'todo' as const }));
+          }
+          // In explicit Plan Mode (`workflow: 'plan'`), save an unapproved draft for review without blocking on ask_user.
+          if (options.inPlanWorkflow?.()) {
+            keepPlan({ ...parsed });
+            return {
+              approved: false,
+              draftSaved: true,
+              goal: parsed.goal,
+              tasks: parsed.tasks,
+              next: 'Draft plan saved for review. Present the plan concisely and tell the employee they can add comments per step or click "อนุมัติและเริ่มทำตามแผน". Do not execute tasks yet.',
+            };
           }
           // The employee approves the plan on a question card first, as Desktop asks before a plan is kept.
           if (harness.ask) {

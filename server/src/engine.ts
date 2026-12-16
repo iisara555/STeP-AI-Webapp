@@ -73,6 +73,7 @@ export type EngineOptions = {
     fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+    inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
@@ -183,6 +184,7 @@ export async function createEngine({
                 ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
                 ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
+                ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
               }),
           }
         : {}),

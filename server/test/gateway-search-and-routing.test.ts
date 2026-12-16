@@ -178,6 +178,7 @@ test('GET /api/search enforces auth, validates inputs, and isolates workspace fi
       authenticate,
       audit: (e) => audit.push(e),
       origin: 'https://step.example',
+      heartbeatMs: 60_000,
       knowledge,
       files,
       skills: skillLibrary(),
@@ -218,6 +219,8 @@ test('GET /api/search enforces auth, validates inputs, and isolates workspace fi
       const crossBody = (await crossUser.json()) as { files: { name: string }[] };
       assert.equal(crossBody.files.length, 0);
     } finally {
+      await manager.shutdown();
+      server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   } finally {

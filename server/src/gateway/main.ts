@@ -22,7 +22,8 @@ import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
-import { ProfileStore } from './profiles.ts';
+import { ProfileStore, runPreferences } from './profiles.ts';
+import { PushService } from './push.ts';
 import { OnboardingStore } from './onboarding.ts';
 import { GreetingService } from './greetings.ts';
 import { ReceiptService } from './receipts.ts';
@@ -31,7 +32,6 @@ import { ReceiptPacketService } from './receipt-packets.ts';
 import { SearchService } from './search.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
-import { runPreferences } from './profiles.ts';
 import { GoogleService } from './google.ts';
 import { MorningBriefService } from './morning-brief.ts';
 import { ActiveAssistant } from './active-assistant.ts';
@@ -246,6 +246,15 @@ const joinDomains = (() => {
 if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(', ')}`);
 const admins = list(process.env.STEP_ADMINS ?? '');
 const profiles = new ProfileStore(dataRoot);
+const push = new PushService({
+  dataRoot,
+  audit,
+  vapidPublicKey: process.env.STEP_VAPID_PUBLIC_KEY,
+  vapidPrivateKey: process.env.STEP_VAPID_PRIVATE_KEY,
+  vapidSubject: process.env.STEP_VAPID_SUBJECT,
+  enabled: process.env.STEP_PUSH !== 'off',
+});
+runs.setNotifier((userId, kind) => void push.notify(userId, kind));
 const memories = new MemoryStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
 const privacy = await import(
@@ -282,16 +291,34 @@ const google = googleClientId
       audit,
     })
   : undefined;
-const assistant =
-  google && process.env.STEP_ASSISTANT_ACTIVE === 'on'
-    ? new ActiveAssistant({ dataRoot, google, invited: async (email) => (await invited()).has(email), audit })
-    : undefined;
-const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
 const files = new FileStore(manager, {
   fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
   userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
 });
+const listUserWorkspaceFiles = async (userId: string) => {
+  const workspaces = await manager.list(userId).catch(() => []);
+  const collected: { name: string; workspaceId: string; modifiedAt?: string }[] = [];
+  for (const ws of workspaces.slice(0, 6)) {
+    const listed = await files.list(userId, ws.id).catch(() => []);
+    for (const file of listed) {
+      collected.push({ name: file.name, workspaceId: ws.id, modifiedAt: file.modifiedAt });
+    }
+  }
+  return collected.sort((a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '')).slice(0, 30);
+};
+const assistant =
+  process.env.STEP_ASSISTANT_ACTIVE === 'on'
+    ? new ActiveAssistant({
+        dataRoot,
+        ...(google ? { google } : {}),
+        invited: async (email) => (await invited()).has(email),
+        audit,
+        listWorkspaceFiles: listUserWorkspaceFiles,
+        onNotify: (userId) => void push.notify(userId, 'proactive'),
+      })
+    : undefined;
+const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 const knowledge = new KnowledgeService({ dataRoot });
 const skills = skillLibrary();
 const search = new SearchService({
@@ -327,6 +354,18 @@ const server = createGateway({
     allowVision: () => adminPolicy.readSync().tools.receiptVision,
     ai: grant,
     reserve: (ownerId) => runs.reserveDaily(ownerId, emails.get(ownerId)),
+    onReceiptChecked: assistant
+      ? (event) =>
+          assistant.recordWorkspaceEvent(event.userId, {
+            kind: 'receipt-review',
+            workspaceId: event.workspaceId,
+            receiptId: event.receiptId,
+            fileName: event.fileName,
+            complete: event.complete,
+            issueCount: event.issueCount,
+            missingFields: event.missingFields,
+          })
+      : undefined,
   }),
   receiptPackets: new ReceiptPacketService({
     dataRoot,
@@ -344,6 +383,7 @@ const server = createGateway({
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
   profiles,
+  push,
   onboarding: new OnboardingStore(dataRoot),
   // The start page headline from each person's memories (Desktop's greetings); STEP_GREETING=off keeps the fixed text.
   ...(process.env.STEP_GREETING === 'off'
@@ -391,6 +431,16 @@ const server = createGateway({
           files,
           socket: asrSocket,
           audit,
+          onTranscriptSaved: assistant
+            ? (event) =>
+                assistant.recordWorkspaceEvent(event.userId, {
+                  kind: 'meeting-transcript',
+                  workspaceId: event.workspaceId,
+                  fileName: event.fileName,
+                  durationSec: event.durationSec,
+                  truncated: event.truncated,
+                })
+            : undefined,
           minutesPerDay: number('STEP_ASR_MINUTES_PER_DAY', DEFAULT_MINUTES_PER_DAY),
         }),
       }

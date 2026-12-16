@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
-const ARTIFACT_DIR = 'C:\\Users\\Itsara\\.gemini\\antigravity\\brain\\cd2f8387-88b7-43c1-9c7d-ca4629253a69';
+const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
 
 function credential(subject = 'e2e-employee') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -31,10 +31,10 @@ test('Command Palette searches STeP teams directory & org docs in dark theme', a
   await page.goto(APP, { waitUntil: 'networkidle' });
 
   await page.keyboard.press('Control+k');
-  const dialog = page.getByRole('dialog', { name: 'ค้นหารายชื่อ เอกสาร Skill และงาน' });
+  const dialog = page.getByRole('dialog', { name: 'ค้นหางานและคำสั่ง' });
   await expect(dialog).toBeVisible();
 
-  const searchInput = dialog.getByRole('combobox');
+  const searchInput = dialog.getByRole('combobox', { name: 'ค้นหางานและคำสั่ง' });
   const query = isMobile ? 'GA' : 'AFP';
   await searchInput.fill(query);
 
@@ -43,9 +43,11 @@ test('Command Palette searches STeP teams directory & org docs in dark theme', a
   await expect(dialog.getByRole('option', { name: new RegExp(query) }).first()).toBeVisible();
   await expect(dialog.getByRole('tab', { name: 'รายชื่อ/ทีม' })).toBeVisible();
 
-  await page.screenshot({
-    path: `${ARTIFACT_DIR}\\${isMobile ? 'pr4-search-mobile.png' : 'pr4-search-desktop.png'}`,
-  });
+  if (CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${CAPTURE_DIR}/${isMobile ? 'pr4-search-mobile.png' : 'pr4-search-desktop.png'}`,
+    });
+  }
 
   // Switch filter tab to verify filtering works cleanly
   await dialog.getByRole('tab', { name: 'รายชื่อ/ทีม' }).click();

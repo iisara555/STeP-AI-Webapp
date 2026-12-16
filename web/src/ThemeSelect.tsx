@@ -22,7 +22,7 @@ function syncThemeColor(theme: Theme) {
   const dark =
     theme === 'dark' ||
     (theme === 'system' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
-  meta.setAttribute('content', dark ? '#1b1819' : '#ffffff');
+  meta.setAttribute('content', dark ? '#090a0d' : '#ffffff');
 }
 /** The theme is a display preference only; it is applied before first paint by public/theme.js. */
 export function useTheme() {

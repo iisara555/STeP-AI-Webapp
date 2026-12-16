@@ -393,18 +393,13 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label="ค้นหารายชื่อ เอกสาร Skill และงาน"
-        className="palette"
-      >
+      <section role="dialog" aria-modal="true" aria-label="ค้นหางานและคำสั่ง" className="palette">
         <label className="palette-search">
           <Search size={16} />
           <input
             autoFocus
             placeholder="ค้นหาชื่อทีม (เช่น AFP, GA) เอกสาร ไฟล์ Skill หรืองาน…"
-            aria-label="ค้นหารายชื่อ เอกสาร Skill และงาน"
+            aria-label="ค้นหางานและคำสั่ง"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

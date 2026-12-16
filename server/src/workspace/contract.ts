@@ -211,6 +211,8 @@ export const AskInput = z.object({
    * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
    */
   continuePlan: z.boolean().optional(),
+  /** Explicit native workflow for this turn: `plan` creates/revises an unapproved draft plan before execution. */
+  workflow: z.enum(['plan', 'execute']).optional(),
   /** Admin tool policy switch for public web search & headless browser (default true). */
   allowWeb: z.boolean().optional(),
 });
@@ -223,7 +225,7 @@ export type AskInput = z.input<typeof AskInput>;
  */
 export type PlanView = {
   goal: string;
-  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string }[];
+  tasks: { title: string; status: 'todo' | 'doing' | 'done' | 'blocked'; note?: string; comment?: string }[];
   approvedAt?: string;
   run?: {
     status: 'running' | 'completed' | 'blocked' | 'budget' | 'paused' | 'interrupted';
@@ -246,6 +248,12 @@ export type DraftState = DraftSnapshot & {
 };
 export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
 export type SessionRef = z.infer<typeof SessionRef>;
+
+export const PlanTaskComment = SessionRef.extend({
+  taskIndex: z.number().int().min(0).max(19),
+  comment: z.string().max(500),
+});
+export type PlanTaskComment = z.infer<typeof PlanTaskComment>;
 
 export const DraftVersionRef = SessionRef.extend({ revision: z.number().int().min(0) });
 
@@ -374,6 +382,8 @@ export type RuntimeCalls = {
   messages: { params: SessionRef; result: ConversationMessage[] };
   /** The conversation's approved plan and its progress, or null when it has none. */
   plan: { params: SessionRef; result: PlanView | null };
+  approvePlan: { params: SessionRef; result: PlanView };
+  commentPlanTask: { params: PlanTaskComment; result: PlanView };
   draft: { params: SessionRef; result: DraftState };
   saveDraft: { params: DraftEdit; result: DraftState };
   draftVersion: { params: z.infer<typeof DraftVersionRef>; result: DraftSnapshot };

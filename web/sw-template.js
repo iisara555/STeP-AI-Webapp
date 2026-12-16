@@ -59,3 +59,49 @@ self.addEventListener('fetch', (event) => {
   if (!SHELL.includes(url.pathname)) return;
   event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
 });
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch {
+      payload = {};
+    }
+  }
+  const title = typeof payload.title === 'string' && payload.title ? payload.title : 'STeP AI';
+  const body =
+    typeof payload.body === 'string' && payload.body ? payload.body : 'เปิดแอปเพื่อดูรายละเอียดล่าสุด';
+  const url = typeof payload.url === 'string' && payload.url.startsWith('/') ? payload.url : '/';
+  const tag = typeof payload.tag === 'string' && payload.tag ? payload.tag : 'step-ai';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag,
+      renotify: true,
+      data: { url },
+    }),
+  );
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target =
+    event.notification.data &&
+    typeof event.notification.data.url === 'string' &&
+    event.notification.data.url.startsWith('/')
+      ? event.notification.data.url
+      : '/';
+  const destination = new URL(target, self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if ('focus' in client && client.url.startsWith(self.location.origin)) {
+          if ('navigate' in client) void client.navigate(destination).catch(() => {});
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(destination);
+    }),
+  );
+});

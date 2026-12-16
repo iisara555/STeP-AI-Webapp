@@ -24,6 +24,7 @@ import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
 import { FontStyleChoice, ThemeChoice, useFontStyle, type Theme } from './ThemeSelect.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
+import { PushSettings } from './PushSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
 import { StartHeadlineSwitch } from './start-headline.tsx';
@@ -179,7 +180,7 @@ export function SettingsView({
       title: 'บัญชีและองค์กร',
       icon: Users,
       terms:
-        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ theme font account tour',
+        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ แจ้งเตือน มือถือ push theme font account tour',
     },
     {
       key: 'google',
@@ -365,6 +366,7 @@ export function SettingsView({
                   </button>
                 </div>
               </div>
+              {cloud && <PushSettings host={host} fail={fail} />}
             </>
           )}
           {tab === 'knowledge' && cloud && <KnowledgeSection host={host} fail={fail} />}
