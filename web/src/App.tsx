@@ -549,7 +549,13 @@ export function App() {
     setAssistantOpen(false);
     consumeAssistantDraft();
   }, [account, consumeAssistantDraft]);
-  const assistantCount = assistant.state?.enabled ? assistant.state.suggestions.length : 0;
+  const assistantCount = assistant.state
+    ? assistant.state.inQuietHours
+      ? 0
+      : assistant.state.enabled
+        ? assistant.state.suggestions.length
+        : assistant.state.suggestions.filter((s) => s.source === 'workspace').length
+    : 0;
   const mascotActivity = useMascotActivityMood({
     assistantState: assistant.state,
     assistantBusy: assistant.busy,
@@ -1012,6 +1018,14 @@ export function App() {
                       )
                         ? assistant.state.brief
                         : null,
+                    fullBrief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    inQuietHours: assistant.state?.inQuietHours,
                     read: (id) => host.call('assistant.meeting', { id }),
                   }}
                   tasks={sessions}

@@ -281,16 +281,33 @@ const google = googleClientId
       audit,
     })
   : undefined;
-const assistant =
-  google && process.env.STEP_ASSISTANT_ACTIVE === 'on'
-    ? new ActiveAssistant({ dataRoot, google, invited: async (email) => (await invited()).has(email), audit })
-    : undefined;
-const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 // Per-file and per-person limits in MB; documents live in each Workspace's files folder.
 const files = new FileStore(manager, {
   fileBytes: number('STEP_FILE_MAX_MB', DEFAULT_FILE_LIMITS.fileBytes / 1048576) * 1048576,
   userBytes: number('STEP_STORAGE_PER_USER_MB', DEFAULT_FILE_LIMITS.userBytes / 1048576) * 1048576,
 });
+const listUserWorkspaceFiles = async (userId: string) => {
+  const workspaces = await manager.list(userId).catch(() => []);
+  const collected: { name: string; workspaceId: string; modifiedAt?: string }[] = [];
+  for (const ws of workspaces.slice(0, 6)) {
+    const listed = await files.list(userId, ws.id).catch(() => []);
+    for (const file of listed) {
+      collected.push({ name: file.name, workspaceId: ws.id, modifiedAt: file.modifiedAt });
+    }
+  }
+  return collected.sort((a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '')).slice(0, 30);
+};
+const assistant =
+  process.env.STEP_ASSISTANT_ACTIVE === 'on'
+    ? new ActiveAssistant({
+        dataRoot,
+        ...(google ? { google } : {}),
+        invited: async (email) => (await invited()).has(email),
+        audit,
+        listWorkspaceFiles: listUserWorkspaceFiles,
+      })
+    : undefined;
+const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 const knowledge = new KnowledgeService({ dataRoot });
 const server = createGateway({
   externalActionJournal: runStore,
@@ -304,6 +321,18 @@ const server = createGateway({
     allowVision: () => adminPolicy.readSync().tools.receiptVision,
     ai: grant,
     reserve: (ownerId) => runs.reserveDaily(ownerId, emails.get(ownerId)),
+    onReceiptChecked: assistant
+      ? (event) =>
+          assistant.recordWorkspaceEvent(event.userId, {
+            kind: 'receipt-review',
+            workspaceId: event.workspaceId,
+            receiptId: event.receiptId,
+            fileName: event.fileName,
+            complete: event.complete,
+            issueCount: event.issueCount,
+            missingFields: event.missingFields,
+          })
+      : undefined,
   }),
   receiptPackets: new ReceiptPacketService({
     dataRoot,
@@ -367,6 +396,16 @@ const server = createGateway({
           files,
           socket: asrSocket,
           audit,
+          onTranscriptSaved: assistant
+            ? (event) =>
+                assistant.recordWorkspaceEvent(event.userId, {
+                  kind: 'meeting-transcript',
+                  workspaceId: event.workspaceId,
+                  fileName: event.fileName,
+                  durationSec: event.durationSec,
+                  truncated: event.truncated,
+                })
+            : undefined,
           minutesPerDay: number('STEP_ASR_MINUTES_PER_DAY', DEFAULT_MINUTES_PER_DAY),
         }),
       }
