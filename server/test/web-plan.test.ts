@@ -1,11 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../harness/desktop/electron/store.ts';
 import type { Harness } from '../../harness/desktop/electron/service.ts';
 import type { WorkPlan } from '../../harness/desktop/src/types.ts';
+import type { AskResult, RuntimeDriver, RuntimeEvent } from '../src/workspace/contract.ts';
+import { RuntimeManager } from '../src/workspace/manager.ts';
+import { createGateway } from '../src/gateway/http.ts';
+import { DEFAULT_QUOTAS, RunService } from '../src/gateway/runs.ts';
 import { PLAN_APPROVE, PLAN_REVISE, planQuestion, workspaceToolsHost } from '../src/workspace-tools.ts';
 import { continuableTasks, openTasks, planView } from '../src/workspace/plan-view.ts';
 
@@ -119,4 +124,177 @@ test('a plan whose only open tasks are blocked can still be continued after the 
   assert.equal(continuableTasks(plan(['done', 'blocked']) as never), true);
   assert.equal(continuableTasks(plan(['done', 'todo']) as never), true);
   assert.equal(continuableTasks(plan(['done', 'done']) as never), false);
+});
+
+test('explicit Plan Mode saves an unapproved draft plan without ask_user blocking and preserves step comments', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-web-plan-draft-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const store = new Store(':memory:');
+  store.put('connection', 'central', { id: 'central', provider: 'compatible', mode: 'api', ready: true });
+  const session = store.create('central', 'cc');
+  let askCalls = 0;
+  const harness = {
+    root: dir,
+    ask: async () => {
+      askCalls++;
+      return PLAN_APPROVE;
+    },
+  } as unknown as Harness;
+  const host = workspaceToolsHost(
+    {
+      sessionId: session.id,
+      team: 'cc',
+      signal: new AbortController().signal,
+      contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+      activity: () => {},
+    } as any,
+    harness,
+    {
+      filesDir: files,
+      privacy: (text) => ({ action: 'allow', redactedText: text, findings: [] }) as any,
+      history: store,
+      inPlanWorkflow: () => true,
+    },
+  );
+  const res: any = await host.execute({ tool: 'plan', input: PLAN }, new AbortController().signal);
+  assert.equal(askCalls, 0);
+  assert.equal(res.approved, false);
+  assert.equal(res.draftSaved, true);
+  const current = store.session(session.id);
+  const saved = current.workPlan!;
+  assert.equal(saved.approvedAt, undefined);
+  assert.equal(saved.tasks.length, 3);
+  saved.tasks[0].comment = 'เน้นสรุปประเด็นงบประมาณ';
+  store.save(current);
+  const view = planView(store.session(session.id))!;
+  assert.equal(view.approvedAt, undefined);
+  assert.equal(view.tasks[0].comment, 'เน้นสรุปประเด็นงบประมาณ');
+});
+
+test('Gateway forwards workflow=plan, supports step comments + approval, and isolates plans per user', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-gateway-plan-'));
+  const asks: Record<string, unknown>[] = [];
+  const storedPlans = new Map<string, any>();
+  let seq = 0;
+  const driver: RuntimeDriver = {
+    async start() {
+      const listeners = new Set<(e: RuntimeEvent) => void>();
+      return {
+        health: async () => ({ ok: true, workspaceId: '' }),
+        onExit: () => {},
+        onEvent: (l) => void listeners.add(l),
+        stop: async () => {},
+        call: (async (method: string, params: any): Promise<any> => {
+          if (method === 'connect') return { ok: true };
+          if (method === 'newConversation') return { sessionId: `p${++seq}` };
+          if (method === 'plan') return storedPlans.get(params.sessionId) ?? null;
+          if (method === 'commentPlanTask') {
+            const p = storedPlans.get(params.sessionId);
+            if (!p?.tasks?.[params.taskIndex]) throw new Error('PLAN_TASK_UNKNOWN');
+            p.tasks[params.taskIndex].comment = params.comment;
+            return p;
+          }
+          if (method === 'approvePlan') {
+            const p = storedPlans.get(params.sessionId);
+            if (!p?.tasks?.length) throw new Error('PLAN_REQUIRED');
+            p.approvedAt = '2026-12-15T12:00:00.000Z';
+            return p;
+          }
+          if (method === 'ask') {
+            asks.push({ ...params });
+            if (params.workflow === 'plan') {
+              storedPlans.set(params.sessionId, {
+                goal: 'วางแผนโครงการ',
+                tasks: [{ title: 'ขั้นที่ 1', status: 'todo' }],
+              });
+            }
+            return { sessionId: params.sessionId, status: 'review', answer: 'ok', sources: [] } as AskResult;
+          }
+          return [];
+        }) as any,
+      };
+    },
+  };
+  const manager = new RuntimeManager({ dataRoot, driver });
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}, DEFAULT_QUOTAS),
+    authenticate: async (authorization) => {
+      const token = authorization?.replace(/^Bearer /, '');
+      return token === 'alice'
+        ? { userId: 'alice-synthetic', email: 'alice@example.test', admin: false }
+        : token === 'bob'
+          ? { userId: 'bob-synthetic', email: 'bob@example.test', admin: false }
+          : null;
+    },
+    audit: () => {},
+    quotas: DEFAULT_QUOTAS,
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (who: string, path: string, init: RequestInit = {}) =>
+    fetch(baseUrl + path, {
+      ...init,
+      headers: { authorization: `Bearer ${who}`, 'content-type': 'application/json', ...init.headers },
+    });
+  try {
+    const ws = await (
+      await call('alice', '/api/workspaces', { method: 'POST', body: JSON.stringify({ name: 'A' }) })
+    ).json();
+    const conv = await (
+      await call('alice', `/api/workspaces/${ws.id}/conversations`, { method: 'POST', body: '{}' })
+    ).json();
+    const runRes = await call('alice', `/api/workspaces/${ws.id}/runs`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'ช่วยวางแผนงานนี้', sessionId: conv.sessionId, workflow: 'plan' }),
+    });
+    assert.equal(runRes.status, 202);
+    for (let i = 0; i < 30 && asks.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(asks[0]?.workflow, 'plan');
+
+    const commentRes = await call(
+      'alice',
+      `/api/workspaces/${ws.id}/conversations/${conv.sessionId}/plan/tasks/0`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ comment: 'เพิ่มตัวชี้วัด' }),
+      },
+    );
+    assert.equal(commentRes.status, 200);
+    assert.equal((await commentRes.json()).plan.tasks[0].comment, 'เพิ่มตัวชี้วัด');
+
+    // User B cannot comment on or approve User A's plan.
+    const bobComment = await call(
+      'bob',
+      `/api/workspaces/${ws.id}/conversations/${conv.sessionId}/plan/tasks/0`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ comment: 'tamper' }),
+      },
+    );
+    assert.equal(bobComment.status, 404);
+    const bobApprove = await call(
+      'bob',
+      `/api/workspaces/${ws.id}/conversations/${conv.sessionId}/plan/approve`,
+      {
+        method: 'POST',
+        body: '{}',
+      },
+    );
+    assert.equal(bobApprove.status, 404);
+
+    const approveRes = await call(
+      'alice',
+      `/api/workspaces/${ws.id}/conversations/${conv.sessionId}/plan/approve`,
+      {
+        method: 'POST',
+        body: '{}',
+      },
+    );
+    assert.equal(approveRes.status, 200);
+    assert.ok((await approveRes.json()).plan.approvedAt);
+  } finally {
+    server.close();
+  }
 });
