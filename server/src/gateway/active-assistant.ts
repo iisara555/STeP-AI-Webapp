@@ -803,50 +803,57 @@ export class ActiveAssistant {
 
   /** Resolve a scoped handle from the current brief, never a Google ID supplied by a client. */
   async meeting(userId: string, email: string, key: string) {
-    const resolve = async () => {
-      const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
-      const brief = settings.brief;
-      const consent = settings.consent;
-      const slot = brief?.meetingsToday.find((m) => m.meetingKey === key);
-      const id = settings.meetingIds?.[key];
-      const now = this.now();
+    try {
+      const resolve = async () => {
+        const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
+        const brief = settings.brief;
+        const consent = settings.consent;
+        const slot = brief?.meetingsToday.find((m) => m.meetingKey === key);
+        const id = settings.meetingIds?.[key];
+        const now = this.now();
+        if (
+          !consent ||
+          consent.email !== email ||
+          !info?.sources.includes('calendar') ||
+          consent.grant !== info.grant ||
+          !this.resolvedAutomations(settings)['morning-brief'] ||
+          !brief ||
+          !slot ||
+          !id ||
+          thaiDay(Date.parse(brief.generatedAt)) !== thaiDay(now) ||
+          Date.parse(slot.end) <= now
+        )
+          throw new GatewayError('INVALID_INPUT');
+        return { id, consent, slot };
+      };
+      const { id, consent, slot } = await resolve();
+      if (!this.options.google?.readMeeting) throw new GatewayError('NOT_FOUND');
+      const raw = await this.options.google.readMeeting(userId, id, consent.grant);
+      const current = await resolve();
+      const detail = Event.extend({
+        description: z.unknown().optional(),
+        location: z.unknown().optional(),
+      }).safeParse(raw);
+      const event = calendarEvent(raw, this.now(), this.now() + 7 * DAY);
       if (
-        !consent ||
-        consent.email !== email ||
-        !info?.sources.includes('calendar') ||
-        consent.grant !== info.grant ||
-        !this.resolvedAutomations(settings)['morning-brief'] ||
-        !brief ||
-        !slot ||
-        !id ||
-        thaiDay(Date.parse(brief.generatedAt)) !== thaiDay(now) ||
-        Date.parse(slot.end) <= now
+        !detail.success ||
+        !event ||
+        detail.data.id !== id ||
+        current.consent.id !== consent.id ||
+        current.id !== id ||
+        event.allDay !== slot.allDay
       )
         throw new GatewayError('INVALID_INPUT');
-      return { id, consent, slot };
-    };
-    const { id, consent, slot } = await resolve();
-    if (!this.options.google?.readMeeting) throw new GatewayError('NOT_FOUND');
-    const raw = await this.options.google.readMeeting(userId, id, consent.grant);
-    const current = await resolve();
-    const detail = Event.extend({
-      description: z.unknown().optional(),
-      location: z.unknown().optional(),
-    }).safeParse(raw);
-    const event = calendarEvent(raw, this.now(), this.now() + 7 * DAY);
-    if (
-      !detail.success ||
-      !event ||
-      detail.data.id !== id ||
-      current.consent.id !== consent.id ||
-      current.id !== id ||
-      event.start !== slot.start ||
-      event.end !== slot.end ||
-      event.title !== slot.title ||
-      event.allDay !== slot.allDay
-    )
-      throw new GatewayError('INVALID_INPUT');
-    return invitation(detail.data.description, detail.data.location);
+      return invitation(detail.data.description, detail.data.location);
+    } catch (error) {
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.meeting',
+        outcome: 'failed',
+        code: codeOf(error),
+      });
+      throw error;
+    }
   }
 
   async runNow(userId: string, email: string) {

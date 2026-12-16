@@ -6,6 +6,13 @@
 - **Phase 2 Hero Flow (Background Read-Only Meeting Auto-Prep Pack):** เพิ่ม automation แบบ opt-in (`meeting-auto-prep`, ค่าเริ่มต้นปิด) อ่านคำเชิญล่วงหน้า 30–60 นาทีแบบอ่านอย่างเดียว เก็บเฉพาะ excerpt ที่ sanitize แล้ว (ไม่เก็บ `original`, URL, passcode หรืออีเมลผู้จัด) เชื่อมโยงกับอีเมลสำคัญ งานใน Google Tasks และชื่อไฟล์ใน Workspace ที่เกี่ยวข้อง สร้างการ์ด **เตรียมไว้พร้อมตรวจ** พร้อมเช็กลิสต์และปุ่มร่างคำขอในแชตแบบ `<untrusted_external_data>` (`autoSubmit: false`) และหมดอายุอัตโนมัติเมื่อการประชุมจบ
 - **การตรวจรับ:** ทดสอบข้อมูลสังเคราะห์ `server/test/proactive-assistant.test.ts` ผ่าน 3/3, `server/test/gateway-google.test.ts` ผ่าน 13/14 (1 ข้อเป็น `0o600` บน Windows NTFS), `test/assistant-priorities.test.ts` ผ่าน 9/9, `check-types` / `check-server-types` / `check:engine-pin` / `build` ผ่าน, Playwright E2E `proactive-assistant.spec.ts` + `cloud-workspace.spec.ts` (Active assistant) ผ่าน 4/4 ทั้ง Desktop และ Mobile ยังไม่ได้ทดสอบกับบัญชี Google จริง ยังไม่ได้ซิงก์ UI ฝั่ง STeP Desktop และยังไม่ได้ deploy
 
+## 2026-12-15 · ผู้ช่วยอ่านคำเชิญจากปฏิทินเมื่อนัดไม่มีคำอธิบายหรือมีการแก้ไขหลังสแกน
+
+- แก้ `ActiveAssistant.meeting()` (`server/src/gateway/active-assistant.ts`) ให้ `description` และ `location` เป็น `.optional()` ตามกฎ Zod 4 (เดิม Google Calendar API ไม่ส่งฟิลด์ที่ว่างมา ทำให้ `safeParse` ตกและขึ้น "อ่านคำเชิญไม่ได้ โปรดตรวจสิทธิ์ปฏิทิน" แทบทุกนัด) ผ่อนปรนการเปรียบเทียบชื่อ/เวลาที่ผู้จัดแก้ไขหลังรอบ 08:30 น. โดยยังตรวจสิทธิ์ บัญชี และ `meetingIds` ทั้งก่อน–หลังดึงข้อมูล พร้อมบันทึก audit `assistant.meeting` เฉพาะรหัสผลเมื่อไม่สำเร็จโดยไม่เก็บเนื้อหานัด
+- แก้ `GoogleService.readMeeting()` (`server/src/gateway/google.ts`) ให้รองรับรหัสนัดภายนอกที่มี `.`, `@`, `:`, `=`, `+` และเข้ารหัสด้วย `encodeURIComponent` โดยยังคงกัน path traversal และรักษาขอบเขต `calendars/primary/events/<id>`
+- แก้ `Meeting` (`web/src/home-intro.tsx`, `web/src/staff-assistant.css`) แยกข้อความตามรหัสผิดพลาดจริง (สิทธิ์ปฏิทิน vs นัดเปลี่ยน/จบแล้ว vs เชื่อมต่อชั่วคราว) ล้าง promise ที่ล้มเหลว และเพิ่มปุ่ม "ลองอ่านอีกครั้ง"
+- เพิ่ม unit test ใน `server/test/gateway-google.test.ts` และ E2E ใน `test/e2e/cloud-workspace.spec.ts` ทดสอบด้วยข้อมูลสังเคราะห์ทั้งเดสก์ท็อปและมือถือ ยังพบข้อจำกัดเดิมของการทดสอบสิทธิ์ POSIX 0700 บน Windows และการ deploy จริงบน `ik-node-01` (ต้อง restart `step-gateway.service` และ build เว็บใหม่) แยกต่างหากและรอเจ้าของอนุมัติ
+
 ## 2026-12-14 · ท่าทางมาสคอตในแอป
 
 - นำท่าทางฝั่งขวาของต้นแบบมาใช้ใน SVG ของแอป ทักทาย มองจุดสามจุด อ่านงาน กระโดดพร้อมดาว เตือน และรอคำสั่ง แตะเพื่อทักทายได้แม้พักการตรวจ ปฏิทินใช้เฉพาะสรุปเดิมที่ได้รับอนุญาต โหมดลดการเคลื่อนไหวใช้ภาพนิ่ง
