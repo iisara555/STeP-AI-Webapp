@@ -102,7 +102,7 @@
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 
-:root[data-theme='dark'] .message.user {
+:root[data-theme='dark'] .message.user .message-body {
   background: #181c25;
   border: 1px solid #262c39;
 }
@@ -171,7 +171,7 @@
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   }
 
-  :root[data-theme='system'] .message.user {
+  :root[data-theme='system'] .message.user .message-body {
     background: #181c25;
     border: 1px solid #262c39;
   }
