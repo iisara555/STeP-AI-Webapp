@@ -1,11 +1,9 @@
 # Progress
 
-## 2026-12-16 · ระบบ Cache สลับหน้าเร็วแบบปลอดภัยใน RAM (Keep-Alive Chat + SWR + Prefetch)
+## 2026-12-16 · ระบบ Cache สลับหน้าเร็วแบบปลอดภัยใน RAM (ChatViewCache + SWR + Prefetch)
 
-- **Keep-Alive `<Chat>` (`web/src/App.tsx`, `web/src/styles.css`):** คง `<Chat>` ใน DOM ด้วย `hidden={page !== 'chat'}` เมื่อสลับไปหน้าอื่น (ความจำ เอกสาร ตั้งค่า ฯลฯ) แล้วซ่อน `.artifact-slot` ด้วยเช่นกัน ทำให้สลับกลับมาหน้าแชตได้ทันที (~0 ms) พร้อมคงข้อความที่พิมพ์ค้างและตำแหน่ง scroll โดยยังคงทำลายทุกอย่างเมื่อออกจากระบบหรือ session หมดอายุ
-- **In-Memory SWR Session Cache & Dedupe (`web/src/ram-cache.ts`, `web/src/Chat.tsx`, `web/src/gateway.ts`):**
-  - แคช `session.read` ใน JS heap สูงสุด 25 งานล่าสุดด้วย `RamCache` เพื่อแสดงผลทันทีเมื่อสลับงานแล้วดึงข้อมูลล่าสุดจาก Server มาอัปเดตเบื้องหลัง
-  - รวมคำขออ่านที่ซ้ำกันขณะกำลังโหลด (`InFlightMap`) และแคชค่าอ่าน `cloud.aiSources` / `feedback.state` อายุสั้น โดยล้างทันทีเมื่อ `signOut()` หรือพบ `401 UNAUTHORIZED` และไม่เขียนข้อมูลส่วนตัวลง `localStorage`/`sessionStorage`/Service Worker
+- **App-scoped `ChatViewCache` (`web/src/ram-cache.ts`, `web/src/App.tsx`, `web/src/Chat.tsx`):** แคชผล `session.read` (สูงสุด 25 งานล่าสุด), ข้อความที่พิมพ์ค้าง (`unsent`), และตำแหน่ง scroll (`scrollTop`) ไว้ใน JS heap ระดับ `App` โดยยัง unmount `<Chat>` เมื่อสลับไปหน้าอื่น (ไม่มี hidden DOM กวนโฟกัส/test) พอกลับมาหน้าแชตจะ hydrate ข้อความและสถานะบน Frame 0 ทันทีแล้วรีเฟรชข้อมูลล่าสุดจาก Server เบื้องหลัง (SWR) และล้างแคชทั้งหมดทันทีเมื่อออกจากระบบ เปลี่ยน workspace/tenant หรือพบ `401`
+- **Request Coalescing & RAM Read Cache (`web/src/gateway.ts`):** รวมคำขออ่านที่ซ้ำซ้อนขณะกำลังโหลด (`InFlightMap`) สำหรับ `session.read`, `learning.list`, `schedule.list`, `knowledge.list`, `google.state` และแคช `cloud.aiSources` / `feedback.state` อายุสั้น โดยไม่เขียนข้อมูลส่วนตัวลง `localStorage`/`sessionStorage`/Service Worker
 - **Idle & Hover Chunk Prefetch (`web/src/page-loaders.ts`, `web/src/Sidebar.tsx`):** พรีโหลด JS chunks ของหน้าหลักช่วง idle (`requestIdleCallback`, ข้ามเมื่อ `saveData`) และเมื่อชี้/โฟกัสเมนูแถบข้าง
 - **การทดสอบ:** เพิ่ม unit test (`test/ram-cache.test.ts`) และ Playwright E2E (`test/e2e/fast-navigation-cache.spec.ts`)
 

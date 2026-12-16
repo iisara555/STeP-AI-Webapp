@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
 
-test('Keep-alive Chat preserves unsent composer text & avoids private browser storage across page switches', async ({
+test('App-scoped RAM ChatViewCache preserves unsent text at 0ms without hidden DOM or storage leaks', async ({
   page,
   isMobile,
 }) => {
@@ -19,16 +19,15 @@ test('Keep-alive Chat preserves unsent composer text & avoids private browser st
     : 'ช่วยร่างบันทึกข้อความขออนุมัติจัดอบรม STeP';
   await composer.fill(draftPrompt);
 
-  // Switch away to ความจำ -> Chat & artifact-slot stay hidden cleanly without overlapping.
+  // Switch away to ความจำ -> Chat unmounts cleanly (zero hidden form/DOM), ความจำ renders cleanly.
   if (isMobile) {
     await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).click();
   }
   await page.getByRole('button', { name: 'ความจำ', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'ความจำ', exact: true })).toBeVisible();
-  await expect(page.locator('.page.chat-page')).toBeHidden();
-  await expect(page.locator('.artifact-slot')).toBeHidden();
+  await expect(page.locator('.page.chat-page')).toHaveCount(0);
 
-  // Switch to การตั้งค่า then return to Chat (via mobile Back button on mobile, or เริ่มงานใหม่ / browser back).
+  // Switch back to Chat (via mobile Back button on mobile, or browser Back on desktop).
   if (isMobile) {
     await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
   } else {

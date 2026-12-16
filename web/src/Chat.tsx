@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,7 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
-import { RamCache } from './ram-cache.ts';
+import { createChatViewCache, type ChatViewCache } from './ram-cache.ts';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
@@ -195,6 +196,13 @@ function ActivityTimer({ since }: { since: number }) {
 const carriesFiles = (transfer: DataTransfer) =>
   transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
 
+export type ChatSessionRead = {
+  session: Conversation;
+  messages: ChatMessage[];
+  runs: Run[];
+  documentTool?: string;
+};
+
 export function Chat({
   host,
   data,
@@ -223,6 +231,7 @@ export function Chat({
   onPrepare,
   artifactSlot,
   drafts,
+  viewCache,
 }: ViewProps & {
   session: Conversation | null;
   setSession: Dispatch<SetStateAction<Conversation | null>>;
@@ -250,14 +259,40 @@ export function Chat({
   ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
+  viewCache?: ChatViewCache<ChatSessionRead>;
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]),
-    [run, setRun] = useState<Run | null>(null),
-    [text, setText] = useState(''),
-    [busy, setBusy] = useState(false);
+  const localCacheRef = useRef<ChatViewCache<ChatSessionRead> | null>(null);
+  if (!viewCache && !localCacheRef.current) {
+    localCacheRef.current = createChatViewCache<ChatSessionRead>();
+  }
+  const cache = viewCache ?? localCacheRef.current!;
+  const initialHandoff = prepared && prepared.sessionId === session?.id ? prepared : null;
+  const initialCached =
+    session && !initialHandoff?.submit ? cache.sessions.get(session.id)?.value : undefined;
+  const initialToolCandidate =
+    initialHandoff?.documentTool ||
+    initialCached?.documentTool ||
+    initialCached?.runs.find((entry) => entry.document_tool)?.document_tool;
+  const [messages, setMessages] = useState<ChatMessage[]>(() => initialCached?.messages ?? []),
+    [run, setRun] = useState<Run | null>(() =>
+      initialCached
+        ? initialCached.runs.find((entry) =>
+            ['queued', 'running', 'waiting_approval'].includes(entry.status),
+          ) ||
+          initialCached.runs[0] ||
+          null
+        : null,
+    ),
+    [text, setText] = useState(() => initialHandoff?.text ?? cache.unsent.get(session?.id ?? '') ?? ''),
+    [busy, setBusy] = useState(Boolean(initialHandoff?.submit));
   const guide = useStaffGuide(session?.id ?? '');
-  // In-memory only, scoped to this mounted chat and workspace. Never restore files or approvals.
-  const unsent = useRef(new Map<string, string>());
+  const writeUnsent = useCallback(
+    (targetId: string, value: string) => {
+      if (value) cache.unsent.set(targetId, value);
+      else cache.unsent.delete(targetId);
+    },
+    [cache],
+  );
   /**
    * A first question sent from the home screen, shown as its turn at once while its task is created and the run
    * starts (several round trips), so the screen changes layout right after the tap instead of a moment later.
@@ -293,7 +328,9 @@ export function Chat({
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
     [fixNote, setFixNote] = useState('');
-  const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>();
+  const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
+    isDocumentTool(initialToolCandidate) ? initialToolCandidate : undefined,
+  );
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
@@ -385,6 +422,10 @@ export function Chat({
     setExportChoice({ font: 'auto', garuda: 'auto' });
   }, [session?.id, documentTool]);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  const hydratedScrollRef = useRef<string | null>(
+    initialCached && session?.id && cache.scrollTop.has(session.id) ? session.id : null,
+  );
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
@@ -432,23 +473,24 @@ export function Chat({
     const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : '';
     if (code !== 'ACCESS_DENIED' && code !== 'UNAUTHENTICATED') return;
     if (code === 'UNAUTHENTICATED') {
-      sessionCache.current.clear();
+      cache.clear();
       drafts.clear();
-      unsent.current.clear();
     } else {
-      sessionCache.current.delete(id);
+      cache.sessions.delete(id);
+      cache.unsent.delete(id);
+      cache.scrollTop.delete(id);
       drafts.forget(id);
-      unsent.current.delete(id);
     }
     if (code === 'UNAUTHENTICATED' || currentSession.current === id) setText('');
     setDraftOpen(false);
     setSession((current) => (current?.id === id ? null : current));
   };
-  type SessionRead = { session: Conversation; messages: ChatMessage[]; runs: Run[]; documentTool?: string };
-  const sessionCache = useRef(new RamCache<SessionRead>({ maxEntries: 25, ttlMs: 60_000 }));
-  useEffect(() => () => sessionCache.current.clear(), [tenant, host, data.user.id]);
+  useEffect(() => {
+    if (viewCache) return;
+    return () => cache.clear();
+  }, [viewCache, cache, tenant, host, data.user.id]);
   const receiveConversation = useCallback(
-    (result: SessionRead, preparedTool?: string) => {
+    (result: ChatSessionRead, preparedTool?: string) => {
       setMessages(result.messages);
       drafts.receive(result.session);
       setSession((current) =>
@@ -484,10 +526,10 @@ export function Chat({
     const previous = previousTask.current;
     previousTask.current = session?.id;
     if (previous === session?.id) return;
-    if (previous && text && tasks.some((s) => s.id === previous)) unsent.current.set(previous, text);
-    else unsent.current.delete(previous ?? '');
-    if (!previous && text && !prepared) unsent.current.set('', text);
-  }, [session?.id, prepared, tasks, text]);
+    if (previous && text && tasks.some((s) => s.id === previous)) cache.unsent.set(previous, text);
+    else cache.unsent.delete(previous ?? '');
+    if (!previous && text && !prepared) cache.unsent.set('', text);
+  }, [session?.id, prepared, tasks, text, cache]);
   useEffect(() => {
     const generation = ++navigation.current;
     return () => {
@@ -498,16 +540,18 @@ export function Chat({
     const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
     if (!handoff?.submit) setPending(null);
-    const cached = session && !handoff?.submit ? sessionCache.current.get(session.id)?.value : undefined;
+    const cached = session && !handoff?.submit ? cache.sessions.get(session.id)?.value : undefined;
     if (cached) {
+      if (cache.scrollTop.has(session!.id)) hydratedScrollRef.current = session!.id;
       receiveConversation(cached, handoff?.documentTool);
     } else {
+      hydratedScrollRef.current = null;
       setMessages([]);
       setRun(null);
       setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     }
     setBusy(Boolean(handoff?.submit));
-    setText(handoff ? handoff.text : (unsent.current.get(session?.id ?? '') ?? ''));
+    setText(handoff ? handoff.text : (cache.unsent.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
     setPlan(null);
@@ -529,9 +573,9 @@ export function Chat({
     const id = session.id;
     let active = true;
     void host
-      .call<SessionRead>('session.read', { tenant, id })
+      .call<ChatSessionRead>('session.read', { tenant, id })
       .then((result) => {
-        sessionCache.current.set(id, result);
+        cache.sessions.set(id, result);
         if (!active) return;
         // A reopened drafting task keeps its document tool, recorded on its earlier runs.
         const tool = receiveConversation(result, handoff?.documentTool);
@@ -576,7 +620,7 @@ export function Chat({
         }
         if (session) {
           const result = await host
-            .call<SessionRead>('session.read', {
+            .call<ChatSessionRead>('session.read', {
               tenant,
               id: session.id,
             })
@@ -584,7 +628,7 @@ export function Chat({
               if (!stopped) denyRead(error, session.id);
               throw error;
             });
-          sessionCache.current.set(session.id, result);
+          cache.sessions.set(session.id, result);
           if (!stopped) {
             setMessages(result.messages);
             drafts.receive(result.session);
@@ -616,10 +660,20 @@ export function Chat({
       clearTimeout(timer);
     };
   }, [run?.id, tenant, host, session?.id, documentTool]);
+  useLayoutEffect(() => {
+    const id = session?.id;
+    if (!id || hydratedScrollRef.current !== id || !conversationRef.current) return;
+    const savedTop = cache.scrollTop.get(id);
+    if (typeof savedTop === 'number') conversationRef.current.scrollTop = savedTop;
+  }, [session?.id, messages.length, cache]);
   useEffect(() => {
-    // The home screen opens at its greeting; only a conversation follows its newest turn.
+    // Restore saved scroll position after cache hydration; scroll to bottom only for active or uncached turns.
+    if (session?.id && hydratedScrollRef.current === session.id) {
+      hydratedScrollRef.current = null;
+      return;
+    }
     if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [messages.length, run?.status]);
+  }, [messages.length, run?.status, session?.id]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
   useEffect(() => {
     const id = session?.id;
@@ -630,9 +684,9 @@ export function Chat({
       if (pending) return;
       pending = true;
       void host
-        .call<SessionRead>('session.read', { tenant, id })
+        .call<ChatSessionRead>('session.read', { tenant, id })
         .then((result) => {
-          sessionCache.current.set(id, result);
+          cache.sessions.set(id, result);
           if (closed || currentSession.current !== id) return;
           receiveConversation(result);
         })
@@ -809,6 +863,7 @@ export function Chat({
     if (slashPlan && !slashPlan[1]?.trim()) {
       setPlanMode(true);
       setText('');
+      writeUnsent(session?.id ?? '', '');
       composer.current?.focus();
       return;
     }
@@ -816,6 +871,7 @@ export function Chat({
     const rawBody = slashPlan ? (slashPlan[1] || '').trim() : text;
     if (!attached.length && !documents.length && !skill && !workflow && guide.ask(rawBody)) {
       setText('');
+      writeUnsent(session?.id ?? '', '');
       return;
     }
     // Photos and scanned PDF pages go to the AI as pictures, as on Desktop (the organization's reader reads them).
@@ -920,12 +976,14 @@ export function Chat({
       setGoogleConsent(false);
       if (!continuePlan) {
         setText('');
+        writeUnsent(id, '');
+        writeUnsent('', '');
         setAttached([]);
         setPlanMode(false);
       }
       setRun(result);
       const state = await host
-        .call<SessionRead>('session.read', {
+        .call<ChatSessionRead>('session.read', {
           tenant,
           id,
         })
@@ -933,7 +991,7 @@ export function Chat({
           if (navigation.current === generation) denyRead(error, id);
           throw error;
         });
-      sessionCache.current.set(id, state);
+      cache.sessions.set(id, state);
       if (currentSession.current !== id || navigation.current !== generation) return;
       setMessages(state.messages);
       setPending(null);
@@ -1003,7 +1061,9 @@ export function Chat({
     const id = session.id;
     try {
       await host.call('session.delete', { tenant, id });
-      sessionCache.current.delete(id);
+      cache.sessions.delete(id);
+      cache.unsent.delete(id);
+      cache.scrollTop.delete(id);
       drafts.forget(id);
       setSession((current) => (current?.id === id ? null : current));
       await refresh();
@@ -1376,7 +1436,14 @@ export function Chat({
         )}
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
-          <div className="conversation" aria-live="polite">
+          <div
+            ref={conversationRef}
+            className="conversation"
+            aria-live="polite"
+            onScroll={(e) => {
+              if (session?.id) cache.scrollTop.set(session.id, e.currentTarget.scrollTop);
+            }}
+          >
             <ChatTranscript
               key={session?.id ?? 'home'}
               messages={turns}
@@ -1691,6 +1758,7 @@ export function Chat({
                   onChange={(e) => {
                     setSlashAtCaret(caretAtEnd(e.currentTarget));
                     setText(e.target.value);
+                    writeUnsent(session?.id ?? '', e.target.value);
                     setSlashIndex(0);
                   }}
                   onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
@@ -1708,7 +1776,9 @@ export function Chat({
                       slash && caretAtEnd(e.currentTarget) && !e.altKey && !e.ctrlKey && !e.metaKey;
                     if (atSlash && e.key === 'Escape') {
                       e.preventDefault();
-                      setText(text.slice(0, slash.start).trimEnd());
+                      const next = text.slice(0, slash.start).trimEnd();
+                      setText(next);
+                      writeUnsent(session?.id ?? '', next);
                       return;
                     }
                     if (

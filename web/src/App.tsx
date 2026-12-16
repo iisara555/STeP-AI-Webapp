@@ -34,7 +34,7 @@ import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
-import { Chat, type PreparedText } from './Chat.tsx';
+import { Chat, type ChatSessionRead, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
 import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
@@ -68,6 +68,7 @@ import {
 export type { Page } from './routes.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
 import { DraftBook } from './drafts.ts';
+import { createChatViewCache } from './ram-cache.ts';
 import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
 // Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
@@ -233,11 +234,16 @@ export function App() {
   const authenticatedUser = useRef('');
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
+  const chatCache = useMemo(
+    () => createChatViewCache<ChatSessionRead>(),
+    [host, tenant, authGeneration, data?.user.id],
+  );
   const draftScope = useRef(drafts);
   draftScope.current = drafts;
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
+  useEffect(() => () => chatCache.clear(), [chatCache]);
   // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
   useEffect(() => {
     if (!gateway || !data?.user.id) return;
@@ -691,6 +697,7 @@ export function App() {
     setSignedIn(false);
     epoch.current++;
     drafts.clear();
+    chatCache.clear();
     setDiscardAction(null);
     setLoading(true);
     setData(null);
@@ -1029,119 +1036,119 @@ export function App() {
           />
         )}
         <main className="main-pane">
-          <div className="page chat-page" hidden={page !== 'chat'}>
-            <Chat
-              compact={isNarrow}
-              {...props}
-              key={tenant + workspaceId}
-              session={session}
-              setSession={setSession}
-              skill={skill}
-              clearSkill={() => setSkill(null)}
-              newSession={() => setDialog('conversation')}
-              prepared={prepared}
-              aiSource={aiSource}
-              onAiSourceChange={setAiSource}
-              consumePrepared={consumePrepared}
-              assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
-              consumeAssistantDraft={consumeAssistantDraft}
-              homeAssistant={{
-                activity: mascotActivity,
-                brief:
-                  assistant.state?.enabled &&
-                  assistant.state.automations?.some(
-                    (a) => a.id === 'morning-brief' && a.enabled && a.available,
-                  )
-                    ? assistant.state.brief
-                    : null,
-                fullBrief:
-                  assistant.state?.enabled &&
-                  assistant.state.automations?.some(
-                    (a) => a.id === 'morning-brief' && a.enabled && a.available,
-                  )
-                    ? assistant.state.brief
-                    : null,
-                inQuietHours: assistant.state?.inQuietHours,
-                read: (id) => host.call('assistant.meeting', { id }),
-              }}
-              tasks={sessions}
-              assistantHome={
-                <AssistantHomeStrip state={assistant.state} onOpen={() => setAssistantOpen(true)} />
-              }
-              onPrepare={prepareWork}
-              artifactSlot={artifactSlot}
-              drafts={drafts}
-              onSkill={setSkill}
-              onOpenPage={changePage}
-              onReport={intake ? setReport : undefined}
-            />
+          <div className={'page ' + (page === 'chat' ? 'chat-page' : '')}>
+            <Suspense fallback={<Busy />}>
+              {page === 'chat' && (
+                <Chat
+                  compact={isNarrow}
+                  {...props}
+                  key={tenant + workspaceId}
+                  session={session}
+                  setSession={setSession}
+                  skill={skill}
+                  clearSkill={() => setSkill(null)}
+                  newSession={() => setDialog('conversation')}
+                  prepared={prepared}
+                  aiSource={aiSource}
+                  onAiSourceChange={setAiSource}
+                  consumePrepared={consumePrepared}
+                  assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
+                  consumeAssistantDraft={consumeAssistantDraft}
+                  homeAssistant={{
+                    activity: mascotActivity,
+                    brief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    fullBrief:
+                      assistant.state?.enabled &&
+                      assistant.state.automations?.some(
+                        (a) => a.id === 'morning-brief' && a.enabled && a.available,
+                      )
+                        ? assistant.state.brief
+                        : null,
+                    inQuietHours: assistant.state?.inQuietHours,
+                    read: (id) => host.call('assistant.meeting', { id }),
+                  }}
+                  tasks={sessions}
+                  assistantHome={
+                    <AssistantHomeStrip state={assistant.state} onOpen={() => setAssistantOpen(true)} />
+                  }
+                  onPrepare={prepareWork}
+                  artifactSlot={artifactSlot}
+                  drafts={drafts}
+                  viewCache={chatCache}
+                  onSkill={setSkill}
+                  onOpenPage={changePage}
+                  onReport={intake ? setReport : undefined}
+                />
+              )}
+              {page === 'documents' && (
+                <Documents
+                  {...props}
+                  onUseInChat={(text) =>
+                    void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
+                  }
+                />
+              )}
+              {page === 'memory' && <Memories {...props} />}
+              {page === 'receipt' && <ReceiptView {...props} />}
+              {page === 'schedules' && (
+                <Schedules
+                  {...props}
+                  onOpen={(s) => {
+                    setSession(s);
+                    changePage('chat');
+                  }}
+                />
+              )}
+              {page === 'settings' && (
+                <SettingsView
+                  {...props}
+                  key={tenant}
+                  initialTab={settingsTab}
+                  onBack={() => changePage('chat')}
+                  theme={theme}
+                  onTheme={setTheme}
+                  onLogout={() => void logout()}
+                  onTour={gateway && !demo ? startTour : undefined}
+                  onTenantChange={(id) => {
+                    if (id === tenant) return;
+                    protectDrafts(() => {
+                      epoch.current++;
+                      drafts.clear();
+                      chatCache.clear();
+                      setSession(null);
+                      setSettingsTab('profile');
+                      setTenant(id);
+                    });
+                  }}
+                />
+              )}
+              {page === 'skills' && <SkillsHub {...props} onUse={useSkill} />}
+              {page === 'document-tools' && (
+                <DocumentTools {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
+              )}
+              {page === 'media' && (
+                <MediaStudio {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
+              )}
+              {page === 'history' && (
+                <History
+                  {...props}
+                  key={tenant + workspaceId + historyQuery}
+                  initialQuery={historyQuery}
+                  onOpen={(s) => {
+                    setSession(s);
+                    changePage('chat');
+                  }}
+                />
+              )}
+              {page === 'help' && <Help onOpen={(p) => changePage(p as Page)} />}
+            </Suspense>
           </div>
-          {page !== 'chat' && (
-            <div className="page">
-              <Suspense fallback={<Busy />}>
-                {page === 'documents' && (
-                  <Documents
-                    {...props}
-                    onUseInChat={(text) =>
-                      void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
-                    }
-                  />
-                )}
-                {page === 'memory' && <Memories {...props} />}
-                {page === 'receipt' && <ReceiptView {...props} />}
-                {page === 'schedules' && (
-                  <Schedules
-                    {...props}
-                    onOpen={(s) => {
-                      setSession(s);
-                      changePage('chat');
-                    }}
-                  />
-                )}
-                {page === 'settings' && (
-                  <SettingsView
-                    {...props}
-                    key={tenant}
-                    initialTab={settingsTab}
-                    onBack={() => changePage('chat')}
-                    theme={theme}
-                    onTheme={setTheme}
-                    onLogout={() => void logout()}
-                    onTour={gateway && !demo ? startTour : undefined}
-                    onTenantChange={(id) => {
-                      if (id === tenant) return;
-                      protectDrafts(() => {
-                        epoch.current++;
-                        drafts.clear();
-                        setSession(null);
-                        setSettingsTab('profile');
-                        setTenant(id);
-                      });
-                    }}
-                  />
-                )}
-                {page === 'skills' && <SkillsHub {...props} onUse={useSkill} />}
-                {page === 'document-tools' && (
-                  <DocumentTools {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
-                )}
-                {page === 'media' && (
-                  <MediaStudio {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
-                )}
-                {page === 'history' && (
-                  <History
-                    {...props}
-                    key={tenant + workspaceId + historyQuery}
-                    initialQuery={historyQuery}
-                    onOpen={(s) => {
-                      setSession(s);
-                      changePage('chat');
-                    }}
-                  />
-                )}
-                {page === 'help' && <Help onOpen={(p) => changePage(p as Page)} />}
-              </Suspense>
-            </div>
-          )}
           <footer className="statusbar" aria-label="สถานะ">
             <span className="status-item" role="status">
               <span className={'status-dot ' + (online ? 'ok' : 'off')} aria-hidden="true" />
@@ -1156,7 +1163,7 @@ export function App() {
             {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
-        <div ref={setArtifactSlot} className="artifact-slot" hidden={page !== 'chat'} />
+        <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>

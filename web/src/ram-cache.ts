@@ -78,3 +78,27 @@ export class InFlightMap {
     return this.pending.size;
   }
 }
+
+/** App-scoped RAM cache for Chat state so returning from other pages renders at 0ms without keeping hidden DOM. */
+export type ChatViewCache<TSessionRead = unknown> = {
+  sessions: RamCache<TSessionRead>;
+  unsent: Map<string, string>;
+  scrollTop: Map<string, number>;
+  clear: () => void;
+};
+
+export function createChatViewCache<TSessionRead = unknown>(): ChatViewCache<TSessionRead> {
+  const sessions = new RamCache<TSessionRead>({ maxEntries: 25, ttlMs: 60_000 });
+  const unsent = new Map<string, string>();
+  const scrollTop = new Map<string, number>();
+  return {
+    sessions,
+    unsent,
+    scrollTop,
+    clear() {
+      sessions.clear();
+      unsent.clear();
+      scrollTop.clear();
+    },
+  };
+}
