@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · ธีมมืดแยก Zone แบบ Antigravity และปุ่มย้อนกลับ/ไปข้างหน้าบนมือถือ
+
+- ปรับพื้นหลังโหมดมืด (`web/src/zones-dark.css`) ให้เป็นโทนดำเข้มแบบ Antigravity พร้อมแยก 5 Zone ชัดเจน (แถบบน/แถบสถานะ `#090a0d`, แถบงานซ้าย `#0d0f13`, พื้นที่สนทนาหลัก `#111318`, แผงร่าง/เครื่องมือขวา `#0e1015`, กล่องพิมพ์/การ์ด `#171a22` พร้อมเส้นขอบแยก) โดยไม่แก้ `web/src/theme.css` เพื่อให้ผ่านการเทียบธีมกับ Desktop
+- เพิ่มปุ่ม **ย้อนกลับ / ไปข้างหน้า** (`web/src/nav-history.ts`, `TitleBar.tsx`, `mobile-chat.css`) ในแถบบนสำหรับมือถือ รองรับการสลับระหว่างหน้าและบทสนทนาที่เปิดไว้ พร้อม unit test (`test/nav-history.test.ts`) และภาพหน้าจอตรวจรับทั้งจอใหญ่และมือถือ
+- ยังไม่ได้ merge หรือ deploy ขึ้น `:10000` (รอเจ้าของตรวจรับ)
+
 ## 2026-12-15 · แก้เครื่องมือเปิดเว็บ/ค้นเว็บใน Cloud Workspace (`TOOL_FAILED` และ `PRIVACY_REVIEW_REQUIRED`)
 
 - **สาเหตุ 1 (`server/src/workspace/process-driver.ts`):** `isolatedRuntimeArgs(..., { shareNet: true })` แชร์ network namespace แล้วแต่ไม่ได้ mount `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf` และ `/etc/ssl/certs` เข้าไปใน Bubblewrap sandbox ทำให้ `web_fetch` (และ `browser` fallback / `webEvidence`) ใน runtime ล้มเหลวทันทีด้วย `EAI_AGAIN` (`TOOL_FAILED`) ตอนนี้เพิ่ม read-only bind เฉพาะไฟล์เครือข่ายที่มีอยู่จริงเมื่อ `shareNet: true` เท่านั้น

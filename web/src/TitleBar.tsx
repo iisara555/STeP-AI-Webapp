@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Ellipsis,
   FolderOpen,
   Menu,
@@ -38,6 +40,10 @@ export function TitleBar({
   onShare,
   onFeedback,
   presence,
+  canBack = false,
+  canForward = false,
+  onBack,
+  onForward,
 }: {
   compact: boolean;
   groups: MenuGroup[];
@@ -55,6 +61,10 @@ export function TitleBar({
   /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
   onFeedback?: () => void;
   presence?: { people?: PresenceMember[] };
+  canBack?: boolean;
+  canForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -133,6 +143,30 @@ export function TitleBar({
         >
           <Menu size={18} />
         </button>
+        {compact && onBack && onForward && (
+          <div className="mobile-nav-history" role="group" aria-label="นำทางหน้า">
+            <button
+              type="button"
+              className="titlebar-icon mobile-nav-btn"
+              aria-label="ย้อนกลับ"
+              title="ย้อนกลับ"
+              disabled={!canBack}
+              onClick={onBack}
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              type="button"
+              className="titlebar-icon mobile-nav-btn"
+              aria-label="ไปข้างหน้า"
+              title="ไปข้างหน้า"
+              disabled={!canForward}
+              onClick={onForward}
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        )}
         <div className="titlebar-menu">
           <button
             ref={trigger}
