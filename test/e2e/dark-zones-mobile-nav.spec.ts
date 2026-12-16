@@ -1,0 +1,76 @@
+import { test, expect } from '@playwright/test';
+
+const ARTIFACT_DIR =
+  process.env.STEP_AUDIT_SHOT_DIR ||
+  'C:/Users/Itsara/.gemini/antigravity/brain/cd2f8387-88b7-43c1-9c7d-ca4629253a69';
+
+test('Antigravity deep-dark zones render with distinct surfaces and mobile back/forward navigation works', async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('step-theme', 'dark');
+  });
+
+  await page.goto('/?demo=1');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+
+  const themeAttr = await page.evaluate(() => document.documentElement.dataset.theme);
+  expect(themeAttr).toBe('dark');
+
+  const surfaces = await page.evaluate(() => {
+    const pick = (sel: string) => {
+      const el = document.querySelector(sel);
+      return el ? getComputedStyle(el).backgroundColor : '';
+    };
+    return {
+      titlebar: pick('.titlebar'),
+      sidebar: pick('.sidebar'),
+      mainPane: pick('.main-pane'),
+      composer: pick('.composer'),
+    };
+  });
+  expect(surfaces.titlebar).toBe('rgb(9, 10, 13)');
+  expect(surfaces.mainPane).toBe('rgb(17, 19, 24)');
+  expect(surfaces.composer).toBe('rgb(23, 26, 34)');
+
+  if (testInfo.project.name === 'desktop') {
+    expect(surfaces.sidebar).toBe('rgb(13, 15, 19)');
+    // Open an existing demo session and draft pane if available so all zones are visible.
+    const firstSession = page.locator('.sidebar .sessions .session-open').first();
+    if (await firstSession.isVisible()) {
+      await firstSession.click();
+    }
+    const openDraft = page.getByRole('button', { name: /เปิดร่าง/ }).first();
+    if (await openDraft.isVisible()) {
+      await openDraft.click();
+    }
+    await page.screenshot({ path: `${ARTIFACT_DIR}/pr1-dark-zones-desktop.png`, fullPage: false });
+  } else {
+    const backBtn = page.getByRole('button', { name: 'ย้อนกลับ' });
+    const forwardBtn = page.getByRole('button', { name: 'ไปข้างหน้า' });
+    await expect(backBtn).toBeVisible();
+    await expect(forwardBtn).toBeVisible();
+    await expect(backBtn).toBeDisabled();
+    await expect(forwardBtn).toBeDisabled();
+
+    // Check zero horizontal overflow on 390px viewport.
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    // Navigate via STeP (...) menu to Settings, then Back -> Forward.
+    await page.getByRole('button', { name: 'เมนู STeP' }).click();
+    await page.getByRole('menuitem', { name: 'การตั้งค่า' }).click();
+    await expect(page).toHaveURL(/\/settings/);
+    await expect(backBtn).toBeEnabled();
+    await expect(forwardBtn).toBeDisabled();
+    await page.screenshot({ path: `${ARTIFACT_DIR}/pr1-mobile-settings-dark.png`, fullPage: false });
+
+    await backBtn.click();
+    await expect(page).toHaveURL(/\/\?demo=1$|\/$/);
+    await expect(forwardBtn).toBeEnabled();
+    await page.screenshot({ path: `${ARTIFACT_DIR}/pr1-mobile-nav-dark.png`, fullPage: false });
+
+    await forwardBtn.click();
+    await expect(page).toHaveURL(/\/settings/);
+  }
+});

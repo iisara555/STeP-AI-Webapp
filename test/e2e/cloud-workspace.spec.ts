@@ -432,6 +432,150 @@ test(
 );
 
 test(
+  'Meeting invitation reader distinguishes errors from permission issues and supports retry without re-opening',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }) => {
+    await signInCloud(page);
+    const homeId = 'ws_' + 'c'.repeat(32);
+    const headers = { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' };
+    const stub = (path: string, json: unknown) =>
+      page.route(GATEWAY + path, (route) =>
+        route.request().method() === 'GET' ? route.fulfill({ headers, json }) : route.continue(),
+      );
+    await stub('/api/workspaces', [
+      { id: homeId, name: 'พื้นที่ทดสอบ', createdAt: new Date().toISOString(), state: 'active' },
+    ]);
+    const root = '/api/workspaces/' + homeId;
+    await stub(root + '/files', []);
+    await stub(root + '/runs', []);
+    await stub(root + '/conversations', []);
+    await stub('/api/memories', []);
+
+    const keyTransient = 'd'.repeat(32);
+    const keyReauth = 'e'.repeat(32);
+    const keyEmpty = 'f'.repeat(32);
+    let transientAttempt = 0;
+
+    await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.continue();
+      if (request.url().includes('/assistant/meetings/')) {
+        if (request.url().endsWith(keyTransient)) {
+          transientAttempt++;
+          if (transientAttempt === 1) {
+            return route.fulfill({ status: 502, headers, json: { code: 'GOOGLE_SERVICE_ERROR' } });
+          }
+          return route.fulfill({
+            headers,
+            json: {
+              topic: 'ทบทวนแผนสื่อสารประจำเดือน',
+              preparation: 'นำปฏิทินกิจกรรมล่าสุดมาด้วย',
+              location: 'ห้องประชุม 1',
+              original: 'ทบทวนแผนสื่อสารประจำเดือน\nนำปฏิทินกิจกรรมล่าสุดมาด้วย',
+              truncated: false,
+            },
+          });
+        }
+        if (request.url().endsWith(keyReauth)) {
+          return route.fulfill({ status: 409, headers, json: { code: 'GOOGLE_REAUTH_REQUIRED' } });
+        }
+        return route.fulfill({
+          headers,
+          json: { location: '', original: '', truncated: false },
+        });
+      }
+      await route.fulfill({
+        headers,
+        json: {
+          available: true,
+          enabled: true,
+          connectedSources: ['calendar'],
+          automations: [
+            {
+              id: 'morning-brief',
+              enabled: true,
+              available: true,
+              requiredService: 'calendar',
+              scheduleLabel: 'ทุกวัน 08:30 น.',
+            },
+            {
+              id: 'calendar-conflicts',
+              enabled: true,
+              available: true,
+              requiredService: 'calendar',
+              scheduleLabel: 'ทุกวัน 08:30 น.',
+            },
+          ],
+          brief: {
+            generatedAt: new Date().toISOString(),
+            dateLabel: 'อ. 8 ธ.ค.',
+            headline: 'สรุปเช้าวันนี้ · ประชุมวันนี้ 3 รายการ',
+            meetingsToday: [
+              {
+                meetingKey: keyTransient,
+                title: 'นัดตรวจแก้คำเชิญ',
+                start: new Date(Date.now() + 15 * 60000).toISOString(),
+                end: new Date(Date.now() + 45 * 60000).toISOString(),
+                allDay: false,
+              },
+              {
+                meetingKey: keyReauth,
+                title: 'นัดสิทธิ์หมดอายุ',
+                start: new Date(Date.now() + 60 * 60000).toISOString(),
+                end: new Date(Date.now() + 90 * 60000).toISOString(),
+                allDay: false,
+              },
+              {
+                meetingKey: keyEmpty,
+                title: 'นัดไม่มีรายละเอียด',
+                start: new Date(Date.now() + 120 * 60000).toISOString(),
+                end: new Date(Date.now() + 150 * 60000).toISOString(),
+                allDay: false,
+              },
+            ],
+            unreadImportantEmails: [],
+            dueTasks: [],
+            sourcesUsed: ['calendar'],
+          },
+          lastCheck: { at: new Date().toISOString(), outcome: 'complete' },
+          suggestions: [],
+        },
+      });
+    });
+
+    await page.goto(APP);
+    if (isMobile) await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    const shortcut = page
+      .getByRole('complementary', { name: 'แถบงาน' })
+      .getByRole('button', { name: /ผู้ช่วยของฉัน/ });
+    await shortcut.click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    const plan = assistant.getByRole('region', { name: 'แผนวันนี้' });
+    await plan.getByRole('button', { name: 'อ่านคำเชิญและสรุปสิ่งที่ต้องเตรียม' }).click();
+
+    const alert = plan.getByRole('alert');
+    await expect(alert).toContainText('เชื่อมต่อปฏิทินไม่สำเร็จชั่วคราว ลองอ่านคำเชิญอีกครั้ง');
+    await expect(alert).not.toContainText('โปรดตรวจสิทธิ์ปฏิทิน');
+    await alert.getByRole('button', { name: 'ลองอ่านอีกครั้ง' }).click();
+    await expect(plan.getByRole('checkbox', { name: 'นำปฏิทินกิจกรรมล่าสุดมาด้วย' })).toBeVisible();
+    expect(transientAttempt).toBe(2);
+
+    await page.keyboard.press('Escape');
+    await page.locator('.staff-next', { hasText: 'นัดตรวจแก้คำเชิญ' }).click();
+    const dialog = page.getByRole('dialog', { name: /นัดวันนี้/ });
+    await expect(dialog.getByText('ทบทวนแผนสื่อสารประจำเดือน', { exact: true })).toBeVisible();
+
+    await dialog.getByRole('button', { name: /นัดสิทธิ์หมดอายุ/ }).click();
+    await expect(dialog.getByRole('alert')).toContainText(
+      'อ่านคำเชิญไม่ได้ โปรดตรวจสิทธิ์ปฏิทินในตั้งค่า Google',
+    );
+
+    await dialog.getByRole('button', { name: /นัดไม่มีรายละเอียด/ }).click();
+    await expect(dialog.getByText('ยังไม่พบวาระที่ชัดเจนในคำเชิญ')).toBeVisible();
+  },
+);
+
+test(
   'the phone refreshes open chat, task history, and workspace files when returning from another device',
   { tag: '@mobile' },
   async ({ page, browser }) => {

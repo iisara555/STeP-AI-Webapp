@@ -117,6 +117,7 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
   const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
+import { DraftHintBar } from './DraftHintBar.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
@@ -1970,6 +1971,18 @@ export function Chat({
                   { value: 'page', label: 'หน้ากระดาษ', disabled: !draft.trim() },
                   ...(richDraft ? [{ value: 'markdown' as const, label: 'Markdown' }] : []),
                 ]}
+              />
+              <DraftHintBar
+                sessionId={session.id}
+                title={session.title}
+                draft={draft}
+                documentTool={documentTool}
+                brief={homeAssistant?.fullBrief}
+                quietHours={homeAssistant?.inQuietHours}
+                onUsePrompt={(prompt) => {
+                  setText((current) => [current, prompt].filter(Boolean).join('\n\n'));
+                  requestAnimationFrame(() => composer.current?.focus());
+                }}
               />
               <div className="draft-body">
                 {richDraft && (

@@ -2,6 +2,7 @@
 // Synthetic accounts and mock services only; never touches production or real employee data.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -174,6 +175,20 @@ test('Phase 4 Isolation & Quotas: Runtime cannot read outside workspace, resourc
     assert.ok(bwrapArgs.includes('--unshare-all'));
     assert.ok(bwrapArgs.includes('--unshare-user'));
     assert.ok(bwrapArgs.includes('--disable-userns'));
+    assert.ok(!bwrapArgs.includes('/etc/resolv.conf'));
+    const netBwrapArgs = isolatedRuntimeArgs(
+      {
+        workspaceId: 'ws_' + 'a'.repeat(32),
+        ownerId: 'g1001',
+        dir: join(dir, 'ws'),
+        filesDir,
+      },
+      { shareNet: true },
+    );
+    assert.ok(netBwrapArgs.includes('--share-net'));
+    if (existsSync('/etc/resolv.conf')) {
+      assert.ok(netBwrapArgs.includes('/etc/resolv.conf'));
+    }
 
     // 3. Concurrency & daily run quotas enforced by RunService
     const driver = heldDriver();

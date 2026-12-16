@@ -8,7 +8,7 @@
     var meta = document.querySelector('meta[name="theme-color"]');
     if (!meta) return;
     var isDark = theme === 'dark' || (theme === 'system' && Boolean(darkQuery && darkQuery.matches));
-    meta.setAttribute('content', isDark ? '#1b1819' : '#ffffff');
+    meta.setAttribute('content', isDark ? '#090a0d' : '#ffffff');
   }
   try {
     var saved = localStorage.getItem('step-theme');
