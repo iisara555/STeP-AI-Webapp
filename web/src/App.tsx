@@ -145,6 +145,7 @@ export function App() {
     [dialog, setDialog] = useState<'workspace' | 'share' | 'conversation' | 'update' | null>(null),
     [removing, setRemoving] = useState<Conversation | null>(null),
     [report, setReport] = useState<ReportAsk | null>(null),
+    [knowledgeDoc, setKnowledgeDoc] = useState<{ title: string; body: string } | null>(null),
     [intake, setIntake] = useState('');
   const [update, setUpdate] = useState(false),
     [online, setOnline] = useState(navigator.onLine);
@@ -1266,10 +1267,16 @@ export function App() {
           data={data}
           tenant={tenant}
           sessions={sessions}
+          host={host}
+          workspaceId={workspace?.id}
           onClose={() => setPalette(false)}
           onNew={newTask}
           onTheme={setTheme}
           onTour={gateway && !demo ? startTour : undefined}
+          onOpenDocument={(doc) => setKnowledgeDoc(doc)}
+          onAskPrompt={(prompt) => {
+            void prepareWork({ title: 'ค้นข้อมูล STeP', draft: '', message: prompt }).catch(fail);
+          }}
           onSearchAll={(query) => {
             setHistoryQuery(query);
             changePage('history');
@@ -1289,6 +1296,30 @@ export function App() {
             setPalette(false);
           }}
         />
+      )}
+      {knowledgeDoc && (
+        <Modal title={knowledgeDoc.title} onClose={() => setKnowledgeDoc(null)}>
+          <div className="knowledge-preview-body">
+            <pre>{knowledgeDoc.body}</pre>
+          </div>
+          <footer>
+            <button onClick={() => setKnowledgeDoc(null)}>ปิด</button>
+            <button
+              className="primary"
+              onClick={() => {
+                const doc = knowledgeDoc;
+                setKnowledgeDoc(null);
+                void prepareWork({
+                  title: doc.title,
+                  draft: '',
+                  message: `ช่วยสรุปและตอบคำถามจากเอกสารองค์กรเรื่อง “${doc.title}”`,
+                }).catch(fail);
+              }}
+            >
+              ถามผู้ช่วยต่อจากเอกสารนี้
+            </button>
+          </footer>
+        </Modal>
       )}
       {dialog === 'update' && (
         <Modal title="อัปเดตแอป" onClose={() => setDialog(null)}>

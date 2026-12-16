@@ -1281,6 +1281,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/knowledge');
           case 'knowledge.read':
             return request('GET', `/api/knowledge/${encodeURIComponent(String(input.id ?? ''))}`);
+          case 'search.query': {
+            const params = new URLSearchParams({ q: String(input.q ?? '') });
+            if (typeof input.workspaceId === 'string' && input.workspaceId)
+              params.set('workspaceId', input.workspaceId);
+            if (typeof input.limit === 'number') params.set('limit', String(input.limit));
+            return request('GET', `/api/search?${params.toString()}`);
+          }
           case 'knowledge.refresh':
             return request('POST', '/api/knowledge/refresh', {});
           case 'knowledge.reset':

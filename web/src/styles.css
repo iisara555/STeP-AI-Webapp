@@ -4067,6 +4067,75 @@ summary {
 .palette-search input:focus-visible {
   outline: none;
 }
+.palette-timing {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.palette-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2, var(--surface));
+}
+.palette-filter {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.palette-filter.active {
+  background: var(--selected);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.palette-list button {
+  gap: 12px;
+  align-items: center;
+}
+.palette-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.palette-list button small {
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-snippet {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.knowledge-preview-body {
+  max-height: 55vh;
+  overflow: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--paper-2, var(--paper));
+  border: 1px solid var(--line);
+}
+.knowledge-preview-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
 .report-error {
   color: var(--danger);
 }

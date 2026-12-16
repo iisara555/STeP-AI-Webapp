@@ -29,6 +29,7 @@ import { GreetingService } from './greetings.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
+import { SearchService } from './search.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
 import { GoogleService } from './google.ts';
@@ -319,6 +320,28 @@ const assistant =
     : undefined;
 const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 const knowledge = new KnowledgeService({ dataRoot });
+const skills = skillLibrary();
+const search = new SearchService({
+  knowledge,
+  skills,
+  files,
+  directoryMembers: async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const activeAccounts = quotaStore.accounts(today, 90);
+    const members: { id: string; name: string; team?: string }[] = [];
+    for (const acc of activeAccounts) {
+      const profile = await profiles.get(acc.userId).catch(() => null);
+      const name = profile?.display_name?.trim() || acc.name?.trim();
+      if (!name) continue;
+      members.push({
+        id: acc.userId,
+        name,
+        ...(profile?.team?.trim() ? { team: profile.team.trim() } : {}),
+      });
+    }
+    return members;
+  },
+});
 const server = createGateway({
   externalActionJournal: runStore,
   manager,
@@ -350,12 +373,13 @@ const server = createGateway({
     privacy: (text) => privacy.evaluatePrivacyGate(text),
   }),
   knowledge,
+  search,
   adminPolicy,
   auditRoot: dataRoot,
   audit,
   quotas,
   origin: env('STEP_APP_ORIGIN'),
-  skills: skillLibrary(),
+  skills,
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
   profiles,

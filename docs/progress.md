@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-15 · ค้นหารายชื่อ เอกสาร ไฟล์ และ Hybrid Skill Routing บน Webapp
+
+- เปิด `hybridSkillSelection` ใน `serverPolicy({ workspaceTools: true })` (`server/src/engine.ts`) เพื่อใช้ Hybrid Skill Routing แบบเดียวกับ Desktop บน Cloud Workspace runtime
+- เพิ่ม `SearchService` (`server/src/gateway/search.ts`) และ endpoint `GET /api/search` (`server/src/gateway/http.ts`) พร้อมแคช 30 วินาทีและการตัดคำภาษาไทย (`Intl.Segmenter`) ค้นหาได้ทั้งทำเนียบ 22 ทีมของ STeP (จาก `teams.md`), สมาชิกที่ลงทะเบียน (เฉพาะชื่อและทีม), เอกสารองค์กรที่ลงทะเบียนแล้ว, ไฟล์เฉพาะ Workspace ของผู้เรียก, และ Skills โดยคัดกรองเอกสาร `unregistered` และแยกสิทธิ์ข้ามผู้ใช้โดยสมบูรณ์
+- เพิ่ม `action: 'search'` ในเครื่องมือ `reference` (`server/src/workspace-tools.ts`) เพื่อให้ AI ค้นหาทีมและเอกสารองค์กรได้เร็วขึ้นโดยไม่เปิดอ่านเอกสารจำกัดสิทธิ์
+- อัปเกรด Command Palette (`web/src/CommandPalette.tsx`, `web/src/App.tsx`, `web/src/gateway.ts`, `web/src/styles.css`) ให้ค้นหาจาก Gateway แบบ debounce 120ms พร้อมแท็บกรองหมวด (`ทั้งหมด`, `รายชื่อ/ทีม`, `เอกสาร`, `ไฟล์`, `Skill`, `งาน`), snippet ตัวอย่าง, และเปิดอ่านเอกสารองค์กรหรือถามต่อในแชตได้ทันที
+- ทดสอบ unit/integration (`gateway-search-and-routing.test.ts`, `workspace-engine.test.ts`), `npm run check`, `npm run build` และ Playwright E2E บน Chromium ทั้งจอ Desktop และมือถือแล้ว; ยังไม่ได้ merge หรือ deploy :10000
+
 ## 2026-12-15 · การแจ้งเตือนบนมือถือ (PWA Web Push) แบบไม่ส่งเนื้อหาลับ
 
 - เพิ่ม `PushService` (`server/src/gateway/push.ts`) เข้ารหัส RFC 8291 (`aes128gcm`) + VAPID ES256 ด้วย Node `node:crypto` โดยไม่เพิ่ม dependency ภายนอก เก็บ subscription แยกต่อผู้ใช้ใน `push-subscriptions.json` (`0600`) และตรวจ SSRF ของปลายทาง Push (บังคับ `https://` และปฏิเสธ loopback/private IP/metadata)
