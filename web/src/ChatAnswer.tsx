@@ -1,8 +1,16 @@
 // AI answers in chat look as they do on STeP Desktop: Markdown, tables, code, callouts, maths, Mermaid diagrams and
 // charts from numbers, all offline. Until the renderer has loaded, the answer shows as plain text.
 import { lazy, memo, Suspense, type ReactNode } from 'react';
+import type { Host } from './host.ts';
 
-type Props = { text: string; className?: string; onLink?: (url: string) => void; untrusted?: boolean };
+type Props = {
+  text: string;
+  className?: string;
+  onLink?: (url: string) => void;
+  untrusted?: boolean;
+  host?: Host;
+  workspaceId?: string;
+};
 const PlainAnswer = ({ text }: Props) => <div className="message-body">{text}</div>;
 // Offline, the renderer (left out of the offline shell) cannot load, so answers stay plain text instead of failing.
 const loadRenderer = () => import('./chat-answer-render.tsx');
@@ -33,13 +41,24 @@ const openLink = (url: string) => {
 export const ChatAnswer = memo(function ChatAnswer({
   text,
   untrusted = false,
+  host,
+  workspaceId,
 }: {
   text: string;
   untrusted?: boolean;
+  host?: Host;
+  workspaceId?: string;
 }) {
   return (
     <Suspense fallback={<PlainAnswer text={text} />}>
-      <ChatMarkdown text={text} className="message-body" onLink={openLink} untrusted={untrusted} />
+      <ChatMarkdown
+        text={text}
+        className="message-body"
+        onLink={openLink}
+        untrusted={untrusted}
+        host={host}
+        workspaceId={workspaceId}
+      />
     </Suspense>
   );
 });

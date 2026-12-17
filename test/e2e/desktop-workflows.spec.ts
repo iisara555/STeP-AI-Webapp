@@ -207,7 +207,8 @@ test('media studio keeps prompt preparation local and offers no fabricated image
     .getByRole('textbox', { name: 'ข้อความบนสื่อ / ขั้นตอนที่ยืนยันแล้ว', exact: true })
     .fill('แบ่งปันไอเดียและช่วยกัน');
   await expect(page.getByRole('button', { name: 'คัดลอก Prompt', exact: true })).toBeEnabled();
-  await expect(page.getByText('ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ', { exact: true })).toBeVisible();
+  await expect(page.getByText(/ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ/)).toBeVisible();
+  await expect(page.locator('.media-preview.generated')).toHaveCount(0);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'บันทึก Prompt', exact: true }).click();
   const contents = await readFile((await (await download).path())!, 'utf8');

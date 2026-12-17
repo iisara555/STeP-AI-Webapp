@@ -723,3 +723,75 @@ test('createEngine forwards browserToken to authenticated browser sidecar instea
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('createEngine generates validated workspace images via image_generate with privacy and per-run caps', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-gen-img-tool-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const PNG_B64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGP4z8CAFWBifMRAEQEAP8gECfQ3l9MAAAAASUVORK5CYII=';
+  let calls = 0;
+
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: {
+      filesDir: files,
+      generateImage: async () => {
+        calls += 1;
+        return { model: 'step-image', b64_json: PNG_B64 };
+      },
+    },
+    publicSearch: async () => '',
+  });
+  const controller = new AbortController();
+  const host = await engine.harness.tools!({
+    query: 'วาดภาพประกอบ',
+    sessionId: 's1',
+    team: 'cc',
+    connection: {} as any,
+    contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+    signal: controller.signal,
+    cancel() {},
+    activity() {},
+    search: async () => '',
+  });
+
+  try {
+    await assert.rejects(
+      () =>
+        host.execute(
+          { tool: 'image_generate', input: 'Draw badge with access_token=secret123456' },
+          controller.signal,
+        ),
+      /PRIVACY_REVIEW_REQUIRED/,
+    );
+    assert.equal(calls, 0);
+
+    for (let i = 0; i < 3; i++) {
+      const res: any = await host.execute(
+        {
+          tool: 'image_generate',
+          input: `Minimal geometric STeP emblem #${i + 1}`,
+          args: { aspect_ratio: '16:9' },
+        },
+        controller.signal,
+      );
+      assert.match(res.path, /^generated-image-.*\.png$/);
+      assert.equal(res.mime, 'image/png');
+      assert.equal(res.markdown, `![ภาพที่สร้างขึ้น](step-file://${encodeURIComponent(res.path)})`);
+      const disk = await readFile(join(files, res.path));
+      assert.equal(disk[0], 0x89);
+      assert.equal(disk[1], 0x50);
+    }
+
+    await assert.rejects(
+      () => host.execute({ tool: 'image_generate', input: 'Fourth image hits run cap' }, controller.signal),
+      /TOOL_OUTPUT_LIMIT/,
+    );
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

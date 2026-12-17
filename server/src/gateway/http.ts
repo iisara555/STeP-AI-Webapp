@@ -7,9 +7,12 @@ import {
 // The Gateway's HTTP surface (ADR 0001 §3). The browser reaches Workspaces only through these routes: no runtime
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import { z } from 'zod';
+import { evaluatePrivacyGate } from '../../../harness/src/modules/privacy/index.js';
+import { decodeBase64Image } from '../image-magic.ts';
 import {
   AskInput,
   VISION_BYTES_MAX,
@@ -126,7 +129,12 @@ export type GatewayOptions = {
   /** Disk, AI and OCR checks for the administrator's page; without it the page shows counts only. */
   system?: () => Promise<SystemStatus>;
   /** Organization AI gateway using runtime tokens. Unset for other AI providers. */
-  organizationAi?: { baseUrl: string; model: string; adminToken?: (who: Identity) => string };
+  organizationAi?: {
+    baseUrl: string;
+    model: string;
+    adminToken?: (who: Identity) => string;
+    userToken?: (who: Identity) => string;
+  };
   /** Public metadata only, for the chat's source selector. The runtime gets the grant separately. */
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
@@ -371,6 +379,10 @@ const STATUS: Record<string, number> = {
   LEARNING_POLICY_BLOCKED: 400,
   LEARNING_NOT_FOUND: 404,
   LEARNING_LIMIT: 409,
+  IMAGES_DISABLED: 403,
+  IMAGE_QUOTA_EXCEEDED: 429,
+  MODEL_NOT_ALLOWED: 400,
+  IMAGE_GENERATION_FAILED: 502,
 };
 
 const CreateWorkspace = z.object({ name: WorkspaceName });
@@ -765,6 +777,17 @@ export function createGateway(options: GatewayOptions) {
   const MAX_SSE_PER_USER = 6;
   const activeExportsPerUser = new Map<string, number>();
   const MAX_EXPORTS_PER_USER = 2;
+  const activeImagesPerUser = new Map<string, number>();
+  const MAX_IMAGES_PER_USER = 2;
+
+  const GenerateImageBody = z
+    .object({
+      prompt: z.string().trim().min(1).max(8_000),
+      model: z.string().trim().min(1).max(64).optional(),
+      aspectRatio: z.enum(['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '3:2', '2:3']).optional(),
+      workspaceId: WorkspaceId.optional(),
+    })
+    .strict();
 
   const PacketImportBody = z.object({ revision: z.number().int().min(0) });
   const PacketExportBody = z.object({
@@ -907,6 +930,152 @@ export function createGateway(options: GatewayOptions) {
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
+    [
+      'GET',
+      /^\/api\/images\/models$/,
+      async ({ req, who }) => {
+        const ai = options.organizationAi;
+        if (!ai) return { enabled: false, models: [], quota: null };
+        const token =
+          ai.userToken?.(who) ?? req.headers.authorization?.replace(/^Bearer\s+/i, '').trim() ?? '';
+        if (!token) return { enabled: false, models: [], quota: null };
+        const base = ai.baseUrl.replace(/\/+$/, '');
+        const headers = { authorization: `Bearer ${token}` };
+        const [modelsRes, usageRes] = await Promise.all([
+          fetch(`${base}/images/models`, {
+            headers,
+            redirect: 'error',
+            signal: AbortSignal.timeout(8_000),
+          }).catch(() => null),
+          fetch(`${base}/usage`, { headers, redirect: 'error', signal: AbortSignal.timeout(8_000) }).catch(
+            () => null,
+          ),
+        ]);
+        if (!modelsRes?.ok) {
+          await modelsRes?.body?.cancel();
+          await usageRes?.body?.cancel();
+          return { enabled: false, models: [], quota: null };
+        }
+        const rawModels = ((await modelsRes.json().catch(() => ({}))) as { data?: unknown[] }).data ?? [];
+        const models = rawModels
+          .map((item) => {
+            const entry = item as { id?: unknown; name?: unknown };
+            if (typeof entry.id !== 'string' || !entry.id) return null;
+            return {
+              id: entry.id,
+              name: typeof entry.name === 'string' && entry.name.trim() ? entry.name : entry.id,
+            };
+          })
+          .filter((item): item is { id: string; name: string } => Boolean(item));
+        let quota: { used: number; limit: number } | null = null;
+        if (usageRes?.ok) {
+          const u = (await usageRes.json().catch(() => ({}))) as { images?: unknown; imageCap?: unknown };
+          const used = typeof u.images === 'number' && Number.isFinite(u.images) ? u.images : 0;
+          const limit = typeof u.imageCap === 'number' && Number.isFinite(u.imageCap) ? u.imageCap : 0;
+          quota = { used, limit };
+        } else {
+          await usageRes?.body?.cancel();
+        }
+        return { enabled: models.length > 0, models, quota };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/images\/generate$/,
+      async ({ req, who }) => {
+        const ai = options.organizationAi;
+        if (!ai) throw new GatewayError('IMAGES_DISABLED');
+        const token =
+          ai.userToken?.(who) ?? req.headers.authorization?.replace(/^Bearer\s+/i, '').trim() ?? '';
+        if (!token) throw new GatewayError('UNAUTHENTICATED');
+        const body = parseBody(GenerateImageBody, await readJson(req));
+        const review = evaluatePrivacyGate(body.prompt);
+        if (review.action !== 'pass' || review.redactedText !== body.prompt) {
+          throw new GatewayError('PRIVACY_REVIEW_REQUIRED');
+        }
+        if (body.workspaceId) {
+          await manager.get(who.userId, body.workspaceId);
+        }
+        const inflight = activeImagesPerUser.get(who.userId) ?? 0;
+        if (inflight >= MAX_IMAGES_PER_USER) throw new GatewayError('RATE_LIMITED');
+        activeImagesPerUser.set(who.userId, inflight + 1);
+        try {
+          const base = ai.baseUrl.replace(/\/+$/, '');
+          const upstreamRes = await fetch(`${base}/images`, {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${token}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({
+              prompt: body.prompt,
+              ...(body.model ? { model: body.model } : {}),
+              ...(body.aspectRatio ? { aspect_ratio: body.aspectRatio } : {}),
+              n: 1,
+            }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(120_000),
+          }).catch(() => {
+            throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+          });
+          if (!upstreamRes.ok) {
+            await upstreamRes.body?.cancel();
+            if (upstreamRes.status === 403) throw new GatewayError('IMAGES_DISABLED');
+            if (upstreamRes.status === 429) throw new GatewayError('IMAGE_QUOTA_EXCEEDED');
+            if (upstreamRes.status === 400) throw new GatewayError('MODEL_NOT_ALLOWED');
+            throw new GatewayError('IMAGE_GENERATION_FAILED');
+          }
+          const payload = (await upstreamRes.json().catch(() => ({}))) as {
+            model?: unknown;
+            data?: { b64_json?: unknown }[];
+          };
+          const b64Raw = payload.data?.[0]?.b64_json;
+          if (typeof b64Raw !== 'string') throw new GatewayError('IMAGE_GENERATION_FAILED');
+          let decoded: ReturnType<typeof decodeBase64Image>;
+          try {
+            decoded = decodeBase64Image(b64Raw);
+          } catch {
+            throw new GatewayError('IMAGE_GENERATION_FAILED');
+          }
+          const usedModel =
+            typeof payload.model === 'string' && payload.model.trim()
+              ? payload.model.trim()
+              : body.model || 'step-image';
+          let savedName: string | undefined;
+          if (body.workspaceId && files) {
+            const stamp = `${new Date(now()).toISOString().slice(0, 10)}-${randomUUID().slice(0, 6)}`;
+            const stream = Object.assign(Readable.from([decoded.bytes]), {
+              headers: { 'content-length': String(decoded.bytes.length) },
+            }) as unknown as IncomingMessage;
+            const saved = await files.save(
+              who.userId,
+              body.workspaceId,
+              `generated-image-${stamp}${decoded.ext}`,
+              stream,
+            );
+            savedName = saved.name;
+          }
+          audit({
+            actor: who.userId,
+            action: 'image.generate',
+            outcome: 'ok',
+            code: usedModel,
+            ...(body.workspaceId ? { workspaceId: body.workspaceId } : {}),
+          });
+          return {
+            model: usedModel,
+            mime: decoded.mime,
+            bytes: decoded.bytes.length,
+            dataUrl: `data:${decoded.mime};base64,${decoded.b64}`,
+            ...(savedName ? { fileName: savedName } : {}),
+          };
+        } finally {
+          const left = (activeImagesPerUser.get(who.userId) ?? 1) - 1;
+          if (left > 0) activeImagesPerUser.set(who.userId, left);
+          else activeImagesPerUser.delete(who.userId);
+        }
+      },
+    ],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     [

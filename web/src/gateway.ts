@@ -1080,6 +1080,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
             return request('PUT', '/api/admin/openrouter', { model: input.model });
+          case 'images.models':
+            return request('GET', '/api/images/models');
+          case 'images.generate':
+            return request(
+              'POST',
+              '/api/images/generate',
+              {
+                prompt: String(input.prompt ?? ''),
+                ...(typeof input.model === 'string' && input.model ? { model: input.model } : {}),
+                ...(typeof input.aspectRatio === 'string' && input.aspectRatio
+                  ? { aspectRatio: input.aspectRatio }
+                  : {}),
+                ...(typeof input.workspaceId === 'string' && input.workspaceId
+                  ? { workspaceId: input.workspaceId }
+                  : {}),
+              },
+              125_000,
+            );
           case 'cloud.adminUsage': {
             const params = new URLSearchParams();
             if (typeof input.month === 'string' && input.month) params.set('month', input.month);

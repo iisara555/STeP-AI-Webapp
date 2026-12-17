@@ -474,6 +474,7 @@ const server = createGateway({
         baseUrl: env('STEP_AI_BASE_URL'),
         model: env('STEP_AI_MODEL'),
         adminToken: (who) => tokens.signAdmin(who),
+        userToken: (who) => tokens.sign(who, 5 * 60_000),
       }
     : undefined,
   system: systemStatus({

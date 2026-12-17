@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-17 · สร้างภาพด้วย OpenRouter (Google Nano Banana 3 · ZDR) ทั้งในสื่อภายในและในแชต
+
+- **Gateway Image API (`server/src/gateway/http.ts`, `server/src/gateway/main.ts`, `server/src/image-magic.ts`):** เพิ่ม `GET /api/images/models` และ `POST /api/images/generate` เชื่อมกับ STeP AI Gateway (`/v1/images` + OpenRouter Zero Data Retention), ตรวจ Privacy Gate ก่อนส่ง Prompt, ตรวจ magic bytes (`PNG/JPEG/WEBP`), จำกัด concurrency และบันทึกไฟล์ลง Workspace ของผู้เรียกโดยแยกสิทธิ์ตามเจ้าของ
+- **Chat Tool (`server/src/workspace-tools.ts`, `server/src/engine.ts`, `server/src/workspace/runtime-main.ts`):** เพิ่มเครื่องมือ `image_generate` (จำกัด 3 ภาพต่อรอบ, สแกน PII, ตรวจ magic bytes, บันทึกแบบ atomic `wx` ลง Workspace) และส่งคืนลิงก์ `step-file://...`
+- **Media Studio & Chat UI (`web/src/MediaStudio.tsx`, `web/src/WorkspaceImageCard.tsx`, `web/src/chat-answer-render.tsx`):** เพิ่มตัวเลือกโมเดล โควตา ปุ่ม **"สร้างภาพด้วย AI"** และดาวน์โหลดภาพในหน้าสื่อภายใน รวมถึงการ์ดแสดงภาพและดาวน์โหลดภายในคำตอบแชต
+- **การทดสอบ:** เพิ่ม `server/test/gateway-images.test.ts`, เคส `image_generate` ใน `server/test/workspace-tools-parity.test.ts` และ Playwright E2E (`test/e2e/image-generation.spec.ts`)
+
 ## 2026-12-17 · ตัวช่วยตั้งค่าเริ่มต้น 4 ขั้นตอนสำหรับผู้ใช้งานครั้งแรก (Setup Wizard)
 
 - **Onboarding API (`server/src/gateway/onboarding.ts`, `server/src/gateway/http.ts`):** เพิ่มสถานะ `setup` แยกจาก `tour` ใน `onboarding.json` ต่อบัญชี พร้อม `GET/PUT /api/onboarding/setup` แบบ monotonic และตรวจสอบ schema เข้มงวด

@@ -3,6 +3,7 @@ import type { ChatMessage, SourceRef } from '../../packages/harness-core/src/con
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import type { Host } from './host.ts';
 import { BookOpen, Bookmark, Check, Copy, FileText, ThumbsDown, ThumbsUp } from './icons.tsx';
 import { formatElapsed } from './run-clock.ts';
 
@@ -25,6 +26,8 @@ type Props = {
   assistant: string;
   latest: number;
   documentTool?: DocumentToolId;
+  host?: Host;
+  workspaceId?: string;
   onError: (error: unknown) => void;
   onSource: (source: SourceRef) => Promise<void>;
   onOpenDraft: (draft: { text: string }) => void;
@@ -47,6 +50,8 @@ export const ChatTranscript = memo(function ChatTranscript({
   assistant,
   latest,
   documentTool,
+  host,
+  workspaceId,
   onError,
   onSource,
   onOpenDraft,
@@ -108,7 +113,11 @@ export const ChatTranscript = memo(function ChatTranscript({
               <FileText size={14} />
               ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
             </p>
-            <ChatAnswer text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'} />
+            <ChatAnswer
+              text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
+              host={host}
+              workspaceId={workspaceId}
+            />
           </>
         ) : m.role === 'assistant' ? (
           <>
@@ -117,7 +126,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 <SavedThinking value={m.thinking} />
               </Suspense>
             )}
-            <ChatAnswer text={m.body} />
+            <ChatAnswer text={m.body} host={host} workspaceId={workspaceId} />
           </>
         ) : (
           <div className="message-body">{m.body}</div>

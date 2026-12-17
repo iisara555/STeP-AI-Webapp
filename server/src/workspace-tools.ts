@@ -36,6 +36,7 @@ import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
 import { bestSnippet, parseTeamsDirectoryMarkdown, scoreText, tokenizeQuery } from './gateway/search.ts';
+import { decodeBase64Image } from './image-magic.ts';
 import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
@@ -76,6 +77,11 @@ export type WorkspaceToolsOptions = {
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
   /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
   inPlanWorkflow?: () => boolean;
+  /** Optional image generator backed by the organization AI gateway's OpenRouter /images API. */
+  generateImage?: (
+    req: { prompt: string; model?: string; aspectRatio?: string },
+    signal: AbortSignal,
+  ) => Promise<{ model: string; b64_json: string }>;
 };
 
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
@@ -147,6 +153,7 @@ export const WORKSPACE_TOOLS = [
   'plan_update',
   'artifact_save',
   'artifact_read',
+  'image_generate',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -165,6 +172,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 - session_search(input=query, args.action=read to inspect one hit id): searches earlier conversations in this Workspace only. args.action=chat searches this conversation's own turns; args.action=chat_read (input=turn number, args.offset=character offset) reads one turn word for word, for details a summary left out.
 - plan(input=markdown step list) and plan_update(input=1-based task number, args.status=todo|doing|done|blocked|pending|in_progress|skipped|failed): tracks structured execution steps.
 - artifact_save(input=file name like summary.md, args.content=text, args.kind=markdown|html|csv|json|svg|mermaid) and artifact_read(input=file name or empty to list): saves or reads text deliverables in this Workspace's files folder. Saving never replaces a file: a taken name is saved as "name (2)"; tell the employee the saved name.
+- image_generate(input=clear image prompt without personal data, args.aspect_ratio=optional 1:1|16:9|9:16|4:3|4:5|3:2, args.model=optional): creates one image through the organization's image model and saves it in this Workspace's files folder. After success, embed the returned markdown link verbatim in your answer so the image shows directly in chat.
 - ask_user(input=short question in Thai,args.options=[2-5 concise choice labels]): asks the employee one structured question card with clickable options and a free-text input box before continuing when a key detail is missing or ambiguous; throws CANCELLED if dismissed.
 Rich answers: use fenced \`\`\`mermaid diagrams for flows, LaTeX math ($...$ or $...$) for formulas, and GitHub callout blockquotes (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) for highlighted callouts/textboxes when helpful.
 Answers about STeP come from STeP documents: when <organization_knowledge> does not already answer, read the document with reference before answering. When the employee asks about a file (by name, or "the file", "ไฟล์นี้"), read it with files first; never say a file is missing, unattached or empty without a files result. Example: \`\`\`step-tool
@@ -178,7 +186,7 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
 export function workspaceInstructions(
   filesDir: string,
   privacy: (text: string) => PrivacyResult,
-  options: { webEnabled?: boolean } = {},
+  options: { webEnabled?: boolean; imagesEnabled?: boolean } = {},
 ) {
   const names: string[] = [];
   const visit = (dir: string, prefix: string, depth: number) => {
@@ -204,6 +212,9 @@ export function workspaceInstructions(
     (options.webEnabled
       ? '\nPublic web tools (web_search, browser, browser_control, web_extract, web_fetch) are LIVE: when the employee asks for live news, announcements, or a public website (such as https://www.step.cmu.ac.th), actively call web_search or browser/web_extract (and follow relevant section links like /activities or /content) rather than saying web access is unavailable.'
       : "\nPublic web access is unavailable in this run; for current public facts (this year's dates, news, prices) say that this Workspace cannot look them up now, and never answer them from memory as if current.") +
+    (options.imagesEnabled
+      ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
+      : '\nImage generation (image_generate) is currently disabled in this environment.') +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -271,6 +282,8 @@ const MAX_SEARCH_FILES = 500;
 const MAX_SEARCH_BYTES = 256_000;
 const MAX_WEB_SEARCHES = 5;
 const MAX_WEB_FETCHES = 8;
+const MAX_IMAGE_GENERATIONS = 3;
+const IMAGE_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '3:2', '2:3']);
 /** Desktop reads Excel and PDF/DOCX files up to this size (main.ts), in a bounded worker. */
 const MAX_SHEET_FILE = 8_000_000;
 const MAX_DOC_FILE = 8_000_000;
@@ -340,7 +353,7 @@ function artifactName(rawPath: string, kind?: string) {
 }
 
 /** Saves under the first free name, as uploads do: a hard link never replaces a file, even in a race. */
-async function saveArtifact(base: string, name: string, body: string) {
+async function saveArtifact(base: string, name: string, body: string | Buffer) {
   const root = await realpath(base);
   const temp = resolve(root, `.artifact-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
   await writeFile(temp, body, { mode: 0o600, flag: 'wx' });
@@ -417,6 +430,7 @@ export function workspaceToolsHost(
   let searches = 0;
   let fetches = 0;
   let saves = 0;
+  let imagesMade = 0;
   const scopeOfWeb = options.webScope ?? webScope(webScopeFromEnv());
   const plans = new Map<string, WorkPlan>();
   // The approved plan lives on the conversation (Desktop's session.workPlan), so a later run, the automatic
@@ -1214,6 +1228,39 @@ export function workspaceToolsHost(
           const text = reviewed(await readText(resolvedTarget.actual));
           return { path: resolvedTarget.within, ...page(text, a.offset) };
         }
+        case 'image_generate': {
+          if (!options.generateImage) throw new Error('IMAGES_DISABLED');
+          const prompt = (typeof a.prompt === 'string' && a.prompt.trim()) || target.trim();
+          if (!prompt || prompt.length > 8_000) throw new Error('INVALID_INPUT');
+          const review = options.privacy(prompt);
+          if (review.action !== 'pass' || review.redactedText !== prompt)
+            throw new Error('PRIVACY_REVIEW_REQUIRED');
+          const ratioRaw =
+            typeof a.aspect_ratio === 'string'
+              ? a.aspect_ratio.trim()
+              : typeof a.aspectRatio === 'string'
+                ? a.aspectRatio.trim()
+                : '';
+          if (ratioRaw && !IMAGE_RATIOS.has(ratioRaw)) throw new Error('INVALID_INPUT');
+          const model =
+            typeof a.model === 'string' && a.model.trim() ? a.model.trim().slice(0, 64) : undefined;
+          if (++imagesMade > MAX_IMAGE_GENERATIONS) throw new Error('TOOL_OUTPUT_LIMIT');
+          const generated = await options.generateImage(
+            { prompt, ...(model ? { model } : {}), ...(ratioRaw ? { aspectRatio: ratioRaw } : {}) },
+            signal,
+          );
+          await check();
+          const decoded = decodeBase64Image(generated.b64_json);
+          const wanted = safeFileName(`generated-image-${randomBytes(3).toString('hex')}${decoded.ext}`);
+          const saved = await saveArtifact(options.filesDir, wanted, decoded.bytes);
+          return {
+            path: saved,
+            model: generated.model,
+            mime: decoded.mime,
+            bytes: decoded.bytes.length,
+            markdown: `![ภาพที่สร้างขึ้น](step-file://${encodeURIComponent(saved)})`,
+          };
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -1265,7 +1312,9 @@ export function workspaceToolsHost(
                               ? 'กำลังสร้างไฟล์ Excel'
                               : tool === 'artifact_save'
                                 ? 'กำลังบันทึกไฟล์'
-                                : 'กำลังอ่านไฟล์ใน Workspace',
+                                : tool === 'image_generate'
+                                  ? 'กำลังสร้างภาพ'
+                                  : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

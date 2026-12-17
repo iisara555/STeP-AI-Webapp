@@ -75,6 +75,7 @@ export type EngineOptions = {
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
+    generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
@@ -173,6 +174,7 @@ export async function createEngine({
             toolInstructions: () =>
               workspaceInstructions(workspaceTools.filesDir, scanText, {
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
+                imagesEnabled: Boolean(workspaceTools.generateImage),
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
@@ -187,6 +189,7 @@ export async function createEngine({
                 ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
+                ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
               }),
           }
         : {}),

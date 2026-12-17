@@ -134,6 +134,10 @@ export function demoHost(): Host {
     files: Record<string, Blob> = {},
     reviews: Record<string, ReceiptResult> = {};
   let google = 'not_connected';
+  let demoImagesUsed = 1;
+  // Valid 4x4 gold-on-dark synthetic PNG for offline preview and E2E tests.
+  const syntheticPngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGP4z8CAFWBifMRAEQEAP8gECfQ3l9MAAAAASUVORK5CYII=';
   return {
     demo: true,
     async signIn() {},
@@ -549,6 +553,30 @@ export function demoHost(): Host {
             return { setup: null };
           case 'onboarding.setup.seen':
             return { setup: Number(p.setup ?? 1) };
+          case 'images.models':
+            return {
+              enabled: true,
+              models: [{ id: 'step-image', name: 'Google Nano Banana 3 · ตัวอย่าง' }],
+              quota: { used: demoImagesUsed, limit: 20 },
+            };
+          case 'images.generate': {
+            const prompt = String(p.prompt ?? '').trim();
+            if (!prompt) throw new ApiError('INVALID_INPUT');
+            demoImagesUsed += 1;
+            const fileName = `generated-image-demo-${demoImagesUsed}.png`;
+            const bin = Uint8Array.from(atob(syntheticPngB64), (ch) => ch.charCodeAt(0));
+            const blob = new Blob([bin], { type: 'image/png' });
+            files[
+              `${typeof p.workspaceId === 'string' && p.workspaceId ? p.workspaceId : workspace}/${fileName}`
+            ] = blob;
+            return {
+              model: typeof p.model === 'string' && p.model ? p.model : 'step-image',
+              mime: 'image/png',
+              bytes: bin.length,
+              dataUrl: `data:image/png;base64,${syntheticPngB64}`,
+              fileName,
+            };
+          }
           case 'admin.members':
             return { members: data.memberships, invites: [] };
           case 'admin.invite':
