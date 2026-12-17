@@ -69,6 +69,7 @@ export type { Page } from './routes.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
 import { DraftBook } from './drafts.ts';
 import { createChatViewCache } from './ram-cache.ts';
+import { computeKeyboardViewport } from './keyboard-viewport.ts';
 import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
 import { SetupWizard, SETUP_VERSION } from './SetupWizard.tsx';
@@ -172,54 +173,102 @@ export function App() {
     if (!isNarrow || !viewport) return;
     const root = document.documentElement;
     let blurTimer: number | undefined;
+    const focusTimers: number[] = [];
+    let baselineHeight = Math.max(window.innerHeight, root.clientHeight, viewport.height);
+    let baselineWidth = Math.round(viewport.width || window.innerWidth);
+    const clearFocusTimers = () => {
+      while (focusTimers.length) window.clearTimeout(focusTimers.pop());
+    };
+    const NON_TEXT_INPUTS = new Set([
+      'checkbox',
+      'radio',
+      'button',
+      'submit',
+      'reset',
+      'file',
+      'range',
+      'color',
+      'image',
+      'hidden',
+    ]);
     const isEditableFocused = () => {
       const el = document.activeElement;
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
       return (
-        el instanceof HTMLElement &&
-        (el.isContentEditable ||
-          el.tagName === 'TEXTAREA' ||
-          el.tagName === 'INPUT' ||
-          el.tagName === 'SELECT')
+        el.tagName === 'INPUT' &&
+        !NON_TEXT_INPUTS.has(((el as HTMLInputElement).type || 'text').toLowerCase())
       );
     };
-    // Safari resizes its visual viewport for the keyboard while the layout viewport stays full height.
     const clear = () => {
+      const wasOpen = root.dataset.keyboard === 'open';
       root.style.removeProperty('--keyboard-height');
       root.style.removeProperty('--keyboard-top');
       delete root.dataset.keyboard;
-      if (window.scrollY > 0) window.scrollTo(0, 0);
+      if (wasOpen && !isEditableFocused() && window.scrollY > 0) window.scrollTo(0, 0);
     };
     const sync = () => {
-      if (
-        Math.abs(viewport.scale - 1) > 0.01 ||
-        window.innerHeight - viewport.height < 100 ||
-        !isEditableFocused()
-      )
-        return clear();
-      root.style.setProperty('--keyboard-height', viewport.height + 'px');
-      root.style.setProperty('--keyboard-top', viewport.offsetTop + 'px');
+      const next = computeKeyboardViewport({
+        editableFocused: isEditableFocused(),
+        viewportHeight: viewport.height,
+        viewportWidth: viewport.width || window.innerWidth,
+        viewportOffsetTop: viewport.offsetTop,
+        viewportScale: viewport.scale,
+        innerHeight: window.innerHeight,
+        clientHeight: root.clientHeight,
+        baselineHeight,
+        baselineWidth,
+      });
+      baselineHeight = next.baselineHeight;
+      baselineWidth = next.baselineWidth;
+      if (!next.open) return clear();
+      root.style.setProperty('--keyboard-height', next.height + 'px');
+      root.style.setProperty('--keyboard-top', next.top + 'px');
       root.dataset.keyboard = 'open';
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.chat-stage')) {
+        window.requestAnimationFrame(() => {
+          const conv = document.querySelector('.chat-stage .conversation');
+          if (conv) conv.scrollTop = conv.scrollHeight;
+        });
+      }
+    };
+    const onFocusIn = () => {
+      if (!isEditableFocused()) return;
+      window.clearTimeout(blurTimer);
+      clearFocusTimers();
+      sync();
+      focusTimers.push(window.setTimeout(sync, 80), window.setTimeout(sync, 300));
     };
     const onFocusOut = () => {
+      clearFocusTimers();
       window.clearTimeout(blurTimer);
       blurTimer = window.setTimeout(() => {
-        if (!isEditableFocused()) clear();
+        if (!isEditableFocused()) sync();
       }, 120);
+    };
+    const onOrientationChange = () => {
+      clearFocusTimers();
+      focusTimers.push(window.setTimeout(sync, 120));
     };
     sync();
     viewport.addEventListener('resize', sync);
     viewport.addEventListener('scroll', sync);
     window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', onOrientationChange);
     window.addEventListener('pageshow', sync);
     document.addEventListener('visibilitychange', sync);
+    document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
       window.clearTimeout(blurTimer);
+      clearFocusTimers();
       viewport.removeEventListener('resize', sync);
       viewport.removeEventListener('scroll', sync);
       window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', onOrientationChange);
       window.removeEventListener('pageshow', sync);
       document.removeEventListener('visibilitychange', sync);
+      document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
       clear();
     };

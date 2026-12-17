@@ -134,3 +134,91 @@ test('dark-mode user question bubble wraps only the text pill without an outer f
     });
   }
 });
+
+test('mobile chat composer rises above visualViewport when software keyboard opens', async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, 'Mobile keyboard viewport check runs on mobile viewport only');
+
+  await page.addInitScript(() => {
+    localStorage.setItem('step-theme', 'dark');
+    const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const initialHeight = window.innerHeight || 844;
+    const state = { height: initialHeight, offsetTop: 0, width: window.innerWidth || 390, scale: 1 };
+    const mockViewport = {
+      get height() {
+        return state.height;
+      },
+      get width() {
+        return state.width;
+      },
+      get offsetTop() {
+        return state.offsetTop;
+      },
+      get scale() {
+        return state.scale;
+      },
+      addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => mockViewport });
+    (window as any).__setMockKeyboard = (height: number, offsetTop = 0) => {
+      state.height = height;
+      state.offsetTop = offsetTop;
+      Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => height });
+      for (const fn of listeners.get('resize') ?? []) {
+        if (typeof fn === 'function') fn(new Event('resize'));
+        else fn.handleEvent(new Event('resize'));
+      }
+      for (const fn of listeners.get('scroll') ?? []) {
+        if (typeof fn === 'function') fn(new Event('scroll'));
+        else fn.handleEvent(new Event('scroll'));
+      }
+    };
+  });
+
+  await page.goto('/?demo=1');
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(composer).toBeVisible({ timeout: 20_000 });
+
+  await composer.click();
+  await page.evaluate(() => {
+    (window as any).__setMockKeyboard(460, 0);
+  });
+
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.keyboard)).toBe('open');
+
+  const layout = await page.evaluate(() => {
+    const form = document.querySelector('form.composer');
+    const dock = document.querySelector('.mobile-dock');
+    const formRect = form?.getBoundingClientRect();
+    return {
+      keyboardHeightVar: document.documentElement.style.getPropertyValue('--keyboard-height'),
+      composerBottom: formRect?.bottom ?? 9999,
+      composerTop: formRect?.top ?? -1,
+      dockDisplay: dock ? getComputedStyle(dock).display : 'missing',
+    };
+  });
+
+  expect(layout.keyboardHeightVar).toBe('460px');
+  expect(layout.composerTop).toBeGreaterThanOrEqual(40);
+  expect(layout.composerBottom).toBeLessThanOrEqual(460);
+  expect(layout.dockDisplay).toBe('none');
+
+  if (process.env.STEP_AUDIT_SHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.STEP_AUDIT_SHOT_DIR}/mobile-keyboard-composer.png`,
+      fullPage: false,
+    });
+  }
+});
