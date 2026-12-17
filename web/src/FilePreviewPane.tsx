@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, FileText, X } from './icons.tsx';
+import { Download, Eye, FileText, ChevronLeft, ChevronRight, Search, X } from './icons.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
-import { Busy } from './components.tsx';
+import { isImageFileName } from './chat-images.ts';
+import { Busy, Modal } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 
 type PreviewBlock =
@@ -152,16 +153,31 @@ export function FilePreviewPane({
   fail: (err: unknown) => void;
 }) {
   const [rawMarkdown, setRawMarkdown] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [preview, setPreview] = useState<WorkspacePreviewData | 'loading' | 'unsupported' | 'error'>(
     'loading',
   );
   useEffect(() => {
     let active = true;
+    let fallbackUrl = '';
+    setPreview('loading');
+    setLightboxOpen(false);
     void host.call<WorkspacePreviewData>('document.preview', { id: path }).then(
       (result) => {
         if (active) setPreview(result);
       },
-      (error: unknown) => {
+      async (error: unknown) => {
+        if (isImageFileName(name)) {
+          try {
+            const downloaded = await host.download(path);
+            if (!active) return;
+            fallbackUrl = URL.createObjectURL(downloaded);
+            setPreview({ kind: 'image', url: fallbackUrl });
+            return;
+          } catch {
+            // Fall through to error handling.
+          }
+        }
         if (active)
           setPreview(
             error instanceof ApiError && error.code === 'PREVIEW_UNSUPPORTED' ? 'unsupported' : 'error',
@@ -170,8 +186,9 @@ export function FilePreviewPane({
     );
     return () => {
       active = false;
+      if (fallbackUrl) URL.revokeObjectURL(fallbackUrl);
     };
-  }, [host, path]);
+  }, [host, path, name]);
   const loadPdfBytes = useCallback(
     async () => new Uint8Array(await (await host.download(path)).arrayBuffer()),
     [host, path],
@@ -190,6 +207,10 @@ export function FilePreviewPane({
               type="button"
               className="quiet"
               onClick={() => {
+                if (data.kind === 'image') {
+                  onUseInChat(`![${name}](step-file://${name})\n\nช่วยดูและอธิบายภาพ ${name} นี้`);
+                  return;
+                }
                 const extracted = previewBlocksText(data);
                 onUseInChat(
                   extracted
@@ -199,6 +220,17 @@ export function FilePreviewPane({
               }}
             >
               ใช้เนื้อหาในแชต
+            </button>
+          )}
+          {data?.kind === 'image' && (
+            <button
+              type="button"
+              className="quiet"
+              aria-label={`ขยายดู ${name}`}
+              onClick={() => setLightboxOpen(true)}
+            >
+              <Eye size={14} />
+              ขยายดู
             </button>
           )}
           {data?.kind === 'text' && data.markdown && (
@@ -235,7 +267,39 @@ export function FilePreviewPane({
             : 'เปิดตัวอย่างไฟล์นี้ไม่สำเร็จ ลองดาวน์โหลดไฟล์เพื่อเปิดด้วยโปรแกรมในเครื่อง'}
         </p>
       ) : data.kind === 'image' ? (
-        <img className="file-preview-image" src={data.url} alt={name} />
+        <>
+          <div className="file-preview-image-wrap">
+            <button
+              type="button"
+              className="file-preview-image-trigger"
+              aria-label={`ขยายภาพ ${name}`}
+              title="คลิกเพื่อขยายเต็มจอ"
+              onClick={() => setLightboxOpen(true)}
+            >
+              <img className="file-preview-image" src={data.url} alt={name} />
+            </button>
+          </div>
+          {lightboxOpen && (
+            <Modal className="wide" title={name} onClose={() => setLightboxOpen(false)}>
+              <img className="image-lightbox-img" src={data.url} alt={name} />
+              <footer>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() =>
+                    void host
+                      .download(path)
+                      .then((blob) => saveBlob(blob, name))
+                      .catch(fail)
+                  }
+                >
+                  <Download size={15} />
+                  ดาวน์โหลดภาพ
+                </button>
+              </footer>
+            </Modal>
+          )}
+        </>
       ) : data.kind === 'pdf' ? (
         <PdfCanvasPreview loadBytes={loadPdfBytes} fail={fail} />
       ) : data.kind === 'text' ? (

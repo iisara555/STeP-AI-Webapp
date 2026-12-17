@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-17 · แสดงรูปภาพในแชตทั้งฝั่งส่ง-รับ และ Preview ในเอกสาร
+
+- **Shared Helpers & Image Card (`web/src/chat-images.ts`, `web/src/WorkspaceImageCard.tsx`):** รองรับชื่อไฟล์ภาษาไทยและ Unicode (คงการกัน path traversal, dotfile และสคริปต์), แยกไฟล์ภาพที่แนบในข้อความผู้ใช้ (`ไฟล์แนบ: ...`, `![alt](step-file://...)`) จากข้อความธรรมดาอย่างปลอดภัย, และเพิ่มปุ่ม **"ดูในเอกสาร"** / **"ขยายดู"** (Lightbox) / **"ดาวน์โหลดภาพ"**
+- **Chat Send, Receive & Draft (`web/src/Chat.tsx`, `web/src/ChatTranscript.tsx`, `web/src/ChatAnswer.tsx`, `web/src/chat-answer-render.tsx`, `web/src/draft-images.ts`):** แสดง thumbnail ภาพในช่องพิมพ์ก่อนส่ง, ส่งเฉพาะไฟล์ภาพได้โดยไม่ต้องพิมพ์ข้อความเพิ่ม, แสดงภาพที่ผู้ใช้ส่งและภาพที่ AI ตอบกลับในแชต (ทั้ง Workspace หลักและ Workspace ย่อย) รวมถึงแปลง `step-file://` เป็น `step-asset:` เมื่อกดเปิดในร่างผลงาน
+- **Documents & Preview (`web/src/FilePreviewPane.tsx`, `web/src/WorkspaceFiles.tsx`, `web/src/Documents.tsx`, `web/src/demo.ts`, `web/src/styles.css`):** เปิดดูภาพจากแชตในแท็บ **เอกสาร** ของแผงผลงานได้ทันที รองรับ fallback จากไฟล์ต้นฉบับและ Lightbox เต็มจอ
+- **การทดสอบ:** เพิ่ม `test/chat-images.test.ts` และ `test/e2e/chat-document-images.spec.ts` (Desktop และมือถือ)
+
 ## 2026-12-17 · เปลี่ยนโมเดลถอดเสียงและสั่งพิมพ์ด้วยเสียงเป็น Paxa PoopeyASR 50M ONNX (int8)
 
 - **Meeting & Dictation ASR Runner (`server/src/meeting-asr/poopey_runner.py`, `server/src/meeting-asr/poopey.ts`, `server/src/meeting-asr/main.ts`, `server/src/meeting-asr/service.ts`):** เพิ่ม worker สำหรับ **Paxa PoopeyASR 50M ONNX (int8)** (`pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx`, revision `59dc57be3c56be657fcafa72cbf0951a9038e3cb`, ตรึงขนาดและ SHA-256 ทุกไฟล์ ~55 MB) รันบน `/opt/visai-venv` เดิม (`onnxruntime`, `numpy`, `soundfile`, `soxr`) โดยตั้ง `paxa-poopeyasr-50m-int8` เป็นค่าเริ่มต้นของ `STEP_ASR_MODEL` และรายงานชื่อโมเดลใน `GET /health` ทั้งยังคงสลับกลับเป็น `visai-openspeech-beam4` หรือ `typhoon-asr-realtime` ได้ทันที

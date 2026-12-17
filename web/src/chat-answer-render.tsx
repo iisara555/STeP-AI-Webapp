@@ -4,10 +4,12 @@
 import 'katex/dist/katex.min.css';
 import './chat-rich.css';
 import { Fragment } from 'react';
+import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { ChatMarkdown as DesktopChatMarkdown } from '../../harness/desktop/src/chat-markdown.tsx';
 import { HtmlPreviewFrame } from './HtmlPreviewFrame.tsx';
 import { splitMarkdownHtmlBlocks } from './html-sandbox.ts';
-import { safeStepImageName, WorkspaceImageCard } from './WorkspaceImageCard.tsx';
+import { extractStepFileImageMatches } from './chat-images.ts';
+import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
 
 type Props = {
@@ -18,30 +20,38 @@ type Props = {
   untrusted?: boolean;
   host?: Host;
   workspaceId?: string;
+  documents?: readonly DocumentRecord[];
+  onPreviewFile?: (fileName: string) => void;
 };
 
 type TextPart = { kind: 'md'; text: string } | { kind: 'image'; alt: string; fileName: string };
 
-const STEP_FILE_IMAGE_RE = /!\[([^\]]*)\]\(step-file:\/\/([^)\s]+)\)/g;
-
 function splitWorkspaceImages(markdown: string, enabled: boolean): TextPart[] {
   if (!enabled || !markdown.includes('step-file://')) return [{ kind: 'md', text: markdown }];
+  const matches = extractStepFileImageMatches(markdown);
+  if (!matches.length) return [{ kind: 'md', text: markdown }];
   const parts: TextPart[] = [];
   let cursor = 0;
-  for (const match of markdown.matchAll(STEP_FILE_IMAGE_RE)) {
-    const idx = match.index ?? 0;
-    const safeName = safeStepImageName(match[2] ?? '');
-    if (!safeName) continue;
-    if (idx > cursor) parts.push({ kind: 'md', text: markdown.slice(cursor, idx) });
-    parts.push({ kind: 'image', alt: match[1] || safeName, fileName: safeName });
-    cursor = idx + match[0].length;
+  for (const match of matches) {
+    if (match.index > cursor) parts.push({ kind: 'md', text: markdown.slice(cursor, match.index) });
+    parts.push({ kind: 'image', alt: match.alt, fileName: match.fileName });
+    cursor = match.index + match.length;
   }
   if (cursor < markdown.length) parts.push({ kind: 'md', text: markdown.slice(cursor) });
   return parts.length ? parts : [{ kind: 'md', text: markdown }];
 }
 
-export function ChatMarkdown({ text, className, onLink, untrusted = false, host, workspaceId }: Props) {
-  const allowWorkspaceImages = Boolean(!untrusted && host && workspaceId);
+export function ChatMarkdown({
+  text,
+  className,
+  onLink,
+  untrusted = false,
+  host,
+  workspaceId,
+  documents,
+  onPreviewFile,
+}: Props) {
+  const allowWorkspaceImages = Boolean(!untrusted && host && (workspaceId || documents?.length));
   const segments = splitMarkdownHtmlBlocks(text, { untrusted });
   if (segments.length === 1 && segments[0].kind === 'markdown' && !text.includes('step-file://')) {
     return <DesktopChatMarkdown text={segments[0].text} className={className} onLink={onLink} />;
@@ -54,13 +64,15 @@ export function ChatMarkdown({ text, className, onLink, untrusted = false, host,
         ) : (
           <Fragment key={idx}>
             {splitWorkspaceImages(seg.text, allowWorkspaceImages).map((part, pIdx) =>
-              part.kind === 'image' && host && workspaceId ? (
+              part.kind === 'image' && host ? (
                 <WorkspaceImageCard
                   key={pIdx}
                   host={host}
                   workspaceId={workspaceId}
+                  documents={documents}
                   fileName={part.fileName}
                   alt={part.alt}
+                  onPreviewFile={onPreviewFile}
                 />
               ) : (
                 <DesktopChatMarkdown key={pIdx} text={part.kind === 'md' ? part.text : ''} onLink={onLink} />

@@ -15,7 +15,8 @@ export async function draftImages(document?: DraftNode, load?: DraftImageLoader)
 }
 
 export async function prepareDraftImage(file: File) {
-  if (!['image/png', 'image/jpeg'].includes(file.type)) throw new Error('DOCUMENT_IMAGE_INVALID');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+    throw new Error('DOCUMENT_IMAGE_INVALID');
   if (file.size > 8_000_000) throw new Error('DOCUMENT_IMAGE_LIMIT');
   const image = await createImageBitmap(file).catch(() => {
     throw new Error('DOCUMENT_IMAGE_INVALID');

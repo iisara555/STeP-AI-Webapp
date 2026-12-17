@@ -87,7 +87,9 @@ import { useStaffGuide } from './staff-guide.tsx';
 import { LiveMascotStage } from './pure-mascot.tsx';
 import { HomeIntro, WaitingTasks, type HomeAssistant } from './home-intro.tsx';
 import { draftDirty, type DraftBook } from './drafts.ts';
-import type { DraftImage, prepareDraftImage } from './draft-images.ts';
+import { extractStepFileImageMatches, isImageFileName, resolveWorkspaceImagePath } from './chat-images.ts';
+import type { DraftImage } from './draft-images.ts';
+import { prepareDraftImage } from './draft-images.ts';
 import { History } from 'lucide-react';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import { StartHeadline } from './start-headline.tsx';
@@ -167,7 +169,19 @@ const titleFrom = (text: string) => {
 export const streamBatchMs = (length: number) => Math.min(320, 80 + Math.floor(length / 50));
 
 /** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
-function StreamingAnswer({ host, workspaceId, run }: { host: Host; workspaceId?: string; run: Run }) {
+function StreamingAnswer({
+  host,
+  workspaceId,
+  documents,
+  onPreviewFile,
+  run,
+}: {
+  host: Host;
+  workspaceId?: string;
+  documents?: ViewProps['data']['documents'];
+  onPreviewFile?: (fileName: string) => void;
+  run: Run;
+}) {
   const [streamed, setStreamed] = useState<string>();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -186,7 +200,13 @@ function StreamingAnswer({ host, workspaceId, run }: { host: Host; workspaceId?:
   }, [host, run.id]);
   const text = streamed ?? run.partial;
   return text && !text.includes('<document_draft>') ? (
-    <ChatAnswer text={text} host={host} workspaceId={workspaceId} />
+    <ChatAnswer
+      text={text}
+      host={host}
+      workspaceId={workspaceId}
+      documents={documents}
+      onPreviewFile={onPreviewFile}
+    />
   ) : null;
 }
 
@@ -326,6 +346,7 @@ export function Chat({
     [draftOpen, setDraftOpen] = useState(false),
     [menu, setMenu] = useState(false);
   const [workPanel, setWorkPanel] = useState<'draft' | 'documents'>('draft');
+  const [previewFileName, setPreviewFileName] = useState<string | null>(null);
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
@@ -342,9 +363,19 @@ export function Chat({
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
-    [attached, setAttached] = useState<{ id: string; name: string; file?: File; audio?: boolean }[]>([]),
+    [attached, setAttached] = useState<
+      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string }[]
+    >([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
+  const attachedPreviewUrls = useRef(new Set<string>());
+  useEffect(
+    () => () => {
+      for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
+      attachedPreviewUrls.current.clear();
+    },
+    [],
+  );
   const filePicker = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const uploadGeneration = useRef<number | null>(null);
@@ -419,6 +450,21 @@ export function Chat({
     document?: Conversation['draft_document'];
   }>();
   const richDraft = cloud || host.demo;
+  const fileWorkspaceId =
+    session?.workspace_id ||
+    workspace?.id ||
+    /^(ws_[0-9a-f]{32})\//.exec(session?.id ?? '')?.[1] ||
+    data.documents.map((d) => /^(ws_[0-9a-f]{32})\//.exec(d.object_path ?? '')?.[1]).find(Boolean) ||
+    (host.demo ? data.workspaces[0]?.id : undefined);
+  const openDocumentPreview = useCallback(
+    (fileName: string) => {
+      setDraftOpen(true);
+      setWorkPanel('documents');
+      setPreviewFileName(fileName);
+      void refresh();
+    },
+    [refresh],
+  );
   useEffect(() => {
     setPresentation(resolvePresentation({}, documentTool || false));
     setExportChoice({ font: 'auto', garuda: 'auto' });
@@ -451,8 +497,56 @@ export function Chat({
       setWorkPanel('draft');
       setDraftView('edit');
       setDraftHistory(false);
+      const targetSession = session;
+      const matches = !value.document && richDraft ? extractStepFileImageMatches(value.text) : [];
+      if (matches.length && (fileWorkspaceId || data.documents.length)) {
+        const gen = navigation.current;
+        void (async () => {
+          let updatedText = value.text;
+          let changed = false;
+          const uploaded = new Map<string, string>();
+          for (const match of matches) {
+            if (navigation.current !== gen || currentSession.current !== targetSession.id) return;
+            const path = resolveWorkspaceImagePath(
+              match.fileName,
+              fileWorkspaceId,
+              data.documents,
+              targetSession.workspace_id ?? null,
+            );
+            if (!path) continue;
+            try {
+              let assetId = uploaded.get(match.fileName);
+              if (!assetId) {
+                const blob = await host.download(path);
+                const lower = match.fileName.toLowerCase();
+                const fallbackMime = lower.endsWith('.png')
+                  ? 'image/png'
+                  : lower.endsWith('.webp')
+                    ? 'image/webp'
+                    : 'image/jpeg';
+                const prepared = await prepareDraftImage(
+                  new File([blob], match.fileName, { type: blob.type || fallbackMime }),
+                );
+                const added = await host.call<{ assetId: string }>('session.addDraftImage', {
+                  id: targetSession.id,
+                  ...prepared,
+                });
+                assetId = added.assetId;
+                uploaded.set(match.fileName, assetId);
+              }
+              updatedText = updatedText.replace(match.fullMatch, `![${match.alt}](step-asset:${assetId})`);
+              changed = true;
+            } catch {
+              // Keep original text if image embedding fails.
+            }
+          }
+          if (changed && navigation.current === gen && currentSession.current === targetSession.id) {
+            drafts.edit(targetSession, updatedText);
+          }
+        })();
+      }
     },
-    [drafts, session],
+    [drafts, session, richDraft, fileWorkspaceId, data.documents, host],
   );
   const draftSessionId = session?.id;
   const imageCache = useMemo(() => new Map<string, Promise<DraftImage>>(), [host, draftSessionId]);
@@ -560,6 +654,9 @@ export function Chat({
     setMenu(false);
     setGoogleConsent(false);
     setAttached([]);
+    for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
+    attachedPreviewUrls.current.clear();
+    setPreviewFileName(null);
     setAttaching(false);
     dragDepth.current = 0;
     setDraggingFiles(false);
@@ -771,7 +868,7 @@ export function Chat({
     setSlashIndex(0);
     setTimeout(() => composer.current?.focus(), 0);
   };
-  const canAttach = cloud && !active && !attaching && !busy && !recordingBusy;
+  const canAttach = (cloud || host.demo === true) && !active && !attaching && !busy && !recordingBusy;
   // The picker, drop and paste all attach to the same private Workspace and never start a run.
   const attach = async (files: File[]) => {
     const generation = navigation.current;
@@ -781,6 +878,7 @@ export function Chat({
     const current = () => navigation.current === generation && currentSession.current === id;
     uploadGeneration.current = generation;
     setAttaching(true);
+    let uploadedAny = false;
     try {
       let error: unknown;
       for (const file of files) {
@@ -810,23 +908,43 @@ export function Chat({
             continue;
           }
           const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
-          if (current())
+          uploadedAny = true;
+          const fileName = doc.name || file.name;
+          const previewUrl =
+            isImageFileName(fileName) || file.type.startsWith('image/')
+              ? URL.createObjectURL(file)
+              : undefined;
+          if (current()) {
+            if (previewUrl) attachedPreviewUrls.current.add(previewUrl);
             setAttached((list) => [
               ...list,
-              { id: doc.id, name: doc.name || file.name, ...(mayCarryPictures(file.name) ? { file } : {}) },
+              {
+                id: doc.id,
+                name: fileName,
+                ...(mayCarryPictures(file.name) ? { file } : {}),
+                ...(previewUrl ? { previewUrl } : {}),
+              },
             ]);
+          } else if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+          }
         } catch (e) {
           if (!(e instanceof ApiError && e.code === 'CANCELLED')) error ??= e;
         }
       }
+      if (uploadedAny) void refresh();
       if (error && current()) fail(error);
     } finally {
       if (uploadGeneration.current === generation) uploadGeneration.current = null;
       if (current()) setAttaching(false);
     }
   };
-  const request = (base = text) =>
-    attached.length ? `${base.trim()}\n\nไฟล์แนบ: ${attached.map((f) => f.name).join(', ')}` : base;
+  const request = (base = text) => {
+    if (!attached.length) return base;
+    const trimmed = base.trim();
+    const list = attached.map((f) => f.name).join(', ');
+    return trimmed ? `${trimmed}\n\nไฟล์แนบ: ${list}` : `ไฟล์แนบ: ${list}`;
+  };
   const visibleDocs = data.documents.filter(
     (d) =>
       d.tenant_id === tenant &&
@@ -859,7 +977,13 @@ export function Chat({
     }
   };
   const send = async () => {
-    if (!text.trim() || active || busy || attaching || uploadGeneration.current === navigation.current)
+    if (
+      (!text.trim() && !attached.length) ||
+      active ||
+      busy ||
+      attaching ||
+      uploadGeneration.current === navigation.current
+    )
       return;
     const slashPlan = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (slashPlan && !slashPlan[1]?.trim()) {
@@ -910,7 +1034,7 @@ export function Chat({
       });
     try {
       await onPrepare(
-        { title: titleFrom(rawBody), draft: '', message: body, skillKey: skill?.skill_key },
+        { title: titleFrom(rawBody || body), draft: '', message: body, skillKey: skill?.skill_key },
         {
           submit: true,
           documents,
@@ -981,6 +1105,8 @@ export function Chat({
         writeUnsent(id, '');
         writeUnsent('', '');
         setAttached([]);
+        for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
+        attachedPreviewUrls.current.clear();
         setPlanMode(false);
       }
       setRun(result);
@@ -1453,7 +1579,9 @@ export function Chat({
               latest={active ? -1 : lastAnswer}
               documentTool={documentTool}
               host={host}
-              workspaceId={workspace?.id}
+              workspaceId={fileWorkspaceId}
+              documents={data.documents}
+              onPreviewFile={openDocumentPreview}
               onError={fail}
               onSource={openSource}
               onOpenDraft={openDraft}
@@ -1464,7 +1592,16 @@ export function Chat({
             {active && (
               // As on Desktop: the answer streams in place, with one quiet working line under it.
               <article className="message assistant" aria-label={assistant}>
-                {run && <StreamingAnswer key={run.id} host={host} workspaceId={workspace?.id} run={run} />}
+                {run && (
+                  <StreamingAnswer
+                    key={run.id}
+                    host={host}
+                    workspaceId={fileWorkspaceId}
+                    documents={data.documents}
+                    onPreviewFile={openDocumentPreview}
+                    run={run}
+                  />
+                )}
                 <div className="activity" role="status" aria-live="polite">
                   <ThinkingScribble kind={waitingKind(working)} />
                   <span>{working}</span>
@@ -1680,14 +1817,24 @@ export function Chat({
               {attached.length > 0 && (
                 <div className="composer-files" aria-label="ไฟล์ที่แนบกับคำขอนี้">
                   {attached.map((f) => (
-                    <span key={f.id}>
-                      <Paperclip size={12} aria-hidden="true" />
+                    <span key={f.id} className={f.previewUrl ? 'has-thumb' : undefined}>
+                      {f.previewUrl ? (
+                        <img className="composer-file-thumb" src={f.previewUrl} alt={f.name} />
+                      ) : (
+                        <Paperclip size={12} aria-hidden="true" />
+                      )}
                       <span>{f.name}</span>
                       <button
                         type="button"
                         aria-label={'นำไฟล์ออก ' + f.name}
                         title="นำไฟล์ออก"
-                        onClick={() => setAttached((list) => list.filter((x) => x.id !== f.id))}
+                        onClick={() => {
+                          if (f.previewUrl) {
+                            URL.revokeObjectURL(f.previewUrl);
+                            attachedPreviewUrls.current.delete(f.previewUrl);
+                          }
+                          setAttached((list) => list.filter((x) => x.id !== f.id));
+                        }}
                       >
                         <X size={12} />
                       </button>
@@ -1768,7 +1915,7 @@ export function Chat({
                   onSelect={(e) => setSlashAtCaret(caretAtEnd(e.currentTarget))}
                   onBlur={() => setSlashAtCaret(false)}
                   onPaste={(event) => {
-                    if (!cloud) return;
+                    if (!cloud && !host.demo) return;
                     const files = transferredFiles(event.clipboardData);
                     if (!files.length) return;
                     if (!event.clipboardData.getData('text/plain')) event.preventDefault();
@@ -1811,7 +1958,7 @@ export function Chat({
                 />
                 <div className="composer-tools">
                   <div className="composer-options">
-                    {cloud && (
+                    {(cloud || host.demo) && (
                       <>
                         <button
                           type="button"
@@ -1820,24 +1967,41 @@ export function Chat({
                           aria-label="แนบไฟล์"
                           title="เลือกไฟล์ ลากมาวางในแชต หรือวางจากคลิปบอร์ด"
                           disabled={!canAttach}
-                          onClick={() => filePicker.current?.click()}
+                          onClick={() => {
+                            if (cloud) {
+                              filePicker.current?.click();
+                              return;
+                            }
+                            const picker = document.createElement('input');
+                            picker.type = 'file';
+                            picker.multiple = true;
+                            picker.accept = uploadAccept;
+                            picker.onchange = () => {
+                              const files = Array.from(picker.files ?? []);
+                              if (files.length) void attach(files);
+                            };
+                            picker.click();
+                          }}
                         >
                           {attaching ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}
                         </button>
-                        <input
-                          ref={filePicker}
-                          type="file"
-                          hidden
-                          multiple
-                          accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
-                          aria-label="เลือกไฟล์แนบ"
-                          onChange={(event) => {
-                            const files = Array.from(event.currentTarget.files ?? []);
-                            event.currentTarget.value = '';
-                            void attach(files);
-                          }}
-                        />
-                        {meeting?.available &&
+                        {cloud && (
+                          <input
+                            ref={filePicker}
+                            type="file"
+                            hidden
+                            multiple
+                            accept={meeting?.available ? `${uploadAccept},${audioAccept}` : uploadAccept}
+                            aria-label="เลือกไฟล์แนบ"
+                            onChange={(event) => {
+                              const files = Array.from(event.currentTarget.files ?? []);
+                              event.currentTarget.value = '';
+                              void attach(files);
+                            }}
+                          />
+                        )}
+                        {cloud &&
+                          meeting?.available &&
                           (skill?.skill_key === 'meeting-summary' ||
                             documentTool === 'minutes' ||
                             recorder.state !== 'idle' ||
@@ -1858,7 +2022,7 @@ export function Chat({
                               <Mic size={18} />
                             </button>
                           )}
-                        {!compact && chatOptions}
+                        {cloud && !compact && chatOptions}
                       </>
                     )}
                     {!cloud && (
@@ -1915,7 +2079,7 @@ export function Chat({
                       <button
                         className="send"
                         title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
-                        disabled={!text.trim() || busy || attaching || recordingBusy}
+                        disabled={(!text.trim() && !attached.length) || busy || attaching || recordingBusy}
                       >
                         {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
                         <span className={compact ? 'sr-only' : undefined}>ส่งคำขอ</span>
@@ -1994,7 +2158,7 @@ export function Chat({
         createPortal(
           <aside className="artifact-pane" aria-label="ผลงาน">
             <header className="artifact-header">
-              {cloud ? (
+              {cloud || host.demo ? (
                 <Segmented
                   label="ผลงาน"
                   className="segmented artifact-tabs"
@@ -2022,14 +2186,17 @@ export function Chat({
                 data={data}
                 tenant={tenant}
                 workspaceId={session.workspace_id ?? null}
+                fileWorkspaceId={fileWorkspaceId}
+                requestedFileName={previewFileName}
+                onClearRequestedFile={() => setPreviewFileName(null)}
                 refresh={refresh}
                 fail={fail}
               />
             )}
             <div
               className="artifact-draft"
-              role={cloud ? 'tabpanel' : undefined}
-              aria-label={cloud ? 'ร่างผลงาน' : undefined}
+              role={cloud || host.demo ? 'tabpanel' : undefined}
+              aria-label={cloud || host.demo ? 'ร่างผลงาน' : undefined}
               hidden={workPanel !== 'draft'}
             >
               <div className="draft-title">

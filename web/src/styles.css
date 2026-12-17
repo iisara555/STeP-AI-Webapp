@@ -1789,6 +1789,23 @@ summary {
   border: 0;
   padding: var(--space-0-5);
 }
+.composer-files span.has-thumb {
+  padding: var(--space-1) var(--space-1-5);
+}
+.composer-file-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xs, 4px);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.user-message-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
 .artifact-pane {
   width: clamp(350px, 40%, 560px);
   flex-shrink: 0;
@@ -3120,12 +3137,32 @@ summary {
   background: var(--paper);
   max-width: min(460px, 100%);
 }
+.workspace-image-card.compact {
+  margin: 0;
+  padding: var(--space-2);
+  max-width: min(260px, 100%);
+}
+.workspace-image-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-md, 8px);
+}
+.workspace-image-trigger:hover img {
+  opacity: 0.94;
+}
 .workspace-image-card img {
   display: block;
   width: 100%;
   max-height: 420px;
   object-fit: contain;
   border-radius: var(--radius-md, 8px);
+}
+.workspace-image-card.compact img {
+  max-height: 220px;
 }
 .workspace-image-loading {
   padding: var(--space-6);
@@ -3139,6 +3176,22 @@ summary {
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-top: var(--space-2);
+}
+.workspace-image-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.image-lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--radius-md, 8px);
 }
 .guide-start {
   margin: var(--space-5) 0;
@@ -4385,6 +4438,30 @@ summary {
   margin-top: 0;
   max-height: 75vh;
   overflow: auto;
+}
+.file-preview-image-wrap {
+  display: flex;
+  justify-content: center;
+}
+.file-preview-image-trigger {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.file-preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
 .file-preview-raw {
   margin: 0;
