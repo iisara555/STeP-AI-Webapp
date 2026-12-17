@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Copy, Download } from './icons.tsx';
-import { Art } from './components.tsx';
+import { useCallback, useEffect, useState } from 'react';
+import { Copy, Download, Sparkles } from './icons.tsx';
+import { Art, Busy } from './components.tsx';
 import {
   MEDIA_TYPES,
   MEDIA_STYLE_LABELS,
@@ -14,25 +14,100 @@ import {
 } from '../../packages/harness-core/vendor/desktop/internal-media.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { ViewProps } from './App.tsx';
-import { saveBlob } from './host.ts';
+import { ApiError, saveBlob } from './host.ts';
+import { errorView } from '../../packages/harness-core/src/index.ts';
+
+type ImageModelItem = { id: string; name: string };
+type ImageCatalog = {
+  enabled: boolean;
+  models: ImageModelItem[];
+  quota: { used: number; limit: number } | null;
+};
+type GeneratedImage = {
+  model: string;
+  mime: string;
+  bytes: number;
+  dataUrl: string;
+  fileName?: string;
+};
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const response = await fetch(dataUrl);
+  return response.blob();
+}
+
 export function MediaStudio({
+  host,
   fail,
+  workspaceId,
   onPrepare,
-}: ViewProps & { onPrepare: (work: PreparedWork) => Promise<void> }) {
+}: ViewProps & { workspaceId?: string; onPrepare: (work: PreparedWork) => Promise<void> }) {
   const [state, setState] = useState(normalizeMedia());
   const [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false);
+  const [customPrompt, setCustomPrompt] = useState('');
+  const [catalog, setCatalog] = useState<ImageCatalog | null>(null);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [generated, setGenerated] = useState<GeneratedImage | null>(null);
+  const [genError, setGenError] = useState('');
+
   const result = compileMedia(state);
   const update = (key: keyof MediaState, value: string) => {
     setState((s) => normalizeMedia({ ...s, [key]: value }));
     setCopied(false);
   };
+
+  const loadModels = useCallback(async () => {
+    try {
+      const info = await host.call<ImageCatalog>('images.models');
+      setCatalog(info);
+      if (info.models.length && !info.models.some((m) => m.id === selectedModel)) {
+        setSelectedModel(info.models[0].id);
+      }
+    } catch {
+      setCatalog({ enabled: false, models: [], quota: null });
+    }
+  }, [host, selectedModel]);
+
+  useEffect(() => {
+    void loadModels();
+  }, [loadModels]);
+
+  const effectivePrompt = customPrompt.trim() || result.prompt;
+  const canGenerate = Boolean(catalog?.enabled && (customPrompt.trim() || result.ready) && !generating);
+
+  const generateImage = async () => {
+    if (!effectivePrompt.trim()) return;
+    setGenerating(true);
+    setGenError('');
+    try {
+      const image = await host.call<GeneratedImage>('images.generate', {
+        prompt: effectivePrompt,
+        ...(selectedModel ? { model: selectedModel } : {}),
+        aspectRatio: state.ratio,
+        ...(workspaceId ? { workspaceId } : {}),
+      });
+      setGenerated(image);
+      void loadModels();
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : 'IMAGE_GENERATION_FAILED';
+      const view = errorView(code);
+      setGenError(`${view.title} — ${view.detail}`);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const extFromMime = (mime: string) =>
+    mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>สื่อภายใน</h1>
-          <p>เตรียมเนื้อหาและ Prompt ด้วยแนวทางเดียวกับ Desktop</p>
+          <p>เตรียมเนื้อหาและสร้างภาพจริงผ่าน STeP AI Gateway (OpenRouter ZDR)</p>
         </div>
         <Art scene="media" />
       </div>
@@ -126,6 +201,16 @@ export function MediaStudio({
                 ))}
               </select>
             </label>
+            <label className="full-width">
+              คำอธิบายภาพโดยตรง (ตัวเลือกเสริม · ถ้ากรอกจะใช้สร้างภาพทันที)
+              <textarea
+                rows={2}
+                value={customPrompt}
+                maxLength={8000}
+                placeholder="เช่น ภาพประกอบสไตล์มินิมอลโทนเหลือง-เทาเข้ม แสดงทีมงานประชุมในห้องกระจกทันสมัย"
+                onChange={(e) => setCustomPrompt(e.target.value)}
+              />
+            </label>
           </div>
           <button
             disabled={!state.topic.trim() || busy}
@@ -149,17 +234,96 @@ export function MediaStudio({
           </button>
         </section>
         <section className="studio-result">
-          <h2>ตัวอย่างการจัดวาง</h2>
-          <div className="media-preview" style={{ aspectRatio: state.ratio.replace(':', ' / ') }}>
-            <span>{MEDIA_TYPES[state.type]}</span>
-            <h3>{state.topic || 'หัวข้อสื่อ'}</h3>
-            <p>{state.content || 'ข้อความที่จะให้ผู้อ่านเห็น'}</p>
-            <small>ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ</small>
+          <div className="studio-ai-bar">
+            <h2>สร้างภาพด้วย AI</h2>
+            {catalog?.quota && catalog.quota.limit > 0 && (
+              <span className="badge">
+                โควตาเดือนนี้ {catalog.quota.used} / {catalog.quota.limit} ภาพ
+              </span>
+            )}
           </div>
+
+          {catalog?.enabled ? (
+            <div className="studio-gen-controls">
+              <label>
+                โมเดลสร้างภาพ
+                <select
+                  aria-label="โมเดลสร้างภาพ"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                >
+                  {catalog.models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="primary"
+                disabled={!canGenerate}
+                onClick={() => void generateImage()}
+              >
+                {generating ? <Busy label="กำลังสร้างภาพ…" /> : <Sparkles size={16} />}
+                {generating ? '' : 'สร้างภาพด้วย AI'}
+              </button>
+            </div>
+          ) : (
+            <p className="small muted">
+              {catalog === null
+                ? 'กำลังตรวจสอบโมเดลสร้างภาพ…'
+                : 'องค์กรยังไม่ได้เปิดโมเดลสร้างภาพใน AI Gateway (ยังสร้าง Prompt ด้านล่างได้ตามปกติ)'}
+            </p>
+          )}
+
+          {genError && (
+            <p className="warning-text" role="alert">
+              {genError}
+            </p>
+          )}
+
+          {generated ? (
+            <div className="media-preview generated">
+              <img src={generated.dataUrl} alt={customPrompt.trim() || state.topic || 'ภาพที่สร้างจาก AI'} />
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void dataUrlToBlob(generated.dataUrl)
+                      .then((blob) =>
+                        saveBlob(blob, generated.fileName || `step-image.${extFromMime(generated.mime)}`),
+                      )
+                      .catch(fail)
+                  }
+                >
+                  <Download size={16} />
+                  ดาวน์โหลดภาพ
+                </button>
+                <button type="button" onClick={() => setGenerated(null)}>
+                  ดูโครงวางตัวอย่าง
+                </button>
+              </div>
+              <small>
+                สร้างด้วย {generated.model}
+                {generated.fileName ? ` · บันทึกเป็น ${generated.fileName} ใน Workspace แล้ว` : ''}
+              </small>
+            </div>
+          ) : (
+            <div className="media-preview" style={{ aspectRatio: state.ratio.replace(':', ' / ') }}>
+              <span>{MEDIA_TYPES[state.type]}</span>
+              <h3>{state.topic || 'หัวข้อสื่อ'}</h3>
+              <p>{state.content || 'ข้อความที่จะให้ผู้อ่านเห็น'}</p>
+              <small>ภาพตัวอย่างโครงวาง · กด "สร้างภาพด้วย AI" เพื่อสร้างภาพจริง</small>
+            </div>
+          )}
+
           <p className="small muted">
             ใช้สี STeP #FFC709 / #231F20 ห้ามวาดโลโก้ใหม่ ตรวจภาษา ฟอนต์ และข้อมูลก่อนเผยแพร่
           </p>
-          {result.missing.length > 0 && <p role="status">ยังขาด: {result.missing.join(' · ')}</p>}
+          {result.missing.length > 0 && !customPrompt.trim() && (
+            <p role="status">ยังขาด: {result.missing.join(' · ')}</p>
+          )}
           {result.warnings.map((w) => (
             <p key={w} className="warning-text">
               {w}
@@ -192,8 +356,8 @@ export function MediaStudio({
             </button>
           </div>
           <p className="small muted">
-            หน้าเว็บนี้สร้าง Prompt ในเครื่อง การสร้างภาพผ่าน API ยังไม่เปิดใช้
-            เมื่อคัดลอกไปใช้กับบริการอื่นให้ตรวจข้อมูลและสิทธิ์ของบริการนั้นก่อน
+            ข้อความคำอธิบายภาพถูกตรวจสอบข้อมูลส่วนบุคคล (Privacy Gate) ก่อนส่งไปยัง OpenRouter Zero Data
+            Retention
           </p>
           <details>
             <summary>ดู Prompt</summary>

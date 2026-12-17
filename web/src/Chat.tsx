@@ -167,7 +167,7 @@ const titleFrom = (text: string) => {
 export const streamBatchMs = (length: number) => Math.min(320, 80 + Math.floor(length / 50));
 
 /** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
-function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
+function StreamingAnswer({ host, workspaceId, run }: { host: Host; workspaceId?: string; run: Run }) {
   const [streamed, setStreamed] = useState<string>();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -185,7 +185,9 @@ function StreamingAnswer({ host, run }: { host: Host; run: Run }) {
     };
   }, [host, run.id]);
   const text = streamed ?? run.partial;
-  return text && !text.includes('<document_draft>') ? <ChatAnswer text={text} /> : null;
+  return text && !text.includes('<document_draft>') ? (
+    <ChatAnswer text={text} host={host} workspaceId={workspaceId} />
+  ) : null;
 }
 
 function ActivityTimer({ since }: { since: number }) {
@@ -1450,6 +1452,8 @@ export function Chat({
               assistant={assistant}
               latest={active ? -1 : lastAnswer}
               documentTool={documentTool}
+              host={host}
+              workspaceId={workspace?.id}
               onError={fail}
               onSource={openSource}
               onOpenDraft={openDraft}
@@ -1460,7 +1464,7 @@ export function Chat({
             {active && (
               // As on Desktop: the answer streams in place, with one quiet working line under it.
               <article className="message assistant" aria-label={assistant}>
-                {run && <StreamingAnswer key={run.id} host={host} run={run} />}
+                {run && <StreamingAnswer key={run.id} host={host} workspaceId={workspace?.id} run={run} />}
                 <div className="activity" role="status" aria-live="polite">
                   <ThinkingScribble kind={waitingKind(working)} />
                   <span>{working}</span>

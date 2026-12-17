@@ -119,6 +119,45 @@ const engine = await createEngine({
           ...(browserUrl ? { browserUrl, browserToken: () => grant?.browserToken } : {}),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
+          generateImage: async (req, signal) => {
+            if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token) {
+              throw new Error('IMAGES_DISABLED');
+            }
+            const res = await fetch(`${grant.baseUrl.replace(/\/+$/, '')}/images`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${grant.token}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({
+                prompt: req.prompt,
+                ...(req.model ? { model: req.model } : {}),
+                ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+                n: 1,
+              }),
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+            }).catch(() => {
+              throw new Error('IMAGE_GENERATION_FAILED');
+            });
+            if (!res.ok) {
+              await res.body?.cancel();
+              if (res.status === 403) throw new Error('IMAGES_DISABLED');
+              if (res.status === 429) throw new Error('IMAGE_QUOTA_EXCEEDED');
+              if (res.status === 400) throw new Error('MODEL_NOT_ALLOWED');
+              throw new Error('IMAGE_GENERATION_FAILED');
+            }
+            const data = (await res.json().catch(() => ({}))) as {
+              model?: unknown;
+              data?: { b64_json?: unknown }[];
+            };
+            const b64 = data.data?.[0]?.b64_json;
+            if (typeof b64 !== 'string' || !b64) throw new Error('IMAGE_GENERATION_FAILED');
+            return {
+              model: typeof data.model === 'string' && data.model.trim() ? data.model.trim() : 'step-image',
+              b64_json: b64,
+            };
+          },
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&
             runSource.getStore() !== 'local' &&

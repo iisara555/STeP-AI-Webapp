@@ -1180,7 +1180,11 @@ export function App() {
                 <DocumentTools {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
               )}
               {page === 'media' && (
-                <MediaStudio {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
+                <MediaStudio
+                  {...props}
+                  workspaceId={workspace?.id}
+                  onPrepare={(work: PreparedWork) => prepareWork(work)}
+                />
               )}
               {page === 'history' && (
                 <History

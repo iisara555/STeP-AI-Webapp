@@ -445,6 +445,30 @@ export function errorView(code: string): ErrorView {
       action: 'แก้ร่าง',
       retry: false,
     },
+    IMAGES_DISABLED: {
+      title: 'องค์กรยังไม่เปิดการสร้างภาพด้วย AI',
+      detail: 'ติดต่อผู้ดูแลระบบให้เปิดโมเดลสร้างภาพใน AI Gateway',
+      action: 'ดูการตั้งค่า',
+      retry: false,
+    },
+    IMAGE_QUOTA_EXCEEDED: {
+      title: 'โควตาสร้างภาพเดือนนี้หมดแล้ว',
+      detail: 'รอครบรอบเดือนถัดไปหรือแจ้งผู้ดูแลเพื่อขยายโควตา',
+      action: 'ตกลง',
+      retry: false,
+    },
+    MODEL_NOT_ALLOWED: {
+      title: 'ยังไม่ได้เปิดใช้งานโมเดลภาพนี้',
+      detail: 'เลือกโมเดลสร้างภาพอื่นที่องค์กรเปิดไว้',
+      action: 'เลือกโมเดลใหม่',
+      retry: false,
+    },
+    IMAGE_GENERATION_FAILED: {
+      title: 'สร้างภาพไม่สำเร็จ',
+      detail: 'โมเดลภาพตอบกลับไม่สำเร็จหรือรูปแบบภาพไม่ถูกต้อง ลองใหม่อีกครั้ง',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
     DOCUMENT_FONT_UNAVAILABLE: {
       title: 'โหลดฟอนต์สำหรับฝังในไฟล์ไม่ได้',
       detail: 'ไฟล์ฟอนต์ไม่ครบหรือไม่ตรงกับที่ตรวจไว้ ปิด “ฝังฟอนต์” ในตั้งค่าส่งออกแล้วส่งออกใหม่ได้',
