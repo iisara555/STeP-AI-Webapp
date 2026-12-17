@@ -141,7 +141,7 @@ export function parseTeamsDirectoryMarkdown(content: string, docId = 'teams-dire
   return hits;
 }
 
-type IndexedSection = {
+export type IndexedSection = {
   docId: string;
   docTitle: string;
   heading: string;
@@ -160,7 +160,7 @@ type CachedKnowledgeIndex = {
 
 const INDEX_TTL_MS = 30_000;
 
-function splitSections(
+export function splitSections(
   docId: string,
   docTitle: string,
   keywords: string[],
