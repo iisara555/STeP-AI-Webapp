@@ -131,6 +131,7 @@ export function demoHost(): Host {
   };
   const messages: Record<string, ChatMessage[]> = {},
     runs: Record<string, Run> = {},
+    runMessages: Record<string, string> = {},
     files: Record<string, Blob> = {},
     reviews: Record<string, ReceiptResult> = {};
   let google = 'not_connected';
@@ -138,6 +139,21 @@ export function demoHost(): Host {
   // Valid 4x4 gold-on-dark synthetic PNG for offline preview and E2E tests.
   const syntheticPngB64 =
     'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGP4z8CAFWBifMRAEQEAP8gECfQ3l9MAAAAASUVORK5CYII=';
+  const resolveFileBlob = (path: string) => {
+    if (files[path]) return files[path];
+    const slash = path.indexOf('/');
+    if (slash >= 0) {
+      let decodedName = '';
+      try {
+        decodedName = decodeURIComponent(path.slice(slash + 1));
+      } catch {
+        decodedName = path.slice(slash + 1);
+      }
+      const doc = data.documents.find((d) => d.name === decodedName && d.object_path);
+      if (doc?.object_path && files[doc.object_path]) return files[doc.object_path];
+    }
+    return undefined;
+  };
   return {
     demo: true,
     async signIn() {},
@@ -146,8 +162,9 @@ export function demoHost(): Host {
       files[path] = file;
     },
     async download(path) {
-      if (!files[path]) throw new ApiError('ACCESS_DENIED');
-      return files[path];
+      const found = resolveFileBlob(path);
+      if (!found) throw new ApiError('ACCESS_DENIED');
+      return found;
     },
     async call<T>(action: string, p: Record<string, unknown> = {}): Promise<T> {
       const result = await (async () => {
@@ -299,6 +316,7 @@ export function demoHost(): Host {
               document_tool: (p.documentTool as string) || null,
             };
             runs[row.id] = row;
+            runMessages[row.id] = String(p.message ?? '');
             return { ...row };
           }
           case 'run.read': {
@@ -306,6 +324,41 @@ export function demoHost(): Host {
             if (!row) throw new ApiError('ACCESS_DENIED');
             if (row.status === 'queued' && Date.now() - Date.parse(row.created_at) > 1000) {
               row.status = 'completed';
+              const askedText = runMessages[row.id] || '';
+              let generatedReply = '';
+              if (
+                row.kind === 'chat' &&
+                !row.document_tool &&
+                /สร้างภาพ|วาดภาพ|generate image/i.test(askedText)
+              ) {
+                const fileName = 'generated-chat-demo.png';
+                const bin = Uint8Array.from(atob(syntheticPngB64), (ch) => ch.charCodeAt(0));
+                const blob = new Blob([bin], { type: 'image/png' });
+                const objPath = `${workspace}/${fileName}`;
+                files[objPath] = blob;
+                if (!data.documents.some((d) => d.object_path === objPath)) {
+                  const session = data.sessions.find((s) => s.id === row.session_id);
+                  data.documents.unshift({
+                    id: crypto.randomUUID(),
+                    tenant_id: tenant,
+                    owner_id: user,
+                    workspace_id: session?.workspace_id ?? null,
+                    visibility: 'private',
+                    name: fileName,
+                    mime: 'image/png',
+                    bytes: blob.size,
+                    derived_from: null,
+                    source_kind: 'upload',
+                    drive_file_id: null,
+                    object_path: objPath,
+                    status: 'ready',
+                    extracted_text: '',
+                    error_code: null,
+                    created_at: new Date().toISOString(),
+                  });
+                }
+                generatedReply = `นี่คือภาพตัวอย่างที่สร้างให้ครับ\n\n![ภาพตัวอย่างจาก AI](step-file://${fileName})`;
+              }
               // Document tools answer in Desktop's two blocks: the editable draft and the review kept beside it.
               const text = row.document_tool
                 ? `<document_draft>
@@ -320,7 +373,8 @@ export function demoHost(): Host {
 <document_review>
 ผลตรวจตัวอย่าง: ใช้แม่แบบทำงาน ๑๖ หัวข้อ ยังต้องยืนยันงบประมาณและหน่วยงานเจ้าของเรื่อง
 </document_review>`
-                : 'นี่คือคำตอบตัวอย่างสำหรับตรวจหน้าจอครับ\n\nระบบจริงจะอ่านเฉพาะเอกสารและความจำที่คุณอนุญาต พร้อมแสดงแหล่งอ้างอิงเมื่อใช้ข้อมูลองค์กร\n\nขั้นตอนถัดไป: เชื่อมต่อบริการและนำเข้าเอกสาร STeP ก่อนเปิดให้พนักงานใช้งานจริง';
+                : generatedReply ||
+                  'นี่คือคำตอบตัวอย่างสำหรับตรวจหน้าจอครับ\n\nระบบจริงจะอ่านเฉพาะเอกสารและความจำที่คุณอนุญาต พร้อมแสดงแหล่งอ้างอิงเมื่อใช้ข้อมูลองค์กร\n\nขั้นตอนถัดไป: เชื่อมต่อบริการและนำเข้าเอกสาร STeP ก่อนเปิดให้พนักงานใช้งานจริง';
               if (row.kind === 'chat') {
                 row.result = { text, sources: [] };
                 messages[row.session_id!].push({
@@ -430,6 +484,43 @@ export function demoHost(): Host {
           case 'document.delete':
             data.documents = data.documents.filter((d) => d.id !== p.id);
             return { ok: true };
+          case 'document.preview': {
+            const rawId = String(p.id ?? '');
+            let decodedTail = rawId;
+            const slash = rawId.indexOf('/');
+            if (slash >= 0) {
+              try {
+                decodedTail = decodeURIComponent(rawId.slice(slash + 1));
+              } catch {
+                decodedTail = rawId.slice(slash + 1);
+              }
+            }
+            const doc =
+              data.documents.find(
+                (d) => d.object_path === rawId || d.id === rawId || d.name === decodedTail,
+              ) ?? null;
+            const blob = resolveFileBlob(rawId) ?? (doc?.object_path ? files[doc.object_path] : undefined);
+            const name = (doc?.name || decodedTail || '').toLowerCase();
+            if (!blob) throw new ApiError('PREVIEW_UNSUPPORTED');
+            if (/\.(png|jpe?g|webp)$/.test(name)) {
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              let bin = '';
+              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+              const mime =
+                blob.type ||
+                (name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+              return { kind: 'image', url: `data:${mime};base64,${btoa(bin)}` };
+            }
+            if (/\.(txt|md|csv)$/.test(name)) {
+              return {
+                kind: 'text',
+                text: await blob.text(),
+                markdown: name.endsWith('.md'),
+                truncated: false,
+              };
+            }
+            throw new ApiError('PREVIEW_UNSUPPORTED');
+          }
           case 'google.state':
             return {
               status: google,

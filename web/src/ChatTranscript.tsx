@@ -1,8 +1,10 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ChatMessage, SourceRef } from '../../packages/harness-core/src/contracts.ts';
+import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harness-core/src/contracts.ts';
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { extractUserMessageImages } from './chat-images.ts';
+import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
 import { BookOpen, Bookmark, Check, Copy, FileText, ThumbsDown, ThumbsUp } from './icons.tsx';
 import { formatElapsed } from './run-clock.ts';
@@ -28,6 +30,8 @@ type Props = {
   documentTool?: DocumentToolId;
   host?: Host;
   workspaceId?: string;
+  documents?: readonly DocumentRecord[];
+  onPreviewFile?: (fileName: string) => void;
   onError: (error: unknown) => void;
   onSource: (source: SourceRef) => Promise<void>;
   onOpenDraft: (draft: { text: string }) => void;
@@ -52,6 +56,8 @@ export const ChatTranscript = memo(function ChatTranscript({
   documentTool,
   host,
   workspaceId,
+  documents,
+  onPreviewFile,
   onError,
   onSource,
   onOpenDraft,
@@ -117,6 +123,8 @@ export const ChatTranscript = memo(function ChatTranscript({
               text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
               host={host}
               workspaceId={workspaceId}
+              documents={documents}
+              onPreviewFile={onPreviewFile}
             />
           </>
         ) : m.role === 'assistant' ? (
@@ -126,10 +134,39 @@ export const ChatTranscript = memo(function ChatTranscript({
                 <SavedThinking value={m.thinking} />
               </Suspense>
             )}
-            <ChatAnswer text={m.body} host={host} workspaceId={workspaceId} />
+            <ChatAnswer
+              text={m.body}
+              host={host}
+              workspaceId={workspaceId}
+              documents={documents}
+              onPreviewFile={onPreviewFile}
+            />
           </>
         ) : (
-          <div className="message-body">{m.body}</div>
+          (() => {
+            const canRenderImages = Boolean(host && (workspaceId || documents?.length));
+            const parsed = canRenderImages ? extractUserMessageImages(m.body) : null;
+            if (!parsed || !parsed.images.length) return <div className="message-body">{m.body}</div>;
+            return (
+              <>
+                {parsed.text && <div className="message-body">{parsed.text}</div>}
+                <div className="user-message-images" aria-label="รูปภาพที่แนบ">
+                  {parsed.images.map((img) => (
+                    <WorkspaceImageCard
+                      key={img.fileName}
+                      host={host!}
+                      workspaceId={workspaceId}
+                      documents={documents}
+                      fileName={img.fileName}
+                      alt={img.alt}
+                      compact
+                      onPreviewFile={onPreviewFile}
+                    />
+                  ))}
+                </div>
+              </>
+            );
+          })()
         )}
         {m.sources?.length > 0 && (
           <div className="sources">

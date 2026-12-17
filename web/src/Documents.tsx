@@ -225,7 +225,7 @@ export function Documents({
               </div>
               <div className="document-info">
                 <h2>
-                  {cloud && d.status === 'ready' ? (
+                  {(cloud || host.demo) && d.status === 'ready' ? (
                     <button
                       type="button"
                       className="text-link document-open-link"
@@ -268,7 +268,7 @@ export function Documents({
                         เตรียมให้ AI ค้น
                       </button>
                     )}
-                    {cloud && (
+                    {(cloud || host.demo) && (
                       <button
                         type="button"
                         aria-label={'ดูไฟล์ ' + d.name}
@@ -318,7 +318,7 @@ export function Documents({
           title="เริ่มเก็บเอกสารที่ใช้ทำงาน"
           detail={
             cloud
-              ? 'PDF Word และไฟล์ข้อความ AI อ่านได้ทันที ไม่เกิน 25 MB ต่อไฟล์'
+              ? 'PDF รูปภาพ Word Excel PowerPoint และไฟล์ข้อความ AI อ่านได้ทันที ไม่เกิน 25 MB ต่อไฟล์'
               : 'รองรับ PDF รูปภาพ Word Excel PowerPoint และไฟล์ข้อความ ไม่เกิน 10 MB ต่อไฟล์'
           }
         >
