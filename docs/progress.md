@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-17 · แก้บั๊กค้นหาเอกสาร STeP ช้าและพัง `TOOL_REQUEST_UNREADABLE`
+
+- **สาเหตุและแนวทางแก้ (`server/src/tool-format.ts`, `server/src/workspace-tools.ts`, `server/src/gateway/search.ts`):** `WORKSPACE_INSTRUCTIONS` เคยระบุ `reference` `args.action=search` ทั้งที่ `TOOL_REGISTRY.reference` ใน Harness ยอมรับ `args.action` เฉพาะ `catalog | outline` ทำให้โมเดลถูกปฏิเสธด้วย `INVALID_TOOL_REQUEST` ซ้ำจนหมดโควตาและตกเป็น `TOOL_REQUEST_UNREADABLE` รวมถึงค้นหาเฉพาะ 4,000 อักขระแรกและไม่อ่าน `args.sections`/`args.offset` ตอนนี้:
+  - อัปเดตคำแนะนำเครื่องมือใน `WORKSPACE_INSTRUCTIONS` ให้ตรงสคีมา Harness (`args.query` สำหรับค้นหา, ลบ enum ที่ไม่รองรับใน `browser_control` / `plan_update` / `artifact_save`) และเพิ่มการ normalize คำขอ alias ใน `normalizeToolTagReply` ทั้งบล็อก XML และ `step-tool`
+  - ค้นหาเอกสาร `reference` ครบทุก section ตลอดทั้งไฟล์ด้วย `splitSections` คืนบรรทัดที่ตรงคำค้นพร้อมหัวข้อ และรองรับ `args.sections` / `args.offset` ในการอ่านเอกสาร
+- **การทดสอบ:** เพิ่ม regression tests ใน `server/test/tool-format.test.ts` (รวม `normalizingToolAdapter` + `ToolLoop` กับไฟล์รายชื่อจำลองเกิน 16,000 ตัวอักษร) และ `server/test/gateway-search-and-routing.test.ts`
+
 ## 2026-12-17 · แสดงรูปภาพในแชตทั้งฝั่งส่ง-รับ และ Preview ในเอกสาร
 
 - **Shared Helpers & Image Card (`web/src/chat-images.ts`, `web/src/WorkspaceImageCard.tsx`):** รองรับชื่อไฟล์ภาษาไทยและ Unicode (คงการกัน path traversal, dotfile และสคริปต์), แยกไฟล์ภาพที่แนบในข้อความผู้ใช้ (`ไฟล์แนบ: ...`, `![alt](step-file://...)`) จากข้อความธรรมดาอย่างปลอดภัย, และเพิ่มปุ่ม **"ดูในเอกสาร"** / **"ขยายดู"** (Lightbox) / **"ดาวน์โหลดภาพ"**

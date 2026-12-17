@@ -305,3 +305,94 @@ test('workspaceToolsHost reference action=search finds teams & docs while blocki
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('workspaceToolsHost reference args.query searches past 4k chars across sections and supports sections/offset reads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-ref-deep-'));
+  try {
+    const knowledgeDir = join(root, 'docs', 'knowledge');
+    await mkdir(knowledgeDir, { recursive: true });
+    const padding = 'รายละเอียดตัวอย่าง '.repeat(600);
+    const longDoc = [
+      '# คู่มือและรายชื่อสังเคราะห์',
+      '',
+      '## หมวดที่ 1 บทนำ',
+      padding,
+      '',
+      '## หมวดที่ 2 รายชื่อทดสอบ',
+      'เมย์ทดสอบ (ทีมสื่อสาร Beta) อีเมล may.synthetic@example.invalid',
+      '',
+      '## หมวดที่ 3 สรุปท้ายเล่ม',
+      'จบเอกสารสังเคราะห์ท้ายเล่ม END_MARKER_99',
+    ].join('\n');
+    await writeFile(join(knowledgeDir, 'long-doc.md'), longDoc);
+    const filesDir = join(root, 'ws-files');
+    await mkdir(filesDir, { recursive: true });
+
+    const ac = new AbortController();
+    const host = workspaceToolsHost(
+      {
+        cancel: () => {},
+        sessionId: 's-deep',
+        query: 'เมย์ทดสอบ',
+        team: '',
+        contract: { authority: { status: 'ALLOW' }, mode: 'ANSWER' } as never,
+        connection: {} as never,
+        signal: ac.signal,
+        search: async () => '',
+        activity: () => {},
+      },
+      {
+        root,
+        knowledgeRoot: () => root,
+        documentCatalog: async () => [
+          {
+            id: 'long-doc',
+            title: 'คู่มือและรายชื่อสังเคราะห์',
+            path: 'docs/knowledge/long-doc.md',
+            keywords: ['directory'],
+          } as never,
+        ],
+        documentMetadata: async (ids: string[]) =>
+          ids.map((id) => ({
+            id,
+            title: 'คู่มือและรายชื่อสังเคราะห์',
+            path: 'docs/knowledge/long-doc.md',
+            status: 'registered',
+          })),
+      } as never,
+      { filesDir, privacy: (text) => ({ action: 'allow', redactedText: text }) },
+    );
+
+    const searchResult = (await host.execute(
+      { tool: 'reference', input: '', args: { query: 'เมย์ทดสอบ' } },
+      ac.signal,
+    )) as { matches: { id: string; heading?: string; snippet: string }[] };
+    assert.ok(
+      searchResult.matches.some(
+        (m) =>
+          m.id === 'long-doc' &&
+          m.heading?.includes('หมวดที่ 2') &&
+          m.snippet.includes('may.synthetic@example.invalid'),
+      ),
+    );
+
+    const multiSection = (await host.execute(
+      {
+        tool: 'reference',
+        input: 'long-doc',
+        args: { sections: ['หมวดที่ 2 รายชื่อทดสอบ', 'หมวดที่ 3 สรุปท้ายเล่ม'] },
+      },
+      ac.signal,
+    )) as { text: string };
+    assert.match(multiSection.text, /may\.synthetic@example\.invalid/);
+    assert.match(multiSection.text, /END_MARKER_99/);
+
+    const offsetRead = (await host.execute(
+      { tool: 'reference', input: 'long-doc', args: { offset: longDoc.length - 60 } },
+      ac.signal,
+    )) as { text: string };
+    assert.match(offsetRead.text, /END_MARKER_99/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brokenRequests, loopRequests } from '../../harness/desktop/src/tools.ts';
+import { ToolLoop } from '../../harness/desktop/electron/tool-loop.ts';
 import { createEngine, serverPolicy } from '../src/engine.ts';
 import { normalizingToolAdapter, normalizeToolTagReply, stripStreamingToolTags } from '../src/tool-format.ts';
-import { WORKSPACE_INSTRUCTIONS } from '../src/workspace-tools.ts';
+import { WORKSPACE_INSTRUCTIONS, workspaceToolsHost } from '../src/workspace-tools.ts';
 
 test('normalizeToolTagReply rewrites <tool_use> and <tool_call> into fenced step-tool blocks outside code fences', () => {
   const xml =
@@ -166,5 +168,132 @@ test('a Qwen-style <tool_call> and an unreadable one both run through ToolLoop w
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('normalizeToolTagReply rewrites fenced step-tool aliases into TOOL_REGISTRY-valid requests', () => {
+  const cases = [
+    {
+      raw: '```step-tool\n{"tool":"reference","input":"เมย์ทดสอบ","args":{"action":"search"}}\n```',
+      check: (req: any) => req.tool === 'reference' && req.args?.query === 'เมย์ทดสอบ' && !req.args?.action,
+    },
+    {
+      raw: '```step-tool\n{"tool":"browser_control","input":"https://example.invalid","args":{"action":"navigate"}}\n```',
+      check: (req: any) => req.tool === 'browser_control' && req.args?.action === 'open',
+    },
+    {
+      raw: '```step-tool\n{"tool":"plan_update","input":"1","args":{"status":"in_progress"}}\n```',
+      check: (req: any) => req.tool === 'plan_update' && req.args?.status === 'doing',
+    },
+    {
+      raw: '```step-tool\n{"tool":"artifact_save","input":"out.csv","args":{"kind":"csv","content":"a,b"}}\n```',
+      check: (req: any) => req.tool === 'artifact_save' && req.args?.kind === 'table',
+    },
+  ];
+
+  for (const item of cases) {
+    const out = normalizeToolTagReply(item.raw);
+    assert.deepEqual(brokenRequests(out), []);
+    const parsed = loopRequests(out);
+    assert.equal(parsed.length, 1);
+    assert.equal(item.check(parsed[0]), true);
+  }
+});
+
+test('normalizingToolAdapter + ToolLoop executes reference search past 16k chars in one tool turn without TOOL_REQUEST_UNREADABLE', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-ref-loop-'));
+  try {
+    const knowledgeDir = join(root, 'docs', 'knowledge');
+    await mkdir(knowledgeDir, { recursive: true });
+    const filler = Array.from(
+      { length: 420 },
+      (_, i) => `- สมาชิกตัวอย่างที่ ${i + 1} · synthetic${i + 1}@example.invalid`,
+    ).join('\n');
+    const syntheticStaffMd = [
+      '# ทำเนียบบุคลากรสังเคราะห์',
+      '',
+      '## 1) ทีมต้นแบบ Alpha',
+      filler,
+      '',
+      '## 11) ทีมสื่อสารองค์กร Beta (CC)',
+      '- เมย์ทดสอบ (Synthetic Test Staff) — may.synthetic@example.invalid',
+    ].join('\n');
+    assert.ok(syntheticStaffMd.indexOf('เมย์ทดสอบ') > 16_000);
+    await writeFile(join(knowledgeDir, 'staff-synthetic.md'), syntheticStaffMd);
+
+    const filesDir = join(root, 'ws-files');
+    await mkdir(filesDir, { recursive: true });
+
+    const ac = new AbortController();
+    const host = workspaceToolsHost(
+      {
+        cancel: () => {},
+        sessionId: 's-loop',
+        query: 'แล้วเมย์ทดสอบ ล่ะ',
+        team: '',
+        contract: { authority: { status: 'ALLOW' }, mode: 'ANSWER' } as never,
+        connection: {} as never,
+        signal: ac.signal,
+        search: async () => '',
+        activity: () => {},
+      },
+      {
+        root,
+        knowledgeRoot: () => root,
+        documentCatalog: async () => [
+          {
+            id: 'staff-synthetic',
+            title: 'ทำเนียบบุคลากรสังเคราะห์',
+            path: 'docs/knowledge/staff-synthetic.md',
+            keywords: ['staff', 'directory'],
+          } as never,
+        ],
+        documentMetadata: async (ids: string[]) =>
+          ids.map((id) => ({
+            id,
+            title: 'ทำเนียบบุคลากรสังเคราะห์',
+            path: 'docs/knowledge/staff-synthetic.md',
+            status: 'registered',
+          })),
+      } as never,
+      { filesDir, privacy: (text) => ({ action: 'allow', redactedText: text }) },
+    );
+
+    let turns = 0;
+    const prompts: string[] = [];
+    const wrapped = normalizingToolAdapter({
+      async run(prompt, _conn, context) {
+        turns++;
+        prompts.push(prompt);
+        if (turns === 1) {
+          // Even if a model sends legacy args.action="search", normalizingToolAdapter cleans it before ToolLoop validation.
+          return '```step-tool\n{"tool":"reference","input":"เมย์ทดสอบ","args":{"action":"search"}}\n```';
+        }
+        assert.match(prompt, /may\.synthetic@example\.invalid/);
+        assert.doesNotMatch(prompt, /INVALID_TOOL_REQUEST|could not be read/);
+        const answer =
+          'เมย์ทดสอบ อยู่ที่ ทีมสื่อสารองค์กร Beta (CC) อีเมล may.synthetic@example.invalid ครับ';
+        context.emit(answer);
+        return answer;
+      },
+    });
+
+    const loop = new ToolLoop({
+      enabled: () => true,
+      check: async () => {},
+      readOnly: host.readOnly,
+      execute: (req, sig) => host.execute(req, sig),
+      outgoing: async (t) => t,
+    });
+
+    const finalReply = await loop.run(
+      'แล้วเมย์ทดสอบ ล่ะ',
+      (next) => wrapped.run(next, {} as never, { signal: ac.signal, emit: () => {}, env: {} } as never),
+      ac.signal,
+    );
+    assert.equal(turns, 2);
+    assert.match(finalReply, /may\.synthetic@example\.invalid/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

@@ -35,39 +35,161 @@ function toolRequest(parsed: unknown): ToolRequest | null {
   if (!plainObject(fields)) return null;
   const { input, content, args, ...rest } = fields;
   const extra = plainObject(args) ? { ...rest, ...args } : rest;
-  return {
+  return normalizeWorkspaceToolRequest({
     tool: parsed.name,
     input: typeof input === 'string' ? input : input === undefined ? '' : JSON.stringify(input),
     ...(typeof content === 'string' ? { content } : {}),
     ...(Object.keys(extra).length ? { args: extra } : {}),
+  });
+}
+
+const PLAN_STATUS_ALIASES: Record<string, string> = {
+  pending: 'todo',
+  in_progress: 'doing',
+  skipped: 'done',
+  failed: 'blocked',
+};
+
+const ARTIFACT_KIND_ALIASES: Record<string, string> = {
+  csv: 'table',
+  svg: 'code',
+};
+
+/**
+ * Normalize workspace-tool field aliases (e.g. `reference` `args.action="search"` or `browser_control`
+ * `args.action="navigate"`) before `ToolLoop` validates against the strict shared `TOOL_REGISTRY` schemas.
+ */
+export function normalizeWorkspaceToolRequest(request: ToolRequest): ToolRequest {
+  const next: Record<string, unknown> = { ...request };
+  const rawArgs = plainObject(request.args) ? { ...request.args } : undefined;
+  let args = rawArgs;
+  const ensureArgs = () => {
+    if (!args) args = {};
+    return args;
   };
+  let changed = false;
+
+  if (request.tool === 'reference') {
+    const rawAction =
+      typeof args?.action === 'string'
+        ? args.action
+        : typeof next.action === 'string'
+          ? String(next.action)
+          : undefined;
+    const rawQuery =
+      typeof args?.query === 'string'
+        ? args.query
+        : typeof next.query === 'string'
+          ? String(next.query)
+          : undefined;
+    const actionLower = rawAction?.trim().toLowerCase();
+    if (actionLower === 'search' || actionLower === 'find') {
+      const targetArgs = ensureArgs();
+      delete targetArgs.action;
+      delete next.action;
+      const queryText = rawQuery?.trim() || (typeof next.input === 'string' ? next.input.trim() : '');
+      if (queryText) targetArgs.query = queryText;
+      if (typeof next.input !== 'string') next.input = queryText;
+      changed = true;
+    } else if (typeof next.query === 'string' && !args?.query) {
+      const targetArgs = ensureArgs();
+      targetArgs.query = next.query.trim();
+      delete next.query;
+      if (typeof next.input !== 'string') next.input = String(targetArgs.query || '');
+      changed = true;
+    }
+  } else if (request.tool === 'browser_control') {
+    const rawAction =
+      typeof args?.action === 'string'
+        ? args.action
+        : typeof next.action === 'string'
+          ? String(next.action)
+          : undefined;
+    const actionLower = rawAction?.trim().toLowerCase();
+    if (actionLower === 'navigate' || actionLower === 'goto') {
+      ensureArgs().action = 'open';
+      delete next.action;
+      changed = true;
+    }
+  } else if (request.tool === 'plan_update') {
+    const rawStatus =
+      typeof args?.status === 'string'
+        ? args.status
+        : typeof next.status === 'string'
+          ? String(next.status)
+          : undefined;
+    const mapped = rawStatus ? PLAN_STATUS_ALIASES[rawStatus.trim().toLowerCase()] : undefined;
+    if (mapped) {
+      ensureArgs().status = mapped;
+      delete next.status;
+      changed = true;
+    }
+  } else if (request.tool === 'artifact_save') {
+    const rawKind =
+      typeof args?.kind === 'string'
+        ? args.kind
+        : typeof next.kind === 'string'
+          ? String(next.kind)
+          : undefined;
+    const mapped = rawKind ? ARTIFACT_KIND_ALIASES[rawKind.trim().toLowerCase()] : undefined;
+    if (mapped) {
+      ensureArgs().kind = mapped;
+      delete next.kind;
+      changed = true;
+    }
+  }
+
+  if (!changed) return request;
+  if (args) next.args = args;
+  return next as ToolRequest;
 }
 
 const fence = (body: string) => `\n\`\`\`step-tool\n${body}\n\`\`\`\n`;
+
+function normalizeStepToolBody(rawBody: string): string | null {
+  try {
+    const parsed = JSON.parse(rawBody.trim());
+    const request = toolRequest(parsed);
+    if (!request) return null;
+    return JSON.stringify(normalizeWorkspaceToolRequest(request));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A tag body as a step-tool fence. A body that is not a readable request still becomes a fence, so ToolLoop answers
  * that the request could not be read and the model sends it again; the raw tag never reaches the employee.
  */
 function normalizeTag(rawBody: string): string {
-  const trimmed = rawBody.trim();
-  try {
-    const request = toolRequest(JSON.parse(trimmed));
-    if (request) return fence(JSON.stringify(request));
-  } catch {
-    // Falls through to the unreadable fence below.
-  }
-  return fence(trimmed.replace(/```/g, ''));
+  const normalized = normalizeStepToolBody(rawBody);
+  if (normalized) return fence(normalized);
+  return fence(rawBody.trim().replace(/```/g, ''));
 }
 
-/** Convert `<tool_use>{...}</tool_use>` and `<tool_call>{...}</tool_call>` outside code fences into ```step-tool blocks. */
+/**
+ * Convert `<tool_use>{...}</tool_use>` / `<tool_call>{...}</tool_call>` outside code fences into
+ * ```step-tool blocks, and normalize Webapp-documented field aliases in `step-tool` blocks before validation.
+ */
 export function normalizeToolTagReply(text: string): string {
-  if (!text || (!/<tool_use\b/i.test(text) && !/<tool_call\b/i.test(text))) return text;
+  if (!text || (!/<tool_use\b/i.test(text) && !/<tool_call\b/i.test(text) && !/```step-tool\b/i.test(text))) {
+    return text;
+  }
   return text
     .split(/(```[\s\S]*?```)/g)
     .map((segment, index) => {
-      if (index % 2 === 1) return segment;
-      return segment.replace(TAG_RE, (_full, _tag, body) => normalizeTag(body));
+      if (index % 2 === 1) {
+        const closed = /^```step-tool[ \t]*\r?\n([\s\S]*?)```$/.exec(segment);
+        if (!closed) return segment;
+        const normalized = normalizeStepToolBody(closed[1]);
+        return normalized ? `\`\`\`step-tool\n${normalized}\n\`\`\`` : segment;
+      }
+      let out = segment.replace(TAG_RE, (_full, _tag, body) => normalizeTag(body));
+      out = out.replace(/```step-tool[ \t]*\r?\n([\s\S]+)$/, (full, body) => {
+        const normalized = normalizeStepToolBody(body);
+        return normalized ? `\`\`\`step-tool\n${normalized}\n\`\`\`` : full;
+      });
+      return out;
     })
     .join('')
     .replace(/\n{3,}/g, '\n\n')
