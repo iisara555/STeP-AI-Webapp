@@ -31,7 +31,13 @@ self.addEventListener('fetch', (event) => {
   )
     return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('/index.html')));
+    event.respondWith(
+      fetch(event.request)
+        .then((res) =>
+          res.status >= 500 ? caches.match('/index.html').then((cached) => cached || res) : res,
+        )
+        .catch(() => caches.match('/index.html')),
+    );
     return;
   }
   if (url.search) return;
@@ -93,11 +99,14 @@ self.addEventListener('notificationclick', (event) => {
       ? event.notification.data.url
       : '/';
   const destination = new URL(target, self.location.origin).href;
+  const tag = typeof event.notification.tag === 'string' ? event.notification.tag : '';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const client of list) {
         if ('focus' in client && client.url.startsWith(self.location.origin)) {
-          if ('navigate' in client) void client.navigate(destination).catch(() => {});
+          if ('postMessage' in client) {
+            client.postMessage({ type: 'step-notification-open', url: target, tag });
+          }
           return client.focus();
         }
       }

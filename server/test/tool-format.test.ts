@@ -198,6 +198,15 @@ test('normalizeToolTagReply rewrites fenced step-tool aliases into TOOL_REGISTRY
     assert.equal(parsed.length, 1);
     assert.equal(item.check(parsed[0]), true);
   }
+
+  const bareRefSearch = normalizeToolTagReply(
+    '{"tool":"reference","input":"เมย์ทดสอบ","args":{"action":"search"}}',
+  );
+  assert.deepEqual(brokenRequests(bareRefSearch), []);
+  const bareParsed = loopRequests(bareRefSearch);
+  assert.equal(bareParsed.length, 1);
+  assert.equal(bareParsed[0].args?.query, 'เมย์ทดสอบ');
+  assert.equal(bareParsed[0].args?.action, undefined);
 });
 
 test('normalizingToolAdapter + ToolLoop executes reference search past 16k chars in one tool turn without TOOL_REQUEST_UNREADABLE', async () => {

@@ -141,22 +141,34 @@ export async function exchangeGatewaySession(
 export async function fetchGatewaySession(
   baseUrl: string,
   fetcher: typeof fetch = fetch.bind(globalThis),
+  retryDelayMs = 400,
 ): Promise<{ userId: string; email: string; admin: boolean } | null> {
   removeLegacyStoredCredential();
-  let response: Response;
-  try {
-    response = await fetcher(`${baseUrl}/api/me`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch {
-    throw new ApiError('NETWORK_ERROR');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response;
+    try {
+      response = await fetcher(`${baseUrl}/api/me`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      if (attempt === 0) {
+        if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+        continue;
+      }
+      throw new ApiError('NETWORK_ERROR');
+    }
+    if (response.status === 401) return null;
+    if (response.status >= 502 && response.status <= 504 && attempt === 0) {
+      if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+      continue;
+    }
+    if (!response.ok) throw new ApiError('SERVER_ERROR');
+    return (await response.json()) as { userId: string; email: string; admin: boolean };
   }
-  if (response.status === 401) return null;
-  if (!response.ok) throw new ApiError('SERVER_ERROR');
-  return (await response.json()) as { userId: string; email: string; admin: boolean };
+  throw new ApiError('NETWORK_ERROR');
 }
 
 export async function clearGatewaySession(

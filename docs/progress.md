@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-17 · ซ่อน Tool JSON ระหว่าง Streaming และแก้ Error เมื่อเปิดจาก Notification บนมือถือ
+
+- **ซ่อน Tool JSON ระหว่าง Streaming (`web/src/visible-stream.ts`, `web/src/Chat.tsx`, `server/src/tool-format.ts`):** เพิ่ม `visibleStream()` (เทียบเท่า Desktop) กรอง `<think>`, `<tool_use>`/`<tool_call>`, `step-tool`/`claim-update` fence และ bare JSON `{"tool":...}` ออกจากคำตอบสดระหว่างกำลังคิดโดยยังคง code block ปกติไว้ พร้อมอัปเดตสถานะกำลังทำงานให้ตรวจจากข้อความที่ผู้ใช้เห็นจริง และรองรับการ normalize bare JSON alias ใน `normalizeToolTagReply`
+- **แก้ `SERVER_ERROR` เมื่อแตะ Push Notification บนมือถือ (`web/sw-template.js`, `web/src/gateway.ts`, `web/src/Chat.tsx`, `web/src/App.tsx`, `web/src/components.tsx`, `packages/harness-core/src/index.ts`):** เปลี่ยน `notificationclick` บนหน้าต่างเดิมให้ส่งข้อความ `step-notification-open` แล้ว `focus()` แทนการสั่ง `client.navigate()` ซ้ำ, fallback เป็น `/index.html` เมื่อ navigate เจอ 5xx, เพิ่ม retry ชั่วคราวใน `fetchGatewaySession` และการ poll ของ `Chat` เมื่อมือถือตื่นจากพื้นหลัง พร้อมข้อความไทยและปุ่มลองใหม่สำหรับ `SERVER_ERROR`
+- **การทดสอบ:** เพิ่ม `test/visible-stream.test.ts`, `test/notification-resume.test.ts` และเคส bare JSON ใน `server/test/tool-format.test.ts`
+
 ## 2026-12-17 · แก้บั๊กค้นหาเอกสาร STeP ช้าและพัง `TOOL_REQUEST_UNREADABLE`
 
 - **สาเหตุและแนวทางแก้ (`server/src/tool-format.ts`, `server/src/workspace-tools.ts`, `server/src/gateway/search.ts`):** `WORKSPACE_INSTRUCTIONS` เคยระบุ `reference` `args.action=search` ทั้งที่ `TOOL_REGISTRY.reference` ใน Harness ยอมรับ `args.action` เฉพาะ `catalog | outline` ทำให้โมเดลถูกปฏิเสธด้วย `INVALID_TOOL_REQUEST` ซ้ำจนหมดโควตาและตกเป็น `TOOL_REQUEST_UNREADABLE` รวมถึงค้นหาเฉพาะ 4,000 อักขระแรกและไม่อ่าน `args.sections`/`args.offset` ตอนนี้:

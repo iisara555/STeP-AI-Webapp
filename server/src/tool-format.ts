@@ -167,12 +167,78 @@ function normalizeTag(rawBody: string): string {
   return fence(rawBody.trim().replace(/```/g, ''));
 }
 
+function findJsonObjectEnd(text: string, openBrace: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = openBrace; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}' && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function normalizeBareToolObjects(segment: string): string {
+  if (!/\{\s*"(?:tool|name)"\s*:/.test(segment)) return segment;
+  let out = '';
+  let i = 0;
+  while (i < segment.length) {
+    const atLineStart = i === 0 || segment[i - 1] === '\n';
+    if (atLineStart) {
+      let ws = i;
+      while (ws < segment.length && (segment[ws] === ' ' || segment[ws] === '\t')) ws++;
+      if (ws < segment.length && segment[ws] === '{' && /^\{\s*"(?:tool|name)"\s*:/.test(segment.slice(ws))) {
+        const end = findJsonObjectEnd(segment, ws);
+        if (end !== -1) {
+          const raw = segment.slice(ws, end + 1);
+          try {
+            const parsed = JSON.parse(raw);
+            const req = toolRequest(parsed);
+            if (req) {
+              const normalized = normalizeWorkspaceToolRequest(req);
+              if (normalized !== req) {
+                out += JSON.stringify(normalized);
+                i = end + 1;
+                continue;
+              }
+            }
+          } catch {
+            // Leave unparseable JSON untouched.
+          }
+        }
+      }
+    }
+    const nextNl = segment.indexOf('\n', i);
+    if (nextNl === -1) {
+      out += segment.slice(i);
+      break;
+    }
+    out += segment.slice(i, nextNl + 1);
+    i = nextNl + 1;
+  }
+  return out;
+}
+
 /**
  * Convert `<tool_use>{...}</tool_use>` / `<tool_call>{...}</tool_call>` outside code fences into
  * ```step-tool blocks, and normalize Webapp-documented field aliases in `step-tool` blocks before validation.
  */
 export function normalizeToolTagReply(text: string): string {
-  if (!text || (!/<tool_use\b/i.test(text) && !/<tool_call\b/i.test(text) && !/```step-tool\b/i.test(text))) {
+  if (
+    !text ||
+    (!/<tool_use\b/i.test(text) &&
+      !/<tool_call\b/i.test(text) &&
+      !/```step-tool\b/i.test(text) &&
+      !/\{\s*"(?:tool|name)"\s*:/.test(text))
+  ) {
     return text;
   }
   return text
@@ -189,7 +255,7 @@ export function normalizeToolTagReply(text: string): string {
         const normalized = normalizeStepToolBody(body);
         return normalized ? `\`\`\`step-tool\n${normalized}\n\`\`\`` : full;
       });
-      return out;
+      return normalizeBareToolObjects(out);
     })
     .join('')
     .replace(/\n{3,}/g, '\n\n')
