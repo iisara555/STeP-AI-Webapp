@@ -976,9 +976,10 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
+  const hasAttachedImage = attached.some((f) => Boolean(f.previewUrl) || isImageFileName(f.name));
   const send = async () => {
     if (
-      (!text.trim() && !attached.length) ||
+      (!text.trim() && !hasAttachedImage) ||
       active ||
       busy ||
       attaching ||
@@ -2079,7 +2080,7 @@ export function Chat({
                       <button
                         className="send"
                         title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
-                        disabled={(!text.trim() && !attached.length) || busy || attaching || recordingBusy}
+                        disabled={(!text.trim() && !hasAttachedImage) || busy || attaching || recordingBusy}
                       >
                         {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
                         <span className={compact ? 'sr-only' : undefined}>ส่งคำขอ</span>
