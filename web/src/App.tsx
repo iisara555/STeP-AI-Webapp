@@ -179,21 +179,33 @@ export function App() {
     const clearFocusTimers = () => {
       while (focusTimers.length) window.clearTimeout(focusTimers.pop());
     };
+    const NON_TEXT_INPUTS = new Set([
+      'checkbox',
+      'radio',
+      'button',
+      'submit',
+      'reset',
+      'file',
+      'range',
+      'color',
+      'image',
+      'hidden',
+    ]);
     const isEditableFocused = () => {
       const el = document.activeElement;
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
       return (
-        el instanceof HTMLElement &&
-        (el.isContentEditable ||
-          el.tagName === 'TEXTAREA' ||
-          el.tagName === 'INPUT' ||
-          el.tagName === 'SELECT')
+        el.tagName === 'INPUT' &&
+        !NON_TEXT_INPUTS.has(((el as HTMLInputElement).type || 'text').toLowerCase())
       );
     };
     const clear = () => {
+      const wasOpen = root.dataset.keyboard === 'open';
       root.style.removeProperty('--keyboard-height');
       root.style.removeProperty('--keyboard-top');
       delete root.dataset.keyboard;
-      if (!isEditableFocused() && window.scrollY > 0) window.scrollTo(0, 0);
+      if (wasOpen && !isEditableFocused() && window.scrollY > 0) window.scrollTo(0, 0);
     };
     const sync = () => {
       const next = computeKeyboardViewport({
@@ -221,6 +233,7 @@ export function App() {
       }
     };
     const onFocusIn = () => {
+      if (!isEditableFocused()) return;
       window.clearTimeout(blurTimer);
       clearFocusTimers();
       sync();
