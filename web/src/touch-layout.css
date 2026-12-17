@@ -120,6 +120,12 @@
     margin: auto auto 0;
     padding-block: var(--space-2);
   }
+  [data-keyboard='open'] .chat-stage:focus-within .composer-area {
+    padding-bottom: var(--space-2);
+  }
+  [data-keyboard='open'] .chat-stage:focus-within .mobile-dock {
+    display: none;
+  }
   [data-keyboard='open'] .composer textarea {
     max-height: min(140px, calc(var(--keyboard-height) * 0.3));
   }

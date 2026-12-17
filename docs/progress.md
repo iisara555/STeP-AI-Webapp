@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-17 · แก้ช่องพิมพ์แชตมือถือไม่เลื่อนขึ้นตามคีย์บอร์ด (iOS PWA / Safari / Android)
+
+- **ตรวจจับคีย์บอร์ดบน PWA (`web/src/keyboard-viewport.ts`, `web/src/App.tsx`, `web/index.html`):** แยก `computeKeyboardViewport` ที่จดจำ baseline height ก่อนโฟกัส (ทำให้ตรวจจับได้แม้บน iOS Standalone PWA หรือ `interactive-widget=resizes-content` ที่ `window.innerHeight` หดพร้อม `visualViewport`), เพิ่ม `focusin` + post-focus sync (`80ms`, `300ms`) และเลื่อนบทสนทนาลงล่างอัตโนมัติให้อยู่เหนือช่องพิมพ์
+- **เลย์เอาต์บนมือถือ (`web/src/styles.css`, `web/src/touch-layout.css`):** เพิ่ม `min-height: 0` บน `.main-pane`, ปรับระยะ `.composer-area` และซ่อน `.mobile-dock` ชั่วคราวระหว่างเปิดคีย์บอร์ดใน `.chat-stage:focus-within` เพื่อให้ช่องพิมพ์ลอยติดขอบบนคีย์บอร์ดพอดีและกลับมามี dock ทันทีเมื่อปิดคีย์บอร์ด
+- **การทดสอบ:** เพิ่ม unit test (`test/keyboard-viewport.test.ts`) และ Playwright E2E มือถือใน `test/e2e/dark-zones-mobile-nav.spec.ts`
+
 ## 2026-12-17 · ซ่อน Tool JSON ระหว่าง Streaming และแก้ Error เมื่อเปิดจาก Notification บนมือถือ
 
 - **ซ่อน Tool JSON ระหว่าง Streaming (`web/src/visible-stream.ts`, `web/src/Chat.tsx`, `server/src/tool-format.ts`):** เพิ่ม `visibleStream()` (เทียบเท่า Desktop) กรอง `<think>`, `<tool_use>`/`<tool_call>`, `step-tool`/`claim-update` fence และ bare JSON `{"tool":...}` ออกจากคำตอบสดระหว่างกำลังคิดโดยยังคง code block ปกติไว้ พร้อมอัปเดตสถานะกำลังทำงานให้ตรวจจากข้อความที่ผู้ใช้เห็นจริง และรองรับการ normalize bare JSON alias ใน `normalizeToolTagReply`
