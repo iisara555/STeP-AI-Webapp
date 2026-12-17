@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-17 · เปลี่ยนโมเดลถอดเสียงและสั่งพิมพ์ด้วยเสียงเป็น Paxa PoopeyASR 50M ONNX (int8)
+
+- **Meeting & Dictation ASR Runner (`server/src/meeting-asr/poopey_runner.py`, `server/src/meeting-asr/poopey.ts`, `server/src/meeting-asr/main.ts`, `server/src/meeting-asr/service.ts`):** เพิ่ม worker สำหรับ **Paxa PoopeyASR 50M ONNX (int8)** (`pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx`, revision `59dc57be3c56be657fcafa72cbf0951a9038e3cb`, ตรึงขนาดและ SHA-256 ทุกไฟล์ ~55 MB) รันบน `/opt/visai-venv` เดิม (`onnxruntime`, `numpy`, `soundfile`, `soxr`) โดยตั้ง `paxa-poopeyasr-50m-int8` เป็นค่าเริ่มต้นของ `STEP_ASR_MODEL` และรายงานชื่อโมเดลใน `GET /health` ทั้งยังคงสลับกลับเป็น `visai-openspeech-beam4` หรือ `typhoon-asr-realtime` ได้ทันที
+- **Deploy & Notices (`deploy/thai-asr/compose.yml`, `deploy/thai-asr/Dockerfile`, `docs/meeting-audio.md`, `docs/third-party-notices/paxa-poopeyasr.md`):** อัปเดตค่าเริ่มต้นและการให้เครดิต/สัญญาอนุญาต
+- **การทดสอบ:** เพิ่ม `server/test/poopey.test.ts` ตรวจความถูกต้องของรายการ SHA-256 รุ่น `int8`, `verifyPoopey`, endpoint `GET /health` ที่คืน `model`, และการตรวจสอบ syntax ของ `poopey_runner.py`
+
 ## 2026-12-17 · สร้างภาพด้วย OpenRouter (Google Nano Banana 3 · ZDR) ทั้งในสื่อภายในและในแชต
 
 - **Gateway Image API (`server/src/gateway/http.ts`, `server/src/gateway/main.ts`, `server/src/image-magic.ts`):** เพิ่ม `GET /api/images/models` และ `POST /api/images/generate` เชื่อมกับ STeP AI Gateway (`/v1/images` + OpenRouter Zero Data Retention), ตรวจ Privacy Gate ก่อนส่ง Prompt, ตรวจ magic bytes (`PNG/JPEG/WEBP`), จำกัด concurrency และบันทึกไฟล์ลง Workspace ของผู้เรียกโดยแยกสิทธิ์ตามเจ้าของ
