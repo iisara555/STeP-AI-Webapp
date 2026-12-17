@@ -62,6 +62,7 @@ export function SettingsView({
   fail,
   onLogout,
   onTour,
+  onSetupWizard,
   onBack,
   onTenantChange,
   initialTab,
@@ -71,6 +72,8 @@ export function SettingsView({
   onLogout: () => void;
   /** Replays the first-time tour; absent where the app keeps none. */
   onTour?: () => void;
+  /** Replays the first-time setup wizard; absent where the app keeps none. */
+  onSetupWizard?: () => void;
   onBack: () => void;
   onTenantChange: (id: string) => void;
   initialTab?: string;
@@ -354,6 +357,12 @@ export function SettingsView({
                   <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
                 </div>
                 <div className="account-actions">
+                  {onSetupWizard && (
+                    <button onClick={onSetupWizard}>
+                      <SlidersHorizontal size={16} />
+                      เปิดตัวช่วยตั้งค่าเริ่มต้น
+                    </button>
+                  )}
                   {onTour && (
                     <button onClick={onTour}>
                       <Info size={16} />

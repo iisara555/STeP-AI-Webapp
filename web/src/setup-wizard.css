@@ -1,0 +1,250 @@
+/* First-time 4-step Setup Wizard dialog (desktop, iPad, and 390px mobile friendly). */
+.setup-wizard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(5, 7, 11, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4)
+    max(var(--space-4), env(safe-area-inset-bottom));
+}
+
+.setup-wizard {
+  width: min(680px, 100%);
+  max-height: min(88dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper, #fff);
+  color: var(--text);
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: var(--radius-xl, 18px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.setup-wizard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-5) var(--space-3);
+}
+
+.setup-wizard-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.setup-wizard-brand .brand-symbol {
+  height: 28px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.setup-wizard-step-label {
+  display: block;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.setup-wizard-head h2 {
+  margin: 0;
+  font-size: var(--text-lg, 1.15rem);
+  line-height: 1.3;
+}
+
+.setup-wizard-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 0 var(--space-5) var(--space-3);
+}
+
+.setup-wizard-progress span {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 0.2s ease;
+}
+
+.setup-wizard-progress span.active {
+  background: var(--accent, #ffc709);
+}
+
+.setup-wizard-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: var(--space-2) var(--space-5) var(--space-4);
+}
+
+.setup-wizard-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.setup-wizard-lead {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.setup-wizard-pillars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.setup-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+}
+
+.setup-pillar svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent, #d99b00);
+}
+
+.setup-pillar strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.setup-pillar p {
+  margin: 0;
+  font-size: var(--text-sm, 0.9rem);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.setup-wizard-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.setup-wizard-avatar-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 240px;
+}
+
+.setup-wizard-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.setup-wizard-label {
+  font-size: var(--text-sm, 0.9rem);
+  font-weight: 600;
+}
+
+.setup-wizard-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--surface);
+}
+
+.setup-wizard-panel.vertical {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.setup-wizard-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2-5, 10px);
+}
+
+.setup-wizard-panel-head svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.setup-wizard-panel p {
+  margin: 2px 0 0;
+}
+
+.setup-wizard-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--line);
+  background: var(--paper, var(--surface));
+}
+
+.setup-wizard-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+:root[data-theme='dark'] .setup-wizard {
+  background: var(--zone-elevated, #171a22);
+  border-color: var(--zone-line-strong, #313847);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .setup-wizard {
+    background: var(--zone-elevated, #171a22);
+    border-color: var(--zone-line-strong, #313847);
+  }
+}
+
+@media (max-width: 640px) {
+  .setup-wizard-backdrop {
+    padding: var(--space-2);
+    align-items: flex-end;
+  }
+  .setup-wizard {
+    max-height: 92dvh;
+    border-radius: var(--radius-xl, 18px);
+  }
+  .setup-wizard-head,
+  .setup-wizard-body,
+  .setup-wizard-foot,
+  .setup-wizard-progress {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+  .setup-wizard-foot {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .setup-wizard-nav {
+    margin-left: 0;
+    justify-content: space-between;
+  }
+  .setup-wizard-nav button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

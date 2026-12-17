@@ -33,7 +33,7 @@ import { SaveMemory, type MemoryStore } from './memories.ts';
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
-import { SeenTour, type OnboardingStore } from './onboarding.ts';
+import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import type { SkillLibrary } from './skills.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
@@ -2102,6 +2102,20 @@ export function createGateway(options: GatewayOptions) {
       async ({ req, who }) => {
         if (!onboarding) throw new GatewayError('NOT_FOUND');
         return onboarding.seeTour(who.userId, parseBody(SeenTour, await readJson(req)).tour);
+      },
+    ],
+    // setup: null tells the web this server keeps no setup-wizard record, so it never auto-opens.
+    [
+      'GET',
+      /^\/api\/onboarding\/setup$/,
+      async ({ who }) => (onboarding ? await onboarding.setupState(who.userId) : { setup: null }),
+    ],
+    [
+      'PUT',
+      /^\/api\/onboarding\/setup$/,
+      async ({ req, who }) => {
+        if (!onboarding) throw new GatewayError('NOT_FOUND');
+        return onboarding.seeSetup(who.userId, parseBody(SeenSetup, await readJson(req)).setup);
       },
     ],
     // headline: null keeps the fixed "เริ่มจากเรื่องไหนดี"; ask: true shows the one-line question under it.

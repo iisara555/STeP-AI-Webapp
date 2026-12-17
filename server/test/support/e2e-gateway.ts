@@ -423,6 +423,7 @@ const admins = new Set(['admin@step.example']);
 const tokens = internalTokens('synthetic-e2e-internal-secret-at-least-32-chars');
 const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'));
 const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
+const onboarding = new OnboardingStore(dataRoot);
 const authenticate: Authenticator = async (header) => {
   const payload = /^Bearer [^.]+.([^.]+).[^.]+$/.exec(header ?? '')?.[1];
   if (!payload) return null;
@@ -442,9 +443,16 @@ const authenticate: Authenticator = async (header) => {
   const personaActor = ['e2e-persona-desktop', 'e2e-persona-mobile'].indexOf(claims.sub);
   if (personaActor >= 0)
     return { userId: `g9000000000000000002${personaActor}`, email: 'e2e@step.example', admin: false };
-  // A brand-new person each, for the first-time tour (no one else uses these accounts).
+  // A brand-new person each, for the first-time tour (already past setup wizard so tour tests stay isolated).
   const tourActor = /^e2e-tour-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
-  if (tourActor) return { userId: `g9tour-${tourActor}`, email: 'e2e@step.example', admin: false };
+  if (tourActor) {
+    const userId = `g9tour-${tourActor}`;
+    await onboarding.seeSetup(userId, 1000);
+    return { userId, email: 'e2e@step.example', admin: false };
+  }
+  // A brand-new person each, for the first-time setup wizard (starts with both setup=0 and tour=0).
+  const setupActor = /^e2e-setup-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
+  if (setupActor) return { userId: `g9setup-${setupActor}`, email: 'e2e@step.example', admin: false };
   return claims.sub === E2E_TOKEN_SUB
     ? { userId: 'g90000000000000000002', email: 'e2e@step.example', admin: false }
     : null;
@@ -511,9 +519,7 @@ const schedules = new ScheduleService({
 });
 await schedules.start();
 const profiles = new ProfileStore(dataRoot);
-// Every fixed test account has already seen the first-time tour, so it does not cover the screens other checks use;
-// the tour's own checks sign in as e2e-tour-* accounts, which start fresh.
-const onboarding = new OnboardingStore(dataRoot);
+// Every fixed test account has already seen the setup wizard and first-time tour, so they do not cover other checks.
 for (const userId of [
   'g90000000000000000001',
   'g90000000000000000002',
@@ -521,8 +527,10 @@ for (const userId of [
   ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
   'g90000000000000000020',
   'g90000000000000000021',
-])
+]) {
+  await onboarding.seeSetup(userId, 1000);
   await onboarding.seeTour(userId, 1000);
+}
 // The member page and "online now": synthetic names, and a drawn circle stands in for each Google photo.
 const accounts = new QuotaStore(':memory:');
 const signedInAt = new Date().toISOString();

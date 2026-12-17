@@ -21,6 +21,7 @@ import './desktop-ui.css';
 import './touch-layout.css';
 import './mobile-chat.css';
 import './zones-dark.css';
+import './setup-wizard.css';
 import { App } from './App.tsx';
 import { onForeground } from './foreground.ts';
 createRoot(document.getElementById('root')!).render(

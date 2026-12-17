@@ -6,13 +6,18 @@ import { UserJsonFile } from './user-json.ts';
 const Stored = z.object({
   /** The newest tour version the person finished or skipped, and when. */
   tour: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
+  /** The newest first-time setup wizard version the person completed or skipped, and when. */
+  setup: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
 });
 type Stored = z.infer<typeof Stored>;
 
 /** Body of PUT /api/onboarding: the tour version the person has now seen. */
 export const SeenTour = z.object({ tour: z.number().int().min(1).max(1000) }).strict();
+/** Body of PUT /api/onboarding/setup: the setup wizard version the person has finished or skipped. */
+export const SeenSetup = z.object({ setup: z.number().int().min(1).max(1000) }).strict();
 
 export type OnboardingState = { tour: number };
+export type SetupState = { setup: number };
 
 export class OnboardingStore {
   private readonly file: UserJsonFile<Stored>;
@@ -41,5 +46,19 @@ export class OnboardingStore {
         stored.tour = { version, at: new Date(this.now()).toISOString() };
     });
     return this.state(userId);
+  }
+
+  /** 0 means the person has not completed the first-time setup wizard yet. */
+  async setupState(userId: string): Promise<SetupState> {
+    return { setup: (await this.file.read(userId)).setup?.version ?? 0 };
+  }
+
+  /** Records that the person completed or skipped this setup wizard version; monotonic. */
+  async seeSetup(userId: string, version: number): Promise<SetupState> {
+    await this.file.change(userId, (stored) => {
+      if ((stored.setup?.version ?? 0) < version)
+        stored.setup = { version, at: new Date(this.now()).toISOString() };
+    });
+    return this.setupState(userId);
   }
 }
