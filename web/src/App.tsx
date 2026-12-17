@@ -504,13 +504,29 @@ export function App() {
         .finally(() => (refreshing = false));
     });
     void ping();
+    const onSwMessage = (event: MessageEvent) => {
+      if (!event.data || typeof event.data !== 'object' || event.data.type !== 'step-notification-open')
+        return;
+      if (event.data.url === '/settings' && page !== 'settings') changePage('settings');
+      void refresh()
+        .then(() =>
+          setError((prev: unknown) =>
+            prev instanceof ApiError && (prev.code === 'NETWORK_ERROR' || prev.code === 'SERVER_ERROR')
+              ? null
+              : prev,
+          ),
+        )
+        .catch(() => undefined);
+    };
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', onSwMessage);
     const timer = setInterval(ping, 60_000);
     return () => {
       active = false;
       clearInterval(timer);
+      if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', onSwMessage);
       stop();
     };
-  }, [host, demo, signedIn, authReady, authGeneration, refresh]);
+  }, [host, demo, signedIn, authReady, authGeneration, refresh, page]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),
@@ -1266,6 +1282,10 @@ export function App() {
               if (code === 'GOOGLE_PRIVATE_CONTEXT') {
                 changePage('chat');
                 setDialog('conversation');
+                return;
+              }
+              if (code === 'SERVER_ERROR' || /NETWORK/.test(code)) {
+                void refresh().catch(setError);
                 return;
               }
               if (/AI|GOOGLE|HARNESS|SERVER|MEMBER_LIMIT/.test(code)) {

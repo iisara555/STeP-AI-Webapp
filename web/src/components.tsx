@@ -154,7 +154,7 @@ export function ErrorNotice({
         <p>{view.detail}</p>
         <div className="inline-actions">
           {onAction &&
-            /^(UNAUTHENTICATED|ACCESS_DENIED|AI_|HARNESS_|SERVER_NOT_CONFIGURED|GOOGLE_|STORAGE_|DOCUMENT_|FILE_INVALID|UPLOAD_PENDING|NETWORK_ERROR|MEMBER_LIMIT|MEMORY_LIMIT)/.test(
+            /^(UNAUTHENTICATED|ACCESS_DENIED|AI_|HARNESS_|SERVER_NOT_CONFIGURED|SERVER_ERROR|GOOGLE_|STORAGE_|DOCUMENT_|FILE_INVALID|UPLOAD_PENDING|NETWORK_ERROR|MEMBER_LIMIT|MEMORY_LIMIT)/.test(
               code,
             ) && <button onClick={() => onAction(code)}>{view.action}</button>}
           <button

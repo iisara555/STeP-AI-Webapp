@@ -14,6 +14,7 @@ import {
 } from 'react';
 import type { ReportAsk } from './ReportDialog.tsx';
 import { createChatViewCache, type ChatViewCache } from './ram-cache.ts';
+import { visibleStream } from './visible-stream.ts';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
@@ -198,8 +199,9 @@ function StreamingAnswer({
       clearTimeout(timer);
     };
   }, [host, run.id]);
-  const text = streamed ?? run.partial;
-  return text && !text.includes('<document_draft>') ? (
+  const raw = streamed ?? run.partial;
+  const text = visibleStream(raw);
+  return text && !raw.includes('<document_draft>') ? (
     <ChatAnswer
       text={text}
       host={host}
@@ -706,12 +708,15 @@ export function Chat({
   }, [session?.id, tenant, host, drafts]);
   useEffect(() => {
     if (!run || !['queued', 'running', 'waiting_approval'].includes(run.status)) return;
+    const TRANSIENT_POLL_ERRORS = new Set(['NETWORK_ERROR', 'SERVER_ERROR', 'INTERNAL_ERROR']);
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let transientErrors = 0;
     const poll = async () => {
       try {
         const updated = await host.call<Run>('run.read', { tenant, id: run.id });
         if (stopped) return;
+        transientErrors = 0;
         setRun(updated);
         if (['queued', 'running', 'waiting_approval'].includes(updated.status)) {
           timer = setTimeout(poll, document.hidden ? 5000 : 1500);
@@ -748,15 +753,33 @@ export function Chat({
         }
       } catch (e) {
         if (!stopped) {
-          fail(e);
-          timer = setTimeout(poll, 5000);
+          const transient = e instanceof ApiError && TRANSIENT_POLL_ERRORS.has(e.code);
+          if (!transient || ++transientErrors >= 3) fail(e);
+          timer = setTimeout(poll, transient && !document.hidden ? 1500 : 5000);
         }
       }
     };
+    const promptPoll = () => {
+      if (stopped || document.hidden) return;
+      clearTimeout(timer);
+      timer = setTimeout(poll, 250);
+    };
+    const onVisibility = () => {
+      if (!document.hidden) promptPoll();
+    };
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data && typeof event.data === 'object' && event.data.type === 'step-notification-open') {
+        promptPoll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', onSwMessage);
     timer = setTimeout(poll, 1000);
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if ('serviceWorker' in navigator) navigator.serviceWorker.removeEventListener('message', onSwMessage);
     };
   }, [run?.id, tenant, host, session?.id, documentTool]);
   useLayoutEffect(() => {
@@ -821,7 +844,7 @@ export function Chat({
   const working =
     run?.status === 'queued'
       ? 'กำลังรอคิว AI'
-      : run?.activity || (run?.partial ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
+      : run?.activity || (visibleStream(run?.partial ?? '') ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
   const lastAnswer = messages.findLastIndex((m) => m.role === 'assistant');
   const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
   // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.

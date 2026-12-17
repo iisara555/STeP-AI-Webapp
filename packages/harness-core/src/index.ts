@@ -766,6 +766,12 @@ export function errorView(code: string): ErrorView {
       action: 'ลองอีกครั้ง',
       retry: true,
     },
+    SERVER_ERROR: {
+      title: 'เซิร์ฟเวอร์ขัดข้องชั่วคราว',
+      detail: 'ข้อมูลที่บันทึกแล้วจะยังอยู่ ลองใหม่อีกครั้งในอีกสักครู่',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
   };
   return (
     known[code] ?? {
