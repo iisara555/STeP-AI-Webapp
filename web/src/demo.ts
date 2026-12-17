@@ -541,6 +541,14 @@ export function demoHost(): Host {
           case 'cloud.invite':
           case 'cloud.uninvite':
             return { ok: true };
+          case 'onboarding.state':
+            return { tour: null };
+          case 'onboarding.seen':
+            return { tour: Number(p.tour ?? 1) };
+          case 'onboarding.setup.state':
+            return { setup: null };
+          case 'onboarding.setup.seen':
+            return { setup: Number(p.setup ?? 1) };
           case 'admin.members':
             return { members: data.memberships, invites: [] };
           case 'admin.invite':

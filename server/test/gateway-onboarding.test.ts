@@ -106,5 +106,33 @@ test('a Gateway that keeps no record says so, and the web then never opens the t
   await withGateway(async (call) => {
     assert.deepEqual(await (await call('alice', '/api/onboarding')).json(), { tour: null });
     assert.equal((await call('alice', '/api/onboarding', put({ tour: 1 }))).status, 404);
+    assert.deepEqual(await (await call('alice', '/api/onboarding/setup')).json(), { setup: null });
+    assert.equal((await call('alice', '/api/onboarding/setup', put({ setup: 1 }))).status, 404);
   }, false);
+});
+
+test('first-time setup wizard status is isolated per user, monotonic, and validated', async () => {
+  await withGateway(async (call, dataRoot) => {
+    assert.deepEqual(await (await call('alice', '/api/onboarding/setup')).json(), { setup: 0 });
+    assert.equal((await call('nobody', '/api/onboarding/setup')).status, 401);
+
+    const saved = await call('alice', '/api/onboarding/setup', put({ setup: 2 }));
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { setup: 2 });
+    assert.deepEqual(await (await call('alice', '/api/onboarding/setup')).json(), { setup: 2 });
+    assert.deepEqual(await (await call('bob', '/api/onboarding/setup')).json(), { setup: 0 });
+    // An older version never downgrades a newer version, and tour status remains independent.
+    assert.deepEqual(await (await call('alice', '/api/onboarding/setup', put({ setup: 1 }))).json(), {
+      setup: 2,
+    });
+    assert.deepEqual(await (await call('alice', '/api/onboarding')).json(), { tour: 0 });
+
+    for (const bad of [{}, { setup: 0 }, { setup: 1.5 }, { setup: '1' }, { setup: 1, extra: true }]) {
+      assert.equal((await call('alice', '/api/onboarding/setup', put(bad))).status, 400, JSON.stringify(bad));
+    }
+
+    const stored = JSON.parse(await readFile(join(dataRoot, 'users', 'alice', 'onboarding.json'), 'utf8'));
+    assert.equal(stored.setup.version, 2);
+    assert.match(stored.setup.at, /^\d{4}-\d\d-\d\dT/);
+  });
 });

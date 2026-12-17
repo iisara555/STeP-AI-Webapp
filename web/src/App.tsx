@@ -71,6 +71,7 @@ import { DraftBook } from './drafts.ts';
 import { createChatViewCache } from './ram-cache.ts';
 import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
+import { SetupWizard, SETUP_VERSION } from './SetupWizard.tsx';
 // Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
 const Documents = lazy(pageLoaders.documents);
 const Memories = lazy(pageLoaders.memory);
@@ -156,6 +157,8 @@ export function App() {
     [tour, setTour] = useState(false),
     // The newest tour this account has seen, kept by the Gateway; undefined until read, null where none is kept.
     [tourSeen, setTourSeen] = useState<number | null>(),
+    [setupOpen, setSetupOpen] = useState(false),
+    [setupSeen, setSetupSeen] = useState<number | null>(),
     [historyQuery, setHistoryQuery] = useState('');
   const [navHistory, setNavHistory] = useState<NavHistoryState>(() =>
     createHistoryState({ page: routePage(pathname), sessionId: null }),
@@ -256,25 +259,37 @@ export function App() {
       live = false;
     };
   }, [host, data?.user.id]);
-  // The first-time tour shows once per account, on any browser or phone: the Gateway keeps who has seen it.
+  // The first-time setup wizard and tour show once per account, on any browser or phone.
   useEffect(() => {
     if (!gateway || demo || !data?.user.id) return;
     let live = true;
-    host
-      .call<{ tour: number | null }>('onboarding.state', {})
-      .then((state) => live && setTourSeen(typeof state.tour === 'number' ? state.tour : null))
-      .catch(() => live && setTourSeen(null));
+    Promise.all([
+      host.call<{ tour: number | null }>('onboarding.state', {}).catch(() => ({ tour: null })),
+      host.call<{ setup: number | null }>('onboarding.setup.state', {}).catch(() => ({ setup: null })),
+    ]).then(([tourState, setupState]) => {
+      if (!live) return;
+      setTourSeen(typeof tourState.tour === 'number' ? tourState.tour : null);
+      setSetupSeen(typeof setupState.setup === 'number' ? setupState.setup : null);
+    });
     return () => {
       live = false;
     };
   }, [host, demo, data?.user.id]);
   useEffect(() => {
-    // Opens by itself only on the start screen, where everything it points at is in place.
+    if (typeof setupSeen !== 'number' || setupSeen >= SETUP_VERSION || page !== 'chat' || session) return;
+    setSetupSeen(SETUP_VERSION);
+    setMobile(false);
+    setSetupOpen(true);
+  }, [setupSeen, page, session]);
+  useEffect(() => {
+    // Opens by itself only after setup wizard is done (or not needed), on the start screen.
+    if (setupOpen || (typeof setupSeen === 'number' && setupSeen < SETUP_VERSION) || setupSeen === undefined)
+      return;
     if (typeof tourSeen !== 'number' || tourSeen >= TOUR_VERSION || page !== 'chat' || session) return;
     setTourSeen(TOUR_VERSION);
     setMobile(false);
     setTour(true);
-  }, [tourSeen, page, session]);
+  }, [setupOpen, setupSeen, tourSeen, page, session]);
   useEffect(() => {
     if (!hasUnsaved) return;
     const protect = (event: BeforeUnloadEvent) => {
@@ -307,6 +322,8 @@ export function App() {
       setError(null);
       setTour(false);
       setTourSeen(undefined);
+      setSetupOpen(false);
+      setSetupSeen(undefined);
     }
     setSignedIn(Boolean(next));
   }, []);
@@ -583,6 +600,35 @@ export function App() {
     changePage('chat');
     setTour(true);
   };
+  const openSetupWizard = () => {
+    setPalette(false);
+    setTour(false);
+    setSession(null);
+    setSkill(null);
+    changePage('chat');
+    setSetupOpen(true);
+  };
+  const completeSetupWizard = useCallback(
+    (action: 'done' | 'tour' | 'skip') => {
+      setSetupOpen(false);
+      setSetupSeen(SETUP_VERSION);
+      if (gateway && !demo) {
+        void host.call('onboarding.setup.seen', { setup: SETUP_VERSION }).catch(() => undefined);
+        if (action === 'done' || action === 'skip') {
+          setTourSeen(TOUR_VERSION);
+          void host.call('onboarding.seen', { tour: TOUR_VERSION }).catch(() => undefined);
+        }
+      }
+      if (action === 'tour') {
+        setPalette(false);
+        setSession(null);
+        setSkill(null);
+        changePage('chat');
+        setTour(true);
+      }
+    },
+    [host, demo],
+  );
   const account = gateway && !demo && signedIn && data ? data.user.id + ':' + authGeneration : undefined;
   const assistant = useActiveAssistant(host, account, fail);
   useEffect(() => {
@@ -1115,6 +1161,7 @@ export function App() {
                   onTheme={setTheme}
                   onLogout={() => void logout()}
                   onTour={gateway && !demo ? startTour : undefined}
+                  onSetupWizard={gateway && !demo ? openSetupWizard : undefined}
                   onTenantChange={(id) => {
                     if (id === tenant) return;
                     protectDrafts(() => {
@@ -1297,6 +1344,18 @@ export function App() {
             </button>
           </footer>
         </Modal>
+      )}
+      {setupOpen && data && (
+        <SetupWizard
+          host={host}
+          data={data}
+          tenant={tenant}
+          theme={theme}
+          onTheme={setTheme}
+          refresh={refresh}
+          fail={fail}
+          onComplete={completeSetupWizard}
+        />
       )}
       {tour && (
         <Tour

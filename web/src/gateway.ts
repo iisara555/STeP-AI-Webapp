@@ -1209,6 +1209,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/onboarding');
           case 'onboarding.seen':
             return request('PUT', '/api/onboarding', { tour: input.tour });
+          case 'onboarding.setup.state':
+            return request('GET', '/api/onboarding/setup');
+          case 'onboarding.setup.seen':
+            return request('PUT', '/api/onboarding/setup', { setup: input.setup });
           case 'greeting.state':
             return request('GET', '/api/greeting');
           case 'greeting.consent':

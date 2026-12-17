@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-17 · ตัวช่วยตั้งค่าเริ่มต้น 4 ขั้นตอนสำหรับผู้ใช้งานครั้งแรก (Setup Wizard)
+
+- **Onboarding API (`server/src/gateway/onboarding.ts`, `server/src/gateway/http.ts`):** เพิ่มสถานะ `setup` แยกจาก `tour` ใน `onboarding.json` ต่อบัญชี พร้อม `GET/PUT /api/onboarding/setup` แบบ monotonic และตรวจสอบ schema เข้มงวด
+- **Setup Wizard UI (`web/src/SetupWizard.tsx`, `web/src/setup-wizard.css`, `web/src/App.tsx`, `web/src/SettingsView.tsx`):** เปิดอัตโนมัติในแชตครั้งแรกสำหรับผู้ใช้ใหม่ พาตั้งค่าครบ 4 ขั้นตอน (ยินดีต้อนรับและความเป็นส่วนตัว → ชื่อ/ทีม/รูปแทนตัว → ชื่อผู้ช่วย/สไตล์/สำเนียง → ธีมและการแจ้งเตือนมือถือ) พร้อมตัวเลือกเปิดดูทัวร์แนะนำปุ่มต่อ หรือเปิดซ้ำได้ตลอดในหน้า ตั้งค่า › บัญชีและองค์กร
+- **การทดสอบ:** เพิ่ม unit test ใน `server/test/gateway-onboarding.test.ts` และ E2E (`test/e2e/setup-wizard.spec.ts`) ทั้ง Desktop และมือถือ พร้อมตรวจ Axe accessibility
+
 ## 2026-12-16 · ส่งต่อ `browserToken` จาก `createEngine` ไปยัง Chromium sidecar จริง
 
 - **สาเหตุและแนวทางแก้ (`server/src/engine.ts`):** `runtime-main.ts` ส่ง `browserToken: () => grant?.browserToken` เข้ามาใน `createEngine({ workspaceTools })` แล้ว แต่ `EngineOptions['workspaceTools']` และตอนเรียก `workspaceToolsHost(...)` ใน `engine.ts` ตกหล่น `browserToken` ทำให้ `browser` / `browser_control` เรียก `http://127.0.0.1:8895/render` แบบไม่มี Bearer token จนโดน `401 UNAUTHENTICATED` แล้ว fallback เป็น HTTP ธรรมดา ตอนนี้รับและส่งต่อ `workspaceTools.browserToken` ครบแล้ว
