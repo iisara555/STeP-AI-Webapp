@@ -2,7 +2,7 @@
 # through the socket in ./run, and checks who is signed in. Copy this folder to the server (for example
 # ~/step-thai-asr), set STEP_REPO in .env, `mkdir -p engine run`, then:
 #   docker compose build
-#   docker compose run --rm install        (before restarting asr; VISAI is about 1.75 GB, every file checked by SHA-256)
+#   docker compose run --rm install        (before restarting asr; Paxa PoopeyASR INT8 is about 55 MB, SHA-256 checked)
 #   docker compose up -d asr
 name: step-thai-asr
 x-common: &common
@@ -27,7 +27,7 @@ services:
       STEP_ASR_ENGINE: /opt/asr
       STEP_ASR_SOCKET: /run/asr/asr.sock
       STEP_ASR_THREADS: ${STEP_ASR_THREADS:-4}
-      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-visai-openspeech-beam4}
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-paxa-poopeyasr-50m-int8}
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro
       - ./engine:/opt/asr:ro
@@ -37,7 +37,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=768m,uid=${STEP_ASR_UID:-1000},gid=${STEP_ASR_GID:-1000}
     pids_limit: 64
-    # VISAI keeps its model loaded (about 3.5 GB) while readings come in and lets it go after 10 idle minutes.
+    # Paxa PoopeyASR INT8 stays well under 500 MB while loaded; 6g preserves 1-line rollback headroom for VISAI.
     mem_limit: 6g
     cpus: ${STEP_ASR_THREADS:-4}
 
@@ -48,7 +48,7 @@ services:
     command: ['node', '--import', 'tsx', 'server/src/meeting-asr/main.ts', '--install']
     environment:
       STEP_ASR_ENGINE: /opt/asr
-      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-visai-openspeech-beam4}
+      STEP_ASR_MODEL: ${STEP_ASR_MODEL:-paxa-poopeyasr-50m-int8}
       HOME: /tmp
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro

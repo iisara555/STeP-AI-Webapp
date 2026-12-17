@@ -257,6 +257,7 @@ export function asrServer(options: {
   workDir: string;
   maxBytes?: number;
   batch?: number;
+  model?: string;
 }): Server {
   const convert = options.convert ?? ffmpegConvert;
   const maxBytes = options.maxBytes ?? MAX_AUDIO_BYTES;
@@ -349,7 +350,8 @@ export function asrServer(options: {
 
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://asr').pathname;
-    if (req.method === 'GET' && path === '/health') return answer(res, 200, { ok: true, busy });
+    if (req.method === 'GET' && path === '/health')
+      return answer(res, 200, { ok: true, busy, ...(options.model ? { model: options.model } : {}) });
     if (req.method === 'POST' && path === '/transcribe')
       return void transcribe(req, res).catch(() => {
         if (!res.headersSent) answer(res, 500, { code: 'AUDIO_TRANSCRIPTION_FAILED' });

@@ -66,7 +66,7 @@ const folderOf = (root: string) => join(root, VISAI_MODEL);
 const modelDir = (root: string) => join(folderOf(root), 'model');
 const runtimeDir = (root: string) => join(folderOf(root), 'runtime');
 
-async function sameFile(path: string, sha256: string, bytes: number) {
+export async function sameFile(path: string, sha256: string, bytes: number) {
   const info = await lstat(path).catch(() => undefined);
   if (!info?.isFile() || info.size !== bytes) return false;
   const hash = createHash('sha256');
@@ -235,11 +235,10 @@ export function visaiWorker(root: string, python: string, threads: number, idleM
   );
 }
 
-export async function visaiReader(root: string, python: string, threads: number): Promise<Reader> {
-  await verifyVisai(root);
-  const worker = visaiWorker(root, python, threads);
+/** Writes 16 kHz mono WAV pieces to an owner-only folder, reads them with a worker, and deletes them. */
+export function readWithWorker(worker: VisaiWorker, prefix = 'asr-'): Reader {
   return async (pieces, signal) => {
-    const work = await mkdtemp(join(tmpdir(), 'visai-'));
+    const work = await mkdtemp(join(tmpdir(), prefix));
     try {
       const paths = pieces.map((_, i) => join(work, `${i}.wav`));
       await Promise.all(pieces.map((wav, i) => writeFile(paths[i], wav, { mode: 0o600 })));
@@ -248,4 +247,9 @@ export async function visaiReader(root: string, python: string, threads: number)
       await rm(work, { recursive: true, force: true }).catch(() => {});
     }
   };
+}
+
+export async function visaiReader(root: string, python: string, threads: number): Promise<Reader> {
+  await verifyVisai(root);
+  return readWithWorker(visaiWorker(root, python, threads), 'visai-');
 }

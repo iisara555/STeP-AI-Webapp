@@ -1,7 +1,8 @@
 // The meeting transcription service (service.ts, docs/meeting-audio.md), run in deploy/thai-asr.
 //   --install            install the selected model in STEP_ASR_ENGINE (SHA-256 checked); needs the network once
-//   STEP_ASR_MODEL       visai-openspeech-beam4 (default, visai.ts) or typhoon-asr-realtime (Desktop's installer)
-//   STEP_ASR_PYTHON      the Python with onnxruntime for VISAI (default /opt/visai-venv/bin/python, from the image)
+//   STEP_ASR_MODEL       paxa-poopeyasr-50m-int8 (default, poopey.ts), visai-openspeech-beam4 (visai.ts),
+//                        or typhoon-asr-realtime (Desktop's installer)
+//   STEP_ASR_PYTHON      the Python with onnxruntime for PoopeyASR / VISAI (default /opt/visai-venv/bin/python)
 //   (no argument)        serve on the Unix socket STEP_ASR_SOCKET; the engine folder may be read-only
 //   STEP_ASR_ENGINE      the installed engine (default /opt/asr)
 //   STEP_ASR_SOCKET      the socket the Gateway calls (default /run/asr/asr.sock)
@@ -17,12 +18,14 @@ import {
   LocalWhisperManager,
   normalizeThaiAsrText,
 } from '../../../harness/desktop/electron/local-whisper.ts';
+import { installPoopey, POOPEY_MODEL, poopeyReader } from './poopey.ts';
 import { asrServer, resultsOf, type Reader } from './service.ts';
 import { installVisai, VISAI_MODEL, visaiReader } from './visai.ts';
 
 const MODEL = 'typhoon-asr-realtime' as const;
-const selectedModel = process.env.STEP_ASR_MODEL || VISAI_MODEL;
-if (selectedModel !== VISAI_MODEL && selectedModel !== MODEL) throw new Error('INVALID_ASR_MODEL');
+const selectedModel = process.env.STEP_ASR_MODEL || POOPEY_MODEL;
+if (selectedModel !== POOPEY_MODEL && selectedModel !== VISAI_MODEL && selectedModel !== MODEL)
+  throw new Error('INVALID_ASR_MODEL');
 const root = process.env.STEP_ASR_ENGINE || '/opt/asr';
 const socket = process.env.STEP_ASR_SOCKET || '/run/asr/asr.sock';
 const threads = Math.max(1, Math.min(16, Number(process.env.STEP_ASR_THREADS) || 4));
@@ -32,7 +35,8 @@ const runtime = join(root, 'runtime-sherpa');
 const binary = join(runtime, 'bin', 'sherpa-onnx-offline');
 
 if (process.argv.includes('--install')) {
-  if (selectedModel === VISAI_MODEL) await installVisai(root, console.log);
+  if (selectedModel === POOPEY_MODEL) await installPoopey(root, console.log);
+  else if (selectedModel === VISAI_MODEL) await installVisai(root, console.log);
   else {
     const manager = new LocalWhisperManager(root, () => ({ features: { localWhisper: true } }) as never);
     await manager.install(MODEL, (p) => console.log(`${p.phase} ${p.percent ?? ''}`.trim()));
@@ -112,13 +116,16 @@ async function typhoonReader(): Promise<Reader> {
   };
 }
 
+const python = process.env.STEP_ASR_PYTHON || '/opt/visai-venv/bin/python';
 const read =
-  selectedModel === VISAI_MODEL
-    ? await visaiReader(root, process.env.STEP_ASR_PYTHON || '/opt/visai-venv/bin/python', threads)
-    : await typhoonReader();
+  selectedModel === POOPEY_MODEL
+    ? await poopeyReader(root, python, threads)
+    : selectedModel === VISAI_MODEL
+      ? await visaiReader(root, python, threads)
+      : await typhoonReader();
 
 await unlink(socket).catch(() => {});
-const server = asrServer({ read, workDir: tmpdir() });
+const server = asrServer({ read, workDir: tmpdir(), model: selectedModel });
 server.listen(socket, async () => {
   // The Gateway runs as another user in the same group (compose `user`); nobody else reaches the folder.
   await chmod(socket, 0o660);

@@ -6,22 +6,19 @@
 
 ```
 เว็บ (ตัวอัดเสียงของ Desktop) ──► Gateway: ไฟล์เสียงรอคิวใน data/meeting-audio (0600) ──unix socket──►
-ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → VISAI OpenSpeech (beam 4)
+ตัวถอดเสียง (deploy/thai-asr, ไม่มีเครือข่าย): ffmpeg → 16 kHz → ตัดตามช่วงเงียบ ≤ 25 วิ → Paxa PoopeyASR 50M ONNX (int8)
 ──► บทถอดความ ──► Gateway บันทึกเป็นไฟล์ใน Workspace แล้วลบไฟล์เสียงทันที
 ```
 
-- ค่าเริ่มต้นคือ [VISAI OpenSpeech](https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview)
-  (VISAI AI, สัญญาอนุญาต CC BY-SA 4.0) โหมด Performance: decoder แบบ beam 4 ใส่วรรคตอนและเขียนตัวเลขเป็นตัวเลข
-  รันบน CPU ผ่าน runtime ของ VISAI ([Apache-2.0](https://github.com/visai-ai/visai-openspeech-inference-server))
-  ตรึง revision ของโมเดลและ commit ของ runtime ไฟล์ละ SHA-256 ตรวจตอนติดตั้งและตอนเริ่มตัวบริการ
-  ติดตั้งเฉพาะกราฟที่ beam ใช้ ราว 1.75 GB
-- การใช้งานในบริการต้องให้เครดิต "VISAI OpenSpeech by VISAI AI" พร้อมลิงก์หน้าโมเดล (เงื่อนไข attribution ของ CC BY-SA)
-  เราไม่ได้แก้หรือแจกจ่ายตัวโมเดล ShareAlike จึงไม่บังคับโค้ดของเรา
-- decoder แบบ attention อาจวนซ้ำคำเมื่อเจอเสียงรบกวน เพลง หรือเงียบนาน ตัว runner ตรวจชิ้นที่ชนเพดาน token
-  มีวลีซ้ำติดกัน หรือมีตัวอักษรมากเกินกว่าที่พูดได้ แล้วอ่านชิ้นนั้นใหม่ด้วยหัว CTC บน encoder เดียวกัน ซึ่งวนซ้ำไม่ได้
-  (ข้อความชิ้นนั้นจะไม่มีวรรคตอน)
-- โมเดลโหลดครั้งเดียวราว 5 วินาทีและค้างไว้ราว 3.5 GB ระหว่างมีงาน ว่าง 10 นาทีแล้วปล่อย (`mem_limit` 6g)
-- ผลวัด 2026-12-11 บน FLEURS ไทยชุด test 100 ประโยค (ประโยคละผู้พูด, เครื่อง cloud 4 เธรด):
+- ค่าเริ่มต้นคือ **Paxa PoopeyASR 50M ONNX (int8)** ([`pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx`](https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx),
+  ฐานจาก [`paxalabs/paxa-poopeyasr-50m`](https://huggingface.co/paxalabs/paxa-poopeyasr-50m), สัญญาอนุญาต CC BY-SA 4.0)
+  ขนาด ~55 MB รันบน CPU ด้วย Pure NumPy + ONNX Runtime (`poopey_runner.py`, Apache-2.0) รองรับทั้งภาษาไทย
+  ไทย-อังกฤษสลับคำ และคำเมือง/อีสาน ตรึง revision และขนาด/SHA-256 ครบทุกไฟล์ทั้งตอนติดตั้งและตอนเริ่มบริการ
+- โมเดลทางเลือกใน `engine/` สำหรับสลับกลับได้ทันทีผ่าน `STEP_ASR_MODEL`:
+  - `visai-openspeech-beam4` — [VISAI OpenSpeech](https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview)
+    (CC BY-SA 4.0, ราว 1.75 GB, ใช้ RAM ~3.6–4.2 GB)
+  - `typhoon-asr-realtime` — Typhoon ASR Real-Time (sherpa-onnx, ราว 150 MB)
+- ผลอ้างอิงเดิมของ VISAI / Typhoon (วัด 2026-12-11 บน FLEURS ไทยชุด test 100 ประโยค):
 
   | ตัวถอดเสียง                   | CER ทั้ง 100 | CER 70 ประโยคที่ไม่มีตัวเลข | ความเร็ว               | RAM สูงสุด |
   | ----------------------------- | ------------ | --------------------------- | ---------------------- | ---------- |
@@ -57,8 +54,8 @@
 
 1. คัดลอก `deploy/thai-asr/` ไปที่ `~/step-thai-asr` ใส่ `STEP_REPO=<checkout ของ Webapp ที่ Gateway ใช้>` ใน `.env`
    แล้ว `mkdir -p engine run`
-2. `docker compose build` แล้ว `docker compose run --rm install` เพื่อติดตั้ง VISAI ก่อน restart (ไฟล์โมเดลราว 1.75 GB)
-3. `docker compose up -d asr` แล้วตรวจ `curl -s --unix-socket run/asr.sock http://asr/health` ได้ `{"ok":true,...}`
+2. `docker compose build` แล้ว `docker compose run --rm install` เพื่อติดตั้ง Paxa PoopeyASR 50M INT8 ก่อน restart (ราว 55 MB)
+3. `docker compose up -d asr` แล้วตรวจ `curl -s --unix-socket run/asr.sock http://asr/health` ได้ `{"ok":true,"busy":false,"model":"paxa-poopeyasr-50m-int8"}`
 4. ตั้ง `STEP_ASR_SOCKET=/home/<user>/step-thai-asr/run/asr.sock` ในไฟล์ environment ที่ Gateway ใช้ สำหรับ Docker ให้ mount
    `~/step-thai-asr/run` เข้า container ที่ path เดียวกัน สำหรับ systemd ให้คง path บน host ใน `gateway-host.env`
    แล้วเริ่ม Gateway ใหม่
@@ -77,9 +74,9 @@
 - Browser test ใช้บัญชีสังเคราะห์และเสียงจาก Web Audio ผ่าน `MediaRecorder` จริงของเบราว์เซอร์ จนอ่านไฟล์ `.md` จาก Gateway ได้
 - กดไมค์ข้างปุ่มส่งในแชตทั่วไป พูดแล้วกดหยุด ตรวจว่าข้อความต่อท้ายร่างเดิมและยังแก้ได้ก่อนส่ง
 
-## ย้อนกลับเป็น Typhoon
+## ย้อนกลับเป็น VISAI หรือ Typhoon
 
-ใส่ `STEP_ASR_MODEL=typhoon-asr-realtime` ใน `.env` ของ `~/step-thai-asr` แล้ว `docker compose up -d asr` (ไม่ต้องติดตั้งใหม่ถ้า `engine/` ยังมี Typhoon อยู่)
+ใส่ `STEP_ASR_MODEL=visai-openspeech-beam4` หรือ `STEP_ASR_MODEL=typhoon-asr-realtime` ใน `.env` ของ `~/step-thai-asr` แล้ว `docker compose up -d asr` (ไม่ต้องติดตั้งใหม่ถ้า `engine/` มีไฟล์โมเดลเดิมอยู่แล้ว)
 
 ## ปิด
 
