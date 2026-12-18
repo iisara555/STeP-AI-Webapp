@@ -31,15 +31,19 @@ function Step({
     const time = m.allDay
       ? 'นัดทั้งวัน'
       : localTime(Date.parse(m.start)) + '–' + localTime(Date.parse(m.end));
+    // Once it has started, replying to the invite is no longer the next step.
+    const live = !m.allDay && minutes <= 0;
     const countdown =
-      m.allDay || minutes > 60 ? '' : minutes <= 0 ? 'กำลังประชุม' : 'อีก' + ' ' + minutes + ' ' + 'นาที';
-    label = ['ปฏิทิน', time, countdown, m.waiting ? 'ยังไม่ได้ตอบรับ' : ''].filter(Boolean).join(' · ');
+      m.allDay || minutes > 60 ? '' : live ? 'กำลังประชุม' : 'อีก' + ' ' + minutes + ' ' + 'นาที';
+    label = ['ปฏิทิน', time, countdown, m.waiting && !live ? 'ยังไม่ได้ตอบรับ' : '']
+      .filter(Boolean)
+      .join(' · ');
     title = m.title || 'นัดไม่มีชื่อ';
     tip = m.allDay
       ? ''
       : conflict
         ? 'เวลาซ้อนกับ' + ' “' + (conflict.title || 'นัดไม่มีชื่อ') + '”'
-        : m.waiting
+        : m.waiting && !live
           ? 'ตรวจเวลาว่างและตอบรับกับผู้จัดก่อนเตรียมเอกสาร'
           : '';
     if (!m.allDay && m.meetingKey)
@@ -52,7 +56,7 @@ function Step({
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            {open ? 'ปิดสรุปนัด' : 'เตรียมประชุม'}
+            {open ? 'ปิดสรุปนัด' : live ? 'สรุปนัด' : 'เตรียมประชุม'}
             <ChevronDown size={15} aria-hidden="true" />
           </button>
           {open && <Meeting inline slot={m} slots={meetings} read={read} now={now} />}
@@ -124,7 +128,8 @@ function Step({
       <div className="plan-copy">
         <small>{label}</small>
         <strong>{title}</strong>
-        {tip && <p>{tip}</p>}
+        {/* The open summary lists the same advice as checkboxes; say it once. */}
+        {tip && !open && <p>{tip}</p>}
         {extra}
       </div>
     </li>
