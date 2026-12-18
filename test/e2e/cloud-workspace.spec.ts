@@ -2205,6 +2205,75 @@ test(
 );
 
 test(
+  'mobile AI Note records, pauses and releases the mic and keeps the editor above the keyboard',
+  { tag: '@mobile' },
+  async ({ page }, info) => {
+    await signInCloud(page, 'mobile-import');
+    await page.addInitScript(() => {
+      localStorage.setItem('step-theme', 'light');
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: async () => {
+          const ctx = new AudioContext();
+          const out = ctx.createMediaStreamDestination();
+          const osc = ctx.createOscillator();
+          osc.connect(out);
+          osc.start();
+          await ctx.resume();
+          Object.defineProperty(window, 'fakeMic', { value: out.stream.getAudioTracks()[0] });
+          return out.stream;
+        },
+      });
+    });
+    await page.goto(APP);
+    page.setDefaultTimeout(10000);
+    const dock = page.locator('.unified-dock');
+    await dock.getByRole('button', { name: 'AI Note' }).click();
+    const sheet = page.locator('.notes-sheet');
+    const button = (name: string) => sheet.getByRole('button', { name, exact: true });
+    await button('จดด้วยเสียง').click();
+    await button('เริ่มอัดเสียง').click();
+    await expect(sheet.locator('.note-record strong')).toHaveText(/00:0[1-9]/);
+    await page.screenshot({ path: info.outputPath('record.png') });
+    await button('พักการบันทึก').click();
+    await button('อัดต่อ').click();
+    await button('หยุดและถอดเสียง').click();
+    const raw = sheet.getByRole('textbox', { name: 'ต้นฉบับ' });
+    await expect(raw).toHaveValue(/ประชุม/);
+    expect(await page.evaluate(() => Reflect.get(window, 'fakeMic').readyState)).toEqual('ended');
+    await raw.fill('เอ่อ วันนี้ทำ Project อ่านงาน');
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport!, {
+        height: { configurable: true, value: 370 },
+        offsetTop: { configurable: true, value: 24 },
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    await expect
+      .poll(async () => {
+        const input = (await raw.boundingBox())!;
+        return input.y + input.height;
+      })
+      .toBeLessThanOrEqual(382);
+    const box = (await sheet.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(394);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      Reflect.deleteProperty(visualViewport!, 'offsetTop');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await sheet.getByText('ดูข้อความหลังตัดคำ').click();
+    await expect(sheet.getByText('วันนี้ทำ Project อ่านงาน', { exact: true })).toBeVisible();
+    await sheet.getByLabel('รูปแบบสรุป').selectOption('study');
+    await button('ให้ AI สรุป').click();
+    await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue(/ประเด็นทบทวน/);
+    await sheet.getByRole('checkbox').first().check();
+    await page.screenshot({ path: info.outputPath('light.png') });
+  },
+);
+
+test(
   'mobile AI Note reads voice, images, PDF and public captions into editable text before analysis',
   { tag: '@mobile' },
   async ({ page }) => {

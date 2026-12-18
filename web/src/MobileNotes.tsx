@@ -156,6 +156,17 @@ export default function MobileNotes({
   useEffect(() => {
     root.current?.scrollTo(0, 0);
   }, [view, raw, task?.index]);
+  useEffect(() => {
+    const panel = root.current;
+    if (!panel) return;
+    // On mobile, focus can arrive before the keyboard resizes the sheet.
+    const resize = new ResizeObserver(() => {
+      if (document.documentElement.dataset.keyboard !== 'open') return;
+      panel.querySelector('textarea:focus, input:focus')?.scrollIntoView({ block: 'nearest' });
+    });
+    resize.observe(panel);
+    return () => resize.disconnect();
+  }, []);
   async function perform(description: string, action: (signal: AbortSignal) => Promise<void>) {
     if (controls.current) return;
     const job = new AbortController();
