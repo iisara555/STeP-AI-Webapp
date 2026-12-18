@@ -856,8 +856,13 @@ summary {
   white-space: nowrap;
   font-weight: 400;
 }
+/* At most two lines under the name, so the row keeps its height; the whole text is in the tooltip. */
 .profile small {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .profile small {
   color: var(--muted);
@@ -1193,13 +1198,23 @@ summary {
   justify-content: space-between;
   gap: var(--space-5);
 }
+/* Page search boxes are as tall as the fields and buttons beside them, and show focus on their own border. */
 .filter-bar .search,
 .catalog-controls .search {
+  min-height: var(--space-10);
   padding: var(--space-0-5) var(--space-2-5);
   margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--paper);
+}
+.filter-bar .search:focus-within,
+.catalog-controls .search:focus-within {
+  border-color: var(--focus);
+}
+.filter-bar .search input,
+.catalog-controls .search input {
+  outline: none;
 }
 .filter-bar .search {
   width: 240px;
@@ -2799,7 +2814,8 @@ summary {
   margin-bottom: -1px;
   padding: var(--pad-control);
   border: 0;
-  border-bottom: 2px solid transparent;
+  /* As thick as the open tab's line, so switching tabs does not move the labels. */
+  border-bottom: 3px solid transparent;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -4299,6 +4315,7 @@ summary {
 }
 .settings-finder .search {
   width: min(100%, 420px);
+  min-height: var(--space-10);
   padding-inline: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
