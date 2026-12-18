@@ -1398,17 +1398,26 @@ test(
     await page.goto(APP);
     const google = page.getByRole('checkbox', { name: /อ่าน Google/ });
     await expect(google).toHaveCount(0);
-    const model = page.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
+    const options = page.getByRole('button', { name: 'ตัวเลือกแชต' });
+    const tools = page.getByRole('dialog', { name: 'ตัวเลือกแชต' });
+    const close = tools.getByRole('button', { name: 'ปิด', exact: true });
+    await options.click();
+    await expect(google).toHaveCount(0);
+    const model = tools.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
     await expect(model).toHaveValue('organization');
     await model.selectOption('local');
+    await close.click();
     const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
     await text.fill('วันนี้มีประชุมไหม');
     await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
     await expect.poll(() => sent.slice()).toEqual([{ text: 'วันนี้มีประชุมไหม', aiSource: 'local' }]);
     await expect(text).toHaveValue('');
     await expect(google).toHaveCount(0);
+    await options.click();
+    await expect(google).toHaveCount(0);
     await expect(model).toHaveValue('local');
     await model.selectOption('organization');
+    await close.click();
     await text.fill('แล้วพรุ่งนี้ล่ะ');
     await text.press('Enter');
     await expect
@@ -2086,3 +2095,233 @@ test('the administrator sees who is online now, with their photo', async ({ page
     });
   }
 });
+
+test(
+  'mobile AI Note combines help and inbox, preserves the chat and saves an editable private checklist',
+  { tag: '@mobile' },
+  async ({ page, browser }, info) => {
+    await signInCloud(page, 'mobile-notes');
+    page.setDefaultTimeout(9000);
+    await page.route(GATEWAY + '/api/assistant', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.continue()
+        : route.fulfill({
+            headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+            json: {
+              available: true,
+              enabled: true,
+              connectedSources: ['calendar'],
+              automations: [],
+              suggestions: [
+                {
+                  id: 'a'.repeat(32),
+                  source: 'calendar',
+                  kind: 'invitation',
+                  summary: 'เปิดลงทะเบียน 22 ธ.ค.',
+                  preparedDraft: 'ตรวจสอบร่างโปสเตอร์',
+                  events: [],
+                  actions: [],
+                  status: 'needs_review',
+                  priority: 'high',
+                  title: 'เตรียมงาน Open House',
+                  body: 'ทบทวนวันเปิดลงทะเบียน',
+                  createdAt: new Date().toISOString(),
+                },
+              ],
+            },
+          }),
+    );
+    await page.addInitScript(() => localStorage.setItem('step-theme', 'dark'));
+    await page.goto(APP);
+    const dock = page.locator('.unified-dock');
+    const capture = dock.getByRole('button', { name: 'AI Note' });
+    const screenshot = async (name: string) => {
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+            .map((a) => a.finished),
+        );
+      });
+      await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
+    };
+    await expect(capture).toBeVisible({ timeout: 20000 });
+    await expect(dock.getByRole('button')).toHaveCount(4);
+    await expect(dock.locator('.assistant-mascot-stage')).toHaveCount(1);
+    await expect(dock.locator('.mobile-inbox small')).toHaveText('1');
+    await expect(page.locator('.workspace-splash')).toBeHidden();
+    await screenshot('home');
+    await dock.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    await assistant.getByRole('button', { name: 'ถามวิธีใช้', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'ถามวิธีใช้' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await composer.fill('ข้อความค้างในแชต');
+    await capture.click();
+    const sheet = page.locator('.notes-sheet');
+    await sheet
+      .getByLabel('ข้อความโน้ต')
+      .fill(
+        'Open House เปิดลงทะเบียน 22 ธ.ค. รับ 80 คน ใช้ QR code เดียวกัน มินทำแบบฟอร์ม 18 ธ.ค. นนท์ส่งโปสเตอร์ 19 ธ.ค.',
+      );
+    await sheet.getByRole('button', { name: 'เปิดข้อความที่จด' }).click();
+    await sheet.getByText('ให้ AI สรุป').click();
+    await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue(/เปิดลงทะเบียน/);
+    await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+    await screenshot('summary');
+    await sheet.getByRole('checkbox').first().check();
+    await sheet.getByRole('button', { name: /ส่งโปสเตอร์/ }).click();
+    await sheet.getByLabel('ผู้รับผิดชอบ').fill('อิง');
+    await sheet.getByLabel('กำหนดส่ง').fill('20 ธ.ค.');
+    await sheet.getByText('เสร็จแล้ว', { exact: true }).click();
+    await sheet.getByLabel('รูปแบบสรุป').selectOption('email');
+    page.once('dialog', (d) => d.accept());
+    await sheet.getByText('สรุปใหม่', { exact: true }).click();
+    await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue('สวัสดีทีมงาน');
+    await sheet.getByRole('button', { name: 'บันทึกโน้ตและเช็กลิสต์' }).click();
+    await expect(sheet.getByText('คลังโน้ต', { exact: true })).toBeVisible();
+    await sheet.getByRole('button', { name: 'ปิด', exact: true }).click();
+    await expect(composer).toHaveValue('ข้อความค้างในแชต');
+    await page.reload();
+    await capture.click();
+    await expect(sheet.getByText('เตรียมงาน Open House')).toBeVisible();
+    await screenshot('capture');
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
+      expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+    await sheet.getByText('เตรียมงาน Open House').click();
+    await expect(sheet.getByRole('checkbox').first()).toBeChecked();
+    await expect(sheet.getByText(/อิง/)).toBeVisible();
+    const other = await browser.newPage();
+    try {
+      await signInCloud(other, 'other-mobile-notes');
+      const privateList = await other.request.get(GATEWAY + '/api/ai-notes', {
+        headers: { Origin: APP, 'X-Step-Request': '1' },
+      });
+      expect(privateList.ok()).toBe(true);
+      expect(await privateList.json()).toEqual([]);
+    } finally {
+      await other.close();
+    }
+    page.once('dialog', (d) => d.accept());
+    await sheet.getByRole('button', { name: 'ลบโน้ต' }).click();
+    await expect(sheet.getByText('ไม่พบโน้ต')).toBeVisible();
+  },
+);
+
+test(
+  'mobile AI Note records, pauses and releases the mic and keeps the editor above the keyboard',
+  { tag: '@mobile' },
+  async ({ page }, info) => {
+    await signInCloud(page, 'mobile-import');
+    await page.addInitScript(() => {
+      localStorage.setItem('step-theme', 'light');
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: async () => {
+          const ctx = new AudioContext();
+          const out = ctx.createMediaStreamDestination();
+          const osc = ctx.createOscillator();
+          osc.connect(out);
+          osc.start();
+          await ctx.resume();
+          Object.defineProperty(window, 'fakeMic', { value: out.stream.getAudioTracks()[0] });
+          return out.stream;
+        },
+      });
+    });
+    await page.goto(APP);
+    page.setDefaultTimeout(10000);
+    const dock = page.locator('.unified-dock');
+    await dock.getByRole('button', { name: 'AI Note' }).click();
+    const sheet = page.locator('.notes-sheet');
+    const button = (name: string) => sheet.getByRole('button', { name, exact: true });
+    await button('จดด้วยเสียง').click();
+    await button('เริ่มอัดเสียง').click();
+    await expect(sheet.locator('.note-record strong')).toHaveText(/00:0[1-9]/);
+    await page.screenshot({ path: info.outputPath('record.png') });
+    await button('พักการบันทึก').click();
+    await button('อัดต่อ').click();
+    await button('หยุดและถอดเสียง').click();
+    const raw = sheet.getByRole('textbox', { name: 'ต้นฉบับ' });
+    await expect(raw).toHaveValue(/ประชุม/);
+    expect(await page.evaluate(() => Reflect.get(window, 'fakeMic').readyState)).toEqual('ended');
+    await raw.fill('เอ่อ วันนี้ทำ Project อ่านงาน');
+    await page.evaluate(() => {
+      Object.defineProperties(visualViewport!, {
+        height: { configurable: true, value: 370 },
+        offsetTop: { configurable: true, value: 24 },
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    await expect
+      .poll(async () => {
+        const input = (await raw.boundingBox())!;
+        return input.y + input.height;
+      })
+      .toBeLessThanOrEqual(382);
+    const box = (await sheet.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(394);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(visualViewport!, 'height');
+      Reflect.deleteProperty(visualViewport!, 'offsetTop');
+      visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await sheet.getByText('ดูข้อความหลังตัดคำ').click();
+    await expect(sheet.getByText('วันนี้ทำ Project อ่านงาน', { exact: true })).toBeVisible();
+    await sheet.getByLabel('รูปแบบสรุป').selectOption('study');
+    await button('ให้ AI สรุป').click();
+    await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue(/ประเด็นทบทวน/);
+    await sheet.getByRole('checkbox').first().check();
+    await page.screenshot({ path: info.outputPath('light.png') });
+  },
+);
+
+test(
+  'mobile AI Note reads voice, images, PDF and public captions into editable text before analysis',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page, 'mobile-import');
+    await page.goto(APP);
+    const sheet = page.locator('.notes-sheet');
+    const calls: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/ai-notes/analyze')) calls.push(r.url());
+    });
+    for (const source of ['image', 'pdf', 'link', 'audio']) {
+      await page.locator('.unified-dock').getByRole('button', { name: 'AI Note' }).click();
+      if (source === 'link') {
+        await sheet.getByText('YouTube', { exact: true }).click();
+        await sheet.getByLabel('ลิงก์ YouTube').fill('https://youtu.be/abcdefghijk');
+        await sheet.getByText('อ่านคำบรรยาย', { exact: true }).click();
+      } else if (source === 'audio') {
+        await sheet.getByRole('button', { name: 'จดด้วยเสียง' }).click();
+        await sheet.locator('input[type=file]').setInputFiles({
+          name: 'meeting.mp3',
+          mimeType: 'audio/mpeg',
+          buffer: Buffer.from('synthetic recording'),
+        });
+      } else {
+        const pdf = source === 'pdf';
+        await sheet.getByLabel(pdf ? 'เลือก PDF' : 'เลือกรูปภาพ').setInputFiles({
+          name: pdf ? 'note.pdf' : 'slide.png',
+          mimeType: pdf ? 'application/pdf' : 'image/png',
+          buffer: pdf ? Buffer.from('%PDF-1.3') : Buffer.from('89504e470d0a1a0a', 'hex'),
+        });
+      }
+      const text = sheet.getByRole('textbox', { name: 'ต้นฉบับ' });
+      await expect(text).toHaveValue(
+        source === 'link' ? /คำบรรยาย/ : source === 'audio' ? /ประชุม/ : /Open House/,
+      );
+      await text.fill('แก้ข้อความก่อนสรุป');
+      page.once('dialog', (d) => d.accept());
+      await sheet.getByRole('button', { name: 'ปิด', exact: true }).click();
+    }
+    expect(calls).toEqual([]);
+  },
+);

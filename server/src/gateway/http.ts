@@ -33,6 +33,8 @@ import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
+import type { AiNotes } from './ai-notes.ts';
+import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/harness-core/src/ai-note.ts';
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
 import { runPreferences, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
@@ -88,6 +90,7 @@ export type GatewayOptions = {
   memories?: MemoryStore;
   /** Governed self-improvement lessons per user (pending human approval + revisions). */
   learning?: LearningStore;
+  aiNotes?: AiNotes;
   /** People's own profiles; without it the profile routes answer none and runs use Desktop's defaults. */
   profiles?: ProfileStore;
   /** Content-free Web Push notifications for mobile and PWA clients. */
@@ -282,6 +285,14 @@ const STATUS: Record<string, number> = {
   MEMORY_EPHEMERAL: 400,
   SECRET_DETECTED: 400,
   MEMORY_LIMIT: 409,
+  NOTE_CONFLICT: 409,
+  NOTE_LIMIT: 409,
+  NOTE_BUSY: 429,
+  NOTE_NO_CAPTIONS: 422,
+  NOTE_TOO_LONG: 413,
+  NOTE_OCR_FAILED: 422,
+  NOTE_OCR_UNAVAILABLE: 503,
+  NOTE_AI_INVALID: 502,
   FILE_EMPTY: 400,
   PLAN_TASK_UNKNOWN: 404,
   FILE_NAME_TAKEN: 409,
@@ -405,6 +416,7 @@ export function createGateway(options: GatewayOptions) {
     files,
     memories,
     learning,
+    aiNotes,
     profiles,
     push,
     onboarding,
@@ -657,6 +669,10 @@ export function createGateway(options: GatewayOptions) {
   const memoryStore = () => {
     if (!memories) throw new GatewayError('NOT_FOUND');
     return memories;
+  };
+  const notes = () => {
+    if (!aiNotes) throw new GatewayError('NOT_FOUND');
+    return aiNotes;
   };
   const learningService = () => {
     if (!learning) throw new GatewayError('NOT_FOUND');
@@ -1988,7 +2004,7 @@ export function createGateway(options: GatewayOptions) {
         if (type.length > 100 || (name && name.length > 400)) throw new GatewayError('INVALID_INPUT');
         const dictation = query.get('mode') === 'dictation';
         const job = await meetingAudio
-          .start(who.userId, params[0], req, { type, name, dictation })
+          .start(who.userId, params[0], req, { type, name, dictation, note: query.get('mode') === 'note' })
           .catch((error: unknown) => {
             // Codes and sizes only, never the audio or who sent it: a refused or broken upload otherwise leaves no
             // trace, and the browser may show it only as NETWORK_ERROR.
@@ -2019,6 +2035,70 @@ export function createGateway(options: GatewayOptions) {
       async ({ who, params }) => {
         if (!meetingAudio) throw new GatewayError('NOT_FOUND');
         return meetingAudio.cancel(who.userId, params[0]);
+      },
+    ],
+    // Account-private. Owner is always derived from the authenticated Gateway session.
+    ['GET', /^\/api\/ai-notes$/, async ({ who }) => notes().list(who.userId)],
+    [
+      'GET',
+      /^\/api\/ai-notes\/([a-f0-9-]{36})$/,
+      async ({ who, params }) => notes().get(who.userId, params[0]),
+    ],
+    [
+      'POST',
+      /^\/api\/ai-notes$/,
+      async ({ who, req }) => {
+        const input = parseBody(
+          z
+            .object({
+              note: noteBody,
+              version: z.object({ id: z.uuid(), revision: z.number().int().positive() }).optional(),
+            })
+            .strict(),
+          await readJson(req, DRAFT_BODY_LIMIT),
+        );
+        const saved = await notes().save(who.userId, input.note, input.version);
+        audit({ actor: who.userId, action: 'note.save', outcome: 'saved' });
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/ai-notes\/([a-f0-9-]{36})\/([0-9]+)$/,
+      async ({ who, params }) => {
+        const result = await notes().remove(who.userId, params[0], Number(params[1]));
+        audit({ actor: who.userId, action: 'note.delete', outcome: 'deleted' });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/ai-notes\/analyze$/,
+      async ({ who, req }) => {
+        const input = parseBody(
+          z.object({ text: z.string().trim().min(1).max(NOTE_CHARS), mode: noteMode }).strict(),
+          await readJson(req, DRAFT_BODY_LIMIT),
+        );
+        const result = await notes().analyze(who.userId, input.text, input.mode);
+        audit({ actor: who.userId, action: 'note.analyze', outcome: 'generated' });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/ai-notes\/extract$/,
+      async ({ who, req }) => notes().extract(who.userId, Buffer.from(await readBytes(req, NOTE_BYTES))),
+    ],
+    [
+      'POST',
+      /^\/api\/ai-notes\/captions$/,
+      async ({ who, req }) => {
+        if (adminPolicy && !adminPolicy.readSync().tools.webBrowser) throw new GatewayError('ACCESS_DENIED');
+        const { video } = parseBody(
+          z.object({ video: z.string().regex(/^[a-zA-Z0-9_-]{11}$/) }).strict(),
+          await readJson(req),
+        );
+        return notes().captions(who.userId, video);
       },
     ],
     // Whether receipts can be checked here, so the web can say so before anyone uploads one.

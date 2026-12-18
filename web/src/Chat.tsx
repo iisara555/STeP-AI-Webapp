@@ -91,7 +91,8 @@ import { draftDirty, type DraftBook } from './drafts.ts';
 import { extractStepFileImageMatches, isImageFileName, resolveWorkspaceImagePath } from './chat-images.ts';
 import type { DraftImage } from './draft-images.ts';
 import { prepareDraftImage } from './draft-images.ts';
-import { History } from 'lucide-react';
+import { History, MessageCircle, NotebookPen } from 'lucide-react';
+import './mobile-notes.css';
 import { cloudMode, pageAvailable } from './gateway.ts';
 import { StartHeadline } from './start-headline.tsx';
 import type { Page } from './routes.ts';
@@ -124,6 +125,7 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
 };
 import { DraftHintBar } from './DraftHintBar.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
+const MobileNotes = lazy(() => import('./MobileNotes.tsx'));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
@@ -359,6 +361,7 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<'options' | 'notes'>();
   const [planMode, setPlanMode] = useState(false);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
@@ -1387,6 +1390,38 @@ export function Chat({
   return (
     <div className={compact ? 'chat-layout mobile-chat' : 'chat-layout'}>
       {guide.panel}
+      {mobilePanel === 'notes' && (
+        <Suspense fallback={<Busy />}>
+          <MobileNotes
+            key={JSON.stringify([tenant, data.user.id])}
+            host={host}
+            audioEnabled={!!meeting?.available && meeting.minutesLeft > 0 && !recordingBusy}
+            onClose={() => {
+              setMobilePanel(undefined);
+              refreshMeeting();
+            }}
+          />
+        </Suspense>
+      )}
+      {mobilePanel === 'options' && (
+        <Modal title="ตัวเลือกแชต" className="mobile-tools" onClose={() => setMobilePanel(undefined)}>
+          <div className="mobile-tools-list">
+            {home && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePanel(undefined);
+                  setShowStarters(true);
+                }}
+              >
+                <Blocks size={18} />
+                ตัวช่วยเริ่มงาน
+              </button>
+            )}
+            {chatOptions}
+          </div>
+        </Modal>
+      )}
       <div
         className="conversation-col"
         onDragEnter={(event) => {
@@ -2120,46 +2155,88 @@ export function Chat({
             )}
 
             {compact ? (
-              <div className="mobile-dock">
-                {home && (
+              cloud ? (
+                <nav aria-label="เมนูหลักบนมือถือ" className="mobile-dock unified-dock">
                   <button
-                    className="quiet"
+                    className="quiet chat-tab"
                     type="button"
-                    aria-label="ตัวช่วยเริ่มงาน"
-                    title="ตัวช่วยเริ่มงาน"
+                    aria-label="ตัวเลือกแชต"
                     aria-haspopup="dialog"
-                    onClick={() => setShowStarters(true)}
+                    onClick={() => setMobilePanel('options')}
                   >
-                    <Blocks size={21} />
+                    <span className="mobile-tab-symbol">
+                      {planMode ? <ListChecks size={21} /> : <MessageCircle size={21} />}
+                    </span>
+                    {planMode ? 'วางแผน' : 'แชต'}
                   </button>
-                )}
-                {/* Used most on a phone, so it stays in this bar on every chat screen; the folded-away menu leaves it out. */}
-                {pageAvailable('receipt') && (
                   <button
                     className="quiet"
                     type="button"
-                    data-tour="receipt"
-                    aria-label="ผู้ช่วยเบิกจ่าย"
-                    title="ผู้ช่วยเบิกจ่าย"
-                    onClick={() => onOpenPage('receipt')}
+                    aria-haspopup="dialog"
+                    onClick={() => setMobilePanel('notes')}
                   >
-                    <Receipt size={21} />
+                    <span className="mobile-tab-symbol">
+                      <NotebookPen size={21} />
+                    </span>
+                    AI Note
                   </button>
-                )}
-                {chatOptions}
-                {home && assistantHome}
-                {home && (
-                  <button
-                    className="quiet"
-                    type="button"
-                    aria-label="ถามวิธีใช้"
-                    title="ถามวิธีใช้"
-                    onClick={() => guide.open()}
-                  >
-                    <LiveMascotStage width={34} height={25} activity={homeAssistant?.activity} />
-                  </button>
-                )}
-              </div>
+                  {pageAvailable('receipt') && (
+                    <button
+                      className="quiet"
+                      type="button"
+                      data-tour="receipt"
+                      aria-label="ผู้ช่วยเบิกจ่าย"
+                      onClick={() => onOpenPage('receipt')}
+                    >
+                      <span className="mobile-tab-symbol">
+                        <Receipt size={21} />
+                      </span>
+                      เบิกจ่าย
+                    </button>
+                  )}
+                  {assistantHome}
+                </nav>
+              ) : (
+                <div className="mobile-dock">
+                  {home && (
+                    <button
+                      className="quiet"
+                      type="button"
+                      aria-label="ตัวช่วยเริ่มงาน"
+                      title="ตัวช่วยเริ่มงาน"
+                      aria-haspopup="dialog"
+                      onClick={() => setShowStarters(true)}
+                    >
+                      <Blocks size={21} />
+                    </button>
+                  )}
+                  {/* Used most on a phone, so it stays in this bar on every chat screen; the folded-away menu leaves it out. */}
+                  {pageAvailable('receipt') && (
+                    <button
+                      className="quiet"
+                      type="button"
+                      data-tour="receipt"
+                      aria-label="ผู้ช่วยเบิกจ่าย"
+                      title="ผู้ช่วยเบิกจ่าย"
+                      onClick={() => onOpenPage('receipt')}
+                    >
+                      <Receipt size={21} />
+                    </button>
+                  )}
+
+                  {home && (
+                    <button
+                      className="quiet"
+                      type="button"
+                      aria-label="ถามวิธีใช้"
+                      title="ถามวิธีใช้"
+                      onClick={() => guide.open()}
+                    >
+                      <LiveMascotStage width={34} height={25} activity={homeAssistant?.activity} />
+                    </button>
+                  )}
+                </div>
+              )
             ) : (
               startTools
             )}

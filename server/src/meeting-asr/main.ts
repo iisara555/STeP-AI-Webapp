@@ -8,7 +8,9 @@
 //   STEP_ASR_SOCKET      the socket the Gateway calls (default /run/asr/asr.sock)
 //   STEP_ASR_THREADS     threads per reading (default 4: 8 measured no faster on the server)
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { createReadStream } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -125,7 +127,23 @@ const read =
       : await typhoonReader();
 
 await unlink(socket).catch(() => {});
-const server = asrServer({ read, workDir: tmpdir(), model: selectedModel });
+const server = asrServer({
+  read,
+  workDir: tmpdir(),
+  model: selectedModel,
+  ...(process.env.STEP_ASR_SPEAKERS === 'on'
+    ? {
+        speakers: async (wav: string, signal: AbortSignal) => {
+          const { stdout } = await promisify(execFile)(
+            process.env.STEP_ASR_PYTHON || '/opt/visai-venv/bin/python',
+            [fileURLToPath(new URL('./speakers.py', import.meta.url)), wav, join(root, 'speakers')],
+            { signal, timeout: 600000, maxBuffer: 1024 * 1024 },
+          );
+          return JSON.parse(stdout);
+        },
+      }
+    : {}),
+});
 server.listen(socket, async () => {
   // The Gateway runs as another user in the same group (compose `user`); nobody else reaches the folder.
   await chmod(socket, 0o660);

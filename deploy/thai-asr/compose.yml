@@ -27,6 +27,7 @@ services:
       STEP_ASR_ENGINE: /opt/asr
       STEP_ASR_SOCKET: /run/asr/asr.sock
       STEP_ASR_THREADS: ${STEP_ASR_THREADS:-4}
+      STEP_ASR_SPEAKERS: ${STEP_ASR_SPEAKERS:-off}
       STEP_ASR_MODEL: ${STEP_ASR_MODEL:-paxa-poopeyasr-50m-int8}
     volumes:
       - ${STEP_REPO:?set STEP_REPO to the Webapp checkout}:/app:ro

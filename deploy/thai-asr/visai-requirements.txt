@@ -1,6 +1,9 @@
 # VISAI OpenSpeech's runtime (server/src/meeting-asr/visai.ts) for the image's Python 3.13 on Linux x86_64: every package
 # and its dependencies pinned by version and wheel SHA-256 (pip --require-hashes --no-deps). Versions follow VISAI's
 # requirements-cpu.txt at the pinned runtime commit.
+# Optional per-recording speaker turns for AI Note, CPU only (models mounted separately).
+sherpa-onnx==2.0.4 --hash=sha256:95bdde099e4dceb73d8579ee4a3840d0493522434345b80408f12cd1e2137079
+sherpa-onnx-core==2.0.4 --hash=sha256:085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698
 cffi==2.1.1 --hash=sha256:a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2
 coloredlogs==15.0.1 --hash=sha256:612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934
 flatbuffers==25.12.19 --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4

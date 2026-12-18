@@ -18,7 +18,6 @@ import './assistant-mascot.css';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot';
 export type { MascotActivity } from './pure-mascot';
 import './morning-brief.css';
-import { Inbox } from './icons.tsx';
 
 const day = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium' });
 const moment = new Intl.DateTimeFormat('th-TH', {
@@ -316,25 +315,34 @@ export function AssistantShortcut({
   );
 }
 
-/** The phone's inbox button beside the composer. Wide screens open the assistant from the sidebar instead, so the
- * start page carries no second summary or mascot. */
-export function AssistantHomeStrip({ state, onOpen }: { state?: ActiveAssistantState; onOpen: () => void }) {
-  if (!state?.enabled) return null;
-  if (!state.suggestions.length && !state.brief) return null;
+/** One mobile entry for the inbox, controls and usage help. Keep the guide reachable even without Google. */
+export function AssistantHomeStrip({
+  state,
+  count,
+  onOpen,
+  activity,
+}: {
+  count: number;
+  state?: ActiveAssistantState;
+  onOpen: () => void;
+  activity: MascotActivity;
+}) {
   return (
     <section aria-label="สรุปจากผู้ช่วยของฉัน">
       <button
         type="button"
         className="quiet mobile-inbox"
-        aria-label={
-          state.suggestions.length
-            ? 'เปิดกล่องผู้ช่วย ' + state.suggestions.length + ' รายการ'
-            : 'เปิดกล่องผู้ช่วย'
-        }
         onClick={onOpen}
+        aria-haspopup="dialog"
+        aria-label={
+          state ? 'เปิดกล่องผู้ช่วย' + (count ? ' ' + count + ' รายการ' : '') : 'ผู้ช่วย ถามวิธีใช้'
+        }
       >
-        <Inbox size={21} aria-hidden="true" />
-        {state.suggestions.length > 0 && <small>{state.suggestions.length}</small>}
+        <span className="mobile-tab-symbol">
+          <LiveMascotStage width={32} height={25} activity={activity} />
+          {count > 0 && <small>{count > 99 ? '99+' : count}</small>}
+        </span>
+        <span>ผู้ช่วย</span>
       </button>
     </section>
   );

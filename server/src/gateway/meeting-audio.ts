@@ -4,6 +4,7 @@
 // time. The transcript is saved as a file in the person's Workspace, in Desktop's transcript layout, and the
 // recording is deleted as soon as it has been read, cancelled or has failed. Nothing about the audio or the words
 // goes to the audit or the log.
+import { NOTE_CHARS } from '../../../packages/harness-core/src/ai-note.ts';
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, rm } from 'node:fs/promises';
@@ -45,6 +46,7 @@ type Job = MeetingAudioJob & {
   /** The person's own file name, for a picked file; a recording has none. */
   source?: string;
   dictation: boolean;
+  note: boolean;
   controller: AbortController;
   cancelling?: Promise<void>;
 };
@@ -56,7 +58,12 @@ type Line =
   | { type: 'error'; code: string };
 
 /** Sends the recording to the transcriber; yields its answers. Tests replace it. */
-export type Transcribe = (audio: Readable, bytes: number, signal: AbortSignal) => AsyncIterable<Line>;
+export type Transcribe = (
+  audio: Readable,
+  bytes: number,
+  signal: AbortSignal,
+  note?: boolean,
+) => AsyncIterable<Line>;
 
 export type MeetingAudioOptions = {
   dataRoot: string;
@@ -123,7 +130,7 @@ export function audioExtension(type: string, name = ''): string {
 
 /** The transcriber over its Unix socket: POST /transcribe, one JSON line per answer. */
 export function socketTranscribe(socketPath: string): Transcribe {
-  return async function* (audio, bytes, signal) {
+  return async function* (audio, bytes, signal, note) {
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = request(
         {
@@ -136,6 +143,7 @@ export function socketTranscribe(socketPath: string): Transcribe {
             'Content-Type': 'application/octet-stream',
             'Content-Length': String(bytes),
             Expect: '100-continue',
+            ...(note ? { 'X-Step-Note': '1' } : {}),
           },
           signal,
         },
@@ -255,7 +263,7 @@ export class MeetingAudioService {
     actor: string,
     workspaceId: string,
     body: Readable & { headers?: IncomingMessage['headers'] },
-    input: { type: string; name?: string; dictation?: boolean },
+    input: { type: string; name?: string; dictation?: boolean; note?: boolean },
   ): Promise<MeetingAudioJob> {
     if (!this.transcribe) throw new GatewayError('ASR_NOT_CONFIGURED');
     const ext = audioExtension(input.type, input.name);
@@ -301,6 +309,7 @@ export class MeetingAudioService {
       bytes: size,
       source: input.name ? input.name.slice(0, 120) : undefined,
       dictation: Boolean(input.dictation),
+      note: Boolean(input.note && !input.dictation),
       controller: new AbortController(),
     };
     this.prune();
@@ -344,7 +353,9 @@ export class MeetingAudioService {
     if (
       !job ||
       job.ownerId !== actor ||
-      (job.dictation && job.finishedAt && this.now() - Date.parse(job.finishedAt) >= KEEP_DICTATION_MS)
+      ((job.dictation || job.note) &&
+        job.finishedAt &&
+        this.now() - Date.parse(job.finishedAt) >= KEEP_DICTATION_MS)
     )
       throw new GatewayError('NOT_FOUND');
     return job;
@@ -359,6 +370,7 @@ export class MeetingAudioService {
       controller: _c,
       cancelling: _x,
       dictation: _d,
+      note: _n,
       ...shown
     } = job;
     return job.status === 'queued'
@@ -378,7 +390,7 @@ export class MeetingAudioService {
     // The audio goes first, so a job never reads as finished while its recording is still on disk.
     await rm(job.path, { force: true }).catch(() => {});
     Object.assign(job, patch, { finishedAt: new Date(this.now()).toISOString() });
-    if (job.dictation) {
+    if (job.dictation || job.note) {
       const id = job.id;
       setTimeout(() => this.jobs.delete(id), KEEP_DICTATION_MS).unref();
     }
@@ -415,6 +427,17 @@ export class MeetingAudioService {
       signal.throwIfAborted();
       if (!done?.transcript?.trim()) throw new GatewayError('AUDIO_TRANSCRIPTION_FAILED');
       const key = `${job.ownerId}:${this.day()}`;
+      if (job.note) {
+        // Return privately to the recorder. Never create an attachment or publish a Workspace event.
+        this.minutes.set(key, (this.minutes.get(key) ?? 0) + Math.max(1, Math.ceil(done.durationSec / 60)));
+        if (done.truncated || done.transcript.length > NOTE_CHARS) throw new GatewayError('NOTE_TOO_LONG');
+        await this.finish(job, {
+          status: 'done',
+          text: done.transcript.trim(),
+          durationSec: done.durationSec,
+        });
+        return;
+      }
       if (job.dictation) {
         const text = done.transcript.replace(/^\[\d{2}:\d{2}\]\s*/gm, '').trim();
         if (!text || text.length > 20_000 || done.durationSec > 60 || done.truncated)
@@ -478,7 +501,7 @@ export class MeetingAudioService {
       const audio = createReadStream(job.path);
       let done: Extract<Line, { type: 'done' }> | undefined;
       try {
-        for await (const line of this.transcribe!(audio, size, signal)) {
+        for await (const line of this.transcribe!(audio, size, signal, job.note)) {
           if (line.type === 'progress')
             job.progress = { chunk: line.chunk, totalChunks: line.totalChunks, percent: line.percent };
           else if (line.type === 'error') throw new GatewayError(line.code);

@@ -18,6 +18,7 @@ import {
   useMascotActivityMood,
 } from './ActiveAssistant.tsx';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
+import { useStaffGuide } from './staff-guide.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
 import type {
@@ -696,6 +697,7 @@ export function App() {
   );
   const account = gateway && !demo && signedIn && data ? data.user.id + ':' + authGeneration : undefined;
   const assistant = useActiveAssistant(host, account, fail);
+  const mobileGuide = useStaffGuide(account ?? '');
   useEffect(() => {
     setAssistantOpen(false);
     consumeAssistantDraft();
@@ -1186,7 +1188,12 @@ export function App() {
                   }}
                   tasks={sessions}
                   assistantHome={
-                    <AssistantHomeStrip state={assistant.state} onOpen={() => setAssistantOpen(true)} />
+                    <AssistantHomeStrip
+                      count={assistantCount}
+                      state={assistant.state}
+                      activity={mascotActivity}
+                      onOpen={() => (assistant.state ? setAssistantOpen(true) : mobileGuide.open())}
+                    />
                   }
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
@@ -1281,8 +1288,21 @@ export function App() {
         </main>
         <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
+      {mobileGuide.panel}
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
+          {isNarrow && (
+            <button
+              type="button"
+              className="quiet mobile-guide"
+              onClick={() => {
+                setAssistantOpen(false);
+                mobileGuide.open();
+              }}
+            >
+              ถามวิธีใช้
+            </button>
+          )}
           <ActiveAssistantCard
             work={{
               scope: JSON.stringify(assistantScope),

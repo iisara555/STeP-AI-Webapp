@@ -16,6 +16,7 @@ import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
+import { AiNotes } from '../../src/gateway/ai-notes.ts';
 import { LearningStore } from '../../src/gateway/learning.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
 import { OnboardingStore } from '../../src/gateway/onboarding.ts';
@@ -440,6 +441,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  const noteActor = ['mobile-notes', 'other-mobile-notes', 'mobile-import'].indexOf(claims.sub);
+  if (noteActor >= 0)
+    return { userId: 'g9000000000000000003' + noteActor, email: 'e2e@step.example', admin: false };
   const personaActor = ['e2e-persona-desktop', 'e2e-persona-mobile'].indexOf(claims.sub);
   if (personaActor >= 0)
     return { userId: `g9000000000000000002${personaActor}`, email: 'e2e@step.example', admin: false };
@@ -527,6 +531,7 @@ for (const userId of [
   ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
   'g90000000000000000020',
   'g90000000000000000021',
+  ...[0, 1, 2].map((n) => 'g9000000000000000003' + n),
 ]) {
   await onboarding.seeSetup(userId, 1000);
   await onboarding.seeTour(userId, 1000);
@@ -610,6 +615,46 @@ createGateway({
   }),
   memories,
   learning,
+  aiNotes: new AiNotes({
+    dataRoot,
+    ai: () => ({ baseUrl: 'http://127.0.0.1:9/v1', model: 'synthetic' }),
+    ocrUrl: 'http://127.0.0.1:9',
+    reserve: () => {},
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    fetch: async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/ocr'))
+        return Response.json({ ok: true, result: { text: 'ระดมไอเดีย Open House' } });
+      if (url.includes('/watch?v='))
+        return new Response(
+          '"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=abcdefghijk","languageCode":"th"}]',
+        );
+      if (url.includes('/api/timedtext'))
+        return Response.json({ events: [{ segs: [{ utf8: 'ตัวอย่างคำบรรยาย' }] }] });
+      const prompt = JSON.parse(String(init?.body)).messages[0].content;
+      const summary = prompt.includes('ร่างอีเมลพร้อม')
+        ? 'สวัสดีทีมงาน'
+        : prompt.includes('บทสรุปอ่านสอบ')
+          ? 'ประเด็นทบทวน'
+          : 'เปิดลงทะเบียน 22 ธ.ค. รับ 80 คน ใช้ QR code เดียวกันบนโปสเตอร์และแบบฟอร์ม';
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: 'เตรียมงาน Open House',
+                summary,
+                tasks: [
+                  { name: 'ทำแบบฟอร์มลงทะเบียน', owner: 'มิน', due: '18 ธ.ค.' },
+                  { name: 'ส่งโปสเตอร์ให้ทีม', owner: 'นนท์', due: '19 ธ.ค.' },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+    },
+  }),
   greetings,
   profiles,
   push: new PushService({
