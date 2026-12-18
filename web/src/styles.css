@@ -4701,6 +4701,7 @@ summary {
 }
 .admin-toggle-row {
   display: flex;
+  flex-direction: row;
   align-items: flex-start;
   gap: var(--space-3);
   cursor: pointer;
@@ -4709,6 +4710,10 @@ summary {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+.admin-toggle-row.is-disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 .admin-confirm {
   padding: var(--space-3);

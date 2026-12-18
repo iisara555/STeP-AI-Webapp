@@ -1120,6 +1120,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/policy');
           case 'cloud.adminPolicy.save':
             return request('PUT', '/api/admin/policy', input.tools);
+          case 'cloud.adminAsr':
+            return request('GET', '/api/admin/asr');
+          case 'cloud.adminAsr.save':
+            return request('PUT', '/api/admin/asr', { model: input.model ?? null });
           case 'cloud.adminQuota.set':
             return request('PUT', '/api/admin/quotas', {
               email: input.email,

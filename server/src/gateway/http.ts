@@ -28,6 +28,7 @@ import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '..
 import { formatGoogleWriteConfirmation } from '../google-tool.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { AdminPolicyStore } from './admin-policy.ts';
+import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
@@ -309,6 +310,7 @@ const STATUS: Record<string, number> = {
   ASR_NOT_CONFIGURED: 503,
   ASR_UNAVAILABLE: 503,
   ASR_BUSY: 503,
+  ASR_MODEL_UNAVAILABLE: 409,
   ASR_QUEUE_FULL: 503,
   AUDIO_BUSY: 409,
   AUDIO_EMPTY: 400,
@@ -858,6 +860,22 @@ export function createGateway(options: GatewayOptions) {
     };
   };
 
+  /** The meeting transcription models: which are installed here, the server default and the administrator's choice. */
+  const asrAdmin = async () => {
+    if (!meetingAudio) return { available: false as const };
+    const health = await meetingAudio.health();
+    const installed = new Set(health?.models ?? []);
+    return {
+      available: true as const,
+      reachable: Boolean(health?.ok),
+      editable: Boolean(adminPolicy),
+      busy: Boolean(health?.busy),
+      defaultModel: health?.model ?? null,
+      selected: adminPolicy?.readSync().asr.model ?? null,
+      models: ASR_MODELS.map((m) => ({ ...m, installed: installed.has(m.id) })),
+    };
+  };
+
   const openRouterAdmin = async ({ who, req }: Context) => {
     adminOnly(who);
     const ai = options.organizationAi;
@@ -1127,6 +1145,36 @@ export function createGateway(options: GatewayOptions) {
         const saved = await adminPolicy.updateTools(body, who.email);
         audit({ actor: who.userId, action: 'admin.policy', outcome: 'saved' });
         return { editable: true, ...saved };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/asr$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return asrAdmin();
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/asr$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy || !meetingAudio) throw new GatewayError('NOT_FOUND');
+        const { model } = parseBody(
+          z.object({ model: z.string().min(1).max(80).nullable() }).strict(),
+          await readJson(req),
+        );
+        if (model !== null) {
+          if (!ASR_MODEL_IDS.has(model)) throw new GatewayError('INVALID_INPUT');
+          // Only a model the transcriber has installed and checked can be chosen.
+          const health = await meetingAudio.health();
+          if (!health) throw new GatewayError('ASR_UNAVAILABLE');
+          if (!health.models.includes(model)) throw new GatewayError('ASR_MODEL_UNAVAILABLE');
+        }
+        await adminPolicy.setAsrModel(model, who.email);
+        audit({ actor: who.userId, action: 'admin.asr.model', outcome: 'saved' });
+        return asrAdmin();
       },
     ],
     [

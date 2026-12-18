@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { ASR_MODEL_HEADER } from './models.ts';
 
 /** One hour, as Desktop records; a longer file is read up to here and the answer says so. */
 export const MAX_AUDIO_SECONDS = 3600;
@@ -27,6 +28,25 @@ const QUIET_DB = 10 * Math.log10((32768 * 0.01) ** 2 + 1);
 export const PARAGRAPH_SECONDS = 120;
 /** Pieces per reading process: each process loads the model once; 8 pieces stay near 2 GB of memory. */
 export const BATCH = 8;
+
+/** An installed model: reads pieces, and lets go of its memory when another model is about to read. */
+export type InstalledModel = { read: Reader; release: () => void };
+
+/**
+ * One reader per installed model that first makes every other model let go of its memory, so only one is ever
+ * loaded (VISAI alone holds about 4 GB). Readings never overlap: the server reads one recording at a time.
+ */
+export function oneLoaded(models: Map<string, InstalledModel>): Record<string, Reader> {
+  return Object.fromEntries(
+    [...models.keys()].map((id) => [
+      id,
+      ((pieces, signal) => {
+        for (const [other, model] of models) if (other !== id) model.release();
+        return models.get(id)!.read(pieces, signal);
+      }) satisfies Reader,
+    ]),
+  );
+}
 
 export type Progress = { chunk: number; totalChunks: number; percent: number };
 
@@ -275,6 +295,7 @@ export function resultsOf(
 }
 
 const KNOWN = new Set([
+  'ASR_MODEL_UNAVAILABLE',
   'AUDIO_FORMAT_INVALID',
   'AUDIO_TOO_LARGE',
   'AUDIO_EMPTY',
@@ -292,10 +313,15 @@ const codeOf = (error: unknown) => {
  * POST /transcribe with the recording as the body answers one JSON line per batch read
  * (`{"type":"progress","chunk":…,"totalChunks":…,"percent":…}`) and then
  * `{"type":"done","transcript":…,"durationSec":…,"truncated":…}` or `{"type":"error","code":…}`.
- * Closing the request stops the reading. GET /health answers `{ ok: true, busy }`.
+ * Closing the request stops the reading. GET /health answers `{ ok: true, busy, model, models }`: the default model
+ * and every installed one. The header `X-Step-Asr-Model` asks for an installed model other than the default (the
+ * administrator's choice); an unknown or uninstalled one is refused with ASR_MODEL_UNAVAILABLE before any audio is
+ * sent, so the Gateway can ask again without it.
  */
 export function asrServer(options: {
   read: Reader;
+  /** Other installed models, by name, that a request may ask for. */
+  others?: Record<string, Reader>;
   convert?: Converter;
   workDir: string;
   speakers?: (wav: string, signal: AbortSignal) => Promise<unknown>;
@@ -312,6 +338,14 @@ export function asrServer(options: {
     const declared = Number(req.headers['content-length'] ?? NaN);
     if (Number.isFinite(declared) && declared > maxBytes)
       return answer(res, 413, { code: 'AUDIO_TOO_LARGE' });
+    const asked = String(req.headers[ASR_MODEL_HEADER] ?? '').trim();
+    const read =
+      !asked || asked === options.model
+        ? options.read
+        : Object.hasOwn(options.others ?? {}, asked)
+          ? options.others![asked]
+          : undefined;
+    if (!read) return answer(res, 400, { code: 'ASR_MODEL_UNAVAILABLE' });
     if (busy) return answer(res, 503, { code: 'ASR_BUSY' });
     busy = true;
     if (req.headers.expect?.toLowerCase() === '100-continue') res.writeContinue();
@@ -368,12 +402,12 @@ export function asrServer(options: {
         for (let b = 0; b < batches; b++) {
           controller.signal.throwIfAborted();
           const part = segments.slice(b * batch, (b + 1) * batch);
-          const read = await options.read(
+          const got = await read(
             part.map((s) => wavOf(samples.subarray(s.start, s.end))),
             controller.signal,
           );
-          if (read.length !== part.length) throw new Error('AUDIO_TRANSCRIPTION_FAILED');
-          texts.push(...read);
+          if (got.length !== part.length) throw new Error('AUDIO_TRANSCRIPTION_FAILED');
+          texts.push(...got);
           line({
             type: 'progress',
             chunk: b + 1,
@@ -392,7 +426,13 @@ export function asrServer(options: {
               .join('\n\n')
           : joinTranscript(segments.map((s, i) => ({ start: s.start, text: texts[i] })));
         if (!transcript) throw new Error('AUDIO_TRANSCRIPTION_FAILED');
-        line({ type: 'done', transcript, durationSec: Math.round(samples.length / RATE), truncated });
+        line({
+          type: 'done',
+          transcript,
+          durationSec: Math.round(samples.length / RATE),
+          truncated,
+          ...(asked || options.model ? { model: asked || options.model } : {}),
+        });
       } catch (error) {
         line({ type: 'error', code: controller.signal.aborted ? 'CANCELLED' : codeOf(error) });
       }
@@ -409,7 +449,13 @@ export function asrServer(options: {
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? '/', 'http://asr').pathname;
     if (req.method === 'GET' && path === '/health')
-      return answer(res, 200, { ok: true, busy, ...(options.model ? { model: options.model } : {}) });
+      return answer(res, 200, {
+        ok: true,
+        busy,
+        ...(options.model
+          ? { model: options.model, models: [options.model, ...Object.keys(options.others ?? {})] }
+          : {}),
+      });
     if (req.method === 'POST' && path === '/transcribe')
       return void transcribe(req, res).catch(() => {
         if (!res.headersSent) answer(res, 500, { code: 'AUDIO_TRANSCRIPTION_FAILED' });

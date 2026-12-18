@@ -4,6 +4,8 @@
 #   docker compose build
 #   docker compose run --rm install        (before restarting asr; Paxa PoopeyASR INT8 is about 55 MB, SHA-256 checked)
 #   docker compose up -d asr
+# More models for the admin page's choice: `docker compose run --rm -e STEP_ASR_MODEL=<id> install`, then
+# `docker compose up -d asr` (ids in server/src/meeting-asr/models.ts). Only one model is loaded at a time.
 name: step-thai-asr
 x-common: &common
   build: .

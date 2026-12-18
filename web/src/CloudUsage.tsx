@@ -581,6 +581,117 @@ function OpenRouterSettings({ host }: { host: Host }) {
   );
 }
 
+type AsrModel = {
+  id: string;
+  label: string;
+  size: string;
+  memory: string;
+  note: string;
+  installed: boolean;
+};
+type AsrSettings =
+  | { available: false }
+  | {
+      available: true;
+      reachable: boolean;
+      editable: boolean;
+      busy: boolean;
+      defaultModel: string | null;
+      selected: string | null;
+      models: AsrModel[];
+    };
+
+/** The meeting transcription model for everyone (admin choice; the transcriber says which are installed). */
+function AsrModelSettings({ host }: { host: Host }) {
+  const [settings, setSettings] = useState<AsrSettings | null>(null);
+  const [choice, setChoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const apply = (data: AsrSettings) => {
+    setSettings(data);
+    setChoice(data.available ? (data.selected ?? data.defaultModel ?? '') : '');
+  };
+  const load = () => {
+    setBusy(true);
+    setStatus('');
+    return host
+      .call<AsrSettings>('cloud.adminAsr')
+      .then(apply, () => setStatus('อ่านสถานะตัวถอดเสียงไม่ได้'))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    void load();
+  }, [host]);
+  async function save() {
+    if (!settings?.available) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      // The server's own default is stored as "follow the server", so a later default change still applies.
+      const model = choice === settings.defaultModel ? null : choice;
+      apply(await host.call<AsrSettings>('cloud.adminAsr.save', { model }));
+      setStatus('บันทึกแล้ว ใช้กับไฟล์เสียงถัดไป');
+    } catch {
+      setStatus('บันทึกไม่ได้ โมเดลนี้อาจยังไม่ได้ติดตั้งบนเครื่อง');
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (settings?.available === false) return null;
+  const current = settings?.available ? (settings.selected ?? settings.defaultModel ?? '') : '';
+  return (
+    <section className="settings-card">
+      <div className="section-heading">
+        <h3>ถอดเสียงประชุม</h3>
+        <button type="button" className="quiet" disabled={busy} onClick={() => void load()}>
+          โหลดอีกครั้ง
+        </button>
+      </div>
+      {!settings && <p className="muted">กำลังโหลด…</p>}
+      {settings?.available && !settings.reachable && <p className="muted small">ติดต่อตัวถอดเสียงไม่ได้</p>}
+      {settings?.available && (
+        <>
+          <div className="admin-policy-grid" role="radiogroup" aria-label="โมเดลถอดเสียง">
+            {settings.models.map((m) => (
+              <label key={m.id} className={'admin-toggle-row' + (m.installed ? '' : ' is-disabled')}>
+                <input
+                  type="radio"
+                  name="asr-model"
+                  value={m.id}
+                  checked={choice === m.id}
+                  disabled={busy || !m.installed || !settings.editable}
+                  onChange={() => {
+                    setChoice(m.id);
+                    setStatus('');
+                  }}
+                />
+                <span>
+                  <strong>
+                    {m.label}
+                    {m.id === settings.defaultModel && <small className="muted"> · ค่าเริ่มต้น</small>}
+                  </strong>
+                  <small>
+                    {m.installed ? `${m.note} · ${m.size} · RAM ${m.memory}` : 'ยังไม่ได้ติดตั้งบนเครื่อง'}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          {settings.busy && <p className="muted small">งานที่กำลังถอดอยู่ใช้โมเดลเดิมจนเสร็จ</p>}
+          <button
+            type="button"
+            disabled={busy || !settings.editable || !choice || choice === current}
+            onClick={() => void save()}
+          >
+            บันทึก
+          </button>
+        </>
+      )}
+      <p role="status">{status}</p>
+    </section>
+  );
+}
+
 type FeedbackStatus = 'new' | 'reviewing' | 'resolved' | 'dismissed';
 type FeedbackCategory = 'problem' | 'idea' | 'answer';
 type AdminFeedbackItem = {
@@ -1791,6 +1902,7 @@ export function CloudAdmin({
         <>
           <OpenRouterSettings host={host} />
           <AdminRoutingAndPolicy host={host} onError={onError} />
+          <AsrModelSettings host={host} />
         </>
       )}
       {section === 'audit' && <AdminAuditLog host={host} onError={onError} />}

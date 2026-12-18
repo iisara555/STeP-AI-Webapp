@@ -441,6 +441,8 @@ const server = createGateway({
           dataRoot,
           files,
           socket: asrSocket,
+          // The administrator's choice on the admin page; read again for every recording, no restart.
+          model: () => adminPolicy.readSync().asr.model,
           audit,
           onTranscriptSaved: assistant
             ? (event) =>

@@ -29,6 +29,8 @@ export const AdminPolicySchema = z.object({
       userOverrides: z.record(z.string(), UserQuotaOverride).default({}),
     })
     .default({ userOverrides: {} }),
+  /** The meeting transcription model; null follows the transcriber's own default (STEP_ASR_MODEL). */
+  asr: z.object({ model: z.string().min(1).max(80).nullable().default(null) }).default({ model: null }),
   updatedAt: z.string().optional(),
   updatedBy: z.string().optional(),
 });
@@ -42,6 +44,7 @@ function defaults(): AdminPolicy {
   return {
     tools: { webBrowser: true, googleWrite: true, receiptVision: true },
     quotas: { userOverrides: {} },
+    asr: { model: null },
   };
 }
 
@@ -119,6 +122,20 @@ export class AdminPolicyStore {
       const next: AdminPolicy = {
         ...current,
         quotas: { userOverrides: overrides },
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorEmail.toLowerCase(),
+      };
+      return this.persist(next);
+    });
+  }
+
+  /** Checking that the model is installed is the caller's job: only the transcriber knows. */
+  async setAsrModel(model: string | null, actorEmail: string): Promise<AdminPolicy> {
+    return this.enqueue(async () => {
+      const current = this.readSync();
+      const next: AdminPolicy = {
+        ...current,
+        asr: { model },
         updatedAt: new Date().toISOString(),
         updatedBy: actorEmail.toLowerCase(),
       };
