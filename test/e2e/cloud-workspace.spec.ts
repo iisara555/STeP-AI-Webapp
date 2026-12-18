@@ -1515,6 +1515,34 @@ test(
   },
 );
 
+test('an administrator chooses the meeting transcription model among the installed ones', async ({
+  page,
+}) => {
+  await signInCloud(page, 'e2e-admin');
+  await page.goto(APP + '/settings');
+  await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+  await page.getByRole('tab', { name: 'AI และเครดิต' }).click();
+  const models = page.getByRole('radiogroup', { name: 'โมเดลถอดเสียง' });
+  const poopey = models.getByRole('radio', { name: /Paxa PoopeyASR/ });
+  const visai = models.getByRole('radio', { name: /VISAI OpenSpeech/ });
+  await expect(poopey).toBeChecked();
+  await expect(models.getByRole('radio', { name: /Typhoon/ })).toBeDisabled();
+  await expect(models.getByText('ยังไม่ได้ติดตั้งบนเครื่อง')).toBeVisible();
+  const card = page.locator('section.settings-card').filter({ has: models });
+  await visai.check();
+  await card.screenshot({ path: 'test-results/admin-asr-model.png' });
+  await card.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(card.getByText('บันทึกแล้ว ใช้กับไฟล์เสียงถัดไป')).toBeVisible();
+  await page.reload();
+  await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+  await page.getByRole('tab', { name: 'AI และเครดิต' }).click();
+  await expect(visai).toBeChecked();
+  // Back to the server's default, so later tests read with it.
+  await poopey.check();
+  await card.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(card.getByText('บันทึกแล้ว ใช้กับไฟล์เสียงถัดไป')).toBeVisible();
+});
+
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test(
     'mobile workspace opens with only the STeP mark and respects motion = ' + reducedMotion,

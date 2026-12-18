@@ -65,7 +65,12 @@ test('asrServer reports the configured ASR model on GET /health when provided', 
     const { port } = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${port}/health`);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { ok: true, busy: false, model: POOPEY_MODEL });
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      busy: false,
+      model: POOPEY_MODEL,
+      models: [POOPEY_MODEL],
+    });
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

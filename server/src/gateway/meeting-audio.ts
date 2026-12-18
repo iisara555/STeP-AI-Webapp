@@ -13,6 +13,7 @@ import { extname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { ASR_MODEL_HEADER } from '../meeting-asr/models.ts';
 import { pcmOf } from '../meeting-asr/service.ts';
 import type { Audit } from './audit.ts';
 import type { FileStore, StoredFile } from './files.ts';
@@ -63,7 +64,12 @@ export type Transcribe = (
   bytes: number,
   signal: AbortSignal,
   note?: boolean,
+  /** An installed model other than the transcriber's default (the administrator's choice). */
+  model?: string,
 ) => AsyncIterable<Line>;
+
+/** The transcriber's GET /health: its default model and every installed one. */
+export type AsrHealth = { ok: boolean; busy: boolean; model?: string; models: string[] };
 
 export type MeetingAudioOptions = {
   dataRoot: string;
@@ -71,6 +77,10 @@ export type MeetingAudioOptions = {
   /** The transcriber's Unix socket (STEP_ASR_SOCKET); without it nothing can be transcribed here. */
   socket?: string;
   transcribe?: Transcribe;
+  /** Reads the transcriber's health; tests replace it. Defaults to GET /health over `socket`. */
+  health?: () => Promise<AsrHealth | null>;
+  /** The model the administrator chose (admin page), read when each recording starts; empty = default. */
+  model?: () => string | null | undefined;
   audit?: Audit;
   /** Largest recording accepted: an hour from a phone at a high bitrate. */
   maxBytes?: number;
@@ -130,7 +140,7 @@ export function audioExtension(type: string, name = ''): string {
 
 /** The transcriber over its Unix socket: POST /transcribe, one JSON line per answer. */
 export function socketTranscribe(socketPath: string): Transcribe {
-  return async function* (audio, bytes, signal, note) {
+  return async function* (audio, bytes, signal, note, model) {
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = request(
         {
@@ -144,6 +154,7 @@ export function socketTranscribe(socketPath: string): Transcribe {
             'Content-Length': String(bytes),
             Expect: '100-continue',
             ...(note ? { 'X-Step-Note': '1' } : {}),
+            ...(model ? { [ASR_MODEL_HEADER]: model } : {}),
           },
           signal,
         },
@@ -180,6 +191,44 @@ export function socketTranscribe(socketPath: string): Transcribe {
       }
     }
   };
+}
+
+/** GET /health over the transcriber's socket; null when it does not answer within 3 seconds. */
+export function socketHealth(socketPath: string): () => Promise<AsrHealth | null> {
+  return () =>
+    new Promise((resolve) => {
+      const req = request(
+        { socketPath, path: '/health', method: 'GET', agent: false, timeout: 3000 },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            if (body.length < 4096) body += chunk;
+          });
+          res.on('end', () => {
+            try {
+              const parsed = JSON.parse(body);
+              resolve({
+                ok: parsed?.ok === true,
+                busy: parsed?.busy === true,
+                ...(typeof parsed?.model === 'string' ? { model: parsed.model } : {}),
+                models: Array.isArray(parsed?.models)
+                  ? parsed.models.filter((m: unknown): m is string => typeof m === 'string').slice(0, 20)
+                  : typeof parsed?.model === 'string'
+                    ? [parsed.model]
+                    : [],
+              });
+            } catch {
+              resolve(null);
+            }
+          });
+          res.on('error', () => resolve(null));
+        },
+      );
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => resolve(null));
+      req.end();
+    });
 }
 
 /** Desktop's transcript layout (harness/desktop/electron/meeting-audio.ts formatMeetingTranscript). */
@@ -225,6 +274,7 @@ export class MeetingAudioService {
   private readonly minutes = new Map<string, number>();
   private readonly dir: string;
   private readonly transcribe?: Transcribe;
+  private readonly readHealth?: () => Promise<AsrHealth | null>;
   private readonly maxBytes: number;
   private readonly minutesPerDay: number;
   private readonly queueLimit: number;
@@ -234,6 +284,7 @@ export class MeetingAudioService {
   constructor(private readonly options: MeetingAudioOptions) {
     this.dir = join(options.dataRoot, 'meeting-audio');
     this.transcribe = options.transcribe ?? (options.socket ? socketTranscribe(options.socket) : undefined);
+    this.readHealth = options.health ?? (options.socket ? socketHealth(options.socket) : undefined);
     this.maxBytes = options.maxBytes ?? MEETING_AUDIO_MAX_BYTES;
     this.minutesPerDay = options.minutesPerDay ?? DEFAULT_MINUTES_PER_DAY;
     this.queueLimit = options.queueLimit ?? QUEUE_LIMIT;
@@ -247,6 +298,11 @@ export class MeetingAudioService {
 
   get available() {
     return Boolean(this.transcribe);
+  }
+
+  /** The transcriber's default and installed models, for the administrator; null when it does not answer. */
+  async health(): Promise<AsrHealth | null> {
+    return this.readHealth ? this.readHealth().catch(() => null) : null;
   }
 
   private day() {
@@ -496,12 +552,14 @@ export class MeetingAudioService {
   private async transcribeJob(job: Job, signal: AbortSignal) {
     const size = (await lstat(job.path)).size;
     const waitUntil = Date.now() + ASR_BUSY_WAIT_MS;
+    // The choice applies from the next recording on; one already being read keeps its model to the end.
+    let model = this.options.model?.() || undefined;
     for (;;) {
       signal.throwIfAborted();
       const audio = createReadStream(job.path);
       let done: Extract<Line, { type: 'done' }> | undefined;
       try {
-        for await (const line of this.transcribe!(audio, size, signal, job.note)) {
+        for await (const line of this.transcribe!(audio, size, signal, job.note, model)) {
           if (line.type === 'progress')
             job.progress = { chunk: line.chunk, totalChunks: line.totalChunks, percent: line.percent };
           else if (line.type === 'error') throw new GatewayError(line.code);
@@ -509,6 +567,17 @@ export class MeetingAudioService {
         }
         return done;
       } catch (error) {
+        // The chosen model is no longer installed there: read with the transcriber's default instead.
+        if (
+          model &&
+          error instanceof GatewayError &&
+          error.code === 'ASR_MODEL_UNAVAILABLE' &&
+          !job.progress &&
+          !done
+        ) {
+          model = undefined;
+          continue;
+        }
         // After cancellation the worker may still be releasing the previous recording.
         if (
           !(error instanceof GatewayError) ||

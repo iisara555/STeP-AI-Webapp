@@ -3,7 +3,9 @@
 //   STEP_ASR_MODEL       paxa-poopeyasr-50m-int8 (default, poopey.ts), visai-openspeech-beam4 (visai.ts),
 //                        or typhoon-asr-realtime (Desktop's installer)
 //   STEP_ASR_PYTHON      the Python with onnxruntime for PoopeyASR / VISAI (default /opt/visai-venv/bin/python)
-//   (no argument)        serve on the Unix socket STEP_ASR_SOCKET; the engine folder may be read-only
+//   (no argument)        serve on the Unix socket STEP_ASR_SOCKET; the engine folder may be read-only. Every other
+//                        model found installed in the engine folder is offered too (the administrator's choice on
+//                        the admin page); only one model is kept loaded at a time
 //   STEP_ASR_ENGINE      the installed engine (default /opt/asr)
 //   STEP_ASR_SOCKET      the socket the Gateway calls (default /run/asr/asr.sock)
 //   STEP_ASR_THREADS     threads per reading (default 4: 8 measured no faster on the server)
@@ -20,9 +22,9 @@ import {
   LocalWhisperManager,
   normalizeThaiAsrText,
 } from '../../../harness/desktop/electron/local-whisper.ts';
-import { installPoopey, POOPEY_MODEL, poopeyReader } from './poopey.ts';
-import { asrServer, resultsOf, type Reader } from './service.ts';
-import { installVisai, VISAI_MODEL, visaiReader } from './visai.ts';
+import { installPoopey, POOPEY_MODEL, poopeyWorker, verifyPoopey } from './poopey.ts';
+import { asrServer, oneLoaded, resultsOf, type InstalledModel, type Reader } from './service.ts';
+import { installVisai, readWithWorker, VISAI_MODEL, verifyVisai, visaiWorker } from './visai.ts';
 
 const MODEL = 'typhoon-asr-realtime' as const;
 const selectedModel = process.env.STEP_ASR_MODEL || POOPEY_MODEL;
@@ -59,15 +61,11 @@ async function typhoonReader(): Promise<Reader> {
     manifest.modelId !== MODEL ||
     !manifest.runtimeSha256 ||
     (await sha256(binary)) !== manifest.runtimeSha256
-  ) {
-    console.error('ตัวถอดเสียงยังไม่ได้ติดตั้งหรือไฟล์ไม่ตรง: รัน --install ใหม่');
-    process.exit(2);
-  }
+  )
+    throw new Error('WHISPER_NOT_INSTALLED');
   for (const file of spec.files)
-    if ((await sha256(join(modelDir, file.fileName))) !== file.sha256) {
-      console.error('ไฟล์โมเดลไม่ตรงกับที่ Desktop กำหนด: รัน --install ใหม่');
-      process.exit(2);
-    }
+    if ((await sha256(join(modelDir, file.fileName))) !== file.sha256)
+      throw new Error('WHISPER_CHECKSUM_FAILED');
 
   return async (pieces, signal) => {
     const work = await mkdtemp(join(tmpdir(), 'read-'));
@@ -119,16 +117,39 @@ async function typhoonReader(): Promise<Reader> {
 }
 
 const python = process.env.STEP_ASR_PYTHON || '/opt/visai-venv/bin/python';
-const read =
-  selectedModel === POOPEY_MODEL
-    ? await poopeyReader(root, python, threads)
-    : selectedModel === VISAI_MODEL
-      ? await visaiReader(root, python, threads)
-      : await typhoonReader();
+/** Checks one model's pinned files (SHA-256) and prepares it; nothing is loaded until the first reading. */
+async function prepare(id: string): Promise<InstalledModel> {
+  if (id === POOPEY_MODEL || id === VISAI_MODEL) {
+    await (id === POOPEY_MODEL ? verifyPoopey(root) : verifyVisai(root));
+    const worker =
+      id === POOPEY_MODEL ? poopeyWorker(root, python, threads) : visaiWorker(root, python, threads);
+    return {
+      read: readWithWorker(worker, id === POOPEY_MODEL ? 'poopey-' : 'visai-'),
+      release: () => worker.stop(),
+    };
+  }
+  // Typhoon starts sherpa-onnx per batch, so nothing stays loaded between readings.
+  return { read: await typhoonReader(), release: () => {} };
+}
+
+const installed = new Map<string, InstalledModel>();
+for (const id of [selectedModel, ...[POOPEY_MODEL, VISAI_MODEL, MODEL].filter((m) => m !== selectedModel)])
+  try {
+    installed.set(id, await prepare(id));
+  } catch {
+    if (id === selectedModel) {
+      console.error(`ตัวถอดเสียง ${id} ยังไม่ได้ติดตั้งหรือไฟล์ไม่ตรง: รัน --install ใหม่`);
+      process.exit(2);
+    }
+  }
+console.log(`โมเดลที่ติดตั้ง: ${[...installed.keys()].join(', ')}`);
+
+const { [selectedModel]: read, ...others } = oneLoaded(installed);
 
 await unlink(socket).catch(() => {});
 const server = asrServer({
   read,
+  others,
   workDir: tmpdir(),
   model: selectedModel,
   ...(process.env.STEP_ASR_SPEAKERS === 'on'

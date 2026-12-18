@@ -1,5 +1,15 @@
 # Progress
 
+## 2026-12-18 · ผู้ดูแลเลือกโมเดลถอดเสียงประชุมจากหน้า admin
+
+- หน้า **ผู้ดูแลระบบ → AI และเครดิต** มีการ์ด "ถอดเสียงประชุม" เลือก Paxa PoopeyASR / VISAI OpenSpeech / Typhoon ได้เฉพาะตัวที่ติดตั้งบนเครื่อง
+  (`GET/PUT /api/admin/asr`, เก็บใน `admin-policy.json`) มีผลกับไฟล์เสียงถัดไป ไม่ต้อง restart
+- ตัวถอดเสียงเปิดทุกโมเดลที่ติดตั้งและตรวจ SHA-256 แล้ว เลือกตาม header `X-Step-Asr-Model` โหลดค้างทีละตัว ถ้าโมเดลที่เลือกหายไป Gateway
+  ถอดด้วยค่าเริ่มต้นแทน (`server/src/meeting-asr/models.ts`, `service.ts`, `main.ts`, `server/src/gateway/meeting-audio.ts`)
+- แก้แถวสวิตช์ใน Tool Policy ที่ช่องติ๊กไปอยู่บรรทัดบนตัวหนังสือ (`.admin-toggle-row` เป็นแนวนอน)
+- การทดสอบ: `server/test/asr-model-choice.test.ts` และ Playwright ใน `test/e2e/cloud-workspace.spec.ts` ยังไม่ได้ deploy ยังไม่ได้ลองบน ik-node-01
+  ว่าเครื่องจริงติดตั้งโมเดลใดไว้บ้าง
+
 ## 2026-12-18 · AI Note แบบ A และปุ่มผู้ช่วยบนมือถือ
 
 - แถบมือถือของ Cloud Workspace รวมกล่องแจ้งเตือนกับมาสคอตและทางเข้าคู่มือ เหลือแชต, AI Note, เบิกจ่าย และผู้ช่วย ย้ายตัวเลือกแชตไว้ในเมนูเพิ่มเติม

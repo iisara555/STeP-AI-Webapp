@@ -27,6 +27,7 @@ import { FeedbackService } from '../../src/gateway/feedback.ts';
 import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { MeetingAudioService } from '../../src/gateway/meeting-audio.ts';
+import { AdminPolicyStore } from '../../src/gateway/admin-policy.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import { KnowledgeService } from '../../src/gateway/knowledge.ts';
 import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
@@ -414,6 +415,7 @@ function scriptedDriver(): RuntimeDriver {
 }
 
 const dataRoot = await mkdtemp(join(tmpdir(), 'step-e2e-gateway-'));
+const e2ePolicy = new AdminPolicyStore(dataRoot);
 const manager = new RuntimeManager({ dataRoot, driver: scriptedDriver() });
 const files = new FileStore(manager);
 const invitesFile = join(dataRoot, 'invites.txt');
@@ -600,9 +602,18 @@ createGateway({
   personalSkills: new PersonalSkillStore(dataRoot),
   files,
   onboarding,
+  adminPolicy: e2ePolicy,
   meetingAudio: new MeetingAudioService({
     dataRoot,
     files,
+    // A synthetic transcriber with two of the three models installed, for the admin page's model choice.
+    health: async () => ({
+      ok: true,
+      busy: false,
+      model: 'paxa-poopeyasr-50m-int8',
+      models: ['paxa-poopeyasr-50m-int8', 'visai-openspeech-beam4'],
+    }),
+    model: () => e2ePolicy.readSync().asr.model,
     async *transcribe(audio) {
       let size = 0;
       for await (const chunk of audio) size += chunk.length;
