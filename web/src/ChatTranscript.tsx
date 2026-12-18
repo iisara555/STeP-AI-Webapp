@@ -121,6 +121,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             </p>
             <ChatAnswer
               text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
+              fromAI
               host={host}
               workspaceId={workspaceId}
               documents={documents}
@@ -136,6 +137,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             )}
             <ChatAnswer
               text={m.body}
+              fromAI
               host={host}
               workspaceId={workspaceId}
               documents={documents}

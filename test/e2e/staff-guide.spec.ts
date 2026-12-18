@@ -1,5 +1,13 @@
-import { test, expect } from '@playwright/test';
-test('Word walkthrough highlights the actual controls without exporting', async ({ page }) => {
+import { test, expect, type Page } from '@playwright/test';
+
+/** Opens the staff guide: beside เปิดร่าง on wide screens; phones keep only the mascot button (no header button). */
+async function openGuideInTask(page: Page, isMobile: boolean) {
+  const inHeader = page.locator('.topbar').getByRole('button', { name: 'ถามวิธีใช้', exact: true });
+  await expect(inHeader).toHaveCount(isMobile ? 0 : 1);
+  await page.getByRole('button', { name: 'ถามวิธีใช้', exact: true }).click();
+}
+
+test('Word walkthrough highlights the actual controls without exporting', async ({ page, isMobile }) => {
   await page.goto('/?demo=1');
   const menu = page.getByRole('button', { name: 'เปิดเมนู', exact: true });
   if (await menu.isVisible()) await menu.click();
@@ -13,7 +21,7 @@ test('Word walkthrough highlights the actual controls without exporting', async 
     .getByRole('complementary', { name: 'ผลงาน' })
     .getByRole('button', { name: 'ปิดร่าง', exact: true })
     .click();
-  await page.getByRole('button', { name: 'ถามวิธีใช้', exact: true }).click();
+  await openGuideInTask(page, isMobile);
   await page.getByRole('dialog', { name: 'ถามวิธีใช้' }).getByRole('searchbox').fill('Word');
   await page.getByRole('button', { name: 'ชี้ปุ่มให้ดู' }).click();
   await page.locator('[data-word-step=open].staff-point').click({ timeout: 5000 });

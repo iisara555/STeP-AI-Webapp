@@ -76,6 +76,7 @@ export type EngineOptions = {
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
     generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
+    readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
@@ -190,6 +191,9 @@ export async function createEngine({
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
+                ...(workspaceTools.readPicture && policy.features.vision
+                  ? { readPicture: workspaceTools.readPicture }
+                  : {}),
               }),
           }
         : {}),
