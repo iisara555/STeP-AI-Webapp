@@ -856,8 +856,13 @@ summary {
   white-space: nowrap;
   font-weight: 400;
 }
+/* At most two lines under the name, so the row keeps its height; the whole text is in the tooltip. */
 .profile small {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .profile small {
   color: var(--muted);
@@ -1193,13 +1198,23 @@ summary {
   justify-content: space-between;
   gap: var(--space-5);
 }
+/* Page search boxes are as tall as the fields and buttons beside them, and show focus on their own border. */
 .filter-bar .search,
 .catalog-controls .search {
+  min-height: var(--space-10);
   padding: var(--space-0-5) var(--space-2-5);
   margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--paper);
+}
+.filter-bar .search:focus-within,
+.catalog-controls .search:focus-within {
+  border-color: var(--focus);
+}
+.filter-bar .search input,
+.catalog-controls .search input {
+  outline: none;
 }
 .filter-bar .search {
   width: 240px;
@@ -1268,11 +1283,11 @@ summary {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+/* One step above the answer text, not a hero: Thai needs no negative tracking (marks and vowels would touch). */
 .welcome h1 {
-  font-size: clamp(26px, 2.9vw, 38px);
+  font-size: clamp(var(--text-xl), 2.2vw, var(--text-2xl));
   font-weight: 600;
-  line-height: 1.5;
-  letter-spacing: -0.02em;
+  line-height: 1.45;
   margin: 0;
   text-wrap: balance;
 }
@@ -1513,6 +1528,12 @@ summary {
   padding: 0 var(--space-6) var(--space-3);
   container: composer / inline-size;
 }
+/* In a task the composer lines up with the answers above it (the same 720px column), not the whole pane. */
+@media (min-width: 901px) {
+  .chat-stage:not(.home) > .composer-area {
+    padding-inline: max(var(--space-6), calc((100% - 720px) / 2));
+  }
+}
 /* The conversation fades out above the composer instead of being cut by its edge. */
 .composer-area::before {
   content: '';
@@ -1573,7 +1594,9 @@ summary {
   background: transparent;
   padding: var(--space-3) var(--space-4) var(--space-2);
   outline: none;
-  font-size: var(--text-base);
+  /* What the person types reads at the same size as the answer. The composer's border shows focus. */
+  font-size: var(--text-md);
+  line-height: 1.6;
 }
 .home .composer textarea {
   min-height: 78px;
@@ -1604,18 +1627,30 @@ summary {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+/* Every composer control shares one height; touch screens raise them all to 44px (touch rules below). */
 .composer-mic {
-  flex: 0 0 44px;
-  min-width: 44px;
-  min-height: 44px;
+  flex: 0 0 auto;
+  min-width: var(--space-8);
+  min-height: var(--space-8);
 }
 .composer-ai-source {
   flex: 0 1 auto;
   width: auto;
   max-width: calc(100% - 48px);
   min-width: 0;
-  padding-inline: var(--space-2);
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+.composer-ai-source:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 .composer-add {
   border: 1px solid var(--line);
@@ -2779,7 +2814,8 @@ summary {
   margin-bottom: -1px;
   padding: var(--pad-control);
   border: 0;
-  border-bottom: 2px solid transparent;
+  /* As thick as the open tab's line, so switching tabs does not move the labels. */
+  border-bottom: 3px solid transparent;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -4279,6 +4315,7 @@ summary {
 }
 .settings-finder .search {
   width: min(100%, 420px);
+  min-height: var(--space-10);
   padding-inline: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
