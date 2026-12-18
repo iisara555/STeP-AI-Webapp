@@ -51,6 +51,7 @@ import { withGoogle } from '../google-tool.ts';
 import { wantsInteractiveBrowser } from '../workspace-tools.ts';
 import { normalizingToolAdapter } from '../tool-format.ts';
 import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
+import { readPicture } from './picture-reader.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -157,6 +158,13 @@ const engine = await createEngine({
               model: typeof data.model === 'string' && data.model.trim() ? data.model.trim() : 'step-image',
               b64_json: b64,
             };
+          },
+          // A Workspace picture goes to the organization's picture reader like one attached in the chat; a local
+          // model cannot read pictures (VISION_LOCAL_UNSUPPORTED on the chat side).
+          readPicture: (bytes, signal) => {
+            if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token)
+              return Promise.reject(new Error('PICTURE_READ_UNAVAILABLE'));
+            return readPicture(grant, bytes, signal);
           },
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&

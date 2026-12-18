@@ -206,6 +206,7 @@ function StreamingAnswer({
   return text && !raw.includes('<document_draft>') ? (
     <ChatAnswer
       text={text}
+      fromAI
       host={host}
       workspaceId={workspaceId}
       documents={documents}
@@ -1598,10 +1599,11 @@ export function Chat({
                 </small>
               )}
             </div>
-            {/* Help sits here on every page, home included; phones keep it on the mascot button by the composer. */}
+            {/* Help sits here on every page, home included. Phones keep it on the mascot (the ผู้ช่วย tab, or the
+                button by the composer at home), so a task's title keeps the width beside เปิดร่าง. */}
             {(session || (home && !compact)) && (
               <div className="topbar-actions">
-                {!(home && compact) && (
+                {!compact && (
                   <button type="button" className="quiet staff-how" onClick={() => guide.open()}>
                     ถามวิธีใช้
                   </button>

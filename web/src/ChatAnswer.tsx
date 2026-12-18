@@ -3,6 +3,7 @@
 import { lazy, memo, Suspense, type ReactNode } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import type { Host } from './host.ts';
+import { plainCodes } from './plain-codes.ts';
 
 type Props = {
   text: string;
@@ -43,6 +44,7 @@ const openLink = (url: string) => {
 
 export const ChatAnswer = memo(function ChatAnswer({
   text,
+  fromAI = false,
   untrusted = false,
   host,
   workspaceId,
@@ -50,16 +52,19 @@ export const ChatAnswer = memo(function ChatAnswer({
   onPreviewFile,
 }: {
   text: string;
+  /** An AI answer: internal codes it repeated (CONTEXT_LIMIT…) show as plain Thai (plain-codes.ts). */
+  fromAI?: boolean;
   untrusted?: boolean;
   host?: Host;
   workspaceId?: string;
   documents?: readonly DocumentRecord[];
   onPreviewFile?: (fileName: string) => void;
 }) {
+  const shown = fromAI && !untrusted ? plainCodes(text) : text;
   return (
-    <Suspense fallback={<PlainAnswer text={text} />}>
+    <Suspense fallback={<PlainAnswer text={shown} />}>
       <ChatMarkdown
-        text={text}
+        text={shown}
         className="message-body"
         onLink={openLink}
         untrusted={untrusted}
