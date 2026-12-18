@@ -22,6 +22,7 @@ import { skillLibrary } from './skills.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
+import { AiNotes } from './ai-notes.ts';
 import { LearningStore } from './learning.ts';
 import { ProfileStore, runPreferences } from './profiles.ts';
 import { PushService } from './push.ts';
@@ -385,6 +386,13 @@ const server = createGateway({
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
   learning,
+  aiNotes: new AiNotes({
+    dataRoot,
+    ocrUrl,
+    ai: grant,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    reserve: (owner) => runs.reserveDaily(owner, emails.get(owner)),
+  }),
   profiles,
   push,
   onboarding: new OnboardingStore(dataRoot),

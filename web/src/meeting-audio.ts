@@ -46,6 +46,7 @@ type AudioInput = {
   type: string;
   name?: string;
   signal?: AbortSignal;
+  note?: boolean;
   onUpdate?: (job: MeetingJob) => void;
 };
 
@@ -65,6 +66,12 @@ export async function transcribeDictation(host: Host, input: AudioInput): Promis
   return job.text;
 }
 
+export async function transcribeNote(host: Host, input: AudioInput) {
+  const job = await readAudio(host, { ...input, note: true });
+  if (!job.text) throw new ApiError('AUDIO_TRANSCRIPTION_FAILED');
+  return job.text;
+}
+
 async function readAudio(host: Host, input: AudioInput, dictation = false): Promise<MeetingJob> {
   let job = await host.call<MeetingJob>('meeting.start', {
     workspace: input.workspace,
@@ -72,6 +79,7 @@ async function readAudio(host: Host, input: AudioInput, dictation = false): Prom
     type: input.type,
     name: input.name,
     dictation,
+    ...(input.note ? { note: true } : {}),
   });
   input.onUpdate?.(job);
   let misses = 0;

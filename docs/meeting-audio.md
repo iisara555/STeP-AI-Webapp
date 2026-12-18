@@ -65,6 +65,23 @@
    - ใช้ `Permissions-Policy` ตาม template ซึ่งกำหนด `microphone=(self)` ให้หน้าเว็บขอสิทธิ์ไมโครโฟนจากเบราว์เซอร์ได้
    - Gateway รันเป็น uid 1000 ตรงกับตัวถอดเสียง socket (0660) จึงเชื่อมกันได้โดยไม่ต้องเปิดสิทธิ์เพิ่ม
 
+## AI Note บนมือถือและการแยกผู้พูด
+
+เมื่อส่งเสียงด้วย `mode=note` Gateway ใช้คิว โควตาและสิทธิ์ของเจ้าของแบบเดียวกับเสียงประชุม ส่งข้อความพร้อมเวลาให้เจ้าของ
+แล้วลบไฟล์ชั่วคราว โดยไม่สร้างเอกสารในพื้นที่ทำงาน ผู้ใช้แก้ต้นฉบับได้ก่อนสั่งสรุป ระบบตัดคำฟุ่มเฟือยที่แยกเป็นคำ
+เฉพาะสำเนาที่จะสรุป และใช้ privacy gate ก่อนส่งข้อความให้ AI ขององค์กร
+
+การแยกเสียงด้วย [Sherpa ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-speaker-diarization.py)
+เป็นทางเลือก ปิดไว้โดยค่าเริ่มต้น ใช้ CPU ภายในบริการถอดเสียงและเริ่มนับผู้พูดใหม่ทุกไฟล์
+เมื่อผู้ดูแลได้รับอนุมัติให้ติดตั้ง ให้ตรวจสิทธิ์การใช้โมเดลและติดตั้งในโฟลเดอร์ของ Compose ดังนี้
+
+1. วาง `model.onnx` จาก [ชุด segmentation](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2)
+   ที่ `engine/speakers/segmentation.onnx` และวาง [โมเดล 3D-Speaker](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx)
+   ที่ `engine/speakers/embedding.onnx` ตัวอ่านตรวจ SHA-256 ทั้งสองไฟล์ตาม `server/src/meeting-asr/speakers.py`
+2. ตั้ง `STEP_ASR_SPEAKERS=on` ใน `.env` ของบริการเสียง แล้วเรียก `docker compose up -d --build asr`
+3. ลองไฟล์ทดสอบที่มีสองเสียงสลับกันใน AI Note ตรวจเวลาและลำดับผู้พูด เสียงพูดพร้อมกันหรือสั้นมากอาจแยกผิด
+   หากอ่านโมเดลไม่ได้ ระบบจะยังคืนข้อความตามเวลา หากต้องการปิด ตั้งค่าเป็น `off` แล้วเรียก `docker compose up -d asr`
+
 ## ตรวจหลังเปลี่ยน Gateway
 
 - จากบัญชีที่รัน Gateway ตรวจ `curl -fsS --unix-socket "$STEP_ASR_SOCKET" http://asr/health` และจากเว็บที่ลงชื่อแล้วตรวจ

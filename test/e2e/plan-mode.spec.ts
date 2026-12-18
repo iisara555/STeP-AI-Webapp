@@ -36,10 +36,14 @@ test('explicit Plan Mode creates draft plan, allows per-step comment, and approv
   await expect(textbox).toBeVisible({ timeout: 20_000 });
 
   // Toggle Plan Mode ON cleanly and submit a planning prompt.
+  const options = page.getByRole('button', { name: 'ตัวเลือกแชต' });
+  if (await options.isVisible()) await options.click();
   const planToggle = page.getByRole('button', { name: 'วางแผน', exact: true });
   await expect(planToggle).toBeVisible();
   await planToggle.click();
   await expect(planToggle).toHaveAttribute('aria-pressed', 'true');
+  const tools = page.getByRole('dialog', { name: 'ตัวเลือกแชต' });
+  if (await tools.isVisible()) await tools.getByRole('button', { name: 'ปิด', exact: true }).click();
   await expect(page.getByText(/โหมดวางแผน: AI จะร่างแผนเป็นขั้นตอน/)).toBeVisible();
 
   await textbox.fill('วางแผนจัดงานเปิดตัวโครงการนวัตกรรม');

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { request, type Server } from 'node:http';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -158,6 +159,10 @@ const fakeConvert: Converter = async (input, output) => {
   await writeFile(output, bytes);
 };
 
+function asrSocket(dir: string) {
+  return process.platform === 'win32' ? '\\\\.\\pipe\\step-note-' + randomUUID() : join(dir, 'asr.sock');
+}
+
 async function withService(
   fn: (g: {
     call: (who: string, path: string, init?: RequestInit) => Promise<Response>;
@@ -169,11 +174,17 @@ async function withService(
     release: () => void;
     meetingAudio: MeetingAudioService;
   }) => Promise<void>,
-  options: { minutesPerDay?: number; hold?: boolean; read?: Reader; queueLimit?: number } = {},
+  options: {
+    minutesPerDay?: number;
+    hold?: boolean;
+    read?: Reader;
+    queueLimit?: number;
+    speakers?: () => Promise<unknown>;
+  } = {},
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-meeting-'));
   const asrWork = await mkdtemp(join(tmpdir(), 'step-asr-'));
-  const socket = join(dataRoot, 'asr.sock');
+  const socket = asrSocket(dataRoot);
   const pieces: number[] = [];
   let release = () => {};
   const held = options.hold ? new Promise<void>((done) => (release = done)) : Promise.resolve();
@@ -184,7 +195,13 @@ async function withService(
       pieces.push(wavs.length);
       return wavs.map((w, i) => `ข้อความ ${i + 1} (${Math.round((w.length - 44) / 32000)} วินาที)`);
     });
-  const asr: Server = asrServer({ read, convert: fakeConvert, workDir: asrWork, batch: 2 });
+  const asr: Server = asrServer({
+    read,
+    convert: fakeConvert,
+    workDir: asrWork,
+    batch: 2,
+    speakers: options.speakers,
+  });
   await new Promise<void>((done) => asr.listen(socket, done));
   const runtime = heldDriver();
   const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
@@ -325,6 +342,34 @@ test('a picked audio file keeps its own name for the transcript', async () => {
     );
     assert.equal(done.file.name, 'ประชุมทีม 5 ธ.ค. (ถอดเสียง).md');
   });
+});
+
+test('AI Note returns timestamped speaker turns privately and removes the audio', async () => {
+  await withService(
+    async ({ call, send, workspace, dataRoot, audit }) => {
+      const ws = await workspace('alice');
+      const start = await send('alice', ws, wavOf(tones([[2, true]])), 'type=audio%2Fwav&mode=note');
+      assert.equal(start.status, 202);
+      const job = await start.json();
+      const url = '/api/meeting-audio/' + job.id;
+      const done = await until(
+        async () => (await call('alice', url)).json(),
+        (current) => current.status !== 'queued' && current.status !== 'running',
+      );
+      assert.equal(done.status, 'done');
+      assert.match(done.text, /\[00:00\] ผู้พูด 1[\s\S]+\[00:01\] ผู้พูด 2/);
+      assert.equal(done.file, undefined);
+      assert.equal((await call('bob', url)).status, 404);
+      assert.deepEqual(await readdir(join(dataRoot, 'meeting-audio')), []);
+      assert.doesNotMatch(JSON.stringify(audit), /ข้อความ 1/);
+    },
+    {
+      speakers: async () => [
+        [0, 16000, 1],
+        [16000, 32000, 2],
+      ],
+    },
+  );
 });
 
 test('chat dictation returns text only to its owner and removes the recording', async () => {
@@ -567,7 +612,7 @@ test('the transcriber refuses a second recording while reading one, and one too 
     workDir: work,
     maxBytes: 4 * 1024 * 1024,
   });
-  const socket = join(work, 'asr.sock');
+  const socket = asrSocket(work);
   await new Promise<void>((done) => asr.listen(socket, done));
   const post = (bytes: Uint8Array) =>
     new Promise<{ status: number; body: string }>((resolve, reject) => {

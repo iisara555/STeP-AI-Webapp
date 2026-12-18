@@ -1297,6 +1297,25 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
             );
           }
+          case 'aiNote.list':
+            return request('GET', '/api/ai-notes');
+          case 'aiNote.get':
+            return request('GET', '/api/ai-notes/' + encodeURIComponent(String(input.id)));
+          case 'aiNote.save':
+            return request('POST', '/api/ai-notes', input);
+          case 'aiNote.remove':
+            return request(
+              'DELETE',
+              '/api/ai-notes/' + encodeURIComponent(String(input.id)) + '/' + Number(input.revision),
+            );
+          case 'aiNote.analyze':
+            return request('POST', '/api/ai-notes/analyze', input, 130000);
+          case 'aiNote.captions':
+            return request('POST', '/api/ai-notes/captions', input, 25000);
+          case 'aiNote.extract': {
+            if (!(input.file instanceof Blob)) throw new ApiError('FILE_UNSUPPORTED');
+            return (await gatewayFetch('POST', '/api/ai-notes/extract', { file: input.file }, 210000)).json();
+          }
           case 'meeting.status':
             return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
           case 'meeting.start': {
@@ -1309,6 +1328,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const query = new URLSearchParams({ type: String(input.type ?? '').slice(0, 100) });
             if (input.name) query.set('name', String(input.name).slice(0, 400));
             if (input.dictation === true) query.set('mode', 'dictation');
+            else if (input.note === true) query.set('mode', 'note');
             const response = await gatewayFetch(
               'POST',
               `/api/workspaces/${workspaceId}/meeting-audio?${query}`,

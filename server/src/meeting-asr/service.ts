@@ -191,6 +191,49 @@ function clock(seconds: number) {
     : `${p(Math.floor(s / 60))}:${p(s % 60)}`;
 }
 
+type NotePiece = { start: number; end: number; speaker?: number };
+
+// Split existing ASR windows only at changes of voice. Preserve every sample including gaps
+// and never duplicate overlapping speech or infer a person's name from the transcript.
+export function speakerPieces(windows: NotePiece[], turns: unknown): NotePiece[] {
+  if (
+    !Array.isArray(turns) ||
+    !turns.length ||
+    turns.length > 15000 ||
+    !turns.every(
+      (t) =>
+        Array.isArray(t) &&
+        t.length === 3 &&
+        t.every(Number.isSafeInteger) &&
+        t[0] >= 0 &&
+        t[1] > t[0] &&
+        t[2] >= 1,
+    )
+  )
+    return windows;
+  const changes: { at: number; id: number }[] = [];
+  let last = 0;
+  for (const [start, end, id] of turns) {
+    const prev = changes.at(-1);
+    if (!prev || prev.id !== id) changes.push({ at: prev ? Math.round((start + last) / 2) : 0, id });
+    last = Math.max(last, end);
+  }
+  const out: NotePiece[] = [];
+  let i = 0;
+  for (const window of windows) {
+    let begin = window.start;
+    while (i + 1 < changes.length && changes[i + 1].at <= begin) i++;
+    while (i + 1 < changes.length && changes[i + 1].at < window.end) {
+      const at = changes[i + 1].at;
+      if (at > begin) out.push({ start: begin, end: at, speaker: changes[i].id });
+      begin = Math.max(begin, at);
+      i++;
+    }
+    out.push({ start: begin, end: window.end, speaker: changes[i].id });
+  }
+  return out;
+}
+
 /** Desktop's transcript shape: paragraphs that start with `[mm:ss]`, a new one about every 2 minutes. */
 export function joinTranscript(pieces: { start: number; text: string }[]): string {
   const paragraphs: { start: number; texts: string[] }[] = [];
@@ -255,6 +298,7 @@ export function asrServer(options: {
   read: Reader;
   convert?: Converter;
   workDir: string;
+  speakers?: (wav: string, signal: AbortSignal) => Promise<unknown>;
   maxBytes?: number;
   batch?: number;
   model?: string;
@@ -308,11 +352,16 @@ export function asrServer(options: {
         await convert(input, output, MAX_AUDIO_SECONDS + 1, controller.signal);
         await rm(input, { force: true });
         const all = pcmOf(await readFile(output));
-        await rm(output, { force: true });
         if (!all) throw new Error('AUDIO_FORMAT_INVALID');
         const truncated = all.length > MAX_AUDIO_SECONDS * RATE;
         const samples = truncated ? all.subarray(0, MAX_AUDIO_SECONDS * RATE) : all;
-        const segments = segmentsOf(samples).filter((s) => !s.silent);
+        let segments: NotePiece[] = segmentsOf(samples).filter((s) => !s.silent);
+        if (segments.length && req.headers['x-step-note'] === '1' && options.speakers && !truncated) {
+          const turns = await options.speakers(output, controller.signal).catch(() => null);
+          controller.signal.throwIfAborted();
+          segments = speakerPieces(segments, turns);
+        }
+        await rm(output, { force: true });
         if (!segments.length) throw new Error('AUDIO_EMPTY');
         const batches = Math.ceil(segments.length / batch);
         const texts: string[] = [];
@@ -332,7 +381,16 @@ export function asrServer(options: {
             percent: Math.round(((b + 1) / batches) * 100),
           });
         }
-        const transcript = joinTranscript(segments.map((s, i) => ({ start: s.start, text: texts[i] })));
+        const transcript = segments[0].speaker
+          ? segments
+              .map((s, i) =>
+                texts[i].trim()
+                  ? '[' + clock(s.start / RATE) + '] ผู้พูด ' + s.speaker + '\n' + texts[i].trim()
+                  : '',
+              )
+              .filter(Boolean)
+              .join('\n\n')
+          : joinTranscript(segments.map((s, i) => ({ start: s.start, text: texts[i] })));
         if (!transcript) throw new Error('AUDIO_TRANSCRIPTION_FAILED');
         line({ type: 'done', transcript, durationSec: Math.round(samples.length / RATE), truncated });
       } catch (error) {
