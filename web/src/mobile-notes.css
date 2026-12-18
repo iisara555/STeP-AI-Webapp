@@ -116,13 +116,6 @@
   max-width: none;
   box-shadow: none;
 }
-.modal.assistant-modal .mobile-guide {
-  min-height: 44px;
-  float: right;
-  position: relative;
-  z-index: 1;
-  margin: 0 0 6px 8px;
-}
 .notes-inner {
   overflow: auto;
   overscroll-behavior: contain;
