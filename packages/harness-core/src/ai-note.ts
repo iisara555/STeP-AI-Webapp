@@ -63,9 +63,13 @@ export function youtubeId(value: string) {
 
 // Keep timestamps and names. Never strip syllables from words such as อ่าน and อ่าง.
 export function cleanSpeech(value: string) {
-  return value
-    .replace(/(^|[\s,])(?:เอ่อ+|อ่า+|อืม+|uh+|um+)(?=$|[\s,.!?])/giu, '$1')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/^ +| +$/gm, '')
-    .trim();
+  return (
+    value
+      .replace(/(^|[\s,])(?:เอ่อ+|อ่า+|อืม+|เอิ่ม+|uh+|um+)(?=$|[\s,.!?])/giu, '$1')
+      // Thai ASR often joins a hesitation to the next word. Limit this to clear sentence starts.
+      .replace(/(^|[\s,])(?:เอ่อ+|อ่า+|อืม+|เอิ่ม+)(?=วันนี้|เราจะ|ขอให้|ช่วย|ครับ|ค่ะ|ผมจะ|เดี๋ยว)/gu, '$1')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/^ +| +$/gm, '')
+      .trim()
+  );
 }

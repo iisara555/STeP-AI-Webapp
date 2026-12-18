@@ -84,6 +84,7 @@ test('speaker fallback and filler cleanup preserve Thai words, English and times
     ],
   );
   assert.equal(cleanSpeech('[00:01] เอ่อ อ่า อ่าน roadmap um อ่าง'), '[00:01] อ่าน roadmap อ่าง');
+  assert.equal(cleanSpeech('เอ่อวันนี้ อ่าช่วยอ่านอีเมล น้ำเอ่อล้น'), 'วันนี้ ช่วยอ่านอีเมล น้ำเอ่อล้น');
 });
 test('public captions handle nested track names and never follow a foreign or mismatched URL', async () => {
   const id = 'video123456';

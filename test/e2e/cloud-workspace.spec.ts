@@ -1398,17 +1398,26 @@ test(
     await page.goto(APP);
     const google = page.getByRole('checkbox', { name: /อ่าน Google/ });
     await expect(google).toHaveCount(0);
-    const model = page.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
+    const options = page.getByRole('button', { name: 'ตัวเลือกแชต' });
+    const tools = page.getByRole('dialog', { name: 'ตัวเลือกแชต' });
+    const close = tools.getByRole('button', { name: 'ปิด', exact: true });
+    await options.click();
+    await expect(google).toHaveCount(0);
+    const model = tools.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
     await expect(model).toHaveValue('organization');
     await model.selectOption('local');
+    await close.click();
     const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
     await text.fill('วันนี้มีประชุมไหม');
     await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
     await expect.poll(() => sent.slice()).toEqual([{ text: 'วันนี้มีประชุมไหม', aiSource: 'local' }]);
     await expect(text).toHaveValue('');
     await expect(google).toHaveCount(0);
+    await options.click();
+    await expect(google).toHaveCount(0);
     await expect(model).toHaveValue('local');
     await model.selectOption('organization');
+    await close.click();
     await text.fill('แล้วพรุ่งนี้ล่ะ');
     await text.press('Enter');
     await expect
