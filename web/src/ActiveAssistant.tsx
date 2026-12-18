@@ -1,4 +1,4 @@
-import { RefreshCw, SlidersHorizontal, ChevronLeft } from './icons.tsx';
+import { RefreshCw, SlidersHorizontal, ChevronLeft, CircleHelp } from './icons.tsx';
 import { localTime } from './assistant-priorities.ts';
 import { WorkAdvice, type WorkContext } from './assistant-work-view.tsx';
 import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
@@ -357,6 +357,7 @@ export function ActiveAssistantCard({
   update,
   onDraft,
   onRun,
+  onHelp,
 }: {
   work: WorkContext;
   readMeeting: HomeAssistant['read'];
@@ -366,6 +367,8 @@ export function ActiveAssistantCard({
   update: ReturnType<typeof useActiveAssistant>['update'];
   onDraft: (text: string) => void;
   onRun?: (prompt: string, title?: string) => void;
+  /** Phones: the how-to guide sits with the other header icons instead of floating over the inbox. */
+  onHelp?: () => void;
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const [followTitle, setFollowTitle] = useState('');
@@ -658,6 +661,17 @@ export function ActiveAssistantCard({
               ) : (
                 <SlidersHorizontal size={18} aria-hidden="true" />
               )}
+            </button>
+          )}
+          {onHelp && (
+            <button
+              type="button"
+              className="quiet inbox-icon"
+              title={'ถามวิธีใช้'}
+              aria-label={'ถามวิธีใช้'}
+              onClick={onHelp}
+            >
+              <CircleHelp size={18} aria-hidden="true" />
             </button>
           )}
           {!state.enabled && state.available && (
