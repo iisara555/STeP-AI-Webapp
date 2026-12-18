@@ -101,6 +101,17 @@
   border-color: var(--zone-line-strong);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
+/* The dark border above must not hide where the person is typing, a drop, or plan mode. Typing gets a light
+   line, as light mode gets a dark one; yellow stays for plan mode. */
+:root[data-theme='dark'] .composer:focus-within {
+  border-color: var(--muted);
+}
+:root[data-theme='dark'] .composer.composer-drop-active {
+  border-color: var(--focus);
+}
+:root[data-theme='dark'] .composer.composer-plan-mode {
+  border-color: var(--accent);
+}
 
 :root[data-theme='dark'] .message.user .message-body {
   background: #181c25;
@@ -116,6 +127,10 @@
 :root[data-theme='dark'] .chat-notes-panel {
   background: var(--zone-elevated);
   border-color: var(--zone-line-strong);
+}
+/* Settings sections are flat, divided by a rule, as in light mode: no raised panel without padding. */
+:root[data-theme='dark'] .settings-card {
+  background: transparent;
 }
 
 :root[data-theme='dark'] .mobile-bar {
@@ -170,6 +185,17 @@
     border-color: var(--zone-line-strong);
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   }
+  /* The dark border above must not hide where the person is typing, a drop, or plan mode. Typing gets a light
+     line, as light mode gets a dark one; yellow stays for plan mode. */
+  :root[data-theme='system'] .composer:focus-within {
+    border-color: var(--muted);
+  }
+  :root[data-theme='system'] .composer.composer-drop-active {
+    border-color: var(--focus);
+  }
+  :root[data-theme='system'] .composer.composer-plan-mode {
+    border-color: var(--accent);
+  }
 
   :root[data-theme='system'] .message.user .message-body {
     background: #181c25;
@@ -185,6 +211,10 @@
   :root[data-theme='system'] .chat-notes-panel {
     background: var(--zone-elevated);
     border-color: var(--zone-line-strong);
+  }
+  /* Settings sections are flat, divided by a rule, as in light mode: no raised panel without padding. */
+  :root[data-theme='system'] .settings-card {
+    background: transparent;
   }
 
   :root[data-theme='system'] .mobile-bar {

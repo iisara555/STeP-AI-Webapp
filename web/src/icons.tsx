@@ -35,6 +35,7 @@ import {
   History as StillHistory,
   Image as StillImage,
   Info as StillInfo,
+  CircleHelp as StillCircleHelp,
   Lightbulb as StillLightbulb,
   Link2 as StillLink2,
   ListChecks as StillListChecks,
@@ -182,6 +183,7 @@ export const Heading2 = /* @__PURE__ */ animated(StillHeading2, 'Heading2', 'pul
 export const History = /* @__PURE__ */ animated(StillHistory, 'History', 'refresh');
 export const Image = /* @__PURE__ */ animated(StillImage, 'Image', 'document');
 export const Info = /* @__PURE__ */ animated(StillInfo, 'Info', 'pulse');
+export const CircleHelp = /* @__PURE__ */ animated(StillCircleHelp, 'CircleHelp', 'pulse');
 export const Lightbulb = /* @__PURE__ */ animated(StillLightbulb, 'Lightbulb', 'pulse');
 export const Link2 = /* @__PURE__ */ animated(StillLink2, 'Link2', 'turn');
 export const List = /* @__PURE__ */ animated(StillList, 'List', 'pulse');

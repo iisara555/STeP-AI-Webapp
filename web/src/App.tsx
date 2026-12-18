@@ -1291,19 +1291,15 @@ export function App() {
       {mobileGuide.panel}
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
-          {isNarrow && (
-            <button
-              type="button"
-              className="quiet mobile-guide"
-              onClick={() => {
-                setAssistantOpen(false);
-                mobileGuide.open();
-              }}
-            >
-              ถามวิธีใช้
-            </button>
-          )}
           <ActiveAssistantCard
+            onHelp={
+              isNarrow
+                ? () => {
+                    setAssistantOpen(false);
+                    mobileGuide.open();
+                  }
+                : undefined
+            }
             work={{
               scope: JSON.stringify(assistantScope),
               tasks: ownTasks(sessions, assistantScope),

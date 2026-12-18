@@ -405,7 +405,7 @@ export function Sidebar({
         <Avatar id={profile.avatar} picture={profile.picture} fallback={profile.initial} />
         <div>
           <strong>{profile.name}</strong>
-          <small>{profile.detail}</small>
+          <small title={profile.detail}>{profile.detail}</small>
         </div>
         {pageAvailable('settings') && (
           <button
