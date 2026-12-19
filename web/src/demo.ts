@@ -657,9 +657,26 @@ export function demoHost(): Host {
             const fileName = `generated-image-demo-${demoImagesUsed}.png`;
             const bin = Uint8Array.from(atob(syntheticPngB64), (ch) => ch.charCodeAt(0));
             const blob = new Blob([bin], { type: 'image/png' });
-            files[
-              `${typeof p.workspaceId === 'string' && p.workspaceId ? p.workspaceId : workspace}/${fileName}`
-            ] = blob;
+            const objPath = `${typeof p.workspaceId === 'string' && p.workspaceId ? p.workspaceId : workspace}/${fileName}`;
+            files[objPath] = blob;
+            data.documents.unshift({
+              id: crypto.randomUUID(),
+              tenant_id: tenant,
+              owner_id: user,
+              workspace_id: typeof p.workspaceId === 'string' && p.workspaceId ? p.workspaceId : null,
+              visibility: 'private',
+              name: fileName,
+              mime: 'image/png',
+              bytes: blob.size,
+              derived_from: null,
+              source_kind: 'upload',
+              drive_file_id: null,
+              object_path: objPath,
+              status: 'ready',
+              extracted_text: '',
+              error_code: null,
+              created_at: new Date().toISOString(),
+            });
             return {
               model: typeof p.model === 'string' && p.model ? p.model : 'step-image',
               mime: 'image/png',

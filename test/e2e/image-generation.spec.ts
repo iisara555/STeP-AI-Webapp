@@ -31,13 +31,40 @@ test('Media Studio lists image model, shows quota, generates image via AI, and s
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole('button', { name: 'ดาวน์โหลดภาพ' })).toBeVisible();
   await expect(page.locator('.media-preview.generated')).toContainText(
-    'บันทึกเป็น generated-image-demo-2.png',
+    'เก็บไว้ในหน้า เอกสาร แล้ว · generated-image-demo-2.png',
   );
 
   if (SHOT_DIR) {
     await page.screenshot({
       path: `${SHOT_DIR}/${isMobile ? 'media-studio-generate-mobile.png' : 'media-studio-generate-desktop.png'}`,
       fullPage: false,
+    });
+  }
+
+  // A second picture keeps the first one in view below, so nothing made earlier goes missing.
+  await page.getByRole('button', { name: 'ดูโครงวางตัวอย่าง' }).click();
+  await page.getByRole('button', { name: 'สร้างภาพด้วย AI' }).click();
+  await expect(page.locator('.media-preview.generated')).toContainText('generated-image-demo-3.png');
+  const recent = page.getByRole('region', { name: 'ภาพที่สร้างไว้' });
+  await expect(
+    recent.getByRole('button', { name: 'ดูภาพ generated-image-demo-2.png ในเอกสาร' }),
+  ).toBeVisible();
+
+  if (SHOT_DIR) {
+    await recent.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: `${SHOT_DIR}/${isMobile ? 'media-studio-recent-mobile.png' : 'media-studio-recent-desktop.png'}`,
+      fullPage: !isMobile,
+    });
+  }
+
+  // "ดูในเอกสาร" opens the picture in เอกสาร.
+  await page.getByRole('button', { name: 'ดูในเอกสาร' }).click();
+  await expect(page.getByRole('heading', { name: 'เอกสาร', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'ดูไฟล์ generated-image-demo-3.png' })).toBeVisible();
+  if (SHOT_DIR) {
+    await page.screenshot({
+      path: `${SHOT_DIR}/${isMobile ? 'media-studio-open-documents-mobile.png' : 'media-studio-open-documents-desktop.png'}`,
     });
   }
 });

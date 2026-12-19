@@ -52,6 +52,7 @@ async function withGateway(
   skills?: SkillLibrary,
   receipts?: { ocrUrl: string; aiUrl: string },
   googleFetch?: typeof fetch,
+  organizationAiUrl?: string,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-web-gateway-'));
   const runtime = heldDriver();
@@ -85,6 +86,15 @@ async function withGateway(
     : undefined;
   const server = createGateway({
     ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
+    ...(organizationAiUrl
+      ? {
+          organizationAi: {
+            baseUrl: `${organizationAiUrl}/v1`,
+            model: 'step-chat',
+            userToken: () => 'synthetic',
+          },
+        }
+      : {}),
     manager,
     runs,
     schedules,
@@ -474,6 +484,46 @@ async function serve(handler: (body: Buffer, url: string) => unknown): Promise<[
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   return [server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`];
 }
+
+test('a picture made in สื่อภายใน with no Workspace open is kept in เอกสาร (home Workspace)', async () => {
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGP4z8CAFWBifMRAEQEAP8gECfQ3l9MAAAAASUVORK5CYII=';
+  const asked: string[] = [];
+  const [ai, aiUrl] = await serve((_body, url) => {
+    asked.push(url);
+    return { model: 'step-image', data: [{ b64_json: png }] };
+  });
+  try {
+    await withGateway(
+      async ({ host: make }) => {
+        const host = make();
+        const image = await host.call<{ fileName?: string; workspaceId?: string; dataUrl: string }>(
+          'images.generate',
+          { prompt: 'ภาพประกอบมินิมอลโทนเหลือง' },
+        );
+        assert.deepEqual(asked, ['/v1/images']);
+        assert.match(image.fileName ?? '', /^generated-image-.+\.png$/, 'saved even with no Workspace open');
+        assert.match(image.workspaceId ?? '', /^ws_/);
+        const docs = (await host.call<Snapshot>('snapshot')).documents;
+        const kept = docs.find((d: DocumentRecord) => d.name === image.fileName);
+        assert.ok(kept, 'the picture is listed in เอกสาร');
+        assert.equal(
+          kept.workspace_id,
+          null,
+          'in the home Workspace, which เอกสาร shows with no Workspace open',
+        );
+        assert.equal((await host.download(kept.object_path!)).size > 0, true);
+      },
+      undefined,
+      undefined,
+      undefined,
+      aiUrl,
+    );
+  } finally {
+    ai.closeAllConnections();
+    await new Promise((done) => ai.close(done));
+  }
+});
 
 test('the receipt page checks a receipt through the Gateway: prepared copy, reading, history and review', async () => {
   const sent: Buffer[] = [];
