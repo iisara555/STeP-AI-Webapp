@@ -1094,8 +1094,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('PUT', '/api/admin/openrouter', { model: input.model });
           case 'images.models':
             return request('GET', '/api/images/models');
-          case 'images.generate':
-            return request(
+          case 'images.generate': {
+            // With no Workspace open, the picture goes to the personal one that เอกสาร shows, so it is never lost.
+            const workspaceId =
+              typeof input.workspaceId === 'string' && input.workspaceId
+                ? input.workspaceId
+                : await homeWorkspace();
+            const image = await request<Record<string, unknown>>(
               'POST',
               '/api/images/generate',
               {
@@ -1104,12 +1109,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(typeof input.aspectRatio === 'string' && input.aspectRatio
                   ? { aspectRatio: input.aspectRatio }
                   : {}),
-                ...(typeof input.workspaceId === 'string' && input.workspaceId
-                  ? { workspaceId: input.workspaceId }
-                  : {}),
+                workspaceId,
               },
               125_000,
             );
+            return { ...image, workspaceId };
+          }
           case 'cloud.adminUsage': {
             const params = new URLSearchParams();
             if (typeof input.month === 'string' && input.month) params.set('month', input.month);
