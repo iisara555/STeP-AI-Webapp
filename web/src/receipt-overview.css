@@ -28,60 +28,183 @@
   font-weight: 400;
   color: var(--muted);
 }
-.receipt-overview header > strong {
-  max-width: 46%;
-  line-height: 1.3;
-  font-size: 1.7rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.receipt-review-status summary,
 .receipt-fold > summary {
   display: flex;
   align-items: center;
   gap: 10px;
   cursor: pointer;
-  min-height: 44px;
   list-style: none;
 }
-.receipt-review-status summary::-webkit-details-marker,
 .receipt-fold > summary::-webkit-details-marker {
   display: none;
 }
-.receipt-review-status summary {
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-.receipt-review-status summary b {
-  font:
-    700 11px/1.6 system-ui,
-    sans-serif;
-  background: #fff0bf;
-  color: #714600;
-  border-radius: 7px;
-  padding: 4px 9px;
-}
-.receipt-review-status summary svg,
 .receipt-fold > summary svg {
   flex-shrink: 0;
 }
-.receipt-review-status[open] summary svg {
-  transform: rotate(90deg);
+.receipt-inspect .receipt-overview > header {
+  align-items: center;
+  margin: 0 0 21px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
 }
-.receipt-review-status p {
-  font-size: var(--text-sm);
-  margin: 6px 0 14px;
-}
-.receipt-questions {
-  margin: 17px 0 8px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.receipt-questions h3 {
+.receipt-inspect .receipt-overview h2 {
   font-size: 1.08rem;
+  line-height: 1.5;
+}
+.receipt-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
   font-weight: 600;
-  margin: 0 0 6px;
+  line-height: 1.5;
+  color: #804600;
+  background: #fff0d7;
+  padding: 6px 12px;
+  border-radius: 20px;
+}
+.receipt-overview .receipt-outcome {
+  margin: 14px 0 4px;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.receipt-reason,
+.receipt-review-status p,
+.receipt-review-status blockquote {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+.receipt-review-status blockquote {
+  margin: 10px 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--line);
+}
+.receipt-total {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  background: color-mix(in srgb, var(--muted) 8%, var(--paper));
+  border-radius: 15px;
+  margin: 18px 0 14px;
+  padding: 15px 17px;
+}
+.receipt-total > div {
+  min-width: 0;
+}
+.receipt-total small {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.receipt-total strong {
+  display: block;
+  font-weight: 600;
+  line-height: 1.4;
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}
+.receipt-total button,
+.receipt-review-status .receipt-ask {
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--line);
+  min-height: 42px;
+  padding: 8px 12px;
+  gap: 6px;
+  font-size: var(--text-sm);
+  border-radius: 10px;
+}
+.receipt-review-status .receipt-ask {
+  margin: 0 0 10px;
+}
+.receipt-edit-dialog textarea {
+  width: 100%;
+  padding: 12px;
+  font: inherit;
+  line-height: 1.55;
+  resize: vertical;
+  min-height: 140px;
+  max-height: 44vh;
+}
+.receipt-edit-dialog [role='status'] {
+  margin-top: 6px;
+  font-size: var(--text-sm);
+}
+.receipt-overview button.receipt-next {
+  background: var(--accent);
+  color: var(--on-accent);
+  width: 100%;
+  min-height: 50px;
+  height: auto;
+  border: 0;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+  gap: 9px;
+  font-weight: 600;
+  font-size: 1rem;
+  padding: 12px 15px;
+  line-height: 1.5;
+  text-align: center;
+  margin-bottom: 22px;
+}
+.receipt-overview button.receipt-next:hover {
+  background: var(--accent);
+  filter: brightness(0.96);
+}
+.receipt-overview button.receipt-next svg {
+  flex: none;
+  background: none;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  color: inherit;
+}
+.receipt-overview .receipt-next > span {
+  flex: initial;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.receipt-next small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.receipt-overview .receipt-fold,
+.receipt-inspect .receipt-overview + .receipt-fold {
+  margin-top: 0;
+}
+.receipt-review-status .receipt-fold[open] {
+  padding-bottom: 10px;
+}
+@media (min-width: 981px) {
+  .receipt-grid.receipt-inspect {
+    grid-template-columns: minmax(320px, 1fr) minmax(220px, 1.05fr);
+  }
+  .receipt-grid.receipt-inspect .receipt-form {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .receipt-grid.receipt-inspect .receipt-source {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@media (max-width: 980px) {
+  .receipt-grid.receipt-inspect .receipt-form {
+    grid-row: 1;
+  }
 }
 .receipt-overview .receipt-question {
   background: none;
@@ -103,14 +226,14 @@
   box-shadow: none;
   height: auto;
 }
-.receipt-question > svg:first-child {
+.receipt-questions .receipt-question > svg:first-child {
   width: 40px;
   height: 40px;
   padding: 10px;
   border-radius: 50%;
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
-.receipt-question > span {
+.receipt-questions .receipt-question > span {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -121,7 +244,7 @@
   display: block;
 }
 .receipt-question strong + span,
-.receipt-question > svg:last-child {
+.receipt-questions .receipt-question > svg:last-child {
   color: var(--muted);
 }
 .receipt-question:hover,
@@ -186,20 +309,9 @@
   .receipt-overview header h2 {
     font-size: 1.16rem;
   }
-  .receipt-overview header > strong {
-    font-size: 1.3rem;
-  }
   .receipt-overview header span,
   .receipt-overview header small {
     font-size: 0.8rem;
-  }
-  .receipt-review-status summary {
-    gap: 7px;
-    font-size: 0.81rem;
-  }
-  .receipt-questions {
-    margin-top: 10px;
-    padding-top: 14px;
   }
   .receipt-overview .receipt-question {
     padding-block: 12px;

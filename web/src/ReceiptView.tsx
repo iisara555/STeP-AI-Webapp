@@ -132,6 +132,20 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const document = current?.document || null;
   const result = current?.result || null;
   const reviewing = current?.phase === 'done' && Boolean(result);
+  const allFields = useRef<HTMLDetailsElement>(null);
+  const showFields = () => {
+    if (!allFields.current) return;
+    allFields.current.open = true;
+    allFields.current.querySelector('summary')?.focus({ preventScroll: true });
+    allFields.current.scrollIntoView({ block: 'start' });
+  };
+  const downloadOriginal = document?.object_path
+    ? () =>
+        void host
+          .download(document.object_path!)
+          .then((blob) => saveBlob(blob, document.name))
+          .catch(fail)
+    : undefined;
   const editField = (index: number, value: string) => {
     if (result)
       editResult({ ...result, checks: result.checks.map((c, n) => (n === index ? { ...c, value } : c)) });
@@ -767,12 +781,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                       className="icon-button"
                       aria-label="ดาวน์โหลดต้นฉบับ"
                       title="ดาวน์โหลดต้นฉบับ"
-                      onClick={() =>
-                        void host
-                          .download(document.object_path!)
-                          .then((blob) => saveBlob(blob, document.name))
-                          .catch(fail)
-                      }
+                      onClick={downloadOriginal}
                     >
                       <Download size={16} />
                     </button>
@@ -862,15 +871,17 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 preview={preview}
                 rotation={current.rotation}
                 result={result}
+                original={(current.run?.result as { receipt?: ReceiptResult } | null)?.receipt}
                 onEdit={editField}
+                onShowFields={showFields}
+                onDownload={downloadOriginal}
               />
-              {readingInfo && <p className="muted small">{receiptReadingLabel(readingInfo)}</p>}
               {result.warnings.map((warning, i) => (
                 <p className="warning-note" key={i}>
                   {warning}
                 </p>
               ))}
-              <details className="receipt-fold receipt-all-fields">
+              <details ref={allFields} className="receipt-fold receipt-all-fields">
                 <summary>
                   <ListChecks size={18} />
                   ดูข้อมูลทั้งหมด<small>{result.checks.length + 1} รายการ</small>
@@ -887,6 +898,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                     </button>
                   </div>
 
+                  {readingInfo && <p className="muted small">{receiptReadingLabel(readingInfo)}</p>}
                   <select
                     aria-label="ประเภทใบเสร็จ"
                     value={result.document_type}

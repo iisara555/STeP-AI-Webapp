@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import type { Memory, Snapshot } from '../../packages/harness-core/src/contracts.ts';
+import type { Memory, Snapshot, ReceiptResult } from '../../packages/harness-core/src/contracts.ts';
 
 type AuditState = {
   reads: number;
@@ -7,7 +7,7 @@ type AuditState = {
   saves: Record<string, unknown>[];
   errors: string[];
   memories: Memory[];
-  complete?: () => void;
+  complete?: (fixture?: ReceiptResult) => void;
   finishReview?: () => void;
 };
 type AuditWindow = typeof window & { auditRegression: AuditState };
@@ -117,12 +117,12 @@ async function mountAudit(
             state.reads++;
             if (state.reads === 1 || firstError === 'ACCESS_DENIED') throw new ApiError(firstError);
             return new Promise((resolve) => {
-              state.complete = () =>
+              state.complete = (fixture) =>
                 resolve({
                   ...run,
                   status: 'completed',
                   result: {
-                    receipt: {
+                    receipt: fixture ?? {
                       document_type: 'general_receipt',
                       complete: 'uncertain',
                       signature: 'uncertain',
@@ -249,6 +249,76 @@ test('receipt overview stays in review when an edit races a save', async ({ page
   await expect(save).toBeDisabled();
   await expect(summary).toContainText('REVIEW');
   await expect(summary).toContainText('ข้อมูลสมมติ');
+  verifyLocal();
+});
+
+test('receipt with complete extraction offers a local Finance draft, never approval', async ({ page }) => {
+  const verifyLocal = await mountAudit(page, 'receipt');
+  await startReceipt(page);
+  await page.clock.fastForward(15000);
+  await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
+  await page.evaluate(() =>
+    (window as AuditWindow).auditRegression.complete!({
+      document_type: 'general_receipt',
+      complete: 'complete',
+      signature: 'present',
+      warnings: [],
+      next_steps: [],
+      checks: [
+        { field: 'ชื่อผู้ขาย', value: 'ร้านตัวอย่าง', status: 'found', evidence: null },
+        { field: 'ยอดรวม', value: '1,290.00', status: 'found', evidence: null },
+      ],
+    }),
+  );
+  const summary = page.locator('.receipt-overview');
+  await expect(summary.locator('.receipt-verdict')).toContainText('REVIEW');
+  await expect(summary.locator('.receipt-outcome')).toHaveText('ยังยืนยันสิทธิ์เบิกไม่ได้');
+  const form = await page.locator('.receipt-form').boundingBox();
+  const source = await page.locator('.receipt-source').boundingBox();
+  if (!form || !source) throw new Error('Missing receipt panes');
+  if ((page.viewportSize()?.width || 0) > 980) expect(form.x + form.width).toBeLessThanOrEqual(source.x);
+  else expect(form.y + form.height).toBeLessThanOrEqual(source.y);
+  await summary.getByRole('button', { name: 'ร่างคำถามถึงการเงิน' }).click();
+  const draft = page.getByRole('dialog').getByRole('textbox');
+  await expect(draft).toHaveValue(/ร้านตัวอย่าง.*1,290\.00/);
+  await draft.fill('ตัวอย่างคำถาม');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as AuditWindow).auditRegression.saves)).toHaveLength(0);
+  verifyLocal();
+});
+
+test('receipt flags a mismatch first, retains evidence and focuses the next item after an edit', async ({
+  page,
+}) => {
+  const verifyLocal = await mountAudit(page, 'receipt');
+  await startReceipt(page);
+  await page.clock.fastForward(15000);
+  await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
+  await page.evaluate(() =>
+    (window as AuditWindow).auditRegression.complete!({
+      document_type: 'general_receipt',
+      complete: 'uncertain',
+      signature: 'uncertain',
+      warnings: [],
+      next_steps: [],
+      checks: [
+        { field: 'วันที่', value: null, status: 'uncertain', evidence: null },
+        { field: 'ยอดรวม', value: '1,920', status: 'mismatch', evidence: 'ยอดจากต้นฉบับตัวอย่าง' },
+      ],
+    }),
+  );
+  const summary = page.locator('.receipt-overview');
+  await expect(summary.locator('.receipt-outcome')).toHaveText('ข้อมูลไม่ตรงกัน');
+  await summary.locator('.receipt-evidence summary').click();
+  await expect(summary.locator('blockquote')).toContainText('ยอดจากต้นฉบับตัวอย่าง');
+  await summary.locator('.receipt-next').click();
+  await page.getByRole('dialog').getByRole('textbox').fill('1290');
+  await page.getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
+  await expect(summary.locator('.receipt-outcome')).toHaveText('วันที่อ่านไม่ชัด');
+  await expect(summary.locator('.receipt-verdict')).toContainText('REVIEW');
+  await summary.locator('.receipt-questions summary').click();
+  await expect(summary.locator('.receipt-questions')).toContainText('แก้ไขแล้ว');
   verifyLocal();
 });
 
