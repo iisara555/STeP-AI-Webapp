@@ -1651,6 +1651,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 sessionId,
                 ...(typeof input.skill === 'string' && input.skill ? { skill: input.skill } : {}),
                 ...(isDocumentTool(input.documentTool) ? { documentTool: input.documentTool } : {}),
+                ...(isDocumentTool(input.documentTool) &&
+                typeof input.documentVariant === 'string' &&
+                /^[a-z]{1,20}$/.test(input.documentVariant)
+                  ? { documentVariant: input.documentVariant }
+                  : {}),
                 useMemory: input.useMemory === true,
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),

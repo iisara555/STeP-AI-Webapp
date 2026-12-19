@@ -3722,6 +3722,15 @@ summary {
     display: flex;
     flex-wrap: wrap;
   }
+  /* On a narrow screen the document names wrap as chips; the descriptions stay for screen readers. */
+  .document-tool-menu small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -4101,6 +4110,80 @@ summary {
 }
 .document-skill-info p {
   margin: var(--space-1-5) 0;
+}
+/* Document tools: the picker names each document with Desktop's one-line description. */
+.document-tool-menu button {
+  display: grid;
+  gap: var(--space-0-5);
+  align-items: start;
+}
+.document-tool-menu small {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: normal;
+}
+.document-tool-menu button.nav-active small {
+  color: inherit;
+}
+.document-form-options {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+.document-form-options label {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.document-form-options select {
+  width: 100%;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.document-source {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+}
+.document-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.document-source-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.document-source > .small {
+  margin: 0;
+}
+.document-source-preview {
+  display: grid;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+}
+.document-source-preview label {
+  min-width: 0;
+}
+.document-source-preview select {
+  width: 100%;
+  max-width: 100%;
+}
+.document-source-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.document-source-name strong {
+  overflow-wrap: anywhere;
 }
 /* Draft pane: the A4 page preview and Desktop's export settings. */
 .draft-page {

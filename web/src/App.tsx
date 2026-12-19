@@ -741,7 +741,10 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images' | 'workflow'> = {},
+    options: Pick<
+      PreparedText,
+      'submit' | 'documents' | 'aiSource' | 'images' | 'workflow' | 'attachments'
+    > = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -771,7 +774,13 @@ export function App() {
     setWorkspaceId(created.workspace_id ?? '');
     setSession(created);
     setSkill(selected || null);
-    setPrepared({ sessionId: created.id, text: work.message, documentTool: work.documentTool, ...options });
+    setPrepared({
+      sessionId: created.id,
+      text: work.message,
+      documentTool: work.documentTool,
+      ...(work.documentVariant ? { documentVariant: work.documentVariant } : {}),
+      ...options,
+    });
     changePage('chat');
   };
   const newTask = () => {
@@ -1253,7 +1262,10 @@ export function App() {
               )}
               {page === 'skills' && <SkillsHub {...props} onUse={useSkill} />}
               {page === 'document-tools' && (
-                <DocumentTools {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
+                <DocumentTools
+                  {...props}
+                  onPrepare={(work: PreparedWork, options) => prepareWork(work, options)}
+                />
               )}
               {page === 'media' && (
                 <MediaStudio
