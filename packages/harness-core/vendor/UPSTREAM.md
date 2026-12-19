@@ -16,18 +16,18 @@ Copied from `iisara555/STeP-AI-Harness` at
   document presentation presets and internal-media Prompt engine. Imports use explicit
   `.ts` extensions for web/server tooling. `starters.ts` uses Thai labels directly and
   exposes the team keys; it never uses team selection for authorization.
-- `desktop/document-tools.ts` additionally takes the TOR content-by-type reference from Harness #234
-  (`83cd2a7`) and the memo/letter writing reference from #235 (`1df44e0`), plus the synthetic form-filling
-  examples (`fieldExample`) and trimmed field hints from `c7f9c34f` (omitting Desktop's `other` tool because
-  the web keeps five document profiles). No reference bodies are
-  vendored; the operator imports those working files separately with their source commit.
-  The web reads the TOR content guide before the other optional references so a long worked example
-  does not use up its remaining context budget first; skipped references remain explicit in the review.
-- `desktop/document-contract.ts` also keeps upstream `isDocumentQuestion` unchanged; the web uses it to send a
-  follow-up question in a drafting task as ordinary chat, as Desktop answers it beside the draft.
-- `desktop/document-contract.ts` is `documentToolRule` from upstream `desktop/electron/document-tools.ts`,
-  with the public STeP organization reference added to the trusted drafting contract. The web's context
-  assembly around it is in `../src/document-context.ts`.
+- `desktop/document-tools.ts` was resynced on 2026-12-19 to the pinned Harness `desktop-v0.6.65` (`757ded0`):
+  all six Desktop document profiles (including `other`, ร่างเอกสารอื่น), every TOR and project variant, the
+  invitation-only fields and `documentVariant`. The only web changes are `.ts` import extensions and the TOR
+  reference order: the web reads the TOR content guide right after the date guide, so a long worked example does
+  not use up its remaining context budget first; skipped references remain explicit in the review. No reference
+  bodies are vendored; the operator imports those working files separately with their source commit. The web
+  form does not ask for the invitation's RSVP/map links (`formFields` in `../src/desktop-workflows.ts`), because
+  the web letter has no QR codes yet.
+- `desktop/document-contract.ts` is `documentToolRule` and `isDocumentQuestion` from upstream
+  `desktop/electron/document-tools.ts` at the same commit, unchanged apart from imports; upstream
+  `documentRevisionMarkdown` is left out. The web's context assembly around it is in `../src/document-context.ts`.
+  The Cloud Workspace runs the pinned engine's own copy; this one serves the Supabase pilot.
 - `desktop/draft.ts` and `desktop/document-layout.ts` are upstream `desktop/src/` files, unchanged apart
   from `.ts` import extensions. `desktop/thai-typography.ts` also adds the `eastAsia` Thai language
   attribute needed by Word line breaking.
