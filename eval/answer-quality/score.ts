@@ -38,18 +38,19 @@ export const JARGON = [
   /\b(?:thai-official-documents|data-privacy-compliance|document-review|meeting-summary|tor-review|step-writing)\b/,
 ];
 
-const tableHeaders = (text: string) =>
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|').length;
+const tables = (text: string) =>
   text
     .split('\n')
     .map((line, i, lines) => ({ line, next: lines[i + 1] || '' }))
     .filter(({ line, next }) => /^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}/.test(next))
-    .map(
-      ({ line }) =>
-        line
-          .trim()
-          .replace(/^\||\|$/g, '')
-          .split('|').length,
-    );
+    // A separator row with a different number of cells than the header does not render as a table.
+    .map(({ line, next }) => ({ columns: cells(line), broken: cells(next) !== cells(line) }));
+const tableHeaders = (text: string) => tables(text).map((t) => t.columns);
 const headingCount = (text: string) => {
   const marked = text.split('\n').filter((l) => /^#{1,4}\s+\S/.test(l)).length;
   if (marked) return marked;
@@ -77,6 +78,7 @@ export function grade(
   if (jargon.length)
     take(Math.min(4.5, 1.5 * jargon.length), `ศัพท์ภายใน: ${[...new Set(jargon)].join(', ')}`);
   const headers = tableHeaders(answer);
+  if (tables(answer).some((t) => t.broken)) take(4, 'ตารางเสีย: แถวเส้นคั่นจำนวนช่องไม่ตรงหัวตาราง');
   if (rule.columns !== undefined) {
     if (!headers.length) take(4, 'ไม่มีตาราง');
     else if (headers[0] !== rule.columns) take(4, `ตาราง ${headers[0]} คอลัมน์ (ขอ ${rule.columns})`);
