@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-19 · Deploy เว็บบนเครื่อง Gateway ด้วยคำสั่งเดียว
+
+- เพิ่ม `deploy/gateway-host/deploy.sh`: backup → build เว็บไว้ข้าง ๆ พร้อมตรวจว่ามี Google client id และ `/gateway` → รอให้ไม่มีคำตอบกำลังทำ
+  → restart `step-gateway` → ตรวจ health → ย้ายเว็บใหม่เข้าที่ หรือย้อนกลับเองถ้าไม่ผ่าน และ `--rollback` ไป commit ก่อนหน้าโดยไม่ build ใหม่
+- คู่มือ: [gateway-deploy.md](gateway-deploy.md) การทดสอบ: `test/deploy-script.test.ts` (git tree จำลอง + stub docker/systemctl/curl)
+- ยังไม่ได้ใช้บน ik-node-01 จริง ครั้งแรกควรรัน `--dry-run` ก่อนและเทียบกับ `DEPLOY-NOTE.txt`
+
 ## 2026-12-18 · AI อ่านรูปใบเสร็จใน Workspace ได้ และไม่โชว์รหัสภายในให้พนักงาน
 
 - **สาเหตุ:** จากกล่องผู้ช่วย "ช่วยสรุปจุดต้องแก้ไข" ของใบเสร็จ แชตเรียก `files` อ่านรูป `ใบเสร็จ-….jpg` (3.17 MB, 4032×3024) แต่เครื่องมือรับเฉพาะไฟล์ข้อความไม่เกิน 1 MB จึงตอบ `CONTEXT_LIMIT` ทันที (ไม่ใช่บริบทแชตเต็ม แชตนั้นใช้ราว 39k จาก 77k token) และรูปไม่เคยไปถึงตัวอ่านรูป แม้ตรวจใบเสร็จรอบแรกจะอ่านด้วย Haiku ได้
