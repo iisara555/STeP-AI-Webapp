@@ -1,4 +1,4 @@
-// Copied from upstream desktop/electron/document-tools.ts (STeP-AI-Harness desktop-v0.6.65, 757ded0): the trusted
+// Copied from upstream desktop/electron/document-tools.ts (STeP-AI-Harness desktop-v0.6.66, 190a431): the trusted
 // drafting contract the Desktop host adds to the system prompt for a selected document tool, and isDocumentQuestion,
 // which tells a question about the draft from a request to revise it. The web keeps the surrounding context
 // assembly in ../src/document-context.ts; documentRevisionMarkdown stays upstream (the web does not mask revisions).

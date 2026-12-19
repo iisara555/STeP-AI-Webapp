@@ -215,9 +215,10 @@ test('the answer length the Gateway grants reaches the AI request instead of the
 });
 
 test('the context window the Gateway grants keeps a long chat whole instead of shortening it at 48,000 tokens', async () => {
-  // Two synthetic attachments of about 27,000 Thai characters each: more than the 48,000-token default budget, well
-  // within a 128,000-token window. The end of the first one reaches the AI only when the conversation is not shortened.
-  const file = (marker: string) => 'ข้อมูลสังเคราะห์สำหรับทดสอบการเก็บบทสนทนายาว '.repeat(600) + marker;
+  // Two synthetic attachments of about 23,000 Thai characters each: more than the 48,000-token default budget, within
+  // the budget of a 128,000-token window (60% of it, shared with the system prompt, which grew with the answer-shape
+  // rule in desktop-v0.6.66). The end of the first one reaches the AI only when the conversation is not shortened.
+  const file = (marker: string) => 'ข้อมูลสังเคราะห์สำหรับทดสอบการเก็บบทสนทนายาว '.repeat(500) + marker;
   const turns = async (contextWindow?: number) => {
     let sent = '';
     await withWorkspaces(
