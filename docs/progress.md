@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-19 · CI เร็วขึ้น
+
+- `Verify PWA` เดิม ~9 นาที (Playwright ~7 นาทีบนเครื่องเดียว 2 workers) แยกเป็น `checks` + `e2e (1/4..4/4)` รันขนานกัน (ชุดละ 54 tests)
+  งาน `verify` เหลือหน้าที่รวมผล ชื่อ required check จึงไม่เปลี่ยน push ใหม่บน PR ยกเลิกรันเก่าของ PR นั้น รันบน main รันจนจบเสมอ
+  ไม่ได้ลบ check ใด
+
 ## 2026-12-19 · เครื่องมือร่างเอกสารบนเว็บเทียบเท่า Desktop
 
 - **แบบเอกสาร:** ซิงก์ `vendor/desktop/document-tools.ts` กับ Harness ที่ pin ไว้ (`desktop-v0.6.65`) ครบ 6 ชนิดเหมือน Desktop
