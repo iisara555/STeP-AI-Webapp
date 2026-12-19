@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Eye,
@@ -29,7 +29,14 @@ export function Documents({
   refresh,
   fail,
   onUseInChat,
-}: ViewProps & { onUseInChat?: (text: string) => void }) {
+  openFileName,
+  onOpenedFile,
+}: ViewProps & {
+  onUseInChat?: (text: string) => void;
+  /** A file another page asked to show (e.g. a picture just made in สื่อภายใน). */
+  openFileName?: string | null;
+  onOpenedFile?: () => void;
+}) {
   const [filter, setFilter] = useState<'private' | 'workspace'>('private'),
     [search, setSearch] = useState(''),
     [busy, setBusy] = useState(false),
@@ -49,6 +56,13 @@ export function Documents({
       d.name.toLowerCase().includes(search.toLowerCase()),
   );
   const previewDoc = rows.find((doc) => doc.id === previewId);
+  useEffect(() => {
+    if (!openFileName) return;
+    const wanted = rows.find((doc) => doc.name === openFileName);
+    if (!wanted) return;
+    setPreviewId(wanted.id);
+    onOpenedFile?.();
+  }, [openFileName, rows, onOpenedFile]);
   const upload = async (file: File) => {
     setBusy(true);
     setNotice('');

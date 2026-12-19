@@ -440,6 +440,8 @@ const authenticate: Authenticator = async (header) => {
     'e2e-meeting-mobile',
     'e2e-dictation-desktop',
     'e2e-dictation-mobile',
+    'e2e-doc-tools-desktop',
+    'e2e-doc-tools-mobile',
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
