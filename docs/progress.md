@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-19 · ย้าย engine pin ไป Desktop รุ่นใหม่อัตโนมัติ
+
+- workflow ใหม่ `.github/workflows/harness-pin.yml` รันทุกวัน 08:00 (เวลาไทย) และกดรันเองได้: ถ้า Harness มี tag `desktop-v*` ใหม่กว่า pin
+  จะเปิด draft PR ที่ย้าย submodule, รัน `sync-theme` + `sync-chat-styles` และ `check:engine-pin` ให้ แทน checklist ทำมือ
+- เลือกรุ่นด้วย `scripts/next-harness-release.mjs` (ไม่เลือก pre-release, เทียบเลขรุ่นแบบตัวเลข) ทดสอบใน `test/harness-pin.test.ts`
+- ต้องให้เจ้าของ: เปิด Settings → Actions → "Allow GitHub Actions to create and approve pull requests" และตั้ง secret `PIN_BUMP_TOKEN`
+  (fine-grained token ของ repo นี้ Contents + Pull requests: write) ไม่งั้น PR ที่เปิดจะไม่ปลุก CI เอง
+- ยังรันจริงไม่ได้จนกว่าจะ merge (workflow ต้องอยู่บน main) และตอนนี้ pin เป็นรุ่นล่าสุด (desktop-v0.6.65) อยู่แล้ว
+
 ## 2026-12-18 · AI อ่านรูปใบเสร็จใน Workspace ได้ และไม่โชว์รหัสภายในให้พนักงาน
 
 - **สาเหตุ:** จากกล่องผู้ช่วย "ช่วยสรุปจุดต้องแก้ไข" ของใบเสร็จ แชตเรียก `files` อ่านรูป `ใบเสร็จ-….jpg` (3.17 MB, 4032×3024) แต่เครื่องมือรับเฉพาะไฟล์ข้อความไม่เกิน 1 MB จึงตอบ `CONTEXT_LIMIT` ทันที (ไม่ใช่บริบทแชตเต็ม แชตนั้นใช้ราว 39k จาก 77k token) และรูปไม่เคยไปถึงตัวอ่านรูป แม้ตรวจใบเสร็จรอบแรกจะอ่านด้วย Haiku ได้

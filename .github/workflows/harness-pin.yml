@@ -1,0 +1,79 @@
+# Every morning, if STeP-AI-Harness has published a newer Desktop release (desktop-v* tag) than the engine pin,
+# open a draft PR that moves the harness submodule to it and re-copies the shared styles (sync-theme,
+# sync-chat-styles), so the web gets Desktop's fixes without the manual checklist. CI on that PR decides.
+# A PR opened with the default GITHUB_TOKEN does not start other workflows: set the repository secret
+# PIN_BUMP_TOKEN (fine-grained token, this repository, Contents + Pull requests: write) so "Verify PWA" runs on it.
+name: Harness pin
+on:
+  schedule:
+    - cron: '0 1 * * *' # 08:00 Bangkok
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: harness-pin
+  cancel-in-progress: false
+jobs:
+  bump:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.PIN_BUMP_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: true
+          token: ${{ secrets.PIN_BUMP_TOKEN || github.token }}
+      - id: next
+        run: node scripts/next-harness-release.mjs --github-output
+      - id: open
+        if: steps.next.outputs.newer == 'true'
+        run: |
+          branch="bot/harness-${{ steps.next.outputs.tag }}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          count=$(gh api "repos/${{ github.repository }}/pulls?state=open&head=${{ github.repository_owner }}:$branch" --jq length)
+          if [ "$count" != 0 ] || git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "มี PR หรือ branch $branch อยู่แล้ว"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.next.outputs.newer == 'true' && steps.open.outputs.skip != 'true'
+        with:
+          node-version: '24'
+          cache: npm
+      - if: steps.next.outputs.newer == 'true' && steps.open.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+          SHA: ${{ steps.next.outputs.sha }}
+          CURRENT: ${{ steps.next.outputs.current }}
+          BRANCH: ${{ steps.open.outputs.branch }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          git -C harness fetch -q --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git -C harness checkout -q --detach "$SHA"
+          node scripts/sync-theme.mjs harness
+          node scripts/sync-chat-styles.mjs harness
+          npx prettier --write web/src/theme.css web/src/chat-rich.css web/src/desktop-ui.css
+          npm run check:engine-pin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$BRANCH"
+          git add harness web/src/theme.css web/src/chat-rich.css web/src/desktop-ui.css
+          git commit -q -m "engine: pin harness to $TAG"
+          git push -q origin "$BRANCH"
+          styles=$(git diff --name-only HEAD~1 -- web/src | sed 's/^/- `/; s/$/`/' || true)
+          body=$(cat <<BODY
+          ย้าย engine pin จาก ${CURRENT:-commit เดิม} ไป [$TAG](https://github.com/iisara555/STeP-AI-Harness/releases/tag/$TAG) อัตโนมัติ
+
+          ไฟล์ style ที่ copy จาก Desktop ใหม่:
+          ${styles:-- ไม่มีเปลี่ยน}
+
+          ก่อน merge: CI "Verify PWA" ต้องผ่าน (รวม \`test:engine\`) ถ้าความรู้หรือ Skill เปลี่ยน test ของ engine อาจต้องแก้ใน PR นี้
+          ถ้าไม่เห็น CI ขึ้น แปลว่ายังไม่ได้ตั้ง secret \`PIN_BUMP_TOKEN\` merge แล้วต้อง deploy :10000 แยก
+          BODY
+          )
+          gh api "repos/${{ github.repository }}/pulls" -f title="Engine: pin harness ไป $TAG" \
+            -f head="$BRANCH" -f base=main -F draft=true -f body="$body" --jq .html_url
