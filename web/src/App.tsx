@@ -653,6 +653,8 @@ export function App() {
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
   };
   const fail = useCallback((e: unknown) => setError(e), []);
+  const [documentRequest, setDocumentRequest] = useState<string | null>(null);
+  const clearDocumentRequest = useCallback(() => setDocumentRequest(null), []);
   // Finished or skipped both count as seen; a failed save only means the tour may show once more.
   const closeTour = useCallback(() => {
     setTour(false);
@@ -1207,6 +1209,8 @@ export function App() {
               {page === 'documents' && (
                 <Documents
                   {...props}
+                  openFileName={documentRequest}
+                  onOpenedFile={clearDocumentRequest}
                   onUseInChat={(text) =>
                     void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
                   }
@@ -1256,6 +1260,10 @@ export function App() {
                   {...props}
                   workspaceId={workspace?.id}
                   onPrepare={(work: PreparedWork) => prepareWork(work)}
+                  onOpenFile={(name) => {
+                    setDocumentRequest(name);
+                    changePage('documents');
+                  }}
                 />
               )}
               {page === 'history' && (
