@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-19 · ตัวเฝ้าระบบส่งแจ้งเตือน Telegram
+
+- เพิ่ม `server/src/ops/watchdog.ts` + `deploy/watchdog/` (systemd --user timer ทุก 2 นาที): ตรวจ healthz, unit ล้ม/เริ่มใหม่เอง,
+  ดิสก์, CPU, RAM, runtime ใกล้เต็มเพดาน, backup เก่าเกินหรือขึ้น Google Drive ไม่สำเร็จ, งานพนักงานล้มผิดปกติ (อ่าน
+  `gateway-runs.sqlite` แบบ read-only), เครดิต OpenRouter, งบ AI เดือนนี้ และ UPS แจ้งครั้งเดียวเมื่อเกิด/หาย พร้อมสรุปเช้า
+- `deploy/watchdog/probe.sh`: ตรวจจากอีกเครื่อง (Homelab) กรณี ik-node-01 ดับทั้งเครื่อง ใช้แค่ bash + curl
+- คู่มือ: [watchdog.md](watchdog.md) การทดสอบ: `test/watchdog.test.ts` (ตรรกะแจ้ง/หาย/ซ้ำ/สรุปเช้า + ตัวอ่านค่า)
+- ยังไม่ได้ติดตั้งบน ik-node-01 หรือ Homelab: ต้องให้เจ้าของสร้าง Telegram bot วาง token เอง และพิมพ์อนุมัติ
+
 ## 2026-12-19 · CI เร็วขึ้น
 
 - `Verify PWA` เดิม ~9 นาที (Playwright ~7 นาทีบนเครื่องเดียว 2 workers) แยกเป็น `checks` + `e2e (1/4..4/4)` รันขนานกัน (ชุดละ 54 tests)
