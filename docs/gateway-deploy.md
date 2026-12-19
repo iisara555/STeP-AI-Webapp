@@ -1,0 +1,23 @@
+# Deploy เว็บบนเครื่อง Gateway ด้วยคำสั่งเดียว
+
+`deploy/gateway-host/deploy.sh` ทำขั้นตอนที่เคยทำมือตาม `DEPLOY-NOTE.txt` ให้เหมือนกันทุกครั้ง:
+
+1. backup ข้อมูล (`scripts/backup-workspace-data.mjs` → `~/step-gateway-backups-predeploy`, เก็บ 10 ชุด) และเก็บเว็บที่กำลังเสิร์ฟไว้ที่
+   `web-dist-<commit>`
+2. checkout `~/step-gateway-tools` ไปยัง commit ใหม่ แล้ว build เว็บไว้ข้าง ๆ (`web/dist-next`) ด้วย `VITE_GATEWAY_URL=/gateway`
+   และ Google client id จาก `gateway-host.env` ถ้าไฟล์ที่ build ไม่มีสองค่านี้ หยุดทันที เว็บเดิมไม่ถูกแตะ (กันเหตุ 2026-12-04)
+3. รอจนไม่มีคำตอบของพนักงานกำลังทำ (`busy=0` จาก log ของ Gateway) สูงสุด 10 นาที `--force` ข้ามได้
+4. checkout `~/step-gateway-host`, `npm ci` เฉพาะเมื่อ `package-lock.json` เปลี่ยน, `systemctl --user restart step-gateway`
+5. ตรวจ `/healthz` ทั้งสองจุด ผ่าน = ย้ายเว็บใหม่เข้า `web/dist` (เปลี่ยนแค่ไฟล์ข้างใน เพราะ nginx mount โฟลเดอร์นี้ตรง ๆ) และเก็บไฟล์
+   hash เก่าไว้ 30 วันให้แท็บที่เปิดค้างใช้ต่อได้ ไม่ผ่าน = ย้อนทั้งสองที่กลับ commit เดิมและ restart เอง เว็บหน้าเดิมไม่ถูกเปลี่ยน
+6. บันทึก `~/step-gateway-trial/deploy-history.log` และส่งผลเข้า Telegram ถ้าตั้งตัวเฝ้าระบบไว้ ([watchdog.md](watchdog.md))
+
+```bash
+deploy/gateway-host/deploy.sh --dry-run <commit>   # ดูแผน ไม่เปลี่ยนอะไร
+deploy/gateway-host/deploy.sh <commit>             # commit ต้องอยู่บน origin/main แล้ว
+deploy/gateway-host/deploy.sh --rollback           # กลับไป commit ก่อน deploy ที่สำเร็จครั้งล่าสุด ใช้เว็บที่เก็บไว้ ไม่ build ใหม่
+```
+
+ไม่ทำให้: แก้ `gateway-host.env` / `.env` / compose, recreate container ถอดเสียง (สคริปต์เตือนเมื่อโค้ดถอดเสียงเปลี่ยน), รีโหลด nginx
+การรอ `busy=0` ยังไม่กันคำขอใหม่ที่เข้ามาในช่วงไม่กี่วินาทีระหว่าง restart ส่วนนั้นต้องมี drain ใน Gateway (แผนระยะ 2.3)
+การ deploy บน production ยังต้องให้เจ้าของพิมพ์อนุมัติทุกครั้งเหมือนเดิม

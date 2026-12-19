@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-19 · Deploy เว็บบนเครื่อง Gateway ด้วยคำสั่งเดียว
+
+- เพิ่ม `deploy/gateway-host/deploy.sh`: backup → build เว็บไว้ข้าง ๆ พร้อมตรวจว่ามี Google client id และ `/gateway` → รอให้ไม่มีคำตอบกำลังทำ
+  → restart `step-gateway` → ตรวจ health → ย้ายเว็บใหม่เข้าที่ หรือย้อนกลับเองถ้าไม่ผ่าน และ `--rollback` ไป commit ก่อนหน้าโดยไม่ build ใหม่
+- คู่มือ: [gateway-deploy.md](gateway-deploy.md) การทดสอบ: `test/deploy-script.test.ts` (git tree จำลอง + stub docker/systemctl/curl)
+- ยังไม่ได้ใช้บน ik-node-01 จริง ครั้งแรกควรรัน `--dry-run` ก่อนและเทียบกับ `DEPLOY-NOTE.txt`
+
 ## 2026-12-19 · ตัวเฝ้าระบบส่งแจ้งเตือน Telegram
 
 - เพิ่ม `server/src/ops/watchdog.ts` + `deploy/watchdog/` (systemd --user timer ทุก 2 นาที): ตรวจ healthz, unit ล้ม/เริ่มใหม่เอง,
