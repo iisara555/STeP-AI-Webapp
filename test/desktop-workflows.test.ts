@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   DOCUMENT_TOOLS,
   fieldExample,
+  formFields,
   prepareDocument,
   literalSearch,
 } from '../packages/harness-core/src/desktop-workflows.ts';
@@ -17,8 +18,11 @@ import { skillSupport } from '../scripts/harness-support.mjs';
 import { dispatch } from '../supabase/functions/_shared/api.ts';
 import type { Actor } from '../supabase/functions/_shared/runtime.ts';
 
-test('all five document profiles retain source values and unresolved facts in a bounded consent-ready request', () => {
-  assert.equal(DOCUMENT_TOOLS.length, 5);
+test('all six document profiles retain source values and unresolved facts in a bounded consent-ready request', () => {
+  assert.deepEqual(
+    DOCUMENT_TOOLS.map((t) => t.id),
+    ['tor', 'memo', 'letter', 'project', 'minutes', 'other'],
+  );
   for (const tool of DOCUMENT_TOOLS)
     for (const variant of tool.variants) {
       const key = tool.fields[0].key;
@@ -40,7 +44,7 @@ test('every document field carries a UI-only example that never leaks into prepa
   for (const tool of DOCUMENT_TOOLS) {
     for (const variant of tool.variants) {
       const prepared = prepareDocument(tool.id, {}, variant.id);
-      for (const f of tool.fields) {
+      for (const f of formFields(tool.id, variant.id)) {
         const example = fieldExample(tool.id, f.key, variant.id);
         assert.ok(
           example && example.trim().length > 0,
@@ -218,4 +222,36 @@ test('history API uses tenant-scoped user queries only and refuses membership be
     calls.map((c) => c.table),
     ['tenant_members'],
   );
+});
+test('document tools offer every Desktop kind, attachment role and invitation field', () => {
+  const kinds = (id: string) => DOCUMENT_TOOLS.find((t) => t.id === id)!.variants.map((v) => v.id);
+  assert.deepEqual(kinds('tor'), [
+    'service',
+    'goods',
+    'construction',
+    'consulting',
+    'design',
+    'supervision',
+    'computer',
+  ]);
+  assert.deepEqual(kinds('project'), ['proposal', 'policy', 'problem', 'innovation', 'logframe']);
+  assert.deepEqual(kinds('other'), ['report', 'announcement', 'order', 'certificate', 'agreement', 'custom']);
+  const project = prepareDocument('project', { title: 'โครงการสังเคราะห์' }, 'logframe');
+  assert.equal(project.documentVariant, 'logframe');
+  assert.match(project.message, /Logframe 4×4/);
+  const other = prepareDocument('other', { kind: 'สรุปผลสังเคราะห์' }, 'custom');
+  assert.equal(other.skillKey, 'thai-official-documents');
+  assert.match(other.message, /other-document-draft\.md/);
+  assert.throws(() => prepareDocument('project', {}, 'invented'), /INVALID_DOCUMENT_VARIANT/);
+  // An attached agency form gives structure only; a source attachment is checked against the form.
+  assert.match(
+    prepareDocument('memo', {}, 'approval', 'template').message,
+    /ไฟล์ที่แนบเป็นแบบฟอร์ม\/ตัวอย่าง/,
+  );
+  assert.match(prepareDocument('memo', {}, 'approval').message, /ไฟล์ที่แนบเป็นต้นเรื่องของงานนี้/);
+  const keys = (variant: string) => formFields('letter', variant).map((f) => f.key);
+  assert.ok(keys('invitation').includes('rsvpDeadline'));
+  assert.ok(!keys('external').includes('rsvpDeadline'));
+  assert.ok(!prepareDocument('letter', {}, 'external').draft.includes('วันปิดตอบรับ'));
+  assert.ok(!prepareDocument('letter', {}, 'invitation').draft.includes('ลิงก์'));
 });
