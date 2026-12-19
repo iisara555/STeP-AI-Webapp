@@ -15,7 +15,24 @@ test('detectDraftHint flags unfilled placeholders with highest priority', () => 
   });
   assert.ok(hint);
   assert.equal(hint.id, 'placeholders');
-  assert.match(hint.text, /3 จุด/);
+  // Brackets are counted as the chat's draft summary counts them; other markers only when no bracket is left.
+  assert.match(hint.text, /1 จุด/);
+  const noBrackets = detectDraftHint({
+    title: 'ร่าง TOR อาคารนวัตกรรม',
+    draft:
+      'ขอบเขตของงานโครงการนี้มีงบประมาณ ____ บาท และกำหนดส่งมอบ TBD วัน โดยผู้รับผิดชอบคือทีมพัสดุของหน่วยงาน',
+    documentTool: 'tor',
+  });
+  assert.match(noBrackets!.text, /2 จุด/);
+});
+
+test('the draft hint counts the same blanks as the chat summary, with no cap and no double count', async () => {
+  const { draftBlanks } = await import('../packages/harness-core/vendor/desktop/draft.ts');
+  const fields = Array.from({ length: 13 }, (_, i) => `ช่อง ${i + 1} [รอยืนยัน: ข้อมูล ${i + 1}]`).join('\n');
+  const draft = `# บันทึกข้อความ\n\nที่ [เว้นว่าง: เลขหนังสือ]\n${fields}\nติดต่อ [ชื่อถูกปิดบัง] ดู [คู่มือ](https://example.org)`;
+  const hint = detectDraftHint({ title: 'ร่างบันทึกข้อความ', draft, documentTool: 'memo' });
+  assert.equal(draftBlanks(draft).length, 14);
+  assert.match(hint!.text, /ยังมี 14 จุดที่ต้องเติมหรือยืนยัน/);
 });
 
 test('detectDraftHint checks STeP TOR mandatory sections when placeholders are filled', () => {

@@ -25,7 +25,7 @@ Copied from `iisara555/STeP-AI-Harness` at
   form does not ask for the invitation's RSVP/map links (`formFields` in `../src/desktop-workflows.ts`), because
   the web letter has no QR codes yet.
 - `desktop/document-contract.ts` is `documentToolRule` and `isDocumentQuestion` from upstream
-  `desktop/electron/document-tools.ts` at the same commit, unchanged apart from imports; upstream
+  `desktop/electron/document-tools.ts` at `desktop-v0.6.66` (`190a431`, adds the review-request pattern), unchanged apart from imports; upstream
   `documentRevisionMarkdown` is left out. The web's context assembly around it is in `../src/document-context.ts`.
   The Cloud Workspace runs the pinned engine's own copy; this one serves the Supabase pilot.
 - `desktop/draft.ts` and `desktop/document-layout.ts` are upstream `desktop/src/` files, unchanged apart

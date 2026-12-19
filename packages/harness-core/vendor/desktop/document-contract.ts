@@ -1,4 +1,4 @@
-// Copied from upstream desktop/electron/document-tools.ts (STeP-AI-Harness desktop-v0.6.65, 757ded0): the trusted
+// Copied from upstream desktop/electron/document-tools.ts (STeP-AI-Harness desktop-v0.6.66, 190a431): the trusted
 // drafting contract the Desktop host adds to the system prompt for a selected document tool, and isDocumentQuestion,
 // which tells a question about the draft from a request to revise it. The web keeps the surrounding context
 // assembly in ../src/document-context.ts; documentRevisionMarkdown stays upstream (the web does not mask revisions).
@@ -11,11 +11,18 @@ const EXPLAIN = /(?:ช่วย|รบกวน)?\s*(?:อธิบาย|ต�
 const EDIT =
   /(?:^|(?:แล้ว|และ|จากนั้น)\s*)(?:(?:ช่วย|ขอ|อยากให้|รบกวน)\s*)?(?:ใส่|เพิ่ม|แก้|ปรับ|เปลี่ยน|ตัด|ลบ|เติม|ย้าย|ทำให้|เขียน|แปล)|(?:^|(?:and|then)\s+)(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:change|edit|rewrite|replace|remove|add|update|translate)\b/i;
 
+// "ตรวจร่างแล้วสรุปรายการจุดที่ต้องเติม" asks for findings, not a new draft (the web's draft hint sends exactly this).
+const REVIEW =
+  /^\s*(?:(?:ช่วย|ขอ|รบกวน|อยากให้)\s*)?(?:ตรวจ|เช็[กค]|ไล่ดู|ดูให้|ดูว่า|สรุปรายการ|ลิสต์|list\b|review\b|check\b|proofread\b)|(?:สรุป|ขอ|ทำ)?รายการ(?:จุด|สิ่ง|ข้อ)ที่(?:ยัง|ต้อง|ควร)/i;
+
 /** A question about the selected document, answered in chat without touching the draft. */
 export function isDocumentQuestion(id: unknown, text: string): boolean {
   const value = text.trim();
   if (!documentTool(id) || !value) return false;
-  return !EDIT.test(value) && (QUESTION.test(value) || EXPLAIN.test(value) || /กี่(?:วัน|บาท|คน|ครั้ง|เดือน|ปี)/.test(value));
+  return (
+    !EDIT.test(value) &&
+    (QUESTION.test(value) || EXPLAIN.test(value) || REVIEW.test(value) || /กี่(?:วัน|บาท|คน|ครั้ง|เดือน|ปี)/.test(value))
+  );
 }
 
 /** Trusted task constraints supplement, rather than replace, the loaded Skill procedures. */

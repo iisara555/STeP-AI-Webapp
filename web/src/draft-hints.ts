@@ -1,4 +1,5 @@
 import type { ActiveAssistantBrief } from '@step/harness-core/contracts';
+import { draftBlanks } from '../../packages/harness-core/vendor/desktop/draft.ts';
 
 export type DraftHint = {
   id: 'placeholders' | 'tor-coverage' | 'ga-logbook' | 'brief-link' | 'polish-long';
@@ -45,22 +46,12 @@ function meaningfulTokens(text: string): string[] {
   return [...out];
 }
 
+// Brackets are counted exactly as the chat's draft summary counts them ("มี N จุดในวงเล็บ [ ]"), so the hint and the
+// chat never show two different numbers for the same draft. Other gap markers only matter when no bracket is left.
 function findPlaceholders(draft: string): string[] {
-  const found = new Set<string>();
-  const patterns = [
-    /\[(?:ระบุ|กรุณาระบุ|ใส่|เติม|ชื่อ|วันที่|จำนวน|งบประมาณ|รอ[^\]]{0,24})[^\]]{0,32}\]/gu,
-    /\b(?:TBD|TODO|TBA|XX\/XX(?:\/XXXX)?)\b/g,
-    /(?:รอระบุ|รอยืนยัน|กรุณาระบุ)/gu,
-    /_{4,}/g,
-  ];
-  for (const regex of patterns) {
-    for (const match of draft.matchAll(regex)) {
-      const value = match[0].trim();
-      if (value) found.add(value.slice(0, 36));
-      if (found.size >= 10) return [...found];
-    }
-  }
-  return [...found];
+  const blanks = draftBlanks(draft).map((value) => `[${value}]`);
+  if (blanks.length) return blanks;
+  return [...draft.matchAll(/\b(?:TBD|TODO|TBA|XX\/XX(?:\/XXXX)?)\b|_{4,}/g)].map((m) => m[0]);
 }
 
 /**
@@ -81,15 +72,15 @@ export function detectDraftHint(input: {
   // 1. Unfilled placeholders in draft
   const placeholders = findPlaceholders(draft);
   if (placeholders.length > 0) {
-    const sample = placeholders.slice(0, 2).join(', ');
+    const sample = [...new Set(placeholders)].slice(0, 2).join(', ');
     return {
       id: 'placeholders',
       badge: 'ผู้ช่วย · ตรวจร่าง',
-      text: `พบจุดที่ยังรอเติมข้อมูล ${placeholders.length} จุด (เช่น ${sample})`,
+      text: `ยังมี ${placeholders.length} จุดที่ต้องเติมหรือยืนยัน เช่น ${sample}`,
       actionLabel: 'สรุปรายการที่ต้องเติม',
       prompt: [
         'ช่วยตรวจร่างเอกสารที่เปิดอยู่และสรุปรายการจุดที่ยังเว้นว่างหรือรอเติมข้อมูลทั้งหมดเป็นข้อสั้น ๆ',
-        'พร้อมเสนอคำหรือรูปแบบที่ควรกรอกในแต่ละจุดโดยยังไม่ต้องแก้ไขแทนทั้งหมด',
+        'แต่ละข้อบอกว่าอยู่ตรงไหนและควรกรอกอะไร โดยยังไม่ต้องแก้ร่าง',
       ].join('\n'),
     };
   }

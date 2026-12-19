@@ -419,4 +419,14 @@ test('after a draft, questions and /skill commands are chat while other turns re
   assert.equal(turnDocumentTool('tor', 'ลาพักร้อนสะสมได้กี่วัน', true), undefined);
   assert.equal(turnDocumentTool('tor', 'ทำไมต้องมีเกณฑ์ตรวจรับ', true), undefined);
   assert.equal(turnDocumentTool(undefined, 'เพิ่มหัวข้อค่าปรับ', true), undefined);
+  // A check asks for findings, not a new draft (the draft hint's button sends this).
+  assert.equal(
+    turnDocumentTool(
+      'memo',
+      'ช่วยตรวจร่างเอกสารที่เปิดอยู่และสรุปรายการจุดที่ยังเว้นว่างหรือรอเติมข้อมูลทั้งหมดเป็นข้อสั้น ๆ',
+      true,
+    ),
+    undefined,
+  );
+  assert.equal(turnDocumentTool('memo', 'ตรวจคำผิดแล้วแก้ให้ด้วย', true), 'memo');
 });
