@@ -56,7 +56,7 @@ const start = z.object({
   providerConsent: z.string().min(1).max(1000),
   googleConsent: z.boolean().default(false),
   // A document tool from the Desktop allowlist; the worker adds its drafting contract, template and references.
-  documentTool: z.enum(['tor', 'memo', 'letter', 'project', 'minutes']).optional(),
+  documentTool: z.enum(['tor', 'memo', 'letter', 'project', 'minutes', 'other']).optional(),
   // Receipts only: the organization's Thai OCR reading of the same file, sent with the image as a spelling aid.
   ocr: z
     .object({

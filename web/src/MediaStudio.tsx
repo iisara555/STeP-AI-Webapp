@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Copy, Download, Sparkles } from './icons.tsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Copy, Download, Eye, Sparkles } from './icons.tsx';
 import { Art, Busy } from './components.tsx';
 import {
   MEDIA_TYPES,
@@ -14,7 +14,8 @@ import {
 } from '../../packages/harness-core/vendor/desktop/internal-media.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import type { ViewProps } from './App.tsx';
-import { ApiError, saveBlob } from './host.ts';
+import { ApiError, saveBlob, type Host } from './host.ts';
+import { cloudMode } from './gateway.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 
 type ImageModelItem = { id: string; name: string };
@@ -29,7 +30,56 @@ type GeneratedImage = {
   bytes: number;
   dataUrl: string;
   fileName?: string;
+  workspaceId?: string;
 };
+
+const cloud = cloudMode();
+const RECENT_LIMIT = 4;
+
+/** A small thumbnail of a picture already kept in เอกสาร; it opens there. */
+function RecentImage({
+  host,
+  path,
+  name,
+  onOpen,
+}: {
+  host: Host;
+  path: string;
+  name: string;
+  onOpen?: (name: string) => void;
+}) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    host
+      .download(path)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [host, path]);
+  return (
+    <li>
+      <button
+        type="button"
+        className="media-recent-thumb"
+        title={name}
+        aria-label={`ดูภาพ ${name} ในเอกสาร`}
+        disabled={!onOpen}
+        onClick={() => onOpen?.(name)}
+      >
+        {url ? <img src={url} alt="" /> : <Busy label="กำลังโหลดภาพ" />}
+      </button>
+    </li>
+  );
+}
 
 async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
   const response = await fetch(dataUrl);
@@ -38,10 +88,20 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 
 export function MediaStudio({
   host,
+  data,
+  tenant,
+  workspace,
+  refresh,
   fail,
   workspaceId,
   onPrepare,
-}: ViewProps & { workspaceId?: string; onPrepare: (work: PreparedWork) => Promise<void> }) {
+  onOpenFile,
+}: ViewProps & {
+  workspaceId?: string;
+  onPrepare: (work: PreparedWork) => Promise<void>;
+  /** Opens a kept file in เอกสาร. */
+  onOpenFile?: (fileName: string) => void;
+}) {
   const [state, setState] = useState(normalizeMedia());
   const [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false);
@@ -51,6 +111,20 @@ export function MediaStudio({
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<GeneratedImage | null>(null);
   const [genError, setGenError] = useState('');
+  const resultRef = useRef<HTMLDivElement>(null);
+  // Pictures are kept like any file, so the latest ones show here and the person can see where they went.
+  const recent = data.documents
+    .filter(
+      (d) =>
+        d.tenant_id === tenant &&
+        d.name.startsWith('generated-image-') &&
+        d.mime.startsWith('image/') &&
+        Boolean(d.object_path) &&
+        (!cloud || d.workspace_id === (workspace?.id ?? null)) &&
+        d.name !== generated?.fileName,
+    )
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+    .slice(0, RECENT_LIMIT);
 
   const result = compileMedia(state);
   const update = (key: keyof MediaState, value: string) => {
@@ -90,6 +164,10 @@ export function MediaStudio({
       });
       setGenerated(image);
       void loadModels();
+      if (image.fileName) void refresh().catch(() => undefined);
+      requestAnimationFrame(() =>
+        resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+      );
     } catch (error) {
       const code = error instanceof ApiError ? error.code : 'IMAGE_GENERATION_FAILED';
       const view = errorView(code);
@@ -284,11 +362,21 @@ export function MediaStudio({
           )}
 
           {generated ? (
-            <div className="media-preview generated">
+            <div className="media-preview generated" ref={resultRef}>
               <img src={generated.dataUrl} alt={customPrompt.trim() || state.topic || 'ภาพที่สร้างจาก AI'} />
+              {generated.fileName ? (
+                <p className="media-saved" role="status">
+                  เก็บไว้ในหน้า เอกสาร แล้ว · {generated.fileName}
+                </p>
+              ) : (
+                <p className="warning-text" role="alert">
+                  ภาพนี้ยังไม่ได้เก็บไว้ กดดาวน์โหลดก่อนออกจากหน้านี้
+                </p>
+              )}
               <div className="inline-actions">
                 <button
                   type="button"
+                  className="primary"
                   onClick={() =>
                     void dataUrlToBlob(generated.dataUrl)
                       .then((blob) =>
@@ -300,14 +388,17 @@ export function MediaStudio({
                   <Download size={16} />
                   ดาวน์โหลดภาพ
                 </button>
+                {generated.fileName && onOpenFile && (
+                  <button type="button" onClick={() => onOpenFile(generated.fileName as string)}>
+                    <Eye size={16} />
+                    ดูในเอกสาร
+                  </button>
+                )}
                 <button type="button" onClick={() => setGenerated(null)}>
                   ดูโครงวางตัวอย่าง
                 </button>
               </div>
-              <small>
-                สร้างด้วย {generated.model}
-                {generated.fileName ? ` · บันทึกเป็น ${generated.fileName} ใน Workspace แล้ว` : ''}
-              </small>
+              <small>สร้างด้วย {generated.model}</small>
             </div>
           ) : (
             <div className="media-preview" style={{ aspectRatio: state.ratio.replace(':', ' / ') }}>
@@ -320,6 +411,23 @@ export function MediaStudio({
                   : 'ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ'}
               </small>
             </div>
+          )}
+
+          {recent.length > 0 && (
+            <section className="media-recent" aria-label="ภาพที่สร้างไว้">
+              <h3>ภาพที่สร้างไว้</h3>
+              <ul>
+                {recent.map((d) => (
+                  <RecentImage
+                    key={d.id}
+                    host={host}
+                    path={d.object_path as string}
+                    name={d.name}
+                    onOpen={onOpenFile}
+                  />
+                ))}
+              </ul>
+            </section>
           )}
 
           <p className="small muted">

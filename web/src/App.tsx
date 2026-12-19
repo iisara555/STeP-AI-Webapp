@@ -653,6 +653,8 @@ export function App() {
     navigate(pagePaths[p] + (demo ? '?demo=1' : ''));
   };
   const fail = useCallback((e: unknown) => setError(e), []);
+  const [documentRequest, setDocumentRequest] = useState<string | null>(null);
+  const clearDocumentRequest = useCallback(() => setDocumentRequest(null), []);
   // Finished or skipped both count as seen; a failed save only means the tour may show once more.
   const closeTour = useCallback(() => {
     setTour(false);
@@ -739,7 +741,10 @@ export function App() {
   };
   const prepareWork = async (
     work: PreparedWork,
-    options: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images' | 'workflow'> = {},
+    options: Pick<
+      PreparedText,
+      'submit' | 'documents' | 'aiSource' | 'images' | 'workflow' | 'attachments'
+    > = {},
   ) => {
     const selected = data?.skills.find(
       (s) =>
@@ -769,7 +774,13 @@ export function App() {
     setWorkspaceId(created.workspace_id ?? '');
     setSession(created);
     setSkill(selected || null);
-    setPrepared({ sessionId: created.id, text: work.message, documentTool: work.documentTool, ...options });
+    setPrepared({
+      sessionId: created.id,
+      text: work.message,
+      documentTool: work.documentTool,
+      ...(work.documentVariant ? { documentVariant: work.documentVariant } : {}),
+      ...options,
+    });
     changePage('chat');
   };
   const newTask = () => {
@@ -1207,6 +1218,8 @@ export function App() {
               {page === 'documents' && (
                 <Documents
                   {...props}
+                  openFileName={documentRequest}
+                  onOpenedFile={clearDocumentRequest}
                   onUseInChat={(text) =>
                     void prepareWork({ title: 'งานจากไฟล์ใน workspace', draft: '', message: text })
                   }
@@ -1249,13 +1262,20 @@ export function App() {
               )}
               {page === 'skills' && <SkillsHub {...props} onUse={useSkill} />}
               {page === 'document-tools' && (
-                <DocumentTools {...props} onPrepare={(work: PreparedWork) => prepareWork(work)} />
+                <DocumentTools
+                  {...props}
+                  onPrepare={(work: PreparedWork, options) => prepareWork(work, options)}
+                />
               )}
               {page === 'media' && (
                 <MediaStudio
                   {...props}
                   workspaceId={workspace?.id}
                   onPrepare={(work: PreparedWork) => prepareWork(work)}
+                  onOpenFile={(name) => {
+                    setDocumentRequest(name);
+                    changePage('documents');
+                  }}
                 />
               )}
               {page === 'history' && (

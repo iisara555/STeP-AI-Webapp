@@ -318,7 +318,11 @@ test('chat composer and workflow forms show concrete Thai examples', async ({ pa
     'เช่น ขออนุมัติจัดอบรมการใช้ AI ในงานเอกสาร (เว้นไว้ได้)',
   );
   await page.getByRole('button', { name: 'ร่างหนังสือราชการ', exact: true }).click();
-  await page.getByRole('combobox', { name: 'รูปแบบ', exact: true }).selectOption('invitation');
+  await expect(page.getByRole('textbox', { name: /^วันปิดตอบรับ/ })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'ชนิด / เรื่อง', exact: true }).selectOption('invitation');
+  // As on Desktop, an invitation asks for its own details: the addressee's position and the RSVP deadline.
+  await expect(page.getByRole('textbox', { name: /^วันปิดตอบรับ/ })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'ตำแหน่ง / หน่วยงานผู้รับ', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'เรื่อง', exact: true })).toHaveAttribute(
     'placeholder',
     'เช่น ขอเชิญเข้าร่วมกิจกรรมแลกเปลี่ยนผลงาน (เว้นไว้ได้)',
@@ -329,4 +333,25 @@ test('chat composer and workflow forms show concrete Thai examples', async ({ pa
     'placeholder',
     'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้',
   );
+});
+test('document tools offer Desktop’s other documents and every project and TOR kind', async ({ page }) => {
+  await page.goto('/?demo=1');
+  await menu(page, 'เครื่องมือร่างเอกสาร');
+  const kind = page.getByRole('combobox', { name: 'ชนิด / เรื่อง', exact: true });
+  await expect(kind.getByRole('option')).toHaveCount(7);
+  await page.getByRole('button', { name: 'ร่างโครงการ', exact: true }).click();
+  await expect(kind.getByRole('option', { name: /Logframe 4×4/ })).toHaveCount(1);
+  await expect(kind.getByRole('option')).toHaveCount(5);
+  await page.getByRole('button', { name: 'ร่างเอกสารอื่น', exact: true }).click();
+  await kind.selectOption('custom');
+  await page.getByRole('textbox', { name: /^ประเภทหรือชื่อแบบที่ต้องการ/ }).fill('สรุปผลการอบรมสังเคราะห์');
+  // A form keeps its values while another document is open, as on Desktop.
+  await page.getByRole('button', { name: 'ร่าง TOR', exact: true }).click();
+  await page.getByRole('button', { name: 'ร่างเอกสารอื่น', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: /^ประเภทหรือชื่อแบบที่ต้องการ/ })).toHaveValue(
+    'สรุปผลการอบรมสังเคราะห์',
+  );
+  await expect(page.getByRole('button', { name: 'แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน' })).toBeVisible();
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toHaveValue(/ระบุประเภทเอง/);
 });

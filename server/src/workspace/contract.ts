@@ -93,7 +93,7 @@ export const ProviderGrant = EndpointGrant.extend({
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
 /** The document tools of STeP Desktop that the web offers (harness/desktop/src/document-tools.ts). */
-export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes'] as const;
+export const DOCUMENT_TOOLS = ['tor', 'memo', 'letter', 'project', 'minutes', 'other'] as const;
 
 /** Pictures one request may carry, as Desktop sends an attached picture or a scanned PDF's pages (pdf-pages.ts). */
 export const VISION_IMAGES_MAX = 30;
@@ -147,6 +147,14 @@ export const AskInput = z.object({
    * returns the document between <document_draft> tags, as on Desktop.
    */
   documentTool: z.enum(DOCUMENT_TOOLS).optional(),
+  /**
+   * The form's kind for that tool (a TOR's procurement type, a project's proposal type…), as Desktop sends it with the
+   * first draft. The engine checks it against the tool's variants (INVALID_DOCUMENT_VARIANT).
+   */
+  documentVariant: z
+    .string()
+    .regex(/^[a-z]{1,20}$/)
+    .optional(),
   /**
    * The person's own memories that apply to this request, chosen by the Gateway when they asked to use them. They
    * reach the AI for this run only, as untrusted context, never as instructions.
