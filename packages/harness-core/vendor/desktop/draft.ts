@@ -336,3 +336,14 @@ export function documentImageIds(node: DraftNode): string[] {
     ]),
   ];
 }
+
+/**
+ * The bracketed blanks a person still fills in or confirms ("[รอยืนยัน: เลขหนังสือ]"), one per place in the draft.
+ * The chat's draft summary and the web's draft hint both count with this, so the two numbers always agree.
+ * Personal data the privacy gate masked ("[ชื่อ ถูกปิดบัง]") and Markdown links are not blanks.
+ */
+export function draftBlanks(text: string): string[] {
+  return [...String(text || '').matchAll(/\\?\[([^\]\n]{2,80}?)\\?\](?!\()/g)]
+    .map(m => m[1].trim())
+    .filter(value => value && !/ถูกปิดบัง$/.test(value));
+}
