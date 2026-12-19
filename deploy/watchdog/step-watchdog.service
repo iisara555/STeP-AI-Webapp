@@ -1,0 +1,20 @@
+# Machine watchdog for the Cloud Workspace host (server/src/ops/watchdog.ts). Read-only checks, Telegram alerts.
+#
+#   install -Dm644 deploy/watchdog/step-watchdog.service ~/.config/systemd/user/step-watchdog.service
+#   install -Dm644 deploy/watchdog/step-watchdog.timer ~/.config/systemd/user/step-watchdog.timer
+#   systemctl --user daemon-reload && systemctl --user enable --now step-watchdog.timer
+[Unit]
+Description=STeP machine watchdog (Telegram alerts)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/step-gateway-host
+# Settings and the paths of the token/key files; never in Git. Example: deploy/watchdog/watchdog.env.example
+EnvironmentFile=%h/.config/step-watchdog/watchdog.env
+Environment=PATH=%h/.local/node-v24/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/node-v24/bin/node --import tsx server/src/ops/watchdog.ts
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+TimeoutStartSec=90
+MemoryMax=256M

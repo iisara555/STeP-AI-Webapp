@@ -1,0 +1,15 @@
+# Outside check of the web machine, installed on Homelab (deploy/watchdog/probe.sh).
+#   install -Dm755 deploy/watchdog/probe.sh ~/.local/bin/step-probe.sh
+#   install -Dm644 deploy/watchdog/step-probe.service ~/.config/systemd/user/step-probe.service
+#   install -Dm644 deploy/watchdog/step-probe.timer ~/.config/systemd/user/step-probe.timer
+#   systemctl --user daemon-reload && systemctl --user enable --now step-probe.timer
+[Unit]
+Description=Outside check of the STeP web machine
+
+[Service]
+Type=oneshot
+Environment=PROBE_ENV=%h/.config/step-probe/probe.env
+ExecStart=%h/.local/bin/step-probe.sh
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=60
