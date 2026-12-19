@@ -863,6 +863,54 @@ test(
   },
 );
 
+test('document tools record a meeting, attach a source and send the form kind like Desktop', async ({
+  page,
+}, info) => {
+  await signInCloud(page, `e2e-doc-tools-${info.project.name}`);
+  await syntheticMic(page);
+  await page.goto(APP + '/document-tools');
+  const menu = page.getByRole('navigation', { name: 'ประเภทเอกสาร' });
+  await expect(menu.getByRole('button', { name: 'ร่างเอกสารอื่น', exact: true })).toBeVisible();
+  const sent = () =>
+    page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/runs'));
+
+  // Minutes: a live recording becomes the form's source, as Desktop's อัดเสียงประชุมสด.
+  await menu.getByRole('button', { name: 'ร่างรายงานการประชุม', exact: true }).click();
+  await page.getByRole('button', { name: 'อัดเสียงประชุมสด' }).click();
+  await expect(page.locator('.recorder-timer')).toHaveText(/^00:0[1-9]$/, { timeout: 10000 });
+  await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
+  await expect(page.getByRole('button', { name: /นำต้นเรื่องออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  await expect(page.getByRole('button', { name: /นำไฟล์ออก ถอดเสียงประชุม-.*\.md/ })).toBeVisible();
+  let start = sent();
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  let body = (await start).postDataJSON();
+  expect([body.documentTool, body.documentVariant]).toEqual(['minutes', 'minutes']);
+  expect(body.text).toMatch(/ไฟล์แนบ: ถอดเสียงประชุม-.*\.md/);
+  await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible();
+
+  // Project proposal: one of Desktop's five kinds, with an attached source file.
+  await page.goto(APP + '/document-tools');
+  await menu.getByRole('button', { name: 'ร่างโครงการ', exact: true }).click();
+  await page.getByLabel('ชนิด / เรื่อง').selectOption('logframe');
+  await page.getByLabel('เลือกไฟล์ต้นเรื่อง').setInputFiles({
+    name: 'ต้นเรื่องสังเคราะห์.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('ต้นเรื่องสังเคราะห์สำหรับทดสอบ'),
+  });
+  await expect(page.getByLabel('ใช้ไฟล์แนบเป็น')).toHaveValue('source');
+  await expect(page.getByRole('option', { name: /เฉพาะไฟล์ Word/ })).toHaveAttribute('disabled', '');
+  await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
+  await expect(page.getByRole('button', { name: 'นำไฟล์ออก ต้นเรื่องสังเคราะห์.txt' })).toBeVisible();
+  start = sent();
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  body = (await start).postDataJSON();
+  expect([body.documentTool, body.documentVariant]).toEqual(['project', 'logframe']);
+  expect(body.text).toContain('Logframe 4×4');
+  expect(body.text).toContain('ไฟล์แนบ: ต้นเรื่องสังเคราะห์.txt');
+  expect(body.text).toContain('ไฟล์ที่แนบเป็นต้นเรื่องของงานนี้');
+});
+
 test(
   'dictates from the send controls into the existing draft without sending',
   { tag: '@all-viewports' },

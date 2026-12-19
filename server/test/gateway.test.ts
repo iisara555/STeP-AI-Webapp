@@ -630,6 +630,30 @@ test('a conversation’s draft is read and saved on its latest revision; draftin
     );
     await until(async () => (runtime.asks.length ? true : undefined));
     assert.equal(runtime.asks[0].documentTool, 'memo');
+    assert.equal(runtime.asks[0].documentVariant, undefined);
+    // The form's kind travels with the first draft, as on Desktop; only a plain id passes the Gateway.
+    assert.equal(
+      (
+        await call(
+          'alice',
+          runs,
+          post({ text: 'ร่าง', sessionId, documentTool: 'other', documentVariant: 'Order!' }),
+        )
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call(
+          'alice',
+          runs,
+          post({ text: 'ร่างประกาศ', documentTool: 'other', documentVariant: 'order' }),
+        )
+      ).status,
+      202,
+    );
+    await until(async () => (runtime.asks.length === 2 ? true : undefined));
+    assert.deepEqual([runtime.asks[1].documentTool, runtime.asks[1].documentVariant], ['other', 'order']);
   });
 });
 

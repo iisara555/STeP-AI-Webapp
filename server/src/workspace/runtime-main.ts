@@ -439,6 +439,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       skill,
       personalSkill,
       documentTool,
+      documentVariant,
       claimPacketId,
       sourceText = '',
       memories,
@@ -562,6 +563,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
               : drafting
                 ? engine.work.run(id, text, '', true, skill, 'draft', undefined, [], {
                     ...(documentTool ? { documentTool } : {}),
+                    ...(documentTool && documentVariant ? { documentVariant } : {}),
                     ...(images ? { images } : {}),
                   })
                 : images

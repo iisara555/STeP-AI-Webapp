@@ -141,6 +141,8 @@ type Plan = {
   /** True when the employee's own name and answer style travel with the request. */
   profile?: boolean;
 };
+/** A Workspace file already uploaded for the request; a photo or PDF keeps its File so its pictures can go too. */
+export type PreparedAttachment = { id: string; name: string; file?: File; audio?: boolean };
 /** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
@@ -149,6 +151,10 @@ export type PreparedText = {
   aiSource?: AiSource;
   documents?: string[];
   documentTool?: string;
+  /** The document form's kind, sent with the first draft of that tool as Desktop does. */
+  documentVariant?: string;
+  /** Files the document form attached (its source, agency form or meeting transcript), shown in the composer. */
+  attachments?: PreparedAttachment[];
   /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
   images?: VisionImage[];
   /** Explicit workflow (`plan` drafts and holds for employee approval before execution). */
@@ -359,6 +365,8 @@ export function Chat({
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
     isDocumentTool(initialToolCandidate) ? initialToolCandidate : undefined,
   );
+  // The document form's kind until the first draft run carries it (Desktop sends documentVariant with that run).
+  const [documentVariant, setDocumentVariant] = useState<string | undefined>();
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
@@ -656,12 +664,13 @@ export function Chat({
     setText(handoff ? handoff.text : (cache.unsent.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
+    setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : undefined);
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
-    setAttached([]);
     for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
     attachedPreviewUrls.current.clear();
+    setAttached(handoff?.attachments ?? []);
     setPreviewFileName(null);
     setAttaching(false);
     dragDepth.current = 0;
@@ -1105,6 +1114,9 @@ export function Chat({
   ) => {
     if (!id) return;
     const generation = navigation.current;
+    const turnTool = turnDocumentTool(tool, message, hasAnswer);
+    // Only the form's first draft carries its kind; the engine keeps it on the conversation after that.
+    const variant = turnTool && !hasAnswer ? documentVariant : undefined;
     setBusy(true);
     try {
       const result = await host.call<Run>('run.start', {
@@ -1114,7 +1126,8 @@ export function Chat({
         requestId: crypto.randomUUID(),
         message,
         skill: continuePlan && skill?.metadata.personal === true ? undefined : skill?.skill_key,
-        documentTool: turnDocumentTool(tool, message, hasAnswer),
+        documentTool: turnTool,
+        ...(variant ? { documentVariant: variant } : {}),
         documentIds,
         useMemory,
         consent: true,
@@ -1125,6 +1138,7 @@ export function Chat({
         ...(cloud && !continuePlan && workflow ? { workflow } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
+      if (variant) setDocumentVariant(undefined);
       if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
       setGoogleConsent(false);
