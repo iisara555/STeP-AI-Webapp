@@ -825,6 +825,7 @@ test('task browser: browser_control goes to the Gateway with privacy-checked val
     connection: {} as any,
     contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
     signal: controller.signal,
+    search: async () => '',
     cancel() {},
     activity() {},
   });
