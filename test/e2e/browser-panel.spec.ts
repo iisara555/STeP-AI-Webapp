@@ -118,3 +118,83 @@ test('the assistant’s web page shows in the chat and the employee can take ove
   await panel.getByRole('button', { name: 'ปิดแท็บนี้' }).click();
   await expect(panel).toHaveCount(0);
 });
+
+test('a Vault form in the panel sends the PIN and the sign-in to the Gateway, not the chat', async ({
+  page,
+  isMobile,
+}) => {
+  const subject = isMobile ? 'e2e-browser-mobile' : 'e2e-browser-desktop';
+  const signIn = await page.request.post(`${GATEWAY}/api/auth/session`, {
+    headers: { Origin: APP, 'X-Step-Request': '1' },
+    data: { credential: credential(subject) },
+  });
+  expect(signIn.ok()).toBe(true);
+
+  const PROMPT = '7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+  const answers: Record<string, unknown>[] = [];
+  await page.route(
+    /\/api\/workspaces\/ws_[0-9a-f]{32}\/conversations\/[^/]+\/browser(\/.*)?$/,
+    async (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS')
+        return route.fulfill({
+          status: 204,
+          headers: {
+            ...headers,
+            'access-control-allow-methods': 'GET, POST, DELETE',
+            'access-control-allow-headers': 'content-type, x-step-request, authorization',
+          },
+        });
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/screenshot'))
+        return route.fulfill({ status: 404, headers, json: { error: 'BROWSER_CLOSED' } });
+      if (path.endsWith(`/browser/vault/${PROMPT}`)) {
+        const body = request.postDataJSON() as Record<string, unknown>;
+        if (body.pin !== '246810')
+          return route.fulfill({ status: 403, headers, json: { error: 'VAULT_PIN_WRONG' } });
+        answers.push(body);
+        return route.fulfill({ status: 200, headers, json: { done: true } });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        json: {
+          enabled: true,
+          tabs: [
+            {
+              tab: TAB,
+              url: 'https://mis.example/login',
+              title: 'เข้าสู่ระบบ',
+              origin: 'https://mis.example',
+              busy: false,
+            },
+          ],
+          ...(answers.length
+            ? {}
+            : { vault: { id: PROMPT, kind: 'login', origin: 'https://mis.example', pin: 'setup' } }),
+        },
+      });
+    },
+  );
+
+  await page.goto(APP + '/');
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill('ช่วยเข้าระบบเว็บให้หน่อย');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'บันทึกบัญชีและเข้าสู่ระบบ' });
+  await expect(dialog).toBeVisible({ timeout: 15000 });
+  await expect(dialog.getByText('mis.example', { exact: true })).toBeVisible();
+  const save = dialog.getByRole('button', { name: 'บันทึกและเข้าสู่ระบบ' });
+  await dialog.getByLabel('ชื่อผู้ใช้หรืออีเมล').fill('staff01');
+  await dialog.getByLabel('รหัสผ่านของเว็บไซต์นี้').fill('Pw-synthetic-1');
+  await dialog.getByLabel('ตั้งรหัส Vault (6 ตัวขึ้นไป)').fill('246810');
+  await dialog.getByLabel('ใส่รหัส Vault อีกครั้ง').fill('246811');
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel('ใส่รหัส Vault อีกครั้ง').fill('246810');
+  await page.screenshot({ path: test.info().outputPath('vault-form.png') });
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(answers).toEqual([{ pin: '246810', username: 'staff01', password: 'Pw-synthetic-1' }]);
+  // What was typed never shows in the conversation.
+  await expect(page.getByText('Pw-synthetic-1')).toHaveCount(0);
+});

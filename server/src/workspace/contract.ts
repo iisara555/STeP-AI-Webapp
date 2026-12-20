@@ -438,7 +438,20 @@ export const HostCalls = {
   /** The task browser; the Gateway checks it again (BrowserHostCall in gateway/browser-actions.ts) and approves. */
   browser: z.object({
     sessionId: z.string().min(1).max(200),
-    action: z.enum(['open', 'read', 'click', 'fill', 'close']),
+    action: z.enum([
+      'open',
+      'read',
+      'click',
+      'fill',
+      'close',
+      'vault_list',
+      'vault_fill',
+      'vault_save',
+      'vault_code',
+    ]),
+    /** A Vault handle from vault_list (never a stored id or a secret). */
+    handle: z.string().max(80).optional(),
+    submit: z.boolean().optional(),
     tab: z.string().max(64).optional(),
     url: z.string().max(4000).optional(),
     snapshot: z.string().max(64).optional(),

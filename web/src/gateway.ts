@@ -1472,6 +1472,38 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/${encodeURIComponent(String(input.tab ?? ''))}`,
             );
           }
+          // The Vault form in the web panel (PIN, sign-in to save, one-time code) and the person's Vault in Settings.
+          case 'browser.vaultAnswer': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            return request(
+              'POST',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/vault/${encodeURIComponent(String(input.id ?? ''))}`,
+              input.answer,
+            );
+          }
+          case 'browser.vaultCancel': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            return request(
+              'DELETE',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/vault/${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          }
+          case 'vault.state':
+            return request('GET', '/api/vault');
+          case 'vault.setup':
+          case 'vault.unlock':
+          case 'vault.lock':
+          case 'vault.pin':
+            return request('POST', `/api/vault/${action.slice('vault.'.length)}`, {
+              ...(typeof input.pin === 'string' ? { pin: input.pin } : {}),
+              ...(typeof input.newPin === 'string' ? { newPin: input.newPin } : {}),
+            });
+          case 'vault.reset':
+            return request('DELETE', '/api/vault');
+          case 'vault.save':
+            return request('POST', '/api/vault/entries', input.entry);
+          case 'vault.remove':
+            return request('DELETE', `/api/vault/entries/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'question.list': {
             const { workspaceId } = splitConversation(input.sessionId);
             const rows = await request<HostQuestion[]>('GET', `/api/workspaces/${workspaceId}/questions`);

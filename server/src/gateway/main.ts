@@ -3,6 +3,7 @@
 import { mkdir } from 'node:fs/promises';
 import { browserActionToken, gatewaySidecarTokens } from '../sidecar-auth-config.ts';
 import { BrowserActions } from './browser-actions.ts';
+import { WebVault } from './vault.ts';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
@@ -263,8 +264,14 @@ const joinDomains = (() => {
 })();
 if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(', ')}`);
 const admins = list(process.env.STEP_ADMINS ?? '');
+// Saved web sign-ins come with the task browser: no browser, no Vault (STEP_WEB_VAULT=off turns it off alone).
+const vault =
+  browserActionsToken && (process.env.STEP_WEB_VAULT ?? 'on').trim() !== 'off'
+    ? new WebVault(dataRoot)
+    : undefined;
 const browserActions = browserActionsToken
   ? new BrowserActions({
+      ...(vault ? { vault } : {}),
       url: process.env.STEP_BROWSER_URL!.trim(),
       token: browserActionsToken,
       mode: browserActionsMode === 'all' ? 'all' : 'owner',
@@ -277,7 +284,7 @@ const browserActions = browserActionsToken
       actionsPerDay: number('STEP_BROWSER_ACTIONS_PER_DAY', 400),
     })
   : undefined;
-if (browserActions) console.log(`Task browser: ${browserActionsMode}`);
+if (browserActions) console.log(`Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}`);
 const profiles = new ProfileStore(dataRoot);
 const push = new PushService({
   dataRoot,
@@ -378,6 +385,7 @@ const search = new SearchService({
 });
 const server = createGateway({
   ...(browserActions ? { browserActions } : {}),
+  ...(vault ? { vault } : {}),
   externalActionJournal: runStore,
   manager,
   runs,

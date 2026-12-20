@@ -30,6 +30,7 @@ import { MorningBriefSettings } from './MorningBrief.tsx';
 import { StartHeadlineSwitch } from './start-headline.tsx';
 import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
 import { KnowledgeSection } from './KnowledgeSection.tsx';
+import { VaultSettings } from './VaultSettings.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
@@ -191,7 +192,12 @@ export function SettingsView({
       icon: Link2,
       terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive',
     },
-    { key: 'privacy', title: 'ความเป็นส่วนตัว', icon: ShieldCheck, terms: 'ข้อมูล privacy' },
+    {
+      key: 'privacy',
+      title: 'ความเป็นส่วนตัว',
+      icon: ShieldCheck,
+      terms: 'ข้อมูล privacy vault รหัสผ่าน บัญชีเว็บ เข้าสู่ระบบ password',
+    },
     {
       key: 'usage',
       title: 'ปริมาณการใช้',
@@ -622,6 +628,7 @@ export function SettingsView({
                       {cloud ? 'ผู้ดูแลเครื่องเซิร์ฟเวอร์' : 'ผู้ถือสิทธิ์ดูแลฐานข้อมูล'}ยังมีอำนาจทางเทคนิค
                     </p>
                   </li>
+                  {cloud && !host.demo && <VaultSettings host={host} />}
                 </ul>
               </div>
             </>

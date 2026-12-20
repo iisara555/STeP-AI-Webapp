@@ -32,10 +32,24 @@ const PAGES: Record<string, string> = {
     <script>let n=0;document.getElementById('add').onclick=()=>{document.getElementById('cart').textContent='ตะกร้า: '+(++n)};
     document.querySelector('form').onsubmit=e=>{e.preventDefault();document.getElementById('cart').textContent='ส่งแล้ว: '+document.querySelector('[name=note]').value};</script>`,
   '/login': `<!doctype html><title>Sign in</title><form method="post"><input name="username"><input type="password" name="pw"><button>เข้าสู่ระบบ</button></form>`,
+  '/code': `<!doctype html><title>Code</title><form method="post" action="/done"><label>รหัสยืนยัน <input name="otp" autocomplete="one-time-code"></label><button>ยืนยัน</button></form>
+    <script>document.querySelector('[name=otp]').addEventListener('input',e=>{document.title='got '+e.target.value.length})</script>`,
 };
+/** What the sign-in form posted, for the Vault test. */
+const posted: string[] = [];
 
 async function withSite(run: (base: string, sessions: BrowserSessions) => Promise<void>) {
   const server = createServer((req, res) => {
+    if (req.method === 'POST') {
+      let data = '';
+      req.on('data', (chunk) => (data += chunk));
+      req.on('end', () => {
+        posted.push(data);
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><title>Home</title><p>ยินดีต้อนรับ</p>');
+      });
+      return;
+    }
     const body = PAGES[req.url || '/'];
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
     res.end(body || 'not found');
@@ -50,6 +64,7 @@ async function withSite(run: (base: string, sessions: BrowserSessions) => Promis
       if (!url.startsWith(`http://127.0.0.1:${port}/`)) throw new Error('WEB_ADDRESS_BLOCKED');
       return url;
     },
+    allowHttpVault: true,
   });
   try {
     await run(`http://127.0.0.1:${port}`, sessions);
@@ -130,6 +145,71 @@ test(
       await sessions.input(owner, login.tab, { type: 'key', key: 'Tab' });
       await sessions.input(owner, login.tab, { type: 'text', text: 'staff01' });
       assert.equal(sessions.tabs(owner).length, 1);
+    });
+  },
+);
+
+test(
+  'Vault: a saved sign-in goes in as arguments, signs in, and the AI waits while a password sits in the page',
+  { skip: !executable },
+  async () => {
+    await withSite(async (base, sessions) => {
+      const login = await sessions.open(owner, base + '/login');
+      const form = await sessions.vaultForm(owner, login.tab, 'login');
+      assert.deepEqual(form.fields, ['username', 'password']);
+      // Another conversation cannot use this tab's form.
+      assert.throws(() => sessions.vaultTarget(other, login.tab), /BROWSER_CLOSED/);
+
+      // Filled without signing in: the AI may not click or type on the page until the password is gone.
+      const filled = await sessions.vaultFill(
+        owner,
+        login.tab,
+        form,
+        { username: 'staff01', password: 'p@ss"; alert(1)//' },
+        false,
+      );
+      assert.equal(filled.status, 'filled');
+      const page = await sessions.read(owner, login.tab);
+      assert.equal(page.requiresManualLogin, true);
+      await assert.rejects(
+        sessions.fill(owner, login.tab, page.snapshot, [{ ref: 'e1', value: 'x' }]),
+        /BROWSER_VAULT_SENSITIVE/,
+      );
+
+      // A form checked before the page changed is left alone.
+      const stale = await sessions.vaultFill(
+        owner,
+        login.tab,
+        { ...form, fingerprint: 'other' },
+        { username: 'a', password: 'b' },
+        true,
+      );
+      assert.equal(stale.status, 'changed');
+      assert.deepEqual(stale.filledFields, []);
+      assert.equal(posted.length, 0);
+
+      const fresh = await sessions.vaultForm(owner, login.tab, 'login');
+      const signedIn = await sessions.vaultFill(
+        owner,
+        login.tab,
+        fresh,
+        { username: 'staff01', password: 'p@ss"; alert(1)//' },
+        true,
+      );
+      assert.equal(signedIn.submitted, true);
+      assert.equal(signedIn.navigated, true);
+      assert.equal(posted.at(-1), 'username=staff01&pw=p%40ss%22%3B+alert%281%29%2F%2F');
+      assert.match((await sessions.read(owner, login.tab)).text, /ยินดีต้อนรับ/);
+      // The form is gone, so there is nothing to fill.
+      await assert.rejects(sessions.vaultForm(owner, login.tab, 'login'), /VAULT_FORM_UNSUPPORTED/);
+
+      const code = await sessions.open(owner, base + '/code');
+      const box = await sessions.vaultForm(owner, code.tab, 'code');
+      assert.equal(box.fields, 1);
+      await assert.rejects(sessions.vaultCode(owner, code.tab, box, '12;3'), /INVALID_INPUT/);
+      assert.equal((await sessions.vaultCode(owner, code.tab, box, '123456')).status, 'filled');
+      const titles = await sessions.tabsWithTitles(owner);
+      assert.equal(titles.find((t) => t.tab === code.tab)?.title, 'got 6');
     });
   },
 );
