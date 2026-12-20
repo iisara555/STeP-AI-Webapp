@@ -1,7 +1,8 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
 import { mkdir } from 'node:fs/promises';
-import { gatewaySidecarTokens } from '../sidecar-auth-config.ts';
+import { browserActionToken, gatewaySidecarTokens } from '../sidecar-auth-config.ts';
+import { BrowserActions } from './browser-actions.ts';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
@@ -69,6 +70,20 @@ const number = (name: string, fallback: number) => {
 
 // Fail before creating stores or starting listeners when production credentials are missing.
 const { browserToken, webSearchToken } = gatewaySidecarTokens(process.env);
+// The task browser (docs/browser-actions.md): STEP_BROWSER_ACTIONS=admins (a trial) or all; unset/off = read-only.
+const browserActionsMode = (() => {
+  const value = (process.env.STEP_BROWSER_ACTIONS ?? 'off').trim().toLowerCase();
+  if (!['off', 'admins', 'all'].includes(value)) {
+    console.error('STEP_BROWSER_ACTIONS ต้องเป็น off, admins หรือ all');
+    process.exit(2);
+  }
+  return value as 'off' | 'admins' | 'all';
+})();
+const browserActionsToken = browserActionsMode === 'off' ? undefined : browserActionToken(process.env);
+if (browserActionsMode !== 'off' && (!browserActionsToken || !process.env.STEP_BROWSER_URL?.trim())) {
+  console.error('STEP_BROWSER_ACTIONS เปิดได้เมื่อตั้ง STEP_BROWSER_URL และ STEP_BROWSER_ACTION_TOKEN');
+  process.exit(2);
+}
 const dataRoot = resolve(env('STEP_DATA_ROOT'));
 await mkdir(dataRoot, { recursive: true, mode: 0o700 });
 // Runs per user per day, kept across restarts so a restart does not hand everyone a fresh day.
@@ -122,6 +137,7 @@ const grant = (ownerId: string) => ({
   ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
   ...(browserToken ? { browserToken } : {}),
   ...(webSearchToken ? { webSearchToken } : {}),
+  ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -247,6 +263,21 @@ const joinDomains = (() => {
 })();
 if (joinDomains.size) console.log(`Join without invite: ${[...joinDomains].join(', ')}`);
 const admins = list(process.env.STEP_ADMINS ?? '');
+const browserActions = browserActionsToken
+  ? new BrowserActions({
+      url: process.env.STEP_BROWSER_URL!.trim(),
+      token: browserActionsToken,
+      mode: browserActionsMode === 'all' ? 'all' : 'owner',
+      audit,
+      activeRun: (ownerId, workspaceId, sessionId) => runs.browserRun(ownerId, workspaceId, sessionId),
+      confirm: (ownerId, workspaceId, sessionId, runId, input) =>
+        runs.confirmHostAction(ownerId, workspaceId, sessionId, runId, input),
+      isAdmin: (ownerId) => admins.has(emails.get(ownerId) ?? ''),
+      policyAllows: () => adminPolicy.readSync().tools.webBrowser,
+      actionsPerDay: number('STEP_BROWSER_ACTIONS_PER_DAY', 400),
+    })
+  : undefined;
+if (browserActions) console.log(`Task browser: ${browserActionsMode}`);
 const profiles = new ProfileStore(dataRoot);
 const push = new PushService({
   dataRoot,
@@ -346,6 +377,7 @@ const search = new SearchService({
   },
 });
 const server = createGateway({
+  ...(browserActions ? { browserActions } : {}),
   externalActionJournal: runStore,
   manager,
   runs,

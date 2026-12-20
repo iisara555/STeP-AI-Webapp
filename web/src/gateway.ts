@@ -1438,6 +1438,40 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const { workspaceId, encoded } = splitDocument(input.id);
             return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
           }
+          // The conversation's task browser (docs/browser-actions.md): its tabs, a picture of one, the employee's
+          // own take-over input and closing a tab.
+          case 'browser.tabs': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            return request(
+              'GET',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser`,
+            );
+          }
+          case 'browser.screenshot': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            const response = await gatewayFetch(
+              'GET',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/${encodeURIComponent(String(input.tab ?? ''))}/screenshot`,
+              undefined,
+              10_000,
+            );
+            return response.blob();
+          }
+          case 'browser.input': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            return request(
+              'POST',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/${encodeURIComponent(String(input.tab ?? ''))}/input`,
+              input.event,
+            );
+          }
+          case 'browser.close': {
+            const { workspaceId, sessionId } = splitConversation(input.sessionId);
+            return request(
+              'DELETE',
+              `/api/workspaces/${workspaceId}/conversations/${encodeURIComponent(sessionId)}/browser/${encodeURIComponent(String(input.tab ?? ''))}`,
+            );
+          }
           case 'question.list': {
             const { workspaceId } = splitConversation(input.sessionId);
             const rows = await request<HostQuestion[]>('GET', `/api/workspaces/${workspaceId}/questions`);

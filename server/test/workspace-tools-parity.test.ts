@@ -795,3 +795,104 @@ test('createEngine generates validated workspace images via image_generate with 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('task browser: browser_control goes to the Gateway with privacy-checked values; off keeps reading only', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-task-browser-'));
+  const files = join(dir, 'files');
+  await mkdir(files);
+  const sent: Record<string, unknown>[] = [];
+  let on = true;
+  const engine = await createEngine({
+    dataDir: dir,
+    runtime: async () => ({}) as any,
+    policy: serverPolicy({ workspaceTools: true }),
+    workspaceTools: {
+      filesDir: files,
+      allowWeb: () => true,
+      renderBrowser: async (req) => ({ url: req.url, title: 'rendered', text: 'อ่านอย่างเดียว', links: [] }),
+      browserActions: () => on,
+      browserHost: async (params) => {
+        sent.push(params);
+        return { tab: 't1', snapshot: 's1', text: 'หน้าเว็บ', elements: [{ ref: 'e1', label: 'ส่ง' }] };
+      },
+    },
+  });
+  const controller = new AbortController();
+  const host = await engine.harness.tools!({
+    query: 'สั่งกาแฟ',
+    sessionId: 'chat-9',
+    team: 'cc',
+    connection: {} as any,
+    contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+    signal: controller.signal,
+    cancel() {},
+    activity() {},
+  });
+  try {
+    const opened: any = await host.execute(
+      { tool: 'browser_control', input: 'https://shop.example/', args: { action: 'open' } },
+      controller.signal,
+    );
+    assert.equal(opened.tab, 't1');
+    await host.execute(
+      {
+        tool: 'browser_control',
+        input: 't1',
+        args: { action: 'fill', snapshot: 's1', ref: 'e2' },
+        content: 'ไม่หวาน',
+      },
+      controller.signal,
+    );
+    await host.execute(
+      { tool: 'browser_control', input: 't1', args: { action: 'click', snapshot: 's1', ref: 'e1' } },
+      controller.signal,
+    );
+    assert.deepEqual(
+      sent.map((p) => [p.sessionId, p.action]),
+      [
+        ['chat-9', 'open'],
+        ['chat-9', 'fill'],
+        ['chat-9', 'click'],
+      ],
+    );
+    assert.equal(sent[1].value, 'ไม่หวาน');
+    assert.equal(host.readOnly?.({ tool: 'browser_control', input: 't1', args: { action: 'click' } }), false);
+    // A national ID typed into a page is held back like any text leaving the organization.
+    await assert.rejects(
+      host.execute(
+        {
+          tool: 'browser_control',
+          input: 't1',
+          args: { action: 'fill', snapshot: 's1', ref: 'e2' },
+          content: 'เลขบัตร 1-1017-00230-45-1',
+        },
+        controller.signal,
+      ),
+      /PRIVACY_REVIEW_REQUIRED/,
+    );
+    await assert.rejects(
+      host.execute(
+        { tool: 'browser_control', input: 'http://127.0.0.1/', args: { action: 'open' } },
+        controller.signal,
+      ),
+      /WEB_ADDRESS_BLOCKED|INVALID_URL/,
+    );
+    on = false;
+    const before = sent.length;
+    await assert.rejects(
+      host.execute(
+        {
+          tool: 'browser_control',
+          input: 't1',
+          args: { action: 'fill', snapshot: 's1', ref: 'e2' },
+          content: 'x',
+        },
+        controller.signal,
+      ),
+      /TOOL_DENIED|BROWSER_ACTION_UNSUPPORTED/,
+    );
+    assert.equal(sent.length, before, 'off: nothing goes to the Gateway');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -21,6 +21,8 @@ services:
       STEP_BROWSER_PORT: '8895'
       # Shared bearer token (set in host .env, chmod 600) required on POST /render (SEC-002).
       STEP_BROWSER_TOKEN: ${STEP_BROWSER_TOKEN:?configure the browser sidecar token}
+      # Gateway-only token for task browsers (click, fill, take-over; docs/browser-actions.md). Unset = read-only.
+      STEP_BROWSER_ACTION_TOKEN: ${STEP_BROWSER_ACTION_TOKEN:-}
       # Passed only when set on the host; unset keeps the built-in defaults (cmu.ac.th blocked, STeP site allowed).
       STEP_WEB_BLOCK_DOMAINS:
       STEP_WEB_BLOCK_RANGES:

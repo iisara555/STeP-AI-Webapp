@@ -1,6 +1,6 @@
 // Production entrypoints must never start an unauthenticated browser/search service.
 type Env = Record<string, string | undefined>;
-type TokenName = 'STEP_BROWSER_TOKEN' | 'STEP_WEB_SEARCH_TOKEN';
+type TokenName = 'STEP_BROWSER_TOKEN' | 'STEP_BROWSER_ACTION_TOKEN' | 'STEP_WEB_SEARCH_TOKEN';
 
 export function requiresSidecarAuth(env: Env): boolean {
   return env.NODE_ENV === 'production' || env.STEP_REQUIRE_SIDECAR_AUTH === '1';
@@ -30,4 +30,17 @@ export function gatewaySidecarTokens(env: Env) {
       strict && Boolean(env.STEP_WEB_SEARCH_URL?.trim()),
     ),
   };
+}
+
+/**
+ * The token for task browsers (clicking, filling, an employee taking over). Optional: unset means the sidecar only
+ * reads pages, as before. When set it must be a strong token different from the render token, because Workspace
+ * runtimes hold the render token and must never act on a page without the Gateway's approval.
+ */
+export function browserActionToken(env: Env): string | undefined {
+  const token = sidecarToken(env, 'STEP_BROWSER_ACTION_TOKEN', false);
+  if (!token) return undefined;
+  if (!/^[\x21-\x7e]{32,512}$/.test(token) || token === env.STEP_BROWSER_TOKEN?.trim())
+    throw new Error('STEP_BROWSER_ACTION_TOKEN_INVALID');
+  return token;
 }

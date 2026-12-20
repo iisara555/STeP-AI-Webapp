@@ -32,6 +32,7 @@ import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
+import type { BrowserActions } from './browser-actions.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import type { AiNotes } from './ai-notes.ts';
@@ -143,6 +144,8 @@ export type GatewayOptions = {
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   adminPolicy?: AdminPolicyStore;
+  /** The task browser (docs/browser-actions.md); without it a runtime's browser request is refused. */
+  browserActions?: BrowserActions;
   auditRoot?: string;
   feedback?: FeedbackService;
   /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
@@ -267,6 +270,13 @@ const STATUS: Record<string, number> = {
   FORBIDDEN: 403,
   GOOGLE_WRITE_DISABLED: 403,
   GOOGLE_WRITE_CANCELLED: 409,
+  BROWSER_ACTIONS_DISABLED: 403,
+  BROWSER_NOT_ALLOWED: 409,
+  BROWSER_ACTION_DECLINED: 409,
+  BROWSER_CLOSED: 404,
+  BROWSER_STALE_TARGET: 409,
+  BROWSER_BUSY: 429,
+  BROWSER_DAILY_LIMIT: 429,
   AI_GATEWAY_UNAVAILABLE: 503,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
@@ -434,6 +444,7 @@ export function createGateway(options: GatewayOptions) {
     invites,
     system,
     adminPolicy,
+    browserActions,
     auditRoot,
     feedback,
     feedbackStore,
@@ -493,6 +504,10 @@ export function createGateway(options: GatewayOptions) {
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
     if (method === 'googleWrite') return googleWrite(ownerId, workspaceId, params);
+    if (method === 'browser') {
+      if (!browserActions) throw new GatewayError('TOOL_UNAVAILABLE');
+      return browserActions.host(ownerId, workspaceId, params);
+    }
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
     if (!read.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -1730,6 +1745,50 @@ export function createGateway(options: GatewayOptions) {
           outcome: 'created',
         });
         return conversation;
+      },
+    ],
+    // The conversation's task browser: its tabs, a picture of one, and the employee's own take-over input.
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) return { enabled: false, tabs: [] };
+        return browserActions.tabs(who.userId, params[0], params[1]);
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}/screenshot$`),
+      async ({ who, params, res }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        const image = await browserActions.screenshot(who.userId, params[0], params[1], params[2]);
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'no-store',
+          'Content-Length': String(image.length),
+        });
+        res.end(image);
+        return undefined;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}/input$`),
+      async ({ who, params, req }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.input(who.userId, params[0], params[1], params[2], await readJson(req));
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.close(who.userId, params[0], params[1], params[2]);
       },
     ],
     [
