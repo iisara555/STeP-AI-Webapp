@@ -1,7 +1,14 @@
 import { useState, type ReactNode } from 'react';
 import { Download, SlidersHorizontal } from './icons.tsx';
 import { saveBlob } from './host.ts';
-import { markdownDocument, type DraftNode } from '../../harness/desktop/src/draft.ts';
+import {
+  documentMarkdown,
+  draftNoticeDocument,
+  draftNoticeHeader,
+  draftReviewItems,
+  markdownDocument,
+  type DraftNode,
+} from '../../harness/desktop/src/draft.ts';
 import { draftImages, type DraftImageLoader } from './draft-images.ts';
 import {
   DOCUMENT_FONTS,
@@ -97,7 +104,12 @@ type ExportInfo = {
   fontEmbedding?: FontEmbedding;
   fieldsNeedUpdate?: boolean;
   fontStatus?: 'available' | 'missing' | 'unknown';
+  draftPending?: number;
 };
+
+/** The same "ร่าง" list as the Word file's last page, at the end of a Markdown file. */
+const markdownNotice = (items: ReturnType<typeof draftReviewItems>) =>
+  documentMarkdown(draftNoticeDocument({ type: 'doc', content: [] }, items, false));
 const SETTINGS_KEY = 'step.exportSettings';
 const settingsOpen = () => {
   try {
@@ -120,6 +132,7 @@ export function DraftExport({
   onPresentation,
   leading,
   onError,
+  writing = false,
 }: {
   draft: string;
   richDocument?: DraftNode;
@@ -132,12 +145,17 @@ export function DraftExport({
   onPresentation: (value: DocumentPresentation) => void;
   leading: ReactNode;
   onError: (error: unknown) => void;
+  /** The AI is still writing this draft: nothing is exported until it finishes or is stopped. */
+  writing?: boolean;
 }) {
   const [format, setFormat] = useState<'docx' | 'pdf' | 'md'>('docx'),
     [open, setOpen] = useState(settingsOpen),
     [busy, setBusy] = useState(false),
     [info, setInfo] = useState<ExportInfo | null>(null);
   const layout = resolveDocumentLayout(documentTool);
+  // Blanks still in the draft travel with the file, as on Desktop: a "ร่าง" header and a last page that lists them.
+  const pending = draftReviewItems(draft);
+  const pendingCount = pending.reduce((sum, item) => sum + item.count, 0);
   const update = (change: Partial<DocumentPresentation>) =>
     onPresentation(resolvePresentation({ ...presentation, ...change }));
   const choose = (change: Partial<ExportChoice>) => {
@@ -145,11 +163,12 @@ export function DraftExport({
     setInfo(null);
   };
   const run = async () => {
-    if (busy || !draft.trim()) return;
+    if (busy || writing || !draft.trim()) return;
     setBusy(true);
     try {
       if (format === 'md') {
-        saveBlob(new Blob([draft], { type: 'text/markdown;charset=utf-8' }), fileName(title, 'md'));
+        const text = pending.length ? draft.trimEnd() + '\n\n' + markdownNotice(pending) : draft;
+        saveBlob(new Blob([text], { type: 'text/markdown;charset=utf-8' }), fileName(title, 'md'));
         return;
       }
       const imageSource =
@@ -158,7 +177,14 @@ export function DraftExport({
         import('../../packages/harness-core/vendor/desktop/document-export.ts'),
         draftImages(imageSource, loadImage),
       ]);
-      const rich = { document: richDocument, images };
+      const noticed = pending.length
+        ? draftNoticeDocument(richDocument ?? markdownDocument(draft), pending)
+        : richDocument;
+      const rich = { document: noticed, images };
+      const shown =
+        pending.length && format === 'docx' && !presentation.headerText
+          ? { ...presentation, headerText: draftNoticeHeader(pending) }
+          : presentation;
       if (format === 'pdf') {
         const used = resolveDocumentLayout(
           documentTool,
@@ -180,13 +206,14 @@ export function DraftExport({
           garudaHeightCm: used.garudaHeightCm,
           documentTool,
           fontStatus: 'available',
+          ...(pendingCount ? { draftPending: pendingCount } : {}),
         });
         return;
       }
       const output = await exportDocx(draft, {
         ...layoutOptions(documentTool, choice),
         ...rich,
-        presentation,
+        presentation: shown,
         fonts: fontFile,
       });
       saveBlob(
@@ -204,6 +231,7 @@ export function DraftExport({
         fieldsNeedUpdate: output.fieldsNeedUpdate,
         fontStatus:
           output.fontEmbedding.status === 'embedded' ? 'available' : probeDocumentFont(output.layout.font),
+        ...(pendingCount ? { draftPending: pendingCount } : {}),
       });
     } catch (error) {
       onError(error);
@@ -377,18 +405,32 @@ export function DraftExport({
             <SlidersHorizontal size={16} />
           </button>
         )}
+        {writing && (
+          <span className="export-waiting small muted">AI กำลังเขียนร่าง ส่งออกได้เมื่อเสร็จหรือกดหยุด</span>
+        )}
         <button
           data-word-step="export"
           className="primary"
-          disabled={busy || !draft.trim()}
+          title={writing ? 'รอ AI เขียนเสร็จ' : undefined}
+          disabled={busy || writing || !draft.trim()}
           onClick={() => void run()}
         >
           <Download size={15} />
-          ส่งออก
+          {pendingCount ? 'ส่งออกเป็นร่าง' : 'ส่งออก'}
         </button>
       </footer>
+      {pendingCount > 0 && !writing && !info && (
+        <p className="export-draft-note small muted" role="note">
+          ยังมี {pendingCount} จุดรอยืนยัน ไฟล์จะติดป้าย “ร่าง” และมีรายการท้ายไฟล์
+        </p>
+      )}
       {info && (
         <div className="document-export-info" role="status">
+          {info.draftPending ? (
+            <p className="export-check">
+              ไฟล์ติดป้าย “ร่าง” · รายการ {info.draftPending} จุดที่ต้องยืนยันอยู่หน้าสุดท้าย
+            </p>
+          ) : null}
           <p>ไฟล์ใช้ฟอนต์ {info.font}</p>
           <p>
             {info.garudaHeightCm ? `ตราครุฑสูง ${info.garudaHeightCm} ซม. (เฉพาะหน้าแรก)` : 'ไม่ใส่ตราครุฑ'}
