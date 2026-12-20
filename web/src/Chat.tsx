@@ -74,6 +74,7 @@ import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from '
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
+import { DraftReviewList } from '../../harness/desktop/src/draft-review-list.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
 import { teamLabel } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { assistantName } from '../../packages/harness-core/src/assistant-profile.ts';
@@ -2442,6 +2443,7 @@ export function Chat({
                   )
                 )}
               </div>
+              <DraftReviewList text={draft} />
               <details className="draft-sources">
                 <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
                 {draftSources.length ? (
@@ -2478,6 +2480,7 @@ export function Chat({
                   presentation={presentation}
                   onPresentation={setPresentation}
                   onError={fail}
+                  writing={active}
                   leading={
                     <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
                       <Save size={15} />

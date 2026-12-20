@@ -24,6 +24,7 @@ import { prepareReceipt, uploadFile } from './uploads.ts';
 import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
 import { ApiError, saveBlob } from './host.ts';
 import { cloudMode } from './gateway.ts';
+import { pdfPreview } from './pdf-preview.ts';
 import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.ts';
 const ReceiptPacketBridge = lazy(() =>
   import('./ReceiptPacketBridge.tsx').then((m) => ({ default: m.ReceiptPacketBridge })),
@@ -89,10 +90,20 @@ function isTouch() {
   return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 }
 
+const RECEIPT_MODE_KEY = 'step.receiptMode';
+function storedReceiptMode(): 'review' | 'packet' {
+  try {
+    return sessionStorage.getItem(RECEIPT_MODE_KEY) === 'packet' ? 'packet' : 'review';
+  } catch {
+    return 'review';
+  }
+}
+
 export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const [items, setItemsState] = useState<Item[]>([]),
     [currentKey, setCurrentKeyState] = useState(''),
     [preview, setPreview] = useState(''),
+    [previewPages, setPreviewPages] = useState(0),
     [consent, setConsent] = useState<{
       keys: string[];
       providerName: string;
@@ -104,8 +115,9 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     [historyOpen, setHistoryOpen] = useState(false),
     // Cloud Workspace reads receipts with the organization's AI (pictures) or its Thai OCR, when either is on.
     [ocrReady, setOcrReady] = useState(true),
-    [receiptMode, setReceiptMode] = useState<'review' | 'packet'>('review'),
-    [packetOpened, setPacketOpened] = useState(false),
+    // Coming back to this page reopens the claim packets where the person left them, case chat included.
+    [receiptMode, setReceiptModeState] = useState<'review' | 'packet'>(() => storedReceiptMode()),
+    [packetOpened, setPacketOpened] = useState(() => storedReceiptMode() === 'packet'),
     [sourceToken, setSourceToken] = useState('');
   const cloud = cloudMode();
   const touch = useMemo(isTouch, []);
@@ -129,6 +141,14 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   };
 
   const current = items.find((item) => item.key === currentKey) || null;
+  const setReceiptMode = (mode: 'review' | 'packet') => {
+    setReceiptModeState(mode);
+    try {
+      sessionStorage.setItem(RECEIPT_MODE_KEY, mode);
+    } catch {
+      // Storage can be unavailable; the choice still holds for this visit.
+    }
+  };
   const document = current?.document || null;
   const result = current?.result || null;
   const reviewing = current?.phase === 'done' && Boolean(result);
@@ -190,7 +210,17 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     const item = itemsRef.current.find((i) => i.key === currentKey);
     if (item?.file) {
       let active = true;
+      let pdfUrl = '';
       if (item.thumb) setPreview(item.thumb);
+      else if (item.file.type === 'application/pdf')
+        void pdfPreview(item.file)
+          .then((drawn) => {
+            pdfUrl = drawn.url;
+            if (!active) return URL.revokeObjectURL(drawn.url);
+            setPreview(drawn.url);
+            setPreviewPages(drawn.pages);
+          })
+          .catch(() => {});
       void item.file
         .arrayBuffer()
         .then((bytes) => crypto.subtle.digest('SHA-256', bytes))
@@ -203,7 +233,9 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
         .catch(() => {});
       return () => {
         active = false;
+        if (pdfUrl) URL.revokeObjectURL(pdfUrl);
         setPreview('');
+        setPreviewPages(0);
         setSourceToken('');
       };
     }
@@ -221,6 +253,14 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
         if (blob.type.startsWith('image/')) {
           url = URL.createObjectURL(blob);
           setPreview(url);
+        } else if (blob.type === 'application/pdf' || document.mime === 'application/pdf') {
+          const drawn = await pdfPreview(blob).catch(() => null);
+          if (drawn && !active) URL.revokeObjectURL(drawn.url);
+          else if (drawn) {
+            url = drawn.url;
+            setPreview(url);
+            setPreviewPages(drawn.pages);
+          }
         }
         const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
         if (active) {
@@ -232,6 +272,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       active = false;
       if (url) URL.revokeObjectURL(url);
       setPreview('');
+      setPreviewPages(0);
       setSourceToken('');
     };
   }, [currentKey, document?.id, host]);
@@ -760,18 +801,27 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 aria-label="ภาพต้นฉบับ เลื่อนดูได้"
               >
                 {preview ? (
-                  <img
-                    src={preview}
-                    alt="ต้นฉบับใบเสร็จ"
-                    style={{ transform: `rotate(${current.rotation}deg)` }}
-                  />
+                  <>
+                    <img
+                      src={preview}
+                      alt={previewPages ? 'หน้าแรกของ PDF ต้นฉบับ' : 'ต้นฉบับใบเสร็จ'}
+                      style={{ transform: `rotate(${current.rotation}deg)` }}
+                    />
+                    {previewPages > 1 && (
+                      <p className="receipt-preview-pages small muted">
+                        หน้า 1 จาก {previewPages} · หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
+                      </p>
+                    )}
+                  </>
                 ) : (
                   <div className="receipt-placeholder">
                     <FileImage size={36} />
                     <p>
                       {current.phase === 'uploading'
                         ? 'กำลังเตรียมภาพ'
-                        : 'เอกสาร PDF · เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'}
+                        : current.name.toLowerCase().endsWith('.pdf')
+                          ? 'กำลังแสดงหน้าแรกของ PDF · ถ้าไม่ขึ้น เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'
+                          : 'เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'}
                     </p>
                   </div>
                 )}

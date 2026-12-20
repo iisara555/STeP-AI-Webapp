@@ -5024,3 +5024,12 @@ summary {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
+/* Export waits while the AI writes; a draft with blanks says what the file will carry. */
+.export-waiting {
+  color: var(--muted);
+}
+.export-draft-note {
+  margin: 0;
+  padding: 0 var(--space-5) var(--space-2);
+  color: var(--muted);
+}
