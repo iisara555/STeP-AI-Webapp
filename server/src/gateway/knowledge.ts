@@ -80,6 +80,11 @@ export class KnowledgeService {
     return this.bundledCatalog();
   }
 
+  /** Run at Gateway start: documents the pinned Harness updated replace older managed copies (see knowledge-editor.ts). */
+  followHarness() {
+    return this.editor.followHarness(this.bundledRoot);
+  }
+
   async status(): Promise<KnowledgePackStatus & { documentCount: number }> {
     const raw = this.pack.status();
     if (typeof raw.documentCount === 'number' && raw.documentCount > 0) {

@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-20 · คลังความรู้ที่แก้จากเว็บตามทัน Harness
+
+- ปัญหา: เมื่อคลังความรู้ถูกดูแลจากเว็บแล้ว (รุ่น org-2 วันที่ 4 ธ.ค.) เว็บอ่านเฉพาะรุ่นนั้น เอกสารที่ Harness อัปเดตหลังจากนั้นจึงไม่ขึ้นเว็บเลย เช่น hr-service-channels ยังบอกให้ขอสลิปผ่าน Favpo ทั้งที่ Harness แก้เป็น STeP MIS ตั้งแต่ 13 ธ.ค. (อีก 4 ฉบับเป็น MIS register/master list)
+- Gateway ตอนเริ่มทำงาน (`KnowledgeService.followHarness`) เผยแพร่รุ่นใหม่โดย `system` เมื่อ Harness ที่ pin ไว้ต่างจากรุ่นล่าสุด: เอกสารที่ Harness มีใช้ฉบับ Harness ยกเว้นที่ผู้ดูแลแก้หรือเลิกใช้จากเว็บ (`updatedOnWeb`) และเอกสารที่เพิ่มจากเว็บ (ไม่มีใน Harness) ซึ่งคงไว้ตามเดิม ไม่มีอะไรต่างก็ไม่ออกรุ่นใหม่ ประวัติรุ่นบอกว่าเอกสารไหนอัปเดต ย้อนรุ่นได้เหมือนเดิม การเลิกใช้จากเว็บตอนนี้บันทึก `updatedOnWeb` ด้วย
+- บน :10000 คาดว่ารุ่นแรกที่ออกจะอัปเดต 5 ฉบับ (hr-service-channels, mis-iso-document-register, mis-master-lists, qms-working-master-list, qp-dc-001) และคงเอกสารภายใน 4 ฉบับที่เพิ่มจากเว็บ
+- **ทดสอบ:** `server/test/knowledge-follow-harness.test.ts` (ข้อมูลสังเคราะห์), `npm run check` ผ่าน ยังไม่ deploy
+
 ## 2026-12-20 · แก้ตามผลรีวิวก่อนเดโม (AFP, GA, HR)
 
 - **pin ย้ายไป desktop-v0.6.67 ใน PR นี้** (workflow `harness-pin.yml` ล้มตอน checkout ด้วย 403 จาก `PIN_BUMP_TOKEN` จึงย้ายเอง) รุ่นนี้พา Harness #535, #532 และ #528 ขึ้นเว็บ
