@@ -63,6 +63,7 @@
   max-height: calc(var(--keyboard-height) * 0.38);
 }
 .modal.notes-sheet[open] {
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -117,6 +118,8 @@
   box-shadow: none;
 }
 .notes-inner {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   margin-inline: -5px;
@@ -192,18 +195,99 @@
 .note-back {
   color: var(--muted);
 }
-.note-pad {
-  background: var(--hover);
-  border: 1px solid var(--line-strong);
-  padding: 13px 10px 10px 14px;
-  border-radius: 21px;
+.note-meta {
+  min-height: 44px;
 }
-.notes-inner .note-pad textarea {
-  background: none;
-  min-height: 65px;
-  resize: none;
+.note-empty {
+  color: var(--muted);
+  text-align: center;
+  padding: clamp(34px, 14dvh, 156px) 0 14px;
+}
+.note-empty h3 {
+  margin-top: 12px;
+  color: var(--text);
+}
+.note-dock {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 9px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.note-dock button {
+  flex-direction: column;
+  gap: 5px;
+  min-height: 70px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 18px;
   border: 0;
-  padding: 2px;
+  padding: 6px;
+  background: var(--hover);
+  color: var(--text);
+}
+.note-dock button:first-child,
+.notes-inner .note-ai .note-start {
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 600;
+}
+.note-search {
+  position: relative;
+}
+.note-search svg {
+  position: absolute;
+  left: 14px;
+  color: var(--muted);
+}
+.notes-inner .note-search input[type='search'] {
+  padding-left: 42px;
+  border-color: transparent;
+  background: var(--hover);
+}
+.notes-library .note-tabs button {
+  flex: 1;
+}
+.notes-inner .note-original {
+  min-height: 24dvh;
+}
+.note-export {
+  overflow-wrap: anywhere;
+}
+.note-export > label:first-of-type {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+.note-choice {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+  padding: 14px 6px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.note-choice:has(input:checked) {
+  background: var(--selected);
+}
+.note-choice strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+.note-choice small {
+  display: block;
+  white-space: pre-wrap;
+}
+.note-export [role='status'] {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--selected);
+  padding: 12px;
+  border-radius: 14px;
+}
+.note-export .note-primary,
+.note-task + button {
+  margin-block: 10px;
 }
 .notes-inner .note-mic,
 .notes-inner button.note-mic:hover,

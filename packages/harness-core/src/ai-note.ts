@@ -26,7 +26,8 @@ export const noteBody = z
     original: z.string().trim().min(1).max(NOTE_CHARS),
     mode: noteMode,
     summary: z.string().trim().max(12000),
-    tasks: z.array(task.extend({ done: z.boolean() })).max(60),
+    summaryStale: z.boolean().optional(),
+    tasks: z.array(task.extend({ done: z.boolean(), key: z.uuid().optional() })).max(60),
   })
   .strict();
 export const savedNote = noteBody.extend({
@@ -39,6 +40,14 @@ export type SavedNote = z.infer<typeof savedNote>;
 export type NoteAnalysis = z.infer<typeof noteAnalysis>;
 export type NoteCard = Pick<SavedNote, 'id' | 'title' | 'updated' | 'source' | 'revision' | 'mode'> & {
   excerpt: string;
+};
+export type NoteChecklist = Pick<SavedNote, 'id' | 'title' | 'revision' | 'tasks'>;
+export type TaskExportState = 'confirmed' | 'pending' | 'uncertain' | 'failed';
+export type NoteTaskPreview = {
+  token: string;
+  email: string;
+  lists: { id: string; title: string }[];
+  items: { key: string; title: string; text: string; state?: TaskExportState }[];
 };
 export function youtubeId(value: string) {
   try {

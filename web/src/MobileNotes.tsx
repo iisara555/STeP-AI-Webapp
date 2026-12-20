@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  ArrowUp,
+  Paperclip,
+  ListChecks,
   AudioLines,
   CalendarDays,
   Camera,
-  Check,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -27,14 +27,17 @@ import {
   type NoteAnalysis,
   type NoteBody,
   type NoteCard,
+  type NoteChecklist,
+  type NoteTaskPreview,
   type SavedNote,
 } from '../../packages/harness-core/src/ai-note.ts';
 import { Modal } from './components.tsx';
 import { ApiError, type Host } from './host.ts';
 import { transcribeNote } from './meeting-audio.ts';
+import NoteTaskPicker from './NoteTaskPicker.tsx';
 import NoteRecorder from './NoteRecorder.tsx';
 
-type View = 'capture' | 'library' | 'editor' | 'record' | 'link';
+type View = 'import' | 'library' | 'editor' | 'record' | 'link';
 type Task = NoteBody['tasks'][number];
 const labels = { text: 'ข้อความ', voice: 'เสียง', image: 'รูปภาพ', pdf: 'PDF', youtube: 'YouTube' };
 const icons = { text: PencilLine, voice: AudioLines, image: Picture, pdf: FileText, youtube: Link2 };
@@ -48,6 +51,15 @@ const empty = (source: NoteBody['source'] = 'text', original = ''): NoteBody => 
   tasks: [],
 });
 const messages: Record<string, string> = {
+  GOOGLE_REAUTH_REQUIRED: 'เชื่อมต่อ Google อีกครั้งในหน้าตั้งค่า',
+  GOOGLE_WRITE_DISABLED: 'องค์กรปิดสิทธิ์สร้างงานใน Google Tasks',
+  GOOGLE_NOT_CONFIGURED: 'เซิร์ฟเวอร์ยังไม่เปิดการสร้างงานใน Google Tasks',
+  GOOGLE_SERVICE_ERROR: 'เปิด Google Tasks ไม่ได้ ลองอีกครั้งภายหลัง',
+  GOOGLE_NOT_CONNECTED: 'เชื่อมต่อ Google Tasks ที่การตั้งค่า Google ก่อนสร้างงาน',
+  GOOGLE_SCOPE_MISSING: 'เปิดสิทธิ์สร้างงานใน Tasks ที่การตั้งค่า Google ก่อน',
+  GOOGLE_PAUSED: 'เปิดการเชื่อมต่อ Google อีกครั้งก่อนสร้างงาน',
+  GOOGLE_POLICY_BLOCKED: 'Google ไม่อนุญาตให้สร้างงานในรายการนี้',
+  GOOGLE_RATE_LIMIT: 'Google รับคำขอมากเกินไป ลองอีกครั้งภายหลัง',
   NOTE_OCR_FAILED: 'อ่านไม่พบข้อความ ลองใช้ภาพที่ชัดขึ้นหรือคัดลอกข้อความมาวาง',
   NOTE_OCR_UNAVAILABLE: 'เครื่องอ่านเอกสารขององค์กรยังไม่พร้อม ลองวางข้อความแทน',
   NOTE_TOO_LONG: 'ข้อความยาวเกิน 60,000 ตัวอักษรหรือเสียงเกิน 60 นาที ลองแบ่งเป็นส่วนสั้นลง',
@@ -83,7 +95,7 @@ export default function MobileNotes({
   onClose: () => void;
   audioEnabled: boolean;
 }) {
-  const [view, show] = useState<View>('capture');
+  const [view, show] = useState<View>('library');
   const [note, set] = useState<NoteBody>(empty);
   const [saved, version] = useState<Pick<SavedNote, 'id' | 'revision'>>();
   const [rows, list] = useState<NoteCard[]>([]);
@@ -100,21 +112,99 @@ export default function MobileNotes({
   const [clip, keep] = useState<Blob>();
   const [reading, load] = useState(true);
   const [refresh, reload] = useState(0);
-  const [stale, warn] = useState(false);
+  const stale = !!note.summaryStale;
   const controls = useRef<AbortController | null>(null);
   const photo = useRef<HTMLInputElement>(null);
   const pdf = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<'notes' | 'tasks'>('notes');
+  const [toggling, setToggling] = useState<string>();
+  const [checklists, setChecklists] = useState<NoteChecklist[]>([]);
+  const [preview, setPreview] = useState<NoteTaskPreview>();
+  const [saveError, setSaveError] = useState('');
+  const latest = useRef(note);
+  const currentVersion = useRef(saved);
+  const lastWritten = useRef<NoteBody | undefined>(undefined);
+  const writing = useRef<Promise<void>>(Promise.resolve());
+  const draftId = useRef(crypto.randomUUID());
   const update = (patch: Partial<NoteBody>) => {
-    set((n) => ({ ...n, ...patch }));
+    latest.current = { ...latest.current, ...patch };
+    set(latest.current);
+    setSaveError('');
     change(true);
   };
+  function persist(body: NoteBody) {
+    const job = writing.current.then(async () => {
+      if (body === lastWritten.current) return;
+      const title = body.title.trim() || body.original.trim().split('\n')[0].slice(0, 120);
+      const ref = currentVersion.current;
+      const result = await host.call<SavedNote>('aiNote.save', {
+        note: { ...body, title },
+        ...(ref ? { version: ref } : { createId: draftId.current }),
+      });
+      currentVersion.current = { id: result.id, revision: result.revision };
+      version(currentVersion.current);
+      lastWritten.current = body;
+      if (latest.current === body) {
+        change(false);
+        setSaveError('');
+      }
+    });
+    writing.current = job.catch(() => {});
+    return job;
+  }
+  function saveFailure(e: unknown) {
+    setSaveError((e instanceof ApiError && messages[e.code]) || 'ยังบันทึกไม่ได้ ลองอีกครั้งก่อนออก');
+  }
+  useEffect(() => {
+    if (!dirty || busy || view !== 'editor' || !note.original.trim() || note.original.length > NOTE_CHARS)
+      return;
+    const timer = setTimeout(() => {
+      void persist(note).catch(saveFailure);
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [note, dirty, busy, view]);
+  function leave(exit: boolean) {
+    const finish = () => {
+      if (exit) onClose();
+      else {
+        reset('library');
+        reload((i) => i + 1);
+      }
+    };
+    if (!dirty) {
+      finish();
+      return;
+    }
+    if (!note.original.trim() || note.original.length > NOTE_CHARS || saveError) {
+      if (window.confirm('กลับโดยไม่เก็บการแก้ไขล่าสุดหรือไม่'))
+        void perform('กำลังปิด', async () => {
+          await writing.current;
+          finish();
+        });
+      return;
+    }
+    void perform('บันทึกโน้ต', async () => {
+      try {
+        await persist(note);
+        finish();
+      } catch (e) {
+        saveFailure(e);
+      }
+    });
+  }
   const close = () => {
+    if (toggling || (busy && !clip)) return;
+    if (preview) {
+      setPreview(undefined);
+      fail('');
+      return;
+    }
     if (task) {
       edit(undefined);
       return;
     }
-    if (busy && !clip) return;
+    if (view === 'editor') return leave(true);
     if ((dirty || clip || active) && !window.confirm('ปิดและทิ้งสิ่งที่ยังไม่ได้บันทึกหรือไม่')) return;
     onClose();
   };
@@ -134,28 +224,31 @@ export default function MobileNotes({
     return () => window.removeEventListener('beforeunload', guard);
   }, [active, dirty, clip]);
   useEffect(() => {
+    if (view !== 'library') return;
     let current = true;
     load(true);
-    void host
-      .call<NoteCard[]>('aiNote.list')
-      .then(
-        (v) => {
-          if (current) list(v);
-        },
-        () => {
-          if (current) fail('เปิดคลังโน้ตไม่ได้ ลองเปิดอีกครั้ง');
-        },
-      )
+    void (
+      tab === 'notes'
+        ? host.call<NoteCard[]>('aiNote.list').then((v) => {
+            if (current) list(v);
+          })
+        : host.call<NoteChecklist[]>('aiNote.tasks').then((v) => {
+            if (current) setChecklists(v);
+          })
+    )
+      .then(undefined, () => {
+        if (current) fail('เปิดคลังโน้ตไม่ได้ ลองเปิดอีกครั้ง');
+      })
       .finally(() => {
         if (current) load(false);
       });
     return () => {
       current = false;
     };
-  }, [host, refresh]);
+  }, [host, refresh, tab, view]);
   useEffect(() => {
     root.current?.scrollTo(0, 0);
-  }, [view, raw, task?.index]);
+  }, [view, raw, task?.index, preview, error]);
   useEffect(() => {
     const panel = root.current;
     if (!panel) return;
@@ -189,7 +282,13 @@ export default function MobileNotes({
     change(false);
     keep(undefined);
     version(undefined);
-    set(empty());
+    currentVersion.current = undefined;
+    lastWritten.current = undefined;
+    draftId.current = crypto.randomUUID();
+    setSaveError('');
+    setPreview(undefined);
+    latest.current = empty();
+    set(latest.current);
     original(true);
     toggle(true);
     fail('');
@@ -197,7 +296,6 @@ export default function MobileNotes({
     edit(undefined);
     search('');
     select('');
-    warn(false);
     show(v);
   }
   function back() {
@@ -206,50 +304,83 @@ export default function MobileNotes({
       return;
     }
     if (active || busy) return;
-    if (view === 'library') {
-      show('capture');
-      return;
-    }
-    if (view === 'link' && !clip) {
+    if (preview) {
+      setPreview(undefined);
       fail('');
-      show('capture');
       return;
     }
-    if ((dirty || clip) && !window.confirm('กลับโดยไม่เก็บสิ่งที่แก้ไขหรือไม่')) return;
-    reset(saved ? 'library' : 'capture');
+    if (view === 'editor') return leave(false);
+    if (view === 'link') {
+      show('import');
+      fail('');
+      return;
+    }
+    if (clip && !window.confirm('ทิ้งเสียงที่ยังไม่ได้ถอดหรือไม่')) return;
+    reset('library');
   }
   function opened(body: NoteBody) {
+    setTab('notes');
+    search('');
+    select('');
+    fail('');
+    latest.current = body;
     set(body);
-    change(true);
+    change(!!body.original.trim());
     original(true);
     keep(undefined);
     show('editor');
   }
   async function openSaved(id: string) {
-    if (note.original.trim() && dirty && !window.confirm('เปิดโน้ตอื่นโดยไม่เก็บข้อความที่พิมพ์หรือไม่'))
-      return;
     await perform('เปิดโน้ต', async () => {
       const { id: token, revision, updated: _, ...body } = await host.call<SavedNote>('aiNote.get', { id });
       reset('editor');
-      version({ id: token, revision });
+      currentVersion.current = { id: token, revision };
+      version(currentVersion.current);
+      lastWritten.current = body;
+      latest.current = body;
       set(body);
-      original(!body.summary);
+      original(!body.summary && !body.tasks.length);
     });
   }
-  function save() {
-    const title = note.title.trim() || note.original.trim().split('\n')[0].slice(0, 120);
-    if (!title || !note.original.trim()) return fail('ระบุข้อความต้นฉบับก่อนบันทึก');
-    if (stale) return fail('ต้นฉบับเปลี่ยนแล้ว สรุปอีกครั้งหรือลบสรุปเก่าก่อนบันทึก');
-    void perform('บันทึกโน้ต', async () => {
-      await host.call('aiNote.save', { note: { ...note, title }, version: saved });
-      reset('library');
-      reload((i) => i + 1);
+  function exportTasks() {
+    if (stale || !note.original.trim()) return;
+    void perform('เปิด Google Tasks', async () => {
+      // Older checklists predate stable row IDs. Persist them before preparing a confirmation.
+      if (note.tasks.some((t) => !t.key))
+        update({ tasks: note.tasks.map((t) => ({ ...t, key: t.key || crypto.randomUUID() })) });
+      await persist(latest.current);
+      const data = await host.call<NoteTaskPreview>('aiNote.preview', { ...currentVersion.current });
+      setPreview(data);
     });
+  }
+  async function homeToggle(row: NoteChecklist, index: number) {
+    if (toggling) return;
+    setToggling(row.id + index);
+    fail('');
+    try {
+      const { id, revision, updated: _, ...body } = await host.call<SavedNote>('aiNote.get', { id: row.id });
+      if (revision !== row.revision) {
+        fail(messages.NOTE_CONFLICT);
+        reload((i) => i + 1);
+        return;
+      }
+      body.tasks[index].done = !body.tasks[index].done;
+      const result = await host.call<SavedNote>('aiNote.save', { note: body, version: { id, revision } });
+      setChecklists((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, tasks: result.tasks, revision: result.revision } : r)),
+      );
+    } catch (e) {
+      fail((e instanceof ApiError && messages[e.code]) || 'บันทึกงานไม่ได้ ลองอีกครั้ง');
+      reload((i) => i + 1);
+    } finally {
+      setToggling(undefined);
+    }
   }
   function remove() {
     if (!saved || !window.confirm('ลบโน้ตและเช็กลิสต์นี้ถาวรหรือไม่')) return;
     void perform('ลบโน้ต', async () => {
-      await host.call('aiNote.remove', saved);
+      await writing.current;
+      await host.call('aiNote.remove', { ...currentVersion.current });
       reset('library');
       reload((i) => i + 1);
     });
@@ -261,9 +392,15 @@ export default function MobileNotes({
       return;
     void perform('กำลังสรุป', async () => {
       const result = await host.call<NoteAnalysis>('aiNote.analyze', { text, mode: note.mode });
-      const tasks = note.tasks.length ? note.tasks : result.tasks.map((t) => ({ ...t, done: false }));
-      update({ title: note.title.trim() || result.title, summary: result.summary, tasks });
-      warn(false);
+      const tasks = note.tasks.length
+        ? note.tasks
+        : result.tasks.map((t) => ({ ...t, done: false, key: crypto.randomUUID() }));
+      update({
+        title: note.title.trim() || result.title,
+        summary: result.summary,
+        summaryStale: false,
+        tasks,
+      });
       original(false);
     });
   }
@@ -302,14 +439,22 @@ export default function MobileNotes({
     if (!task || !task.name.trim()) return;
     const tasks = note.tasks.slice();
     tasks[task.index] = {
+      key: task.key || crypto.randomUUID(),
       name: task.name.trim(),
       owner: task.owner.trim(),
       due: task.due.trim(),
       done: task.done,
     };
     update({ tasks });
+    original(false);
     edit(undefined);
   }
+  const work = checklists
+    .flatMap((row) => row.tasks.map((t, index) => ({ row, t, index })))
+    .filter(({ row, t }) =>
+      [row.title, t.name, t.owner, t.due].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
+    )
+    .sort((a, b) => Number(a.t.done) - Number(b.t.done));
   const filtered = rows.filter(
     (r) =>
       (!filter || r.source === filter) &&
@@ -339,51 +484,45 @@ export default function MobileNotes({
     );
   const title = task
     ? 'รายละเอียดงาน'
-    : { capture: 'AI Note', library: 'คลังโน้ต', record: 'จดด้วยเสียง', editor: 'AI Note', link: 'YouTube' }[
-        view
-      ];
+    : preview
+      ? 'สร้างใน Google Tasks'
+      : { import: 'นำเข้า', library: 'AI Note', record: 'จดด้วยเสียง', editor: 'AI Note', link: 'YouTube' }[
+          view
+        ];
   return (
     <Modal className={'notes-sheet notes-' + view} title={title} onClose={close}>
       <div ref={root} className="notes-inner">
-        {view !== 'capture' && !active && !busy && (
-          <button className="note-back" onClick={back}>
-            <ChevronLeft size={17} />
-            กลับ
-          </button>
+        {view !== 'library' && !active && !busy && (
+          <div className="note-row">
+            <button className="note-back" onClick={back}>
+              <ChevronLeft size={17} />
+              {view === 'editor' && !task && !preview
+                ? tab === 'notes'
+                  ? 'โน้ตของฉัน'
+                  : 'งานจากโน้ต'
+                : 'กลับ'}
+            </button>
+            {view === 'editor' && !task && !preview && (
+              <small role="status">
+                {saveError
+                  ? 'ยังไม่ได้บันทึก'
+                  : dirty
+                    ? note.original.trim()
+                      ? 'กำลังบันทึก…'
+                      : 'รอข้อความ'
+                    : saved
+                      ? '✓ บันทึกแล้ว'
+                      : 'โน้ตใหม่'}
+              </small>
+            )}
+          </div>
         )}
         {busy && <p role="status">{busy}…</p>}
         {error && <p role="alert">{error}</p>}
         {busy && clip && <button onClick={() => controls.current?.abort()}>ยกเลิกการถอดเสียง</button>}
-        <fieldset disabled={!!busy} hidden={!!busy}>
-          {view === 'capture' && (
+        <fieldset disabled={!!busy || !!toggling} hidden={!!busy}>
+          {view === 'import' && (
             <>
-              <div className="note-pad">
-                <textarea
-                  aria-label="ข้อความโน้ต"
-                  value={note.original}
-                  onChange={(e) => update({ original: e.target.value })}
-                  placeholder="พิมพ์หรือวางข้อความที่นี่…"
-                  maxLength={NOTE_CHARS}
-                />
-                <div className="note-row">
-                  <small>
-                    {note.original.trim()
-                      ? 'โน้ตส่วนตัว'
-                      : audioEnabled
-                        ? 'หรือแตะไมค์เพื่อจดด้วยเสียง'
-                        : 'เพิ่มรูปภาพ ไฟล์ หรือลิงก์'}
-                  </small>
-                  {note.original.trim() ? (
-                    <button className="note-mic" aria-label="เปิดข้อความที่จด" onClick={() => opened(note)}>
-                      <ArrowUp size={22} />
-                    </button>
-                  ) : (
-                    <button className="note-mic" aria-label="จดด้วยเสียง" onClick={() => show('record')}>
-                      <Mic size={22} />
-                    </button>
-                  )}
-                </div>
-              </div>
               <div className="note-sources">
                 <button onClick={() => photo.current?.click()}>
                   <Camera size={19} />
@@ -422,15 +561,6 @@ export default function MobileNotes({
                   if (f) captureFile(f);
                 }}
               />
-              <div className="note-row">
-                <h3>โน้ตล่าสุด</h3>
-                <button onClick={() => show('library')}>
-                  ดูทั้งหมด
-                  <ChevronRight size={15} />
-                </button>
-              </div>
-              {cards(rows.slice(0, 2))}
-              {!rows.length && !reading && !error && <p>โน้ตที่บันทึกไว้จะแสดงที่นี่</p>}
             </>
           )}
           {view === 'library' && (
@@ -440,24 +570,91 @@ export default function MobileNotes({
                 <input
                   type="search"
                   value={query}
-                  placeholder="ค้นหาชื่อและข้อความย่อ"
-                  aria-label="ค้นหาโน้ต"
-                  onChange={(e) => search(e.target.value)}
+                  placeholder={tab === 'notes' ? 'ค้นหาชื่อและข้อความย่อ' : 'ค้นหางานหรือผู้รับผิดชอบ'}
+                  aria-label={tab === 'notes' ? 'ค้นหาโน้ต' : 'ค้นหางาน'}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    if (!e.target.value) select('');
+                  }}
                 />
               </div>
-              <div className="note-filter">
-                {['', ...new Set(rows.map((r) => r.source))].map((key) => (
-                  <button key={key} aria-pressed={filter === key} onClick={() => select(key)}>
-                    {labels[key as NoteBody['source']] || 'ทั้งหมด'}
-                  </button>
-                ))}
+              <div className="note-tabs">
+                <button
+                  aria-pressed={tab === 'notes'}
+                  onClick={() => {
+                    setTab('notes');
+                    search('');
+                  }}
+                >
+                  โน้ตของฉัน
+                </button>
+                <button
+                  aria-pressed={tab === 'tasks'}
+                  onClick={() => {
+                    setTab('tasks');
+                    search('');
+                    select('');
+                  }}
+                >
+                  งานจากโน้ต
+                </button>
               </div>
-              {cards(filtered)}
-              {!filtered.length && !reading && <p>ไม่พบโน้ต</p>}
-              <button className="note-primary" onClick={() => show('capture')}>
-                <NotebookPen size={18} />
-                จดด่วน
-              </button>
+              {tab === 'notes' ? (
+                <>
+                  {query && (
+                    <div className="note-filter">
+                      {['', ...new Set(rows.map((r) => r.source))].map((key) => (
+                        <button key={key} aria-pressed={filter === key} onClick={() => select(key)}>
+                          {labels[key as NoteBody['source']] || 'ทั้งหมด'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {cards(filtered)}
+                  {!filtered.length &&
+                    !reading &&
+                    (rows.length ? (
+                      <p>ไม่พบโน้ต</p>
+                    ) : (
+                      <div className="note-empty">
+                        <NotebookPen size={32} />
+                        <h3>เริ่มจดโน้ตแรก</h3>
+                        <p>
+                          พิมพ์ อัดเสียง หรือนำเข้าไฟล์จากแถบด้านล่าง
+                          <br />
+                          แล้วให้ AI ช่วยสรุปและแยกงาน
+                        </p>
+                      </div>
+                    ))}
+                </>
+              ) : reading ? (
+                <p>เปิดรายการงาน…</p>
+              ) : (
+                <>
+                  {!work.length && <p>{query ? 'ไม่พบงาน' : 'งานที่แยกจากโน้ตจะปรากฏที่นี่'}</p>}
+                  {work.map(({ row, t, index }) => (
+                    <div className="note-task" key={row.id + index}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={toggling === row.id + index ? !t.done : t.done}
+                          aria-label={t.name}
+                          onChange={() => void homeToggle(row, index)}
+                        />
+                      </label>
+                      <button onClick={() => void openSaved(row.id)}>
+                        <span>
+                          <strong>{t.name}</strong>
+                          <small>{[t.owner, t.due].filter(Boolean).join(' · ')}</small>
+                          <small>จาก {row.title}</small>
+                        </span>
+                        <ChevronRight size={15} />
+                      </button>
+                    </div>
+                  ))}
+                  {work.length > 0 && <p>เปิดโน้ตเพื่อเลือกสร้างงานใน Google Tasks</p>}
+                </>
+              )}
             </>
           )}
           {view === 'record' &&
@@ -477,7 +674,7 @@ export default function MobileNotes({
                 placeholder="วางลิงก์ YouTube"
                 onChange={(e) => url(e.target.value)}
               />
-              <p>อ่านเฉพาะคำบรรยายสาธารณะ หากไม่มี ให้วางข้อความถอดเสียงในช่องจดด่วนแทน</p>
+              <p>อ่านเฉพาะคำบรรยายสาธารณะ หากไม่มี ให้วางข้อความถอดเสียงในหน้า “จดโน้ต” ได้</p>
               <button className="note-primary" onClick={captions}>
                 อ่านคำบรรยาย
                 <ArrowRight size={17} />
@@ -485,7 +682,17 @@ export default function MobileNotes({
             </>
           )}
           {view === 'editor' &&
-            (task ? (
+            (preview ? (
+              <NoteTaskPicker
+                key={preview.token}
+                data={preview}
+                host={host}
+                back={back}
+                refresh={exportTasks}
+                perform={perform}
+                messages={messages}
+              />
+            ) : task ? (
               <div className="note-task-editor">
                 <label>
                   สิ่งที่ต้องทำ
@@ -519,6 +726,7 @@ export default function MobileNotes({
                       aria-label="ลบงาน"
                       onClick={() => {
                         update({ tasks: note.tasks.filter((_, i) => i !== task.index) });
+                        if (note.tasks.length === 1 && !note.summary) original(true);
                         edit(undefined);
                       }}
                     >
@@ -532,7 +740,7 @@ export default function MobileNotes({
               </div>
             ) : (
               <>
-                <div className="note-row">
+                <div className="note-row note-meta">
                   <small>{labels[note.source]} · ส่วนตัว</small>
                   {note.video && (
                     <a
@@ -557,26 +765,29 @@ export default function MobileNotes({
                   value={note.title}
                   onChange={(e) => update({ title: e.target.value })}
                 />
-                <div className="note-tabs">
-                  <button aria-pressed={!raw} onClick={() => original(false)}>
-                    <Sparkles size={16} />
-                    สรุปและงาน
-                  </button>
-                  <button aria-pressed={raw} onClick={() => original(true)}>
-                    ต้นฉบับ
-                  </button>
-                </div>
+                {(note.summary || note.tasks.length > 0) && (
+                  <div className="note-tabs">
+                    <button aria-pressed={!raw} onClick={() => original(false)}>
+                      <Sparkles size={16} />
+                      สรุปและงาน
+                    </button>
+                    <button aria-pressed={raw} onClick={() => original(true)}>
+                      ต้นฉบับ
+                    </button>
+                  </div>
+                )}
                 {raw ? (
                   <>
                     <textarea
                       className="note-original"
+                      autoFocus={!saved && !note.original}
+                      placeholder="พิมพ์หรือวางข้อความที่นี่…"
                       aria-label="ต้นฉบับ"
                       rows={8}
                       value={note.original}
                       maxLength={NOTE_CHARS}
                       onChange={(e) => {
-                        update({ original: e.target.value });
-                        warn(!!note.summary);
+                        update({ original: e.target.value, summaryStale: !!note.summary });
                       }}
                     />
                     {note.source === 'voice' && (
@@ -610,8 +821,7 @@ export default function MobileNotes({
                         Math.min(12, note.summary.split('\n').length + Math.ceil(note.summary.length / 38)),
                       )}
                       onChange={(e) => {
-                        update({ summary: e.target.value });
-                        if (!e.target.value) warn(false);
+                        update({ summary: e.target.value, summaryStale: false });
                       }}
                     />
                     <div className="note-row">
@@ -660,8 +870,41 @@ export default function MobileNotes({
                     )}
                   </>
                 )}
-                {stale && <p>ต้นฉบับเปลี่ยนแล้ว สรุปใหม่หรือลบข้อความสรุปเดิม และตรวจรายการงานอีกครั้ง</p>}
+                {stale && (
+                  <>
+                    <p>ต้นฉบับเปลี่ยนแล้ว สรุปใหม่หรือแก้สรุปเดิม แล้วตรวจงานอีกครั้ง</p>
+                    <button
+                      onClick={() => {
+                        update({ summary: '', summaryStale: false });
+                        original(true);
+                      }}
+                    >
+                      ล้างสรุปเดิม
+                    </button>
+                  </>
+                )}
                 {note.original.length > NOTE_CHARS && <p role="alert">{messages.NOTE_TOO_LONG}</p>}
+                {saveError && (
+                  <div role="alert">
+                    {saveError}
+                    <button
+                      onClick={() => void persist(note).catch(saveFailure)}
+                      disabled={!note.original.trim()}
+                    >
+                      ลองบันทึกอีกครั้ง
+                    </button>
+                  </div>
+                )}
+                {!raw && note.tasks.some((t) => !t.done) && (
+                  <button
+                    className="note-primary"
+                    onClick={exportTasks}
+                    disabled={stale || !note.original.trim()}
+                  >
+                    <ListChecks size={18} />
+                    เลือกสร้างใน Google Tasks
+                  </button>
+                )}
                 <div className="note-row note-ai">
                   <select
                     aria-label="รูปแบบสรุป"
@@ -675,31 +918,57 @@ export default function MobileNotes({
                     ))}
                   </select>
                   <button
+                    className={!note.summary ? 'note-start' : ''}
                     onClick={analyze}
                     disabled={!note.original.trim() || note.original.length > NOTE_CHARS}
                   >
                     <Sparkles size={16} />
-                    {note.summary ? 'สรุปใหม่' : 'ให้ AI สรุป'}
+                    {note.summary
+                      ? 'สรุปใหม่'
+                      : note.mode === 'minutes'
+                        ? 'สรุปและแยกงาน'
+                        : note.mode === 'study'
+                          ? 'สรุปไว้อ่านสอบ'
+                          : 'ร่างอีเมล'}
                   </button>
                 </div>
                 <p className="note-info">
                   {note.summary
-                    ? 'ตรวจชื่อและวันส่งก่อนบันทึก'
+                    ? 'ตรวจชื่อและวันส่งก่อนนำไปใช้'
                     : 'เมื่อกดสรุป ระบบจะส่งข้อความให้ AI ขององค์กร'}
                   {note.tasks.length ? ' · สรุปใหม่จะเก็บงานเดิม' : ''}
                 </p>
-                <button
-                  className="note-primary"
-                  disabled={!note.original.trim() || stale || note.original.length > NOTE_CHARS}
-                  onClick={save}
-                >
-                  <Check size={19} />
-                  บันทึกโน้ต{note.tasks.length ? 'และเช็กลิสต์' : ''}
-                </button>
+                {raw && !note.summary && !note.tasks.length && (
+                  <button
+                    onClick={() => {
+                      edit({ index: 0, name: '', owner: '', due: '', done: false });
+                    }}
+                    disabled={!note.original.trim()}
+                  >
+                    <Plus size={16} />
+                    เพิ่มงานเอง
+                  </button>
+                )}
               </>
             ))}
         </fieldset>
       </div>
+      {view === 'library' && !busy && (
+        <div className="note-dock">
+          <button onClick={() => opened(empty())}>
+            <NotebookPen size={22} />
+            จดโน้ต
+          </button>
+          <button onClick={() => show('record')}>
+            <Mic size={22} />
+            อัดเสียง
+          </button>
+          <button onClick={() => show('import')}>
+            <Paperclip size={21} />
+            นำเข้า
+          </button>
+        </div>
+      )}
     </Modal>
   );
 }

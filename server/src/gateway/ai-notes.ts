@@ -56,12 +56,21 @@ export class AiNotes {
       }),
     );
   }
+  async checklists(owner: string) {
+    return (await this.file.read(owner))
+      .filter((n) => n.tasks.length)
+      .map(({ id, title, revision, tasks }) => ({ id, title, revision, tasks }));
+  }
+  canExport(text: string) {
+    const review = this.services.privacy(text);
+    return review.action === 'pass' && review.redactedText === text;
+  }
   async get(owner: string, id: string) {
     const note = (await this.file.read(owner)).find((n) => n.id === id);
     if (!note) throw new GatewayError('NOT_FOUND');
     return note;
   }
-  save(owner: string, body: NoteBody, version?: { id: string; revision: number }) {
+  save(owner: string, body: NoteBody, version?: { id: string; revision: number }, createId?: string) {
     return this.file.change(owner, (notes) => {
       if (version) {
         const index = notes.findIndex((n) => n.id === version.id);
@@ -69,12 +78,18 @@ export class AiNotes {
         if (notes[index].revision !== version.revision) throw new GatewayError('NOTE_CONFLICT');
         notes.splice(index, 1);
       } else if (notes.length >= 200) throw new GatewayError('NOTE_LIMIT');
+      if (createId && notes.some((n) => n.id === createId)) throw new GatewayError('NOTE_CONFLICT');
       const value = savedNote.parse({
         ...body,
-        id: version?.id ?? randomUUID(),
+        id: version?.id ?? createId ?? randomUUID(),
         revision: (version?.revision ?? 0) + 1,
         updated: new Date().toISOString(),
       });
+      if (
+        new Set(value.tasks.map((t) => t.key).filter(Boolean)).size !==
+        value.tasks.filter((t) => t.key).length
+      )
+        throw new GatewayError('INVALID_INPUT');
       notes.unshift(value);
       return value;
     });
