@@ -21,6 +21,8 @@ services:
       STEP_BROWSER_PORT: '8895'
       # Shared bearer token (set in host .env, chmod 600) required on POST /render (SEC-002).
       STEP_BROWSER_TOKEN: ${STEP_BROWSER_TOKEN:?configure the browser sidecar token}
+      # Gateway-only token for task browsers (click, fill, take-over; docs/browser-actions.md). Unset = read-only.
+      STEP_BROWSER_ACTION_TOKEN: ${STEP_BROWSER_ACTION_TOKEN:-}
       # Passed only when set on the host; unset keeps the built-in defaults (cmu.ac.th blocked, STeP site allowed).
       STEP_WEB_BLOCK_DOMAINS:
       STEP_WEB_BLOCK_RANGES:
@@ -37,6 +39,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     # Headless Chromium alone runs ~120 processes and threads; 128 crashed every page ("Target crashed").
-    pids_limit: 512
-    mem_limit: 1g
-    cpus: '1.5'
+    # Task browsers (STEP_BROWSER_ACTION_TOKEN) add up to 8 chats × 2 tabs on top of page reads.
+    pids_limit: 1024
+    mem_limit: 3g
+    cpus: '2'

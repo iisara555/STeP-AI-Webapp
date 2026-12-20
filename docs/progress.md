@@ -1,5 +1,22 @@
 # Progress
 
+## 2026-12-20 · Vault บนเว็บ ล็อกด้วยรหัสของแต่ละคน (มากับเบราว์เซอร์ทำงานแทน)
+
+- `gateway/vault.ts`: บัญชีเว็บต่อคน เข้ารหัสด้วยกุญแจจากรหัส Vault (scrypt + AES-256-GCM) ปลดล็อก 30 นาที
+  ผิด 5 ครั้งล็อก 15 นาที รหัสยืนยันจากแอปใช้ `vault-otp.ts` ของ Desktop
+- sidecar `vault-scripts.ts` + `sessions.ts` vaultForm/vaultFill/vaultCode (ค่าเป็น CDP argument, ตรวจหน้าเว็บก่อนกรอก)
+- Gateway `browser_vault` (list/fill/save_login/enter_code), ฟอร์มรหัสในแผงเว็บ (`VaultPrompt.tsx`),
+  การตั้งค่า → ความเป็นส่วนตัว → Vault (`VaultSettings.tsx`), เอกสาร `docs/browser-actions.md` หัวข้อ Vault
+
+## 2026-12-20 · เบราว์เซอร์ทำงานแทนแบบ Desktop (ปิดอยู่)
+
+- **ที่มา:** เจ้าของขอ browser use และ Vault แบบ Desktop บน :10000 แบบที่เสนอ: https://claude.ai/artifact/4LzRdP9vpYAUNrU4oBhr8M PR นี้คือส่วนเบราว์เซอร์ Vault เป็น PR ถัดไป
+- **sidecar:** `server/src/browser/sessions.ts` (Chromium context ต่อแชต, 2 แท็บ, แท็บผูกเว็บ, ไม่มี pop-up/ดาวน์โหลด/สิทธิ์, ปิดเองหลัง 15 นาที) + `page-scripts.ts` (snapshot/ref/final ของ Desktop ใน isolated world) + route `/session/*` ด้วย `STEP_BROWSER_ACTION_TOKEN` ที่มีแต่ Gateway
+- **Gateway:** `gateway/browser-actions.ts` host call `browser` ตรวจสวิตช์ `STEP_BROWSER_ACTIONS` (off|admins|all), นโยบาย webBrowser, run ที่ยังทำงาน, โควตาต่อวัน และถามพนักงานผ่าน `confirmHostAction` (เปิดเว็บใหม่ ที่อยู่มี query ขั้นสุดท้าย) + route แผงเว็บ tabs/screenshot/input/close
+- **runtime:** `browser_control` open/read/click/fill/close ไป Gateway เมื่อ grant มี `browserActions` ข้อความที่จะกรอกผ่านการตรวจข้อมูลส่วนบุคคล prompt `TASK_BROWSER_INSTRUCTIONS` จาก BROWSER_RULES ของ Desktop
+- **เว็บ:** `BrowserPanel.tsx` แผงหน้าเว็บในแชต ภาพรีเฟรชทุก ~1 วินาทีระหว่างทำงาน ปุ่ม "ควบคุมเอง" ส่งคลิก/พิมพ์/ปุ่มไปหน้าเว็บ
+- **การทดสอบ:** `server/test/browser-sessions.test.ts` (Chromium จริง ข้ามเมื่อไม่มี), `browser-actions.test.ts`, `workspace-tools-parity.test.ts` (task browser), `test/e2e/browser-panel.spec.ts` ยังไม่ deploy วิธีเปิดใน `docs/browser-actions.md`
+
 ## 2026-12-19 · เลื่อน harness pin ไป desktop-v0.6.66
 
 - รุ่นนี้พา Harness #527 (คำตอบตามรูปแบบที่ขอ คำไทย ตรวจร่างได้รายการ), #525 (ทะเบียน MIS 14 ธ.ค. 2569, QP-DC-001 REV 07), #524, #522, #520 และ #531 (ตรวจ Defender ตอนออกรุ่น) ขึ้นเว็บ

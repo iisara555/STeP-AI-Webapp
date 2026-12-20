@@ -278,6 +278,19 @@ export class RunService {
     return run && !run.scheduled && !run.continuation ? runId : undefined;
   }
 
+  /** The active run of this conversation that someone is there to approve for: the task browser's run (never scheduled). */
+  browserRun(actor: string, workspaceId: string, sessionId: string) {
+    const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));
+    const run = runId ? this.runs.get(runId) : undefined;
+    return run &&
+      run.status === 'running' &&
+      run.ownerId === actor &&
+      run.workspaceId === workspaceId &&
+      !run.scheduled
+      ? run.id
+      : undefined;
+  }
+
   get(actor: string, workspaceId: string, runId: string): Run {
     const live = this.runs.get(runId);
     if (live && live.ownerId === actor && live.workspaceId === workspaceId) return this.view(live);

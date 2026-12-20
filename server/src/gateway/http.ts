@@ -32,6 +32,8 @@ import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
+import type { BrowserActions } from './browser-actions.ts';
+import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import type { AiNotes } from './ai-notes.ts';
@@ -143,6 +145,10 @@ export type GatewayOptions = {
   localAi?: { model: string };
   /** "แจ้งปัญหา / เสนอแนะ" to Desktop's intake; absent when the deployment turned it off. */
   adminPolicy?: AdminPolicyStore;
+  /** The task browser (docs/browser-actions.md); without it a runtime's browser request is refused. */
+  browserActions?: BrowserActions;
+  /** Each person's saved web sign-ins, locked by their own PIN (docs/browser-actions.md); none: no Vault. */
+  vault?: WebVault;
   auditRoot?: string;
   feedback?: FeedbackService;
   /** Local SQLite store mirroring accepted web feedback and anonymized answer rating counts for administrators. */
@@ -267,6 +273,31 @@ const STATUS: Record<string, number> = {
   FORBIDDEN: 403,
   GOOGLE_WRITE_DISABLED: 403,
   GOOGLE_WRITE_CANCELLED: 409,
+  BROWSER_ACTIONS_DISABLED: 403,
+  BROWSER_NOT_ALLOWED: 409,
+  BROWSER_ACTION_DECLINED: 409,
+  BROWSER_CLOSED: 404,
+  BROWSER_STALE_TARGET: 409,
+  BROWSER_BUSY: 429,
+  BROWSER_DAILY_LIMIT: 429,
+  BROWSER_VAULT_SENSITIVE: 409,
+  VAULT_UNAVAILABLE: 404,
+  VAULT_NOT_SET_UP: 409,
+  VAULT_EXISTS: 409,
+  VAULT_EMPTY: 409,
+  VAULT_LOCKED: 423,
+  VAULT_PIN_INVALID: 400,
+  VAULT_PIN_WRONG: 403,
+  VAULT_PIN_LOCKED_OUT: 429,
+  VAULT_ORIGIN_INVALID: 400,
+  VAULT_OTP_INVALID: 400,
+  VAULT_LIMIT: 409,
+  VAULT_CANCELLED: 409,
+  VAULT_PROMPT_OPEN: 409,
+  VAULT_ACCESS_DENIED: 403,
+  VAULT_ORIGIN_CHANGED: 409,
+  VAULT_FORM_UNSUPPORTED: 409,
+  VAULT_ENTRY_NOT_FOUND: 404,
   AI_GATEWAY_UNAVAILABLE: 503,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
@@ -434,6 +465,7 @@ export function createGateway(options: GatewayOptions) {
     invites,
     system,
     adminPolicy,
+    browserActions,
     auditRoot,
     feedback,
     feedbackStore,
@@ -493,6 +525,10 @@ export function createGateway(options: GatewayOptions) {
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
     if (method === 'googleWrite') return googleWrite(ownerId, workspaceId, params);
+    if (method === 'browser') {
+      if (!browserActions) throw new GatewayError('TOOL_UNAVAILABLE');
+      return browserActions.host(ownerId, workspaceId, params);
+    }
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
     if (!read.success) throw new GatewayError('INVALID_GOOGLE_INPUT');
@@ -963,6 +999,77 @@ export function createGateway(options: GatewayOptions) {
 
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    // The person's own Vault (Settings): no secret ever leaves through these routes, only labels and sites.
+    [
+      'GET',
+      /^\/api\/vault$/,
+      async ({ who }) => {
+        if (!options.vault) return { enabled: false };
+        return { enabled: true, ...(await options.vault.state(who.userId)) };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/vault\/(setup|unlock|lock|pin)$/,
+      async ({ who, params, req }) => {
+        const vault = options.vault;
+        if (!vault) throw new GatewayError('VAULT_UNAVAILABLE');
+        const body = (await readJson(req)) as Record<string, unknown>;
+        const step = params[0];
+        if (step === 'setup') await vault.setUp(who.userId, body.pin);
+        else if (step === 'unlock') await vault.unlock(who.userId, body.pin);
+        else if (step === 'lock') vault.lock(who.userId);
+        else await vault.changePin(who.userId, body.pin, body.newPin);
+        if (step === 'lock' || step === 'pin') options.browserActions?.forgetVault(who.userId);
+        audit({ actor: who.userId, action: `vault.${step}`, outcome: 'done' });
+        return { enabled: true, ...(await vault.state(who.userId)) };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/vault$/,
+      async ({ who }) => {
+        if (!options.vault) throw new GatewayError('VAULT_UNAVAILABLE');
+        await options.vault.reset(who.userId);
+        options.browserActions?.forgetVault(who.userId);
+        audit({ actor: who.userId, action: 'vault.reset', outcome: 'done' });
+        return { enabled: true, ...(await options.vault.state(who.userId)) };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/vault\/entries$/,
+      async ({ who, req }) => {
+        const vault = options.vault;
+        if (!vault) throw new GatewayError('VAULT_UNAVAILABLE');
+        const body = (await readJson(req)) as Record<string, unknown>;
+        const text = (value: unknown) => (typeof value === 'string' ? value : '');
+        const otp = text(body.otpSecret).trim();
+        await vault.save(who.userId, {
+          origin: text(body.origin),
+          label: text(body.label),
+          secret: {
+            username: text(body.username).trim(),
+            password: text(body.password),
+            ...(otp ? { otpSecret: otp } : {}),
+          },
+        });
+        audit({ actor: who.userId, action: 'vault.save', outcome: 'done' });
+        return { enabled: true, ...(await vault.state(who.userId)) };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/vault\/entries\/([0-9a-f-]{36})$/,
+      async ({ who, params }) => {
+        const vault = options.vault;
+        if (!vault) throw new GatewayError('VAULT_UNAVAILABLE');
+        await vault.remove(who.userId, params[0]);
+        options.browserActions?.forgetVault(who.userId);
+        audit({ actor: who.userId, action: 'vault.remove', outcome: 'done' });
+        return { enabled: true, ...(await vault.state(who.userId)) };
+      },
+    ],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
     [
       'GET',
@@ -1730,6 +1837,69 @@ export function createGateway(options: GatewayOptions) {
           outcome: 'created',
         });
         return conversation;
+      },
+    ],
+    // The conversation's task browser: its tabs, a picture of one, and the employee's own take-over input.
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) return { enabled: false, tabs: [] };
+        return browserActions.tabs(who.userId, params[0], params[1]);
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}/screenshot$`),
+      async ({ who, params, res }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        const image = await browserActions.screenshot(who.userId, params[0], params[1], params[2]);
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'no-store',
+          'Content-Length': String(image.length),
+        });
+        res.end(image);
+        return undefined;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}/input$`),
+      async ({ who, params, req }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.input(who.userId, params[0], params[1], params[2], await readJson(req));
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/${TASK}$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.close(who.userId, params[0], params[1], params[2]);
+      },
+    ],
+    // The Vault form in the chat's web panel: the employee's PIN, sign-in or code, straight to the Gateway.
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/vault/${TASK}$`),
+      async ({ who, params, req }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.answerVault(who.userId, params[0], params[1], params[2], await readJson(req));
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/browser/vault/${TASK}$`),
+      async ({ who, params }) => {
+        await manager.get(who.userId, params[0]);
+        if (!browserActions) throw new GatewayError('NOT_FOUND');
+        return browserActions.cancelVault(who.userId, params[0], params[1], params[2]);
       },
     ],
     [
