@@ -1641,25 +1641,40 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               for (const r of runs.filter((run) => run.status === 'running')) runWorkspace.set(r.id, ws);
               follow(ws);
             }
+            // The newest run of each case chat: one that failed after the last answer is shown where the answer
+            // would be, so a person who left the page and came back sees what happened and can ask again.
+            const latest = new Map<string, GatewayRun>();
+            for (const r of runs)
+              if (!latest.has(r.sessionId) || latest.get(r.sessionId)!.startedAt < r.startedAt)
+                latest.set(r.sessionId, r);
             return Promise.all(
               mine.map(async (c) => {
                 const msgs = await messages(ws, c.id).catch(() => []);
                 const id = conversationId(ws, c.id);
+                const last = latest.get(c.id);
+                const answeredAt = msgs.findLast((m) => m.role === 'assistant')?.created_at ?? '';
+                const failed =
+                  !activeIds.has(c.id) && last?.status === 'failed' && last.startedAt > answeredAt
+                    ? last.code || 'RUN_FAILED'
+                    : '';
                 return {
                   id,
                   connectionId: 'organization',
                   project: 'ผู้ช่วยเบิกจ่าย',
                   title: c.title || 'เรื่องเบิกจ่าย',
                   claimPacketId: c.claimPacketId,
-                  status: activeIds.has(c.id) ? 'running' : c.status || 'idle',
-                  messages: msgs.map((m) => ({
-                    role: m.role,
-                    text: m.body,
-                    at: m.created_at,
-                    ...(m.ms ? { ms: m.ms } : {}),
-                    ...(m.thinking ? { thinking: m.thinking } : {}),
-                    ...(m.feedback ? { feedback: m.feedback } : {}),
-                  })),
+                  status: activeIds.has(c.id) ? 'running' : failed ? 'error' : c.status || 'idle',
+                  messages: [
+                    ...msgs.map((m) => ({
+                      role: m.role,
+                      text: m.body,
+                      at: m.created_at,
+                      ...(m.ms ? { ms: m.ms } : {}),
+                      ...(m.thinking ? { thinking: m.thinking } : {}),
+                      ...(m.feedback ? { feedback: m.feedback } : {}),
+                    })),
+                    ...(failed ? [{ role: 'status', text: failed, at: last!.startedAt }] : []),
+                  ],
                   draft: '',
                   proposals: [],
                   versions: [],

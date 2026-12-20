@@ -419,3 +419,48 @@ test('without a schedule service the routes answer an empty list and NOT_FOUND',
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('a time picked in a Bangkok browser runs at that Thai time on a server set to any time zone', async () => {
+  const withZone = <T>(zone: string, run: () => T): T => {
+    const before = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      return run();
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  };
+  const monday = new Date(Date.UTC(2026, 11, 21, 0, 0)); // Mon 21 Dec 2026, 07:00 in Bangkok
+  // The page turns 09:00 on weekdays (browser in Bangkok) into a UTC schedule.
+  const cron = withZone('Asia/Bangkok', () =>
+    copy.toCron({ repeat: 'weekdays', time: '09:00', days: [] }, monday),
+  );
+  assert.equal(cron, '0 2 * * 1,2,3,4,5');
+  // The Gateway reads it in UTC whatever its own zone is: 02:00 UTC is 09:00 in Bangkok.
+  for (const zone of ['UTC', 'Asia/Bangkok', 'America/New_York'])
+    assert.equal(
+      withZone(zone, (): number => copy.nextCron(cron, monday.getTime())),
+      Date.UTC(2026, 11, 21, 2, 0),
+      zone,
+    );
+  // 06:00 Monday in Bangkok is Sunday 23:00 UTC: the day moves with it, and reads back as Monday 06:00.
+  const early = withZone('Asia/Bangkok', () =>
+    copy.toCron({ repeat: 'days', time: '06:00', days: [1] }, monday),
+  );
+  assert.equal(early, '0 23 * * 0');
+  assert.deepEqual(
+    withZone('Asia/Bangkok', () => copy.fromCron(early, monday)),
+    { repeat: 'days', time: '06:00', days: [1] },
+  );
+  // The saved task shows the next time the person expects.
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-schedules-'));
+  try {
+    const { schedules } = await service(dataRoot, { clock: { now: monday.getTime() } });
+    const saved = await schedules.save('alice', 'alice@step.example', { ...task, schedule: cron });
+    assert.equal(saved.nextAt, Date.UTC(2026, 11, 21, 2, 0));
+    await schedules.stop();
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

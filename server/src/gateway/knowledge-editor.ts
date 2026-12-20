@@ -299,6 +299,13 @@ export class KnowledgeEditor {
         if (!block || !entry) throw new GatewayError('KNOWLEDGE_NOT_FOUND');
         if (!EDITABLE_PATH.test(entry.path)) throw new GatewayError('KNOWLEDGE_NOT_EDITABLE');
         setField(lines, block, 'status', 'withdrawn', 'path');
+        setField(
+          lines,
+          block,
+          'updatedOnWeb',
+          scalar(new Date(this.now()).toISOString().slice(0, 10)),
+          'status',
+        );
         return `เลิกใช้ ${entry.title}`;
       }),
     );
@@ -310,6 +317,83 @@ export class KnowledgeEditor {
       if (!(await this.versionNumbers()).includes(version))
         throw new GatewayError('KNOWLEDGE_VERSION_NOT_FOUND');
       return this.publish(by, `ย้อนไปใช้รุ่น ${version}`, async () => {}, this.versionDir(version));
+    });
+  }
+
+  /**
+   * Brings in what the pinned Harness changed since knowledge started being managed here. Once a version exists, the
+   * Gateway reads only that version, so a document the Harness updated later (hr-service-channels on 2026-12-13) was
+   * never seen on the web. Every entry the Harness has takes its entry and file from the Harness, except one an
+   * administrator changed here: edited or withdrawn on the web (`updatedOnWeb`), or added here (not in the Harness).
+   * Those are kept as they are. Publishes a new version only when something differs; returns the changed paths.
+   */
+  followHarness(harnessRoot: string) {
+    return this.serial(async () => {
+      if (!(await this.managed())) return undefined;
+      const base = await this.baseRoot();
+      const baseYaml = (await readFile(join(base, 'manifest', 'documents.yaml'), 'utf8')).replace(
+        /\r\n/g,
+        '\n',
+      );
+      const harnessYaml = (await readFile(join(harnessRoot, 'manifest', 'documents.yaml'), 'utf8')).replace(
+        /\r\n/g,
+        '\n',
+      );
+      const baseLines = baseYaml.split('\n');
+      const lines = harnessYaml.split('\n');
+      const inHarness = new Set(parseDocumentsYaml(harnessYaml).map((e) => e.id));
+      const kept = parseDocumentsYaml(baseYaml).filter((e) => {
+        const block = blockOf(baseLines, e.id);
+        const edited =
+          block && baseLines.slice(block.start, block.end).some((l) => l.startsWith('    updatedOnWeb:'));
+        return edited || !inHarness.has(e.id);
+      });
+      for (const entry of kept) {
+        const from = blockOf(baseLines, entry.id)!;
+        const block = baseLines.slice(from.start, from.end);
+        const to = blockOf(lines, entry.id);
+        if (to) lines.splice(to.start, to.end - to.start, ...block);
+        else {
+          while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+          lines.push('', ...block, '');
+        }
+      }
+      const stage = join(this.root, `stage-${randomUUID()}`);
+      try {
+        await this.copyPack(harnessRoot, stage);
+        const merged = lines.join('\n');
+        await writeFile(join(stage, 'manifest', 'documents.yaml'), merged, { mode: 0o600 });
+        for (const entry of kept) {
+          if (!EDITABLE_PATH.test(entry.path)) continue;
+          const text = await readFile(resolve(base, entry.path)).catch(() => undefined);
+          if (!text) continue;
+          await mkdir(resolve(stage, entry.path, '..'), { recursive: true, mode: 0o700 });
+          await writeFile(join(stage, entry.path), text, { mode: 0o600 });
+        }
+        const paths = new Set(
+          parseDocumentsYaml(merged)
+            .map((e) => e.path)
+            .concat(parseDocumentsYaml(baseYaml).map((e) => e.path))
+            .filter((p) => EDITABLE_PATH.test(p)),
+        );
+        const changed: string[] = [];
+        for (const rel of [...paths].sort()) {
+          const [now, before] = await Promise.all([
+            readFile(join(stage, rel), 'utf8').catch(() => ''),
+            readFile(resolve(base, rel), 'utf8').catch(() => ''),
+          ]);
+          if (now.replace(/\r\n/g, '\n') !== before.replace(/\r\n/g, '\n')) changed.push(rel);
+        }
+        if (!changed.length && merged === baseYaml) return undefined;
+        const names = changed.map((p) => p.replace(/^docs\/knowledge\//, '').replace(/\.md$/, ''));
+        const note = names.length
+          ? `อัปเดตจาก Harness: ${names.join(', ')}`
+          : 'อัปเดตรายการเอกสารจาก Harness';
+        const stored = await this.store(stage, 'system', note.slice(0, KNOWLEDGE_LIMITS.noteChars));
+        return { ...stored, changed };
+      } finally {
+        await rm(stage, { recursive: true, force: true }).catch(() => {});
+      }
     });
   }
 
