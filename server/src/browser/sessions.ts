@@ -15,6 +15,13 @@ import {
   type FillField,
   type PageSnapshot,
 } from './page-scripts.ts';
+import {
+  codeFillFunction,
+  codeFormScript,
+  loginFillFunction,
+  loginFormScript,
+  passwordsClearScript,
+} from './vault-scripts.ts';
 
 export const VIEWPORT = { width: 1280, height: 800 } as const;
 const OWNER = /^[a-f0-9]{32,64}$/;
@@ -50,7 +57,12 @@ type Tab = {
   busy: boolean;
   world?: number;
   usedAt: number;
+  /** Counts the main frame's navigations, so a Vault fill knows the page is the one it checked. */
+  generation: number;
+  /** A saved password was typed here: the AI may not click or type on this page until it moves on. */
+  vaultSensitive?: boolean;
 };
+export type VaultTarget = { origin: string; url: string; generation: number; fingerprint: string };
 type Owner = { context: BrowserContext; tabs: Map<string, Tab>; usedAt: number };
 
 export type TabSnapshot = PageSnapshot & { tab: string; origin: string; reused?: boolean };
@@ -69,6 +81,8 @@ export type BrowserSessionsOptions = {
   maxTabs?: number;
   idleMs?: number;
   now?: () => number;
+  /** Tests only (a local http page): the Vault types into https pages alone, and main.ts never sets this. */
+  allowHttpVault?: boolean;
 };
 
 const fail = (code: string): never => {
@@ -250,7 +264,16 @@ export class BrowserSessions {
     const page = await state.context.newPage();
     const id = randomUUID();
     const cdp = await state.context.newCDPSession(page);
-    const tab: Tab = { id, page, cdp, origin: target.origin, opened: url, busy: true, usedAt: this.now() };
+    const tab: Tab = {
+      id,
+      page,
+      cdp,
+      origin: target.origin,
+      opened: url,
+      busy: true,
+      usedAt: this.now(),
+      generation: 0,
+    };
     state.tabs.set(id, tab);
     page.on('close', () => {
       state.tabs.delete(id);
@@ -258,7 +281,9 @@ export class BrowserSessions {
     page.on('popup', (popup) => void popup.close().catch(() => {}));
     page.on('dialog', (dialog) => void dialog.dismiss().catch(() => {}));
     page.on('framenavigated', (frame) => {
-      if (frame === page.mainFrame()) tab.world = undefined;
+      if (frame !== page.mainFrame()) return;
+      tab.world = undefined;
+      tab.generation++;
     });
     await page.route('**/*', async (route) => {
       const request = route.request();
@@ -308,10 +333,19 @@ export class BrowserSessions {
     });
   }
 
+  /** While a saved password sits in the page, the AI waits (Desktop's vaultSensitive); a cleared box ends it. */
+  private async guardVault(tab: Tab) {
+    if (!tab.vaultSensitive) return;
+    const clear = await this.script<boolean>(tab, passwordsClearScript).catch(() => false);
+    if (!clear) fail('BROWSER_VAULT_SENSITIVE');
+    tab.vaultSensitive = false;
+  }
+
   async click(owner: string, id: string, snapshot: string, ref: string) {
     if (!REF.test(ref)) fail('INVALID_BROWSER_TARGET');
     const tab = this.tab(owner, id);
     return this.locked(tab, async () => {
+      await this.guardVault(tab);
       const result = await this.script<{ error?: string; final?: boolean; performed?: boolean }>(
         tab,
         clickScript(snapshot, ref),
@@ -333,9 +367,142 @@ export class BrowserSessions {
       fail('INVALID_INPUT');
     const tab = this.tab(owner, id);
     return this.locked(tab, async () => {
+      await this.guardVault(tab);
       const result = await this.script<Record<string, unknown>>(tab, fillScript(snapshot, fields));
       if (typeof result?.error === 'string') fail(result.error);
       return result;
+    });
+  }
+
+  private secure(url: URL) {
+    return url.protocol === 'https:' || (this.options.allowHttpVault === true && url.protocol === 'http:');
+  }
+
+  /** The tab's page for a Vault step: still on its own https site and not in use. */
+  vaultTarget(owner: string, id: string) {
+    const tab = this.tab(owner, id);
+    const url = new URL(tab.page.url());
+    if (!this.secure(url) || url.origin !== tab.origin || tab.busy) fail('VAULT_ORIGIN_CHANGED');
+    return { origin: url.origin, url: url.href, generation: tab.generation };
+  }
+
+  /** Checks the page has one sign-in form (or one code box) before anyone is asked for a secret. */
+  async vaultForm(
+    owner: string,
+    id: string,
+    kind: 'login' | 'code',
+  ): Promise<VaultTarget & { fields: unknown }> {
+    const target = this.vaultTarget(owner, id);
+    const tab = this.tab(owner, id);
+    return this.locked(tab, async () => {
+      await this.settle(tab);
+      const form = await this.script<{ fingerprint: string; fields: unknown } | null>(
+        tab,
+        kind === 'login' ? loginFormScript : codeFormScript,
+      );
+      if (!form) fail('VAULT_FORM_UNSUPPORTED');
+      if (tab.generation !== target.generation) fail('VAULT_ORIGIN_CHANGED');
+      return { ...target, ...form! };
+    });
+  }
+
+  /** Runs a Vault function in a fresh isolated world with its secrets as arguments, never as script text. */
+  private async vaultCall<T>(tab: Tab, expected: VaultTarget, declaration: string, args: unknown[]) {
+    const url = new URL(tab.page.url());
+    if (
+      !this.secure(url) ||
+      url.origin !== tab.origin ||
+      url.href !== expected.url ||
+      url.origin !== expected.origin ||
+      tab.generation !== expected.generation
+    )
+      fail('VAULT_ORIGIN_CHANGED');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const { frameTree } = await tab.cdp.send('Page.getFrameTree');
+      const world = await tab.cdp.send('Page.createIsolatedWorld', {
+        frameId: frameTree.frame.id,
+        worldName: 'step-vault',
+        grantUniveralAccess: false,
+      });
+      if (tab.generation !== expected.generation) fail('VAULT_ORIGIN_CHANGED');
+      const reply = await Promise.race([
+        tab.cdp.send('Runtime.callFunctionOn', {
+          executionContextId: world.executionContextId,
+          functionDeclaration: declaration,
+          arguments: args.map((value) => ({ value })),
+          returnByValue: true,
+          awaitPromise: true,
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('VAULT_OUTCOME_UNKNOWN')), SCRIPT_TIMEOUT_MS);
+        }),
+      ]);
+      if (reply.exceptionDetails || !reply.result?.value) fail('VAULT_OUTCOME_UNKNOWN');
+      return reply.result.value as T;
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      throw new Error(code === 'VAULT_ORIGIN_CHANGED' ? code : 'VAULT_OUTCOME_UNKNOWN');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Types a saved sign-in into the checked form and, when asked, presses its sign-in button. */
+  async vaultFill(
+    owner: string,
+    id: string,
+    expected: VaultTarget,
+    secret: { username: string; password: string },
+    submit: boolean,
+  ) {
+    if (typeof secret?.username !== 'string' || typeof secret.password !== 'string') fail('INVALID_INPUT');
+    const tab = this.tab(owner, id);
+    return this.locked(tab, async () => {
+      tab.vaultSensitive = true;
+      const before = tab.generation;
+      const value = await this.vaultCall<{ status: string; filledFields: string[]; submitted?: boolean }>(
+        tab,
+        expected,
+        loginFillFunction,
+        [secret.username, secret.password, expected, submit],
+      );
+      if (
+        !['filled', 'partial', 'changed'].includes(value.status) ||
+        !Array.isArray(value.filledFields) ||
+        value.filledFields.some((f) => !['username', 'password'].includes(f))
+      )
+        fail('VAULT_OUTCOME_UNKNOWN');
+      if (!submit || value.submitted !== true)
+        return {
+          status: value.status,
+          filledFields: value.filledFields,
+          ...(submit ? { submitted: false } : {}),
+        };
+      // Signing in loads the next page; wait for it so the AI's next read sees that page, not this form.
+      const deadline = this.now() + 15_000;
+      while (tab.generation === before && this.now() < deadline && !tab.page.isClosed())
+        await new Promise((done) => setTimeout(done, 250));
+      let moved = tab.generation !== before;
+      await tab.page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {});
+      if (!moved && !tab.page.isClosed())
+        moved = await this.script<boolean>(tab, passwordsClearScript).catch(() => false);
+      if (moved) tab.vaultSensitive = false;
+      return { status: value.status, filledFields: value.filledFields, submitted: true, navigated: moved };
+    });
+  }
+
+  /** Types a one-time code into the checked box(es). */
+  async vaultCode(owner: string, id: string, expected: VaultTarget, code: string) {
+    if (typeof code !== 'string' || !/^[0-9A-Za-z]{4,10}$/.test(code)) fail('INVALID_INPUT');
+    const tab = this.tab(owner, id);
+    return this.locked(tab, async () => {
+      const value = await this.vaultCall<{ status: string }>(tab, expected, codeFillFunction, [
+        expected,
+        code,
+      ]);
+      if (!['filled', 'changed'].includes(value.status)) fail('VAULT_OUTCOME_UNKNOWN');
+      return { status: value.status, filledFields: value.status === 'filled' ? ['code'] : [] };
     });
   }
 

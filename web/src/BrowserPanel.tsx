@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Globe, Hand, X } from 'lucide-react';
 import type { Host } from './host.ts';
+import { VaultPrompt, type VaultPromptView } from './VaultPrompt.tsx';
 import './browser-panel.css';
 
 type Tab = { tab: string; url: string; title: string; origin: string; busy: boolean };
@@ -49,6 +50,9 @@ export function BrowserPanel({
   const [control, setControl] = useState(false);
   const [open, setOpen] = useState(true);
   const [failed, setFailed] = useState(false);
+  // The Vault form the Gateway is waiting on (its PIN, a sign-in to save, a code); one closed here stays closed.
+  const [vault, setVault] = useState<VaultPromptView | undefined>();
+  const [answered, setAnswered] = useState('');
   const keys = useRef<HTMLInputElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const refreshSoon = useRef<() => void>(() => {});
@@ -58,10 +62,14 @@ export function BrowserPanel({
     let live = true;
     const read = async () => {
       try {
-        const result = await host.call<{ enabled: boolean; tabs: Tab[] }>('browser.tabs', { sessionId });
+        const result = await host.call<{ enabled: boolean; tabs: Tab[]; vault?: VaultPromptView }>(
+          'browser.tabs',
+          { sessionId },
+        );
         if (!live) return;
         const list = result.enabled ? result.tabs : [];
         setTabs(list);
+        setVault(result.enabled ? result.vault : undefined);
         setCurrent((tab) => (list.some((t) => t.tab === tab) ? tab : (list[0]?.tab ?? '')));
       } catch {
         if (live) setTabs([]);
@@ -122,7 +130,21 @@ export function BrowserPanel({
     if (control) keys.current?.focus();
   }, [control]);
 
-  if (!tabs.length) return null;
+  const prompt =
+    vault && vault.id !== answered ? (
+      <VaultPrompt
+        key={vault.id}
+        host={host}
+        sessionId={sessionId}
+        prompt={vault}
+        onDone={() => {
+          setAnswered(vault.id);
+          setControl(false);
+          refreshSoon.current();
+        }}
+      />
+    ) : null;
+  if (!tabs.length) return prompt;
   const tab = tabs.find((t) => t.tab === current) ?? tabs[0];
 
   const click = (e: React.MouseEvent<HTMLImageElement>) => {
@@ -136,6 +158,7 @@ export function BrowserPanel({
 
   return (
     <section className="browser-panel" aria-label="หน้าเว็บที่ผู้ช่วยเปิด">
+      {prompt}
       <header className="browser-panel-bar">
         <Globe size={14} aria-hidden />
         {tabs.length > 1 ? (

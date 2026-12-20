@@ -878,7 +878,30 @@ test('task browser: browser_control goes to the Gateway with privacy-checked val
       ),
       /WEB_ADDRESS_BLOCKED|INVALID_URL/,
     );
+    // Saved sign-ins: the runtime only names the tab and the handle; the Gateway does the rest.
+    await host.execute(
+      { tool: 'browser_vault', input: 't1', args: { action: 'fill', handle: 'h-1' } },
+      controller.signal,
+    );
+    await host.execute(
+      { tool: 'browser_vault', input: 't1', args: { action: 'save_login' } },
+      controller.signal,
+    );
+    assert.deepEqual(sent.slice(-2), [
+      { sessionId: 'chat-9', action: 'vault_fill', tab: 't1', handle: 'h-1', submit: true },
+      { sessionId: 'chat-9', action: 'vault_save', tab: 't1' },
+    ]);
+    assert.equal(host.readOnly?.({ tool: 'browser_vault', input: 't1', args: { action: 'list' } }), true);
+    assert.equal(host.readOnly?.({ tool: 'browser_vault', input: 't1', args: { action: 'fill' } }), false);
+    await assert.rejects(
+      host.execute({ tool: 'browser_vault', input: 't1', args: { action: 'unlock' } }, controller.signal),
+      /INVALID_INPUT/,
+    );
     on = false;
+    await assert.rejects(
+      host.execute({ tool: 'browser_vault', input: 't1', args: { action: 'list' } }, controller.signal),
+      /TOOL_DENIED/,
+    );
     const before = sent.length;
     await assert.rejects(
       host.execute(

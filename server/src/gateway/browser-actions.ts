@@ -7,16 +7,30 @@
 // Approvals follow Desktop's auto mode: opening a new site asks once per conversation, a different address with a
 // query or fragment asks again, a final step (send, pay, order, confirm, delete…) always asks; reading, ordinary
 // clicks and filling text go ahead, and the employee watches them in the chat's web panel.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Audit } from './audit.ts';
 import { GatewayError } from './runs.ts';
+import type { WebVault } from './vault.ts';
 
 export type BrowserActionsMode = 'owner' | 'all';
 
 export const BrowserHostCall = z.object({
   sessionId: z.string().min(1).max(200),
-  action: z.enum(['open', 'read', 'click', 'fill', 'close']),
+  action: z.enum([
+    'open',
+    'read',
+    'click',
+    'fill',
+    'close',
+    'vault_list',
+    'vault_fill',
+    'vault_save',
+    'vault_code',
+  ]),
+  /** A Vault handle from vault_list (never a stored id or a secret). */
+  handle: z.string().max(80).optional(),
+  submit: z.boolean().optional(),
   tab: z.string().max(64).optional(),
   url: z.string().max(4000).optional(),
   snapshot: z.string().max(64).optional(),
@@ -60,9 +74,43 @@ export type BrowserActionsOptions = {
   /** Whether the administrator's tool policy allows the web browser now. */
   policyAllows?: () => boolean;
   actionsPerDay?: number;
+  /** Each person's saved sign-ins (gateway/vault.ts); without it the Vault actions are refused. */
+  vault?: WebVault;
+  /** How long a Vault form in the web panel waits for the employee. */
+  promptMs?: number;
   fetch?: typeof fetch;
   now?: () => number;
 };
+
+/**
+ * What the chat's web panel asks the employee for, in its own masked form (Desktop's vault prompt): the Vault PIN,
+ * a sign-in to save, or a one-time code. The answer goes from the employee's browser to the Gateway and the sidecar
+ * only; the AI hears that it worked, never what was typed.
+ */
+export type VaultPromptKind = 'unlock' | 'login' | 'code';
+export type VaultPromptView = {
+  id: string;
+  kind: VaultPromptKind;
+  origin: string;
+  /** unlock: the Vault PIN is needed too; setup: a new PIN is made with this answer. */
+  pin: 'none' | 'unlock' | 'setup';
+  error?: string;
+};
+type VaultAnswer = { username?: string; password?: string; code?: string };
+type VaultPrompt = VaultPromptView & {
+  owner: string;
+  ownerId: string;
+  resolve: (answer: VaultAnswer | undefined) => void;
+};
+const VaultAnswerBody = z.object({
+  pin: z.string().max(128).optional(),
+  username: z.string().max(320).optional(),
+  password: z.string().max(1024).optional(),
+  code: z.string().max(16).optional(),
+});
+type VaultExpected = { origin: string; url: string; generation: number; fingerprint: string };
+type Grant = { owner: string; ownerId: string; entryId: string; origin: string; expires: number };
+const HANDLE_MS = 30 * 60_000;
 
 const HOST_TIMEOUT_MS = 45_000;
 const short = (text: string, max = 160) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
@@ -71,6 +119,8 @@ export class BrowserActions {
   /** Sites the employee let this conversation open: owner key → origins. */
   private approved = new Map<string, Set<string>>();
   private daily = new Map<string, number>();
+  private prompts = new Map<string, VaultPrompt>();
+  private handles = new Map<string, Grant>();
   private readonly http: typeof fetch;
   private readonly now: () => number;
 
@@ -220,6 +270,8 @@ export class BrowserActions {
           snapshot: request.snapshot,
           ref: request.ref,
         });
+      } else if (request.action.startsWith('vault_')) {
+        result = await this.vaultAction(ownerId, workspaceId, request, owner, runId);
       } else {
         const fields =
           request.fields ?? (request.ref ? [{ ref: request.ref, value: request.value ?? '' }] : []);
@@ -236,12 +288,231 @@ export class BrowserActions {
     }
   }
 
-  /** The conversation's open tabs, for its web panel. */
+  /** The conversation's open tabs, for its web panel, with the Vault form waiting for the employee, if any. */
   async tabs(ownerId: string, workspaceId: string, sessionId: string) {
     if (!this.enabledFor(ownerId)) return { enabled: false, tabs: [] };
     const owner = this.ownerKey(ownerId, workspaceId, sessionId);
     const { tabs } = await this.call<{ tabs: unknown[] }>('tabs', { owner });
-    return { enabled: true, tabs };
+    const prompt = this.prompts.get(owner);
+    return {
+      enabled: true,
+      tabs,
+      ...(prompt
+        ? {
+            vault: {
+              id: prompt.id,
+              kind: prompt.kind,
+              origin: prompt.origin,
+              pin: prompt.pin,
+              ...(prompt.error ? { error: prompt.error } : {}),
+            } satisfies VaultPromptView,
+          }
+        : {}),
+    };
+  }
+
+  // ---- Vault (Desktop's browser_vault: list, fill, save_login, enter_code) ----
+
+  private grant(ownerId: string, owner: string, entryId: string, origin: string) {
+    const now = this.now();
+    for (const [key, grant] of this.handles) if (grant.expires <= now) this.handles.delete(key);
+    for (const [key, grant] of this.handles)
+      if (grant.owner === owner && grant.entryId === entryId && grant.origin === origin) {
+        grant.expires = now + HANDLE_MS;
+        return key;
+      }
+    if (this.handles.size >= 5000) throw new GatewayError('VAULT_LIMIT');
+    const handle = randomUUID();
+    this.handles.set(handle, { owner, ownerId, entryId, origin, expires: now + HANDLE_MS });
+    return handle;
+  }
+
+  /** Waits for the employee's answer in the web panel; undefined when they cancel, the run ends or time runs out. */
+  private prompt(
+    ownerId: string,
+    workspaceId: string,
+    sessionId: string,
+    runId: string,
+    owner: string,
+    view: Omit<VaultPromptView, 'id'>,
+  ) {
+    if (this.prompts.has(owner)) throw new GatewayError('VAULT_PROMPT_OPEN');
+    return new Promise<VaultAnswer | undefined>((resolve) => {
+      const id = randomUUID();
+      const started = this.now();
+      let watch: ReturnType<typeof setInterval> | undefined;
+      const settle = (answer: VaultAnswer | undefined) => {
+        if (watch) clearInterval(watch);
+        if (this.prompts.get(owner)?.id === id) this.prompts.delete(owner);
+        resolve(answer);
+      };
+      this.prompts.set(owner, { ...view, id, owner, ownerId, resolve: settle });
+      watch = setInterval(() => {
+        if (
+          this.now() - started > (this.options.promptMs ?? 5 * 60_000) ||
+          this.options.activeRun(ownerId, workspaceId, sessionId) !== runId ||
+          !this.enabledFor(ownerId)
+        )
+          settle(undefined);
+      }, 500);
+      watch.unref?.();
+    });
+  }
+
+  /** The employee's answer to a Vault form; a wrong PIN keeps the form open with a note. */
+  async answerVault(ownerId: string, workspaceId: string, sessionId: string, id: string, body: unknown) {
+    const owner = this.ownerKey(ownerId, workspaceId, sessionId);
+    const prompt = this.prompts.get(owner);
+    if (!prompt || prompt.id !== id || prompt.ownerId !== ownerId) throw new GatewayError('NOT_FOUND');
+    const vault = this.options.vault;
+    if (!vault) throw new GatewayError('VAULT_UNAVAILABLE');
+    const parsed = VaultAnswerBody.safeParse(body);
+    if (!parsed.success) throw new GatewayError('INVALID_INPUT');
+    const answer = parsed.data;
+    if (prompt.kind === 'login' && (!answer.username?.trim() || !answer.password))
+      throw new GatewayError('INVALID_INPUT');
+    if (prompt.kind === 'code' && !/^[0-9A-Za-z]{4,10}$/.test(answer.code?.trim() ?? ''))
+      throw new GatewayError('INVALID_INPUT');
+    if (prompt.pin !== 'none') {
+      try {
+        if (prompt.pin === 'setup') await vault.setUp(ownerId, answer.pin);
+        else await vault.unlock(ownerId, answer.pin);
+      } catch (error) {
+        const code = error instanceof GatewayError ? error.code : 'VAULT_FAILED';
+        // The PIN was set up or unlocked elsewhere meanwhile: carry on.
+        if (!(code === 'VAULT_EXISTS' && vault.unlocked(ownerId))) {
+          prompt.error = code;
+          throw error instanceof GatewayError ? error : new GatewayError(code);
+        }
+      }
+    }
+    prompt.resolve({
+      ...(answer.username !== undefined ? { username: answer.username.trim() } : {}),
+      ...(answer.password !== undefined ? { password: answer.password } : {}),
+      ...(answer.code !== undefined ? { code: answer.code.trim() } : {}),
+    });
+    return { done: true };
+  }
+
+  cancelVault(ownerId: string, workspaceId: string, sessionId: string, id: string) {
+    const prompt = this.prompts.get(this.ownerKey(ownerId, workspaceId, sessionId));
+    if (!prompt || prompt.id !== id || prompt.ownerId !== ownerId) throw new GatewayError('NOT_FOUND');
+    prompt.resolve(undefined);
+    return { cancelled: true };
+  }
+
+  /** Forgets every handle of a person (their Vault was locked, deleted or got a new PIN). */
+  forgetVault(ownerId: string) {
+    for (const [key, grant] of this.handles) if (grant.ownerId === ownerId) this.handles.delete(key);
+  }
+
+  private async vaultAction(
+    ownerId: string,
+    workspaceId: string,
+    request: BrowserHostCall,
+    owner: string,
+    runId: string,
+  ) {
+    const vault = this.options.vault;
+    if (!vault) throw new GatewayError('VAULT_UNAVAILABLE');
+    if (!request.tab) throw new GatewayError('BROWSER_CLOSED');
+    const target = await this.call<{ origin: string; url: string; generation: number }>('vault-target', {
+      owner,
+      tab: request.tab,
+    });
+    const ask = (view: Omit<VaultPromptView, 'id'>) =>
+      this.prompt(ownerId, workspaceId, request.sessionId, runId, owner, view);
+    const cancelled = (): never => {
+      throw new GatewayError('VAULT_CANCELLED');
+    };
+    /** Unlocks with the employee's PIN in the panel when the Vault is locked. */
+    const unlocked = async () => {
+      if (vault.unlocked(ownerId)) return;
+      const state = await vault.state(ownerId);
+      if (!state.setUp) throw new GatewayError('VAULT_EMPTY');
+      if (!(await ask({ kind: 'unlock', origin: target.origin, pin: 'unlock' }))) cancelled();
+    };
+    /** The page the sidecar checked, handed back as is so it can tell whether anything changed since. */
+    const form = async (kind: 'login' | 'code'): Promise<VaultExpected> => {
+      const { origin, url, generation, fingerprint } = await this.call<VaultExpected>('vault-form', {
+        owner,
+        tab: request.tab,
+        kind,
+      });
+      if (origin !== target.origin) throw new GatewayError('VAULT_ORIGIN_CHANGED');
+      return { origin, url, generation, fingerprint };
+    };
+    const fill = async (entryId: string, submit: boolean) => {
+      const expected = await form('login');
+      const secret = await vault.secret(ownerId, entryId, target.origin);
+      return this.call<Record<string, unknown>>('vault-fill', {
+        owner,
+        tab: request.tab,
+        expected,
+        username: secret.username,
+        password: secret.password,
+        submit,
+      });
+    };
+    const typeCode = async (code: string) => {
+      const expected = await form('code');
+      return this.call<Record<string, unknown>>('vault-code', { owner, tab: request.tab, expected, code });
+    };
+
+    if (request.action === 'vault_list') {
+      const state = await vault.state(ownerId);
+      if (!state.entries.some((e) => e.origin === target.origin))
+        return { origin: target.origin, entries: [] };
+      await unlocked();
+      const entries = await vault.forSite(ownerId, target.origin);
+      return {
+        origin: target.origin,
+        entries: entries.map((e) => ({
+          handle: this.grant(ownerId, owner, e.id, target.origin),
+          label: e.label,
+          identifier: e.identifier,
+          twoFactor: e.twoFactor,
+        })),
+      };
+    }
+    this.count(ownerId);
+    const held = request.handle ? this.handles.get(request.handle) : undefined;
+    if (request.handle && (!held || held.owner !== owner || held.expires <= this.now()))
+      throw new GatewayError('VAULT_ACCESS_DENIED');
+    if (held && held.origin !== target.origin) throw new GatewayError('VAULT_ORIGIN_CHANGED');
+
+    if (request.action === 'vault_fill') {
+      if (!held) throw new GatewayError('VAULT_ACCESS_DENIED');
+      await unlocked();
+      held.expires = this.now() + HANDLE_MS;
+      return { ...(await fill(held.entryId, request.submit !== false)), handle: request.handle };
+    }
+    if (request.action === 'vault_save') {
+      // Check the page has one sign-in form before the employee types anything.
+      await form('login');
+      const state = await vault.state(ownerId);
+      const pin = !state.setUp ? 'setup' : vault.unlocked(ownerId) ? 'none' : 'unlock';
+      const answer = await ask({ kind: 'login', origin: target.origin, pin });
+      if (!answer?.username || !answer.password) cancelled();
+      const saved = await vault.save(ownerId, {
+        origin: target.origin,
+        secret: { username: answer!.username!, password: answer!.password! },
+      });
+      const handle = this.grant(ownerId, owner, saved.id, target.origin);
+      return { saved: true, ...(await fill(saved.id, true)), handle };
+    }
+    // vault_code: a saved authenticator makes the code here; otherwise the employee types it in the panel.
+    let code: string | undefined;
+    if (held) {
+      await unlocked();
+      code = await vault.code(ownerId, held.entryId, target.origin);
+    }
+    if (!code) {
+      await form('code');
+      const answer = await ask({ kind: 'code', origin: target.origin, pin: 'none' });
+      code = answer?.code || cancelled();
+    }
+    return typeCode(code!);
   }
 
   async screenshot(ownerId: string, workspaceId: string, sessionId: string, tab: string) {
@@ -275,6 +546,8 @@ export class BrowserActions {
   async forget(ownerId: string, workspaceId: string, sessionId: string) {
     const owner = this.ownerKey(ownerId, workspaceId, sessionId);
     this.approved.delete(owner);
+    this.prompts.get(owner)?.resolve(undefined);
+    for (const [key, grant] of this.handles) if (grant.owner === owner) this.handles.delete(key);
     await this.call('close-owner', { owner }).catch(() => {});
   }
 }

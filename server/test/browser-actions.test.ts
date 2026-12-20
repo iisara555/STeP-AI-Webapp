@@ -142,3 +142,135 @@ test('take-over input is checked before it reaches the page', async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body.owner, actions.ownerKey('u1', ws, 'chat1'));
 });
+
+test('Vault: save in the panel form, sign in with a handle, codes; the AI never sees a secret', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { WebVault } = await import('../src/gateway/vault.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'browser-vault-'));
+  const calls: Call[] = [];
+  const audits: AuditEntry[] = [];
+  const expected = {
+    origin: 'https://mis.example',
+    url: 'https://mis.example/login',
+    generation: 3,
+    fingerprint: 'f',
+  };
+  const fake: typeof fetch = async (input, init) => {
+    const route = String(input).split('/session/')[1];
+    const body = JSON.parse(String(init?.body || '{}'));
+    calls.push({ route, body, auth: String((init?.headers as any)?.authorization) });
+    const reply = (value: unknown) =>
+      new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+    if (route === 'vault-target') return reply({ origin: expected.origin, url: expected.url, generation: 3 });
+    if (route === 'vault-form') return reply({ ...expected, fields: ['username', 'password'] });
+    if (route === 'vault-fill')
+      return reply({
+        status: 'filled',
+        filledFields: ['username', 'password'],
+        submitted: true,
+        navigated: true,
+      });
+    if (route === 'vault-code') return reply({ status: 'filled', filledFields: ['code'] });
+    if (route === 'tabs') return reply({ tabs: [{ tab: 't1' }] });
+    return reply({});
+  };
+  const vault = new WebVault(dir);
+  const actions = new BrowserActions({
+    url: 'http://127.0.0.1:8895',
+    token: 'action-token',
+    mode: 'all',
+    audit: (e) => audits.push(e),
+    activeRun: () => 'run_1',
+    confirm: async () => true,
+    isAdmin: () => false,
+    vault,
+    fetch: fake,
+  });
+  const ws = 'ws_' + '0'.repeat(32);
+  const user = 'g' + '3'.repeat(20);
+  const call = (params: Record<string, unknown>) =>
+    actions.host(user, ws, { sessionId: 'chat1', tab: 't1', ...params });
+  const waitPrompt = async () => {
+    for (let i = 0; i < 50; i++) {
+      const view = (await actions.tabs(user, ws, 'chat1')) as {
+        vault?: { id: string; kind: string; pin: string };
+      };
+      if (view.vault) return view.vault;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    throw new Error('no prompt');
+  };
+  try {
+    // Nothing saved yet: an empty list, no form.
+    assert.deepEqual(await call({ action: 'vault_list' }), { origin: 'https://mis.example', entries: [] });
+
+    // save_login: the panel asks for a new PIN and the sign-in; a wrong-length PIN keeps the form open.
+    const saving = call({ action: 'vault_save' });
+    const form = await waitPrompt();
+    assert.equal(form.kind, 'login');
+    assert.equal(form.pin, 'setup');
+    await assert.rejects(
+      actions.answerVault(user, ws, 'chat1', form.id, { pin: '12', username: 'staff01', password: 'Pw-1' }),
+      /VAULT_PIN_INVALID/,
+    );
+    await assert.rejects(actions.answerVault('someone', ws, 'chat1', form.id, {}), /NOT_FOUND/);
+    await actions.answerVault(user, ws, 'chat1', form.id, {
+      pin: '246810',
+      username: 'staff01',
+      password: 'Pw-1',
+    });
+    const saved = (await saving) as Record<string, unknown>;
+    assert.equal(saved.saved, true);
+    assert.equal(typeof saved.handle, 'string');
+    assert.ok(!JSON.stringify(saved).includes('Pw-1'), 'the AI gets no password');
+    const typed = calls.find((c) => c.route === 'vault-fill')!;
+    assert.equal(typed.body.password, 'Pw-1');
+    assert.equal(typed.body.submit, true);
+    assert.deepEqual(typed.body.expected, expected);
+
+    // list then fill by handle: no card, no form while unlocked.
+    const listed = (await call({ action: 'vault_list' })) as {
+      entries: { handle: string; identifier: string }[];
+    };
+    assert.equal(listed.entries[0].identifier, 'staff01');
+    assert.equal(listed.entries[0].handle, saved.handle, 'the same entry keeps its handle in this chat');
+    await call({ action: 'vault_fill', handle: listed.entries[0].handle });
+    await assert.rejects(call({ action: 'vault_fill', handle: 'made-up' }), /VAULT_ACCESS_DENIED/);
+    // A handle belongs to its conversation.
+    await assert.rejects(
+      actions.host(user, ws, {
+        sessionId: 'chat2',
+        tab: 't1',
+        action: 'vault_fill',
+        handle: listed.entries[0].handle,
+      }),
+      /VAULT_ACCESS_DENIED/,
+    );
+
+    // Locked: filling asks for the PIN in the panel first; cancelling stops.
+    vault.lock(user);
+    const locked = call({ action: 'vault_fill', handle: listed.entries[0].handle });
+    const unlock = await waitPrompt();
+    assert.equal(unlock.kind, 'unlock');
+    actions.cancelVault(user, ws, 'chat1', unlock.id);
+    await assert.rejects(locked, /VAULT_CANCELLED/);
+
+    // A code without a saved authenticator is typed by the employee in the panel.
+    const coding = call({ action: 'vault_code' });
+    const box = await waitPrompt();
+    assert.equal(box.kind, 'code');
+    assert.equal(box.pin, 'none');
+    await actions.answerVault(user, ws, 'chat1', box.id, { code: '654321' });
+    await coding;
+    assert.equal(calls.filter((c) => c.route === 'vault-code').at(-1)!.body.code, '654321');
+
+    // Audit lines carry no site and no secret.
+    const text = JSON.stringify(audits);
+    assert.ok(audits.some((a) => a.action === 'browser.vault_save' && a.outcome === 'done'));
+    for (const secret of ['Pw-1', 'staff01', 'mis.example', '654321']) assert.ok(!text.includes(secret));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,7 @@
 // The Desktop tool loop inside a Cloud Workspace runtime (ADR 0001: Web is the client, the loop runs on the server).
 // The AI may read organization Skills/documents, search/read this Workspace's files and earlier conversations, plan
 // tasks, save text artifacts inside the Workspace, and search/fetch/browse public web pages (real Chromium sidecar +
-// SSRF-hardened DNS-pinned fetch + privacy-scanned). No terminal, shell commands, or browser vaults run here.
+// SSRF-hardened DNS-pinned fetch + privacy-scanned). No terminal or shell commands run here; saved sign-ins are typed by the Gateway, never by this runtime.
 import { constants, readdirSync } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -102,9 +102,9 @@ export type WorkspaceToolsOptions = {
   browserHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 };
 
-/** Desktop's browser guide (tool-loop.ts BROWSER_RULES) for the web, without the Vault and vision parts it lacks. */
+/** Desktop's browser guide (tool-loop.ts BROWSER_RULES) for the web, with its Vault part and without vision. */
 export const TASK_BROWSER_INSTRUCTIONS = `
-Task browser is LIVE (as STeP Desktop's browser_control): browser_control(input=public URL,args.action=open) opens the page in this conversation's own browser on the organization's server (separate from the employee's accounts; they watch it in the chat's web panel and can take over) and returns tab,snapshot,elements[{ref,label,context?,editable}] and text. Then browser_control(input=tab,args.action=read|close), browser_control(input=tab,args={action:"click",snapshot,ref}), browser_control(input=tab,args={action:"fill",snapshot,ref},content=text) or args={action:"fill",snapshot,fields:[{ref,value}]} for several fields. Use ONLY refs from the latest snapshot; each action uses up that snapshot, so read again afterwards, also after a stale-target error. Match the item the user asked for by label or context. Opening a new site asks the employee once; reading, clicks and filling go ahead; a final step (a form's submit, or a control that sends, pays, orders, confirms or deletes) asks the employee, and their approval is the confirmation, so do the whole task (open, add items, fill fields) and click the final button yourself instead of asking them to press it. A click result with final:true was that step. A tab stays on its site: another site needs a new open. Tabs stay open between messages; to continue (for example after the employee signed in), call open again with the same URL or the bare site address: the same tab comes back (reused:true). If requiresManualLogin is true, ask the employee to sign in themselves in the web panel (กดควบคุมเอง), then open again; never ask for passwords, codes or card numbers in chat, and never type them. Passkeys, CAPTCHA and app approvals stay with the employee. A performed click is not proof a form succeeded: read and verify the outcome, then tell the employee in plain Thai what happened. Close tabs when finished unless the employee needs them. Never name tools or result fields in the answer.`;
+Task browser and the employee's own Vault are LIVE (as STeP Desktop's browser_control and browser_vault; this replaces the note above that browser vaults are unavailable, for task browser tabs only): browser_control(input=public URL,args.action=open) opens the page in this conversation's own browser on the organization's server (separate from the employee's accounts; they watch it in the chat's web panel and can take over) and returns tab,snapshot,elements[{ref,label,context?,editable}] and text. Then browser_control(input=tab,args.action=read|close), browser_control(input=tab,args={action:"click",snapshot,ref}), browser_control(input=tab,args={action:"fill",snapshot,ref},content=text) or args={action:"fill",snapshot,fields:[{ref,value}]} for several fields. Use ONLY refs from the latest snapshot; each action uses up that snapshot, so read again afterwards, also after a stale-target error. Match the item the user asked for by label or context. Opening a new site asks the employee once; reading, clicks and filling go ahead; a final step (a form's submit, or a control that sends, pays, orders, confirms or deletes) asks the employee, and their approval is the confirmation, so do the whole task (open, add items, fill fields) and click the final button yourself instead of asking them to press it. A click result with final:true was that step. A tab stays on its site: another site needs a new open. Tabs stay open between messages; to continue (for example after the employee signed in), call open again with the same URL or the bare site address: the same tab comes back (reused:true). If requiresManualLogin is true, first call browser_vault(input=tab,args.action=list): the employee's saved sign-ins for that site come back with handles and user names, never passwords (if their Vault is locked, the web panel asks them for their Vault PIN first). Call browser_vault(input=tab,args={action:"fill",handle,submit:true}) to sign in: the server types both fields and presses sign-in, and using a saved sign-in needs no other approval. Keep the handle for browser_vault(input=tab,args={action:"enter_code",handle}) when the next page asks for a verification code: a saved authenticator makes it, otherwise the web panel asks the employee in a masked box (enter_code without a handle does that too). If the list is empty, call browser_vault(input=tab,args.action=save_login): the employee types the sign-in into a masked form in the web panel, it is saved in their own Vault and used at once. A cancelled or failed Vault step means stop asking this turn and tell the employee they can sign in themselves in the web panel (กดควบคุมเอง), then open again. Read after navigated:true and check the signed-in page; a submitted sign-in is not proof it worked. Never ask for passwords, codes or card numbers in chat, and never type them with fill. Card details are never saved. Passkeys, CAPTCHA and app approvals stay with the employee. A performed click is not proof a form succeeded: read and verify the outcome, then tell the employee in plain Thai what happened. Close tabs when finished unless the employee needs them. Never name tools or result fields in the answer.`;
 
 /** The two answers of the plan approval card, as Desktop's "อนุมัติแผนงานนี้?" dialog. */
 export const PLAN_APPROVE = 'อนุมัติแผน ทำต่อได้เลย';
@@ -169,6 +169,7 @@ export const WORKSPACE_TOOLS = [
   'web_fetch',
   'browser',
   'browser_control',
+  'browser_vault',
   'web_extract',
   'session_search',
   'plan',
@@ -641,6 +642,7 @@ export function workspaceToolsHost(
         String(request.args?.action || 'open') !== 'read'
       )
         return false;
+      if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
@@ -1151,6 +1153,35 @@ export function workspaceToolsHost(
           if (!results.trim()) throw new Error('WEB_SEARCH_UNAVAILABLE');
           return { query: target, results: reviewedPublicWebText(results), provenance: 'external-untrusted' };
         }
+        case 'browser_vault': {
+          // Saved sign-ins: only on a task browser tab, and the Gateway does every step (browser-actions.ts).
+          if (!options.allowWeb?.() || !options.browserActions?.() || !options.browserHost)
+            throw new Error('TOOL_DENIED');
+          const action = String(a.action || '')
+            .trim()
+            .toLowerCase();
+          const mapped = (
+            {
+              list: 'vault_list',
+              fill: 'vault_fill',
+              save_login: 'vault_save',
+              enter_code: 'vault_code',
+            } as Record<string, string>
+          )[action];
+          if (!mapped) throw new Error('INVALID_INPUT');
+          const tab = (typeof a.tab === 'string' && a.tab.trim()) || target;
+          if (!tab) throw new Error('BROWSER_CLOSED');
+          const params: Record<string, unknown> = { sessionId: scope.sessionId, action: mapped, tab };
+          if (typeof a.handle === 'string' && a.handle.trim()) params.handle = a.handle.trim().slice(0, 80);
+          if (mapped === 'vault_fill') {
+            if (!params.handle) throw new Error('VAULT_ACCESS_DENIED');
+            params.submit = a.submit !== false;
+          }
+          await check();
+          const result = await options.browserHost(params, signal);
+          await check();
+          return sanitizePublicWebValue(result);
+        }
         case 'browser':
         case 'browser_control':
         case 'web_extract':
@@ -1472,26 +1503,28 @@ export function workspaceToolsHost(
                 ? 'กำลังทำงานกับ Google Workspace'
                 : tool === 'web_search'
                   ? 'กำลังค้นเว็บ'
-                  : tool === 'web_fetch' ||
-                      tool === 'browser' ||
-                      tool === 'browser_control' ||
-                      tool === 'web_extract'
-                    ? 'กำลังอ่านเว็บ'
-                    : tool === 'search_files'
-                      ? 'กำลังค้นไฟล์'
-                      : tool === 'sheet_read'
-                        ? 'กำลังอ่านตาราง'
-                        : tool === 'session_search'
-                          ? 'กำลังค้นงานเก่า'
-                          : tool === 'plan' || tool === 'plan_update'
-                            ? 'กำลังวางแผน'
-                            : tool === 'sheet_create'
-                              ? 'กำลังสร้างไฟล์ Excel'
-                              : tool === 'artifact_save'
-                                ? 'กำลังบันทึกไฟล์'
-                                : tool === 'image_generate'
-                                  ? 'กำลังสร้างภาพ'
-                                  : 'กำลังอ่านไฟล์ใน Workspace',
+                  : tool === 'browser_vault'
+                    ? 'กำลังเข้าสู่ระบบด้วย Vault'
+                    : tool === 'web_fetch' ||
+                        tool === 'browser' ||
+                        tool === 'browser_control' ||
+                        tool === 'web_extract'
+                      ? 'กำลังอ่านเว็บ'
+                      : tool === 'search_files'
+                        ? 'กำลังค้นไฟล์'
+                        : tool === 'sheet_read'
+                          ? 'กำลังอ่านตาราง'
+                          : tool === 'session_search'
+                            ? 'กำลังค้นงานเก่า'
+                            : tool === 'plan' || tool === 'plan_update'
+                              ? 'กำลังวางแผน'
+                              : tool === 'sheet_create'
+                                ? 'กำลังสร้างไฟล์ Excel'
+                                : tool === 'artifact_save'
+                                  ? 'กำลังบันทึกไฟล์'
+                                  : tool === 'image_generate'
+                                    ? 'กำลังสร้างภาพ'
+                                    : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

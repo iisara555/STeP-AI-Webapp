@@ -101,3 +101,50 @@
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
 }
+
+/* The Vault form (PIN, a sign-in to save, a one-time code): Desktop's vault prompt, one field per row. */
+.vault-prompt form {
+  display: grid;
+  gap: var(--space-3);
+}
+.vault-prompt form > label {
+  margin: 0;
+}
+.vault-prompt form > p {
+  margin: 0;
+}
+.vault-prompt-site {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.vault-prompt-note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.vault-prompt-error {
+  margin: 0;
+  color: var(--danger);
+}
+
+/* Settings → ความเป็นส่วนตัว → Vault. */
+.vault-entries {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.vault-entries li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}

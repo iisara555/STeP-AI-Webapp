@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-20 · Vault บนเว็บ ล็อกด้วยรหัสของแต่ละคน (มากับเบราว์เซอร์ทำงานแทน)
+
+- `gateway/vault.ts`: บัญชีเว็บต่อคน เข้ารหัสด้วยกุญแจจากรหัส Vault (scrypt + AES-256-GCM) ปลดล็อก 30 นาที
+  ผิด 5 ครั้งล็อก 15 นาที รหัสยืนยันจากแอปใช้ `vault-otp.ts` ของ Desktop
+- sidecar `vault-scripts.ts` + `sessions.ts` vaultForm/vaultFill/vaultCode (ค่าเป็น CDP argument, ตรวจหน้าเว็บก่อนกรอก)
+- Gateway `browser_vault` (list/fill/save_login/enter_code), ฟอร์มรหัสในแผงเว็บ (`VaultPrompt.tsx`),
+  การตั้งค่า → ความเป็นส่วนตัว → Vault (`VaultSettings.tsx`), เอกสาร `docs/browser-actions.md` หัวข้อ Vault
+
 ## 2026-12-20 · เบราว์เซอร์ทำงานแทนแบบ Desktop (ปิดอยู่)
 
 - **ที่มา:** เจ้าของขอ browser use และ Vault แบบ Desktop บน :10000 แบบที่เสนอ: https://claude.ai/artifact/4LzRdP9vpYAUNrU4oBhr8M PR นี้คือส่วนเบราว์เซอร์ Vault เป็น PR ถัดไป

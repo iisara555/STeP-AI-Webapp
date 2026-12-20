@@ -14,7 +14,7 @@ import {
 } from '../../../harness/desktop/electron/web-fetch.ts';
 import { webScope, webScopeFromEnv } from '../web-scope.ts';
 import { createEgressProxy } from './egress-proxy.ts';
-import { BrowserSessions, type TakeoverInput } from './sessions.ts';
+import { BrowserSessions, type TakeoverInput, type VaultTarget } from './sessions.ts';
 
 export type BrowserRenderRequest = {
   url: string;
@@ -58,6 +58,19 @@ export type BrowserServerOptions = {
   /** Test seam: the task browsers, instead of ones on this sidecar's Chromium. */
   sessions?: BrowserSessions;
 };
+
+/** The page a Vault step checked, as the Gateway hands it back. */
+function vaultExpected(value: unknown): VaultTarget {
+  const v = (value ?? {}) as Record<string, unknown>;
+  if (
+    typeof v.origin !== 'string' ||
+    typeof v.url !== 'string' ||
+    typeof v.fingerprint !== 'string' ||
+    !Number.isInteger(v.generation)
+  )
+    throw new Error('INVALID_INPUT');
+  return { origin: v.origin, url: v.url, generation: v.generation as number, fingerprint: v.fingerprint };
+}
 
 function matchesBearer(header: string | undefined, expected: string): boolean {
   if (!header?.startsWith('Bearer ')) return false;
@@ -291,7 +304,33 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
                             ? await sessions.close(owner, tab)
                             : route === 'close-owner'
                               ? (await sessions.closeOwner(owner), { closed: true })
-                              : undefined;
+                              : route === 'vault-target'
+                                ? sessions.vaultTarget(owner, tab)
+                                : route === 'vault-form'
+                                  ? await sessions.vaultForm(
+                                      owner,
+                                      tab,
+                                      body.kind === 'code' ? 'code' : 'login',
+                                    )
+                                  : route === 'vault-fill'
+                                    ? await sessions.vaultFill(
+                                        owner,
+                                        tab,
+                                        vaultExpected(body.expected),
+                                        {
+                                          username: body.username as string,
+                                          password: body.password as string,
+                                        },
+                                        body.submit === true,
+                                      )
+                                    : route === 'vault-code'
+                                      ? await sessions.vaultCode(
+                                          owner,
+                                          tab,
+                                          vaultExpected(body.expected),
+                                          body.code as string,
+                                        )
+                                      : undefined;
         if (result === undefined) json(res, 404, { error: 'NOT_FOUND' });
         else json(res, 200, result);
         return;
@@ -341,7 +380,9 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
             ? 400
             : code === 'BROWSER_BUSY' || code === 'TASK_LIMIT'
               ? 429
-              : /^BROWSER_(CLOSED|STALE_TARGET|NOT_EDITABLE|PAGE_CHANGED|ORIGIN_CHANGED)$/.test(code)
+              : /^(BROWSER_(CLOSED|STALE_TARGET|NOT_EDITABLE|PAGE_CHANGED|ORIGIN_CHANGED|VAULT_SENSITIVE)|VAULT_(ORIGIN_CHANGED|FORM_UNSUPPORTED))$/.test(
+                    code,
+                  )
                 ? 409
                 : 502;
       json(res, status, { error: code });
