@@ -118,6 +118,13 @@ const engine = await createEngine({
         workspaceTools: {
           filesDir: join(dir, 'files'),
           ...(browserUrl ? { browserUrl, browserToken: () => grant?.browserToken } : {}),
+          // The task browser: on for this person when the Gateway says so; each action is the Gateway's to approve.
+          browserActions: () =>
+            grant?.browserActions === true &&
+            runAllowWeb.getStore() !== false &&
+            runSource.getStore() !== 'local' &&
+            !syntheticBaseUrl,
+          browserHost: (params) => hostCall('browser', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {

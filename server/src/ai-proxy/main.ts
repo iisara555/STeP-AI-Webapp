@@ -79,6 +79,7 @@ const server = createAiProxy({
   freeTrialKey,
   cloudModelFile: resolve(dataRoot, 'cloud-model'),
   routingFile: resolve(dataRoot, 'ai-routing.json'),
+  teamsFile: resolve(dataRoot, 'ai-teams.json'),
   config,
   invited,
   admins,

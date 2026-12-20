@@ -124,6 +124,7 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
   return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
 };
 import { DraftHintBar } from './DraftHintBar.tsx';
+import { BrowserPanel } from './BrowserPanel.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
 const MobileNotes = lazy(() => import('./MobileNotes.tsx'));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
@@ -1743,6 +1744,9 @@ export function Chat({
                   <StartHeadline host={host} enabled={cloud && !host.demo} typing={Boolean(text.trim())} />
                 </div>
               </HomeIntro>
+            )}
+            {cloud && !host.demo && session?.id && (
+              <BrowserPanel host={host} sessionId={session.id} working={active || busy} />
             )}
             {session?.id &&
               questions

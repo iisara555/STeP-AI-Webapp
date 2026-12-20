@@ -28,3 +28,7 @@ deploy/thai-asr/engine/
 deploy/thai-asr/run/
 eval/doc-parity/results/
 eval/answer-quality/results/
+
+# Python bytecode (meeting ASR runner tests)
+__pycache__/
+*.pyc

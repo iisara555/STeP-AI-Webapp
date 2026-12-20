@@ -1,9 +1,12 @@
 // Monthly AI spending report for the server's owner, read straight from the usage files:
 //   npm run ai-gateway:report -- [YYYY-MM]
-// Shows the organization, each department and each person (email, requests, spend). No prompt or answer exists to show.
+// Shows the organization, what the AI was used for, each department and each person (email, requests, spend). No
+// prompt or answer exists to show.
 import { resolve } from 'node:path';
 import { configFile, UNASSIGNED, userCapUsd } from './config.ts';
 import { monthOf, UsageLedger } from './ledger.ts';
+import { readTeams, withTeams } from './teams.ts';
+import { featureName } from './usage-kind.ts';
 
 const dataRoot = process.env.STEP_DATA_ROOT;
 const settings = process.env.STEP_AI_GATEWAY_CONFIG;
@@ -16,7 +19,12 @@ if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
   console.error('ระบุเดือนแบบ YYYY-MM');
   process.exit(2);
 }
-const config = await configFile(resolve(settings))();
+const fileConfig = await configFile(resolve(settings))();
+// Teams set on the web admin page replace the settings file's departments, as in the gateway.
+const teams = await readTeams(resolve(dataRoot, 'ai-teams.json'))
+  .read()
+  .catch(() => undefined);
+const config = teams ? withTeams(fileConfig, teams) : fileConfig;
 const totals = await new UsageLedger(resolve(dataRoot)).totals(month);
 const rate = config.budget.thbPerUsd;
 const money = (usd: number) =>
@@ -28,7 +36,20 @@ console.log(`การใช้ AI ขององค์กร เดือน $
 console.log(
   `ทั้งองค์กร ${money(totals.org.usd)} จากงบ ${money(config.budget.orgMonthlyUsd)} · ${totals.org.requests} คำขอ`,
 );
-console.log('\nหน่วยงาน');
+console.log('\nใช้ทำอะไร');
+for (const [id, t] of [...totals.features].sort((a, b) => b[1].requests - a[1].requests))
+  console.log(
+    `  ${featureName(id)}: ${t.requests} คำขอ · ${money(t.usd)}${t.toolSteps ? ` · ใช้เครื่องมือ ${t.toolSteps}` : ''}`,
+  );
+if (totals.tools.size)
+  console.log(
+    `  เครื่องมือที่ AI เรียก: ${[...totals.tools]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([n, c]) => `${n} ${c}`)
+      .join(', ')}`,
+  );
+console.log('\nหน่วยงาน (ตามวันที่ส่งคำขอ)');
 for (const [id, t] of [...totals.departments].sort((a, b) => b[1].usd - a[1].usd)) {
   const cap = config.departments.find((d) => d.id === id)?.monthlyUsd;
   console.log(

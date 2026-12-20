@@ -5,7 +5,37 @@
 - เปิด AI Note ที่คลัง ค้นหาโน้ตหรืองานข้ามโน้ตได้ แถบล่างมีจดโน้ต อัดเสียง และนำเข้า บันทึกอัตโนมัติ แยกต้นฉบับกับสรุปและเตือนเมื่อแก้ต้นฉบับ
 - จากเช็กลิสต์ พนักงานเลือกเฉพาะข้อที่ยังไม่เสร็จ (ไม่เลือกไว้ล่วงหน้า) ตรวจบัญชี รายการปลายทาง และยืนยันครั้งละไม่เกิน 5 งาน Google Tasks ได้รับเฉพาะชื่อและรายละเอียดของงานที่เลือก ชื่อคนและวันส่งเป็นข้อความ ไม่มีการมอบหมาย ตั้งเตือน หรือซิงก์กลับ
 - Gateway ตรวจเจ้าของ รุ่นโน้ต สิทธิ์ นโยบาย และข้อมูลส่วนตัว ใช้การยืนยันครั้งเดียวอายุ 5 นาทีและบันทึกผลรายข้อ หยุดเมื่อพบข้อผิดพลาด ไม่ส่งซ้ำกรณีสำเร็จหรือยังไม่ทราบผล การทดสอบใช้ข้อมูลและ Google จำลอง
-- รอผล CI บน Linux และทดสอบบัญชีจริงก่อนใช้จริง การตรวจบน Windows พบปัญหาชุดเดิมรวมถึงสิทธิ์ไฟล์และการแยกพื้นที่ทำงานที่ต้องใช้ Linux รายละเอียดใน PR ยังไม่ได้ deploy
+- CI บน Linux ผ่านทั้ง 6 รายการสำหรับรุ่นก่อนรวม main ชุดทดสอบบน Windows มีปัญหาเดิมเรื่องสิทธิ์ไฟล์และการแยกพื้นที่ทำงาน รายละเอียดใน PR #240 ต้องตรวจ CI อีกครั้งหลังรวม main ยังไม่ได้ทดสอบการสร้างงานในบัญชี Google จริง
+
+## 2026-12-20 · การใช้จ่าย AI รายเดือน แยกตามทีมและตามงาน
+
+- **ที่มา:** เจ้าของขอ (1) แยกการใช้งานตามทีม (2) ดูว่าใช้อะไรบ่อยสุด เช่น แชต เอกสาร เครื่องมือ
+- **AI gateway:** บันทึก `feature` (แชต / ร่างเอกสาร / อ่านรูป-ใบเสร็จ-PDF / สร้างรูป / ทดลองโมเดล), `source` (Desktop หรือเว็บ),
+  `toolStep` และชื่อเครื่องมือที่คำตอบขอ แยกจากสิ่งที่ gateway เห็นอยู่แล้ว จึงไม่ต้องออก Desktop รุ่นใหม่ ไม่เก็บข้อความใด ๆ
+- **ทีม:** `PUT /v1/admin/teams` → `ai-teams.json` แทน `departments` (งบเดิมของ id เดียวกันคงอยู่ หน้าเว็บไม่แตะงบ) รายงานจัดคนตามทีมปัจจุบัน
+- **หน้า ผู้ดูแลระบบ → การใช้จ่ายและโควตา:** การ์ด "ใช้จากที่ไหน" (Desktop/เว็บ), "ใช้ทำอะไรบ่อยสุด" (สัดส่วน คำขอ เงิน
+  ขั้นที่ใช้เครื่องมือ และเครื่องมือที่เรียกบ่อย), "แยกตามทีม" (คน คำขอ เงิน งานที่ใช้มากสุด งบ) เพิ่ม/ลบทีม และเลือกทีมรายคน
+- **การทดสอบ:** `server/test/ai-proxy.test.ts`, `server/test/admin-panel-phase1.test.ts`, e2e "an administrator sees what AI is used for…"
+  ยังไม่ deploy (ต้องรีสตาร์ต `step-ai-gateway` และ Gateway เว็บ) ข้อมูลก่อน deploy แสดงเป็น "ก่อนเริ่มแยกประเภท"
+- **ยังไม่ทำ:** แยกงานละเอียดกว่านี้ (ตรวจใบเสร็จ vs อ่าน PDF ทั่วไป, สรุปประชุม, งานตั้งเวลา, การตรวจเบื้องหลัง) ต้องให้ Desktop/engine ส่ง
+  header บอกชนิดงาน (Harness PR + pin bump)
+
+## 2026-12-20 · Vault บนเว็บ ล็อกด้วยรหัสของแต่ละคน (มากับเบราว์เซอร์ทำงานแทน)
+
+- `gateway/vault.ts`: บัญชีเว็บต่อคน เข้ารหัสด้วยกุญแจจากรหัส Vault (scrypt + AES-256-GCM) ปลดล็อก 30 นาที
+  ผิด 5 ครั้งล็อก 15 นาที รหัสยืนยันจากแอปใช้ `vault-otp.ts` ของ Desktop
+- sidecar `vault-scripts.ts` + `sessions.ts` vaultForm/vaultFill/vaultCode (ค่าเป็น CDP argument, ตรวจหน้าเว็บก่อนกรอก)
+- Gateway `browser_vault` (list/fill/save_login/enter_code), ฟอร์มรหัสในแผงเว็บ (`VaultPrompt.tsx`),
+  การตั้งค่า → ความเป็นส่วนตัว → Vault (`VaultSettings.tsx`), เอกสาร `docs/browser-actions.md` หัวข้อ Vault
+
+## 2026-12-20 · เบราว์เซอร์ทำงานแทนแบบ Desktop (ปิดอยู่)
+
+- **ที่มา:** เจ้าของขอ browser use และ Vault แบบ Desktop บน :10000 แบบที่เสนอ: https://claude.ai/artifact/4LzRdP9vpYAUNrU4oBhr8M PR นี้คือส่วนเบราว์เซอร์ Vault เป็น PR ถัดไป
+- **sidecar:** `server/src/browser/sessions.ts` (Chromium context ต่อแชต, 2 แท็บ, แท็บผูกเว็บ, ไม่มี pop-up/ดาวน์โหลด/สิทธิ์, ปิดเองหลัง 15 นาที) + `page-scripts.ts` (snapshot/ref/final ของ Desktop ใน isolated world) + route `/session/*` ด้วย `STEP_BROWSER_ACTION_TOKEN` ที่มีแต่ Gateway
+- **Gateway:** `gateway/browser-actions.ts` host call `browser` ตรวจสวิตช์ `STEP_BROWSER_ACTIONS` (off|admins|all), นโยบาย webBrowser, run ที่ยังทำงาน, โควตาต่อวัน และถามพนักงานผ่าน `confirmHostAction` (เปิดเว็บใหม่ ที่อยู่มี query ขั้นสุดท้าย) + route แผงเว็บ tabs/screenshot/input/close
+- **runtime:** `browser_control` open/read/click/fill/close ไป Gateway เมื่อ grant มี `browserActions` ข้อความที่จะกรอกผ่านการตรวจข้อมูลส่วนบุคคล prompt `TASK_BROWSER_INSTRUCTIONS` จาก BROWSER_RULES ของ Desktop
+- **เว็บ:** `BrowserPanel.tsx` แผงหน้าเว็บในแชต ภาพรีเฟรชทุก ~1 วินาทีระหว่างทำงาน ปุ่ม "ควบคุมเอง" ส่งคลิก/พิมพ์/ปุ่มไปหน้าเว็บ
+- **การทดสอบ:** `server/test/browser-sessions.test.ts` (Chromium จริง ข้ามเมื่อไม่มี), `browser-actions.test.ts`, `workspace-tools-parity.test.ts` (task browser), `test/e2e/browser-panel.spec.ts` ยังไม่ deploy วิธีเปิดใน `docs/browser-actions.md`
 
 ## 2026-12-19 · เลื่อน harness pin ไป desktop-v0.6.66
 

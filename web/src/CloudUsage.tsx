@@ -1016,7 +1016,12 @@ type AdminUsageReport = {
     spentThb?: number;
     capUsd?: number;
     requests: number;
+    people?: number;
+    features?: UsageFeature[];
   }[];
+  features?: UsageFeature[];
+  tools?: { name: string; calls: number }[];
+  sources?: Record<'desktop' | 'web', { requests: number; spentUsd: number; spentThb?: number }> | null;
   users: {
     email: string;
     department: string;
@@ -1025,11 +1030,60 @@ type AdminUsageReport = {
     capUsd: number;
     requests: number;
     images?: number;
+    topFeature?: string;
   }[];
+  teams?: { editable: boolean; updatedAt?: string; list: Team[] };
   baseQuotas: { workspacesPerUser: number; activeRunsPerUser: number; runsPerUserPerDay: number };
   userOverrides: Record<string, { runsPerDay?: number; maxWorkspaces?: number }>;
   accounts: { email: string; lastSeen: string; runsToday: number; runsRecent: number }[];
 };
+
+type UsageFeature = {
+  id: string;
+  name: string;
+  requests: number;
+  spentUsd: number;
+  spentThb?: number;
+  toolSteps: number;
+};
+type Team = { id: string; name: string; members: string[] };
+
+/** What the AI was used for this month, most requests first, with the host tools its answers asked for. */
+function UsageByFeature({
+  features,
+  tools,
+}: {
+  features: UsageFeature[];
+  tools: { name: string; calls: number }[];
+}) {
+  const total = features.reduce((sum, f) => sum + f.requests, 0);
+  const toolSteps = features.reduce((sum, f) => sum + f.toolSteps, 0);
+  if (!total) return null;
+  return (
+    <>
+      <h4>ใช้ทำอะไรบ่อยสุด</h4>
+      <ul className="usage-feature-list">
+        {features.map((f) => (
+          <li key={f.id}>
+            <span className="usage-feature-name">{f.name}</span>
+            <Bar used={f.requests} limit={total} />
+            <span className="usage-feature-figures">
+              {number(Math.round((f.requests / total) * 100))}% · {number(f.requests)} คำขอ ·{' '}
+              {dollars.format(f.spentUsd)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {(toolSteps > 0 || tools.length > 0) && (
+        <p className="muted small">
+          {toolSteps > 0 && <>ขั้นที่ AI ใช้เครื่องมือ {number(toolSteps)} คำขอ</>}
+          {toolSteps > 0 && tools.length > 0 && ' · '}
+          {tools.length > 0 && <>เรียกบ่อย: {tools.map((t) => `${t.name} ${number(t.calls)}`).join(', ')}</>}
+        </p>
+      )}
+    </>
+  );
+}
 
 type AdminPolicyState = {
   editable: boolean;
@@ -1073,6 +1127,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
   const [runsInput, setRunsInput] = useState('');
   const [wsInput, setWsInput] = useState('');
   const [notice, setNotice] = useState('');
+  const [newTeam, setNewTeam] = useState('');
 
   const load = (targetMonth = month) => {
     setBusy(true);
@@ -1128,6 +1183,51 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
     }
   };
 
+  const teams = data?.teams?.editable ? data.teams.list : null;
+  const teamOfEmail = new Map(
+    (data?.teams?.list ?? []).flatMap((t) => t.members.map((m) => [m, t.id] as const)),
+  );
+  const saveTeams = async (next: Team[], done: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      await host.call('cloud.adminTeams.save', {
+        teams: next.map(({ id, name, members }) => ({ ...(id ? { id } : {}), name, members })),
+      });
+      setNotice(done);
+      await load(month);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const moveToTeam = (email: string, teamId: string) =>
+    teams &&
+    saveTeams(
+      teams.map((t) => ({
+        ...t,
+        members:
+          t.id === teamId
+            ? [...t.members.filter((m) => m !== email), email]
+            : t.members.filter((m) => m !== email),
+      })),
+      'ย้ายทีมแล้ว',
+    );
+  const addTeam = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = newTeam.trim();
+    if (!teams || !name) return;
+    await saveTeams([...teams, { id: '', name, members: [] }], `เพิ่มทีม${name}แล้ว`);
+    setNewTeam('');
+  };
+  const removeTeam = (id: string) =>
+    teams &&
+    saveTeams(
+      teams.filter((t) => t.id !== id),
+      'ลบทีมแล้ว คนในทีมกลับไปเป็นไม่ระบุทีม',
+    );
+
   const accountMap = new Map((data?.accounts ?? []).map((a) => [a.email.toLowerCase(), a]));
   const aiUserMap = new Map((data?.users ?? []).map((u) => [u.email.toLowerCase(), u]));
   const allEmails = [
@@ -1175,6 +1275,19 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ
                   </small>
                 </div>
+                {data.sources && data.sources.desktop.requests + data.sources.web.requests > 0 && (
+                  <div className="metric">
+                    <span>ใช้จากที่ไหน</span>
+                    <strong>
+                      Desktop {number(data.sources.desktop.requests)} · เว็บ{' '}
+                      {number(data.sources.web.requests)}
+                    </strong>
+                    <small>
+                      {dollars.format(data.sources.desktop.spentUsd)} ·{' '}
+                      {dollars.format(data.sources.web.spentUsd)}
+                    </small>
+                  </div>
+                )}
                 <div className="metric">
                   <span>โควตาเริ่มต้นองค์กร</span>
                   <strong>{number(data.baseQuotas.runsPerUserPerDay)} ครั้ง/วัน</strong>
@@ -1186,34 +1299,70 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                 ยังไม่ได้เชื่อมต่อ AI Gateway เพื่อนับค่าใช้จ่ายรายเดือน (แสดงจำนวนรันจาก Gateway ด้านล่าง)
               </p>
             )}
-            {data.departments.length > 0 && (
+            <UsageByFeature features={data.features ?? []} tools={data.tools ?? []} />
+            {(data.departments.length > 0 || teams) && (
               <>
-                <h4>แยกตามหน่วยงาน</h4>
+                <h4>แยกตามทีม</h4>
                 <div className="admin-table-wrap">
                   <table className="admin-table">
                     <thead>
                       <tr>
-                        <th>หน่วยงาน</th>
+                        <th>ทีม</th>
+                        <th>คน</th>
                         <th>คำขอ</th>
                         <th>ค่าใช้จ่าย (USD / บาท)</th>
+                        <th>ใช้มากสุด</th>
                         <th>งบประมาณ</th>
+                        {teams && <th aria-label="จัดการทีม" />}
                       </tr>
                     </thead>
                     <tbody>
                       {data.departments.map((d) => (
                         <tr key={d.id}>
                           <td>{d.name}</td>
+                          <td>{d.people !== undefined ? number(d.people) : '-'}</td>
                           <td>{number(d.requests)}</td>
                           <td>
                             {dollars.format(d.spentUsd)}
                             {thbFormat(d.spentThb)}
                           </td>
+                          <td>{d.features?.[0]?.name ?? '-'}</td>
                           <td>{d.capUsd !== undefined ? dollars.format(d.capUsd) : 'ไม่จำกัด'}</td>
+                          {teams && (
+                            <td>
+                              {teams.some((t) => t.id === d.id) && (
+                                <button
+                                  type="button"
+                                  className="quiet"
+                                  disabled={busy}
+                                  onClick={() => void removeTeam(d.id)}
+                                >
+                                  ลบทีม
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                {teams && (
+                  <form className="admin-filter-row" onSubmit={addTeam}>
+                    <label className="small">
+                      ทีมใหม่
+                      <input
+                        value={newTeam}
+                        maxLength={120}
+                        placeholder="เช่น งานการเงิน"
+                        onChange={(e) => setNewTeam(e.currentTarget.value)}
+                      />
+                    </label>
+                    <button type="submit" className="quiet" disabled={busy || !newTeam.trim()}>
+                      เพิ่มทีม
+                    </button>
+                  </form>
+                )}
               </>
             )}
             <h4>รายบุคคลและโควตา</h4>
@@ -1269,7 +1418,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                 <thead>
                   <tr>
                     <th>อีเมล</th>
-                    <th>แผนก</th>
+                    <th>ทีม</th>
                     <th>วันนี้ / โควตา</th>
                     <th>30 วัน</th>
                     <th>คำขอ/เดือน</th>
@@ -1296,7 +1445,26 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                             {email}
                             {ov && <span className="badge quota-pill">พิเศษ</span>}
                           </td>
-                          <td>{ai?.department ?? '-'}</td>
+                          <td>
+                            {teams ? (
+                              <select
+                                aria-label={`ทีมของ ${email}`}
+                                value={teamOfEmail.get(email) ?? ''}
+                                disabled={busy}
+                                onChange={(e) => void moveToTeam(email, e.currentTarget.value)}
+                              >
+                                <option value="">ไม่ระบุทีม</option>
+                                {teams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              (ai?.department ?? '-')
+                            )}
+                            {ai?.topFeature && <small className="muted"> · {ai.topFeature}</small>}
+                          </td>
                           <td>
                             {number(acct?.runsToday ?? 0)} / {number(dailyLimit)}
                           </td>

@@ -14,6 +14,7 @@ import {
 } from '../../../harness/desktop/electron/web-fetch.ts';
 import { webScope, webScopeFromEnv } from '../web-scope.ts';
 import { createEgressProxy } from './egress-proxy.ts';
+import { BrowserSessions, type TakeoverInput, type VaultTarget } from './sessions.ts';
 
 export type BrowserRenderRequest = {
   url: string;
@@ -34,6 +35,7 @@ export function smartExtractWeb(html: string, url: string) {
 }
 
 const MAX_BODY = 16_384;
+const MAX_SESSION_BODY = 65_536;
 const MAX_WAIT_MS = 3_000;
 const NAV_TIMEOUT_MS = 15_000;
 const MAX_CONCURRENT = 2;
@@ -48,7 +50,27 @@ export type BrowserServerOptions = {
   resolve?: Resolve;
   /** Optional shared bearer token required on POST /render (SEC-002). */
   authToken?: string;
+  /**
+   * The Gateway's own token for task browsers (/session/*): clicking, filling, the employee's take-over. Without it
+   * those routes do not exist. Never the render token, which Workspace runtimes hold.
+   */
+  actionToken?: string;
+  /** Test seam: the task browsers, instead of ones on this sidecar's Chromium. */
+  sessions?: BrowserSessions;
 };
+
+/** The page a Vault step checked, as the Gateway hands it back. */
+function vaultExpected(value: unknown): VaultTarget {
+  const v = (value ?? {}) as Record<string, unknown>;
+  if (
+    typeof v.origin !== 'string' ||
+    typeof v.url !== 'string' ||
+    typeof v.fingerprint !== 'string' ||
+    !Number.isInteger(v.generation)
+  )
+    throw new Error('INVALID_INPUT');
+  return { origin: v.origin, url: v.url, generation: v.generation as number, fingerprint: v.fingerprint };
+}
 
 function matchesBearer(header: string | undefined, expected: string): boolean {
   if (!header?.startsWith('Bearer ')) return false;
@@ -193,13 +215,19 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
     res.end(raw);
   };
 
-  const readJson = (req: IncomingMessage) =>
+  const sessions =
+    options.sessions ??
+    (options.actionToken
+      ? new BrowserSessions({ browser: getBrowser, assertDestination: assertPublicDestination })
+      : undefined);
+
+  const readJson = (req: IncomingMessage, limit = MAX_BODY) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       const chunks: Buffer[] = [];
       let bytes = 0;
       req.on('data', (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes > MAX_BODY) reject(new Error('INVALID_INPUT'));
+        if (bytes > limit) reject(new Error('INVALID_INPUT'));
         else chunks.push(chunk);
       });
       req.on('error', reject);
@@ -218,7 +246,93 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
   const server = createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/health') {
-        json(res, 200, { ok: true, engine: 'chromium', active, blocked: proxy.blocked() });
+        json(res, 200, {
+          ok: true,
+          engine: 'chromium',
+          active,
+          blocked: proxy.blocked(),
+          ...(sessions ? { tasks: sessions.active() } : {}),
+        });
+        return;
+      }
+      if (req.method === 'POST' && req.url?.startsWith('/session/') && sessions && options.actionToken) {
+        if (!matchesBearer(req.headers.authorization, options.actionToken)) {
+          json(res, 401, { error: 'UNAUTHENTICATED' });
+          return;
+        }
+        const body = await readJson(req, MAX_SESSION_BODY);
+        const owner = typeof body.owner === 'string' ? body.owner : '';
+        const tab = typeof body.tab === 'string' ? body.tab : '';
+        const snapshot = typeof body.snapshot === 'string' ? body.snapshot : '';
+        const route = req.url.slice('/session/'.length);
+        if (route === 'screenshot') {
+          const image = await sessions.screenshot(owner, tab);
+          res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' });
+          res.end(image);
+          return;
+        }
+        const result =
+          route === 'tabs'
+            ? { tabs: await sessions.tabsWithTitles(owner) }
+            : route === 'existing'
+              ? { tab: sessions.existing(owner, String(body.url || 'about:blank'))?.id ?? null }
+              : route === 'open'
+                ? await sessions.open(owner, String(body.url || ''))
+                : route === 'read'
+                  ? await sessions.read(owner, tab)
+                  : route === 'describe'
+                    ? await sessions.describe(
+                        owner,
+                        tab,
+                        snapshot,
+                        Array.isArray(body.refs) ? body.refs.map(String) : [],
+                      )
+                    : route === 'click'
+                      ? await sessions.click(owner, tab, snapshot, String(body.ref || ''))
+                      : route === 'fill'
+                        ? await sessions.fill(
+                            owner,
+                            tab,
+                            snapshot,
+                            Array.isArray(body.fields)
+                              ? body.fields.map((f: any) => ({ ref: String(f?.ref), value: f?.value }))
+                              : [],
+                          )
+                        : route === 'input'
+                          ? await sessions.input(owner, tab, body.event as TakeoverInput)
+                          : route === 'close'
+                            ? await sessions.close(owner, tab)
+                            : route === 'close-owner'
+                              ? (await sessions.closeOwner(owner), { closed: true })
+                              : route === 'vault-target'
+                                ? sessions.vaultTarget(owner, tab)
+                                : route === 'vault-form'
+                                  ? await sessions.vaultForm(
+                                      owner,
+                                      tab,
+                                      body.kind === 'code' ? 'code' : 'login',
+                                    )
+                                  : route === 'vault-fill'
+                                    ? await sessions.vaultFill(
+                                        owner,
+                                        tab,
+                                        vaultExpected(body.expected),
+                                        {
+                                          username: body.username as string,
+                                          password: body.password as string,
+                                        },
+                                        body.submit === true,
+                                      )
+                                    : route === 'vault-code'
+                                      ? await sessions.vaultCode(
+                                          owner,
+                                          tab,
+                                          vaultExpected(body.expected),
+                                          body.code as string,
+                                        )
+                                      : undefined;
+        if (result === undefined) json(res, 404, { error: 'NOT_FOUND' });
+        else json(res, 200, result);
         return;
       }
       if (req.method === 'POST' && req.url === '/render') {
@@ -262,17 +376,22 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
       const status =
         code === 'WEB_ADDRESS_BLOCKED'
           ? 403
-          : code === 'INVALID_URL' || code === 'INVALID_INPUT'
+          : code === 'INVALID_URL' || code === 'INVALID_INPUT' || code === 'INVALID_BROWSER_TARGET'
             ? 400
-            : code === 'BROWSER_BUSY'
+            : code === 'BROWSER_BUSY' || code === 'TASK_LIMIT'
               ? 429
-              : 502;
+              : /^(BROWSER_(CLOSED|STALE_TARGET|NOT_EDITABLE|PAGE_CHANGED|ORIGIN_CHANGED|VAULT_SENSITIVE)|VAULT_(ORIGIN_CHANGED|FORM_UNSUPPORTED))$/.test(
+                    code,
+                  )
+                ? 409
+                : 502;
       json(res, status, { error: code });
     }
   });
 
   const close = async () => {
     await new Promise<void>((done) => server.close(() => done()));
+    await sessions?.closeAll();
     if (sharedBrowser) {
       const b = await sharedBrowser.catch(() => undefined);
       await b?.close().catch(() => {});

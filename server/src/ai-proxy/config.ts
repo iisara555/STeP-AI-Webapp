@@ -106,11 +106,12 @@ const ImageModel = z
   })
   .strict();
 
-const Department = z
+export const Department = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/),
     name: z.string().trim().min(1).max(120),
-    monthlyUsd: Usd,
+    /** The department's own monthly cap; without one only the organization and per-person caps apply. */
+    monthlyUsd: Usd.optional(),
     /** Overrides budget.userMonthlyUsd for this department's members. */
     userMonthlyUsd: Usd.optional(),
     members: z.array(Email).max(2_000),
@@ -197,7 +198,7 @@ export type AiModel = AiGatewayConfig['models'][number];
 export type AiImageModel = AiGatewayConfig['imageModels'][number];
 
 /** Staff not listed under a department are counted here, under the organization-wide per-person cap. */
-export const UNASSIGNED = { id: 'unassigned', name: 'ไม่ระบุหน่วยงาน' } as const;
+export const UNASSIGNED = { id: 'unassigned', name: 'ไม่ระบุทีม' } as const;
 
 export function departmentOf(config: AiGatewayConfig, email: string) {
   return config.departments.find((d) => d.members.includes(email.toLowerCase()));
