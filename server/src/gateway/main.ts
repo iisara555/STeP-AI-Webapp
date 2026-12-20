@@ -361,6 +361,16 @@ const assistant =
     : undefined;
 const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;
 const knowledge = new KnowledgeService({ dataRoot });
+// Knowledge managed from the web still follows the Harness this Gateway is pinned to, so a deploy brings its updates.
+void knowledge
+  .followHarness()
+  .then((result) => {
+    if (result)
+      console.log(
+        `knowledge: version ${result.version} follows the Harness (${result.changed.length} files)`,
+      );
+  })
+  .catch((error) => console.error('knowledge: could not follow the Harness', (error as Error).message));
 const skills = skillLibrary();
 const search = new SearchService({
   knowledge,
