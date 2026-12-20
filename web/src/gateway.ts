@@ -1140,6 +1140,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               'DELETE',
               `/api/admin/quotas?email=${encodeURIComponent(String(input.email ?? ''))}`,
             );
+          case 'cloud.adminTeams.save':
+            return request('PUT', '/api/admin/ai-teams', { teams: input.teams });
           case 'cloud.adminRouting':
             return request('GET', '/api/admin/routing');
           case 'cloud.adminRouting.save':

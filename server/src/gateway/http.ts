@@ -1283,18 +1283,77 @@ export function createGateway(options: GatewayOptions) {
           month?: string;
           org?: unknown;
           departments?: unknown[];
+          features?: unknown[];
+          tools?: unknown[];
+          sources?: unknown;
           users?: unknown[];
+          teams?: unknown;
         };
         return {
           configured: true,
           month: report.month ?? month,
           org: report.org ?? null,
           departments: report.departments ?? [],
+          features: report.features ?? [],
+          tools: report.tools ?? [],
+          sources: report.sources ?? null,
           users: report.users ?? [],
+          teams: report.teams ?? { editable: false, list: [] },
           baseQuotas: quotas,
           userOverrides,
           accounts: accts,
         };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/ai-teams$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        const body = parseBody(
+          z
+            .object({
+              teams: z
+                .array(
+                  z
+                    .object({
+                      id: z
+                        .string()
+                        .regex(/^[a-z0-9][a-z0-9_-]{0,40}$/)
+                        .optional(),
+                      name: z.string().trim().min(1).max(120),
+                      members: z.array(z.string().trim().toLowerCase().email().max(320)).max(2_000),
+                    })
+                    .strict(),
+                )
+                .max(100),
+            })
+            .strict(),
+          await readJson(req),
+        );
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/teams', {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        const result = await response.json();
+        audit({ actor: who.userId, action: 'admin.ai-teams', outcome: 'saved' });
+        return result;
       },
     ],
     [

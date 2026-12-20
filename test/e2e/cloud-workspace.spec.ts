@@ -2401,3 +2401,43 @@ test(
     expect(calls).toEqual([]);
   },
 );
+
+test(
+  'an administrator sees what AI is used for and puts people into teams',
+  { tag: '@all-viewports' },
+  async ({ page }, info) => {
+    await signInCloud(page, 'e2e-admin');
+    await page.goto(APP + '/settings');
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('tab', { name: 'การใช้จ่ายและโควตา' }).click();
+    const card = page.locator('section.settings-card').filter({ hasText: 'การใช้จ่ายและปริมาณ AI รายเดือน' });
+    const kinds = card.locator('.usage-feature-list li');
+    await expect(kinds.first()).toContainText('แชต');
+    await expect(card.locator('.usage-feature-list')).toContainText('ร่างเอกสาร');
+    await expect(card.getByText(/เรียกบ่อย: web_search 2, reference 1/)).toBeVisible();
+    await expect(card.getByText('ใช้จากที่ไหน')).toBeVisible();
+    await expect(card.getByLabel('ทีมของ e2e@step.example')).toBeVisible();
+    if (info.project.name === 'mobile') {
+      // Both viewports share one test server; teams are edited once, on desktop, so the runs cannot collide.
+      if (process.env.STEP_SCREENSHOTS)
+        await card.screenshot({ path: `${process.env.STEP_SCREENSHOTS}/ai-usage-teams-mobile.png` });
+      return;
+    }
+    await card.getByLabel('ทีมใหม่').fill('งานการเงิน');
+    await card.getByRole('button', { name: 'เพิ่มทีม' }).click();
+    await expect(card.getByText('เพิ่มทีมงานการเงินแล้ว')).toBeVisible();
+    await card.getByLabel('ทีมของ admin@step.example').selectOption({ label: 'งานการเงิน' });
+    await expect(card.getByText('ย้ายทีมแล้ว')).toBeVisible();
+    const teamRow = card.locator('tr').filter({ hasText: 'งานการเงิน' }).first();
+    await expect(teamRow).toContainText('ร่างเอกสาร');
+    if (process.env.STEP_SCREENSHOTS)
+      await card.screenshot({
+        path: `${process.env.STEP_SCREENSHOTS}/ai-usage-teams-${info.project.name}.png`,
+      });
+    // Back to no team, so the fixture stays as other tests expect.
+    await card.getByLabel('ทีมของ admin@step.example').selectOption({ label: 'ไม่ระบุทีม' });
+    await expect(card.getByText('ย้ายทีมแล้ว')).toBeVisible();
+    await teamRow.getByRole('button', { name: 'ลบทีม' }).click();
+    await expect(card.getByText('ลบทีมแล้ว คนในทีมกลับไปเป็นไม่ระบุทีม')).toBeVisible();
+  },
+);

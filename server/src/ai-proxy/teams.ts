@@ -1,0 +1,110 @@
+// Teams an administrator sets on the web admin page (who is in which team), kept in <dataRoot>/ai-teams.json (0600).
+// When the file exists its teams replace the settings file's `departments`, so usage can be split by team without
+// editing ai-gateway.json on the server. A team keeps the monthly caps the settings file gave a department with the
+// same id; the page itself never sets or changes a cap.
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { Department, type AiGatewayConfig } from './config.ts';
+
+const Saved = z
+  .object({
+    teams: z.array(Department).max(100),
+    updatedAt: z.string().max(40).optional(),
+    updatedBy: z.string().max(320).optional(),
+  })
+  .strict();
+export type SavedTeams = z.infer<typeof Saved>;
+
+const Email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[^\s@]+@[^\s@]+$/)
+  .max(320);
+
+/** What the admin page sends: every team, each with its people. A team without an id is new. */
+export const TeamsUpdate = z
+  .object({
+    teams: z
+      .array(
+        z
+          .object({
+            id: z
+              .string()
+              .regex(/^[a-z0-9][a-z0-9_-]{0,40}$/)
+              .optional(),
+            name: z.string().trim().min(1).max(120),
+            members: z.array(Email).max(2_000),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+
+export function withTeams(config: AiGatewayConfig, saved: SavedTeams): AiGatewayConfig {
+  return { ...config, departments: saved.teams };
+}
+
+/**
+ * The next saved teams from an update: ids kept or made, caps carried over from the current department with the same
+ * id. Undefined with a Thai reason when a name repeats or a person is in two teams.
+ */
+export function nextTeams(
+  current: AiGatewayConfig['departments'],
+  update: z.infer<typeof TeamsUpdate>,
+  by: string,
+  at: string,
+): { teams?: SavedTeams; problem?: string } {
+  const names = update.teams.map((t) => t.name.toLowerCase());
+  if (new Set(names).size !== names.length) return { problem: 'ชื่อทีมซ้ำกัน' };
+  const members = update.teams.flatMap((t) => t.members);
+  if (new Set(members).size !== members.length) return { problem: 'หนึ่งคนอยู่ได้ทีมเดียว' };
+  const ids = update.teams.map((t) => t.id).filter(Boolean);
+  if (new Set(ids).size !== ids.length) return { problem: 'รหัสทีมซ้ำกัน' };
+  const teams = update.teams.map((t) => {
+    const before = t.id ? current.find((d) => d.id === t.id) : undefined;
+    return {
+      id: t.id ?? `t-${randomBytes(4).toString('hex')}`,
+      name: t.name,
+      members: [...new Set(t.members)],
+      ...(before?.monthlyUsd !== undefined ? { monthlyUsd: before.monthlyUsd } : {}),
+      ...(before?.userMonthlyUsd !== undefined ? { userMonthlyUsd: before.userMonthlyUsd } : {}),
+    };
+  });
+  return { teams: Saved.parse({ teams, updatedAt: at, updatedBy: by }) };
+}
+
+export type TeamsFile = { read(): Promise<SavedTeams | undefined>; path: string };
+
+/** Read again whenever the file changes; no file = no web-set teams. An invalid file throws. */
+export function readTeams(path: string): TeamsFile {
+  let cached: { mtimeMs: number; size: number; teams: SavedTeams } | undefined;
+  return {
+    path,
+    async read() {
+      let info;
+      try {
+        info = await stat(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      }
+      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.teams;
+      const teams = Saved.parse(JSON.parse(await readFile(path, 'utf8')));
+      cached = { mtimeMs: info.mtimeMs, size: info.size, teams };
+      return teams;
+    },
+  };
+}
+
+export async function writeTeams(path: string, teams: SavedTeams) {
+  const temp = path + '.' + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(teams, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}

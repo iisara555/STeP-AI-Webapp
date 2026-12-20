@@ -25,7 +25,9 @@ import {
   type AiModel,
 } from './config.ts';
 import type { InternalIdentity } from './internal-token.ts';
-import { monthOf, type UsageEntry, type UsageLedger } from './ledger.ts';
+import { monthOf, type FeatureTally, type UsageEntry, type UsageLedger } from './ledger.ts';
+import { nextTeams, readTeams, TeamsUpdate, writeTeams, withTeams, type TeamsFile } from './teams.ts';
+import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 /** Desktop sends whole conversations plus page images of scanned PDFs. */
@@ -102,6 +104,8 @@ export type AiProxyOptions = {
   freeTrialKey?: () => Promise<string | undefined>;
   cloudModelFile?: string;
   routingFile?: string;
+  /** Teams an administrator set on the web admin page; replaces the settings file's departments when present. */
+  teamsFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -179,12 +183,20 @@ export function createAiProxy(options: AiProxyOptions) {
     return who;
   }
 
+  const teamsStore: TeamsFile | undefined = options.teamsFile ? readTeams(options.teamsFile) : undefined;
   async function settings() {
+    let config: AiGatewayConfig;
     try {
-      return await options.config();
+      config = await options.config();
     } catch {
       throw new ProxyError(503, 'ai_config_invalid', 'ระบบ AI ขององค์กรยังตั้งค่าไม่ถูกต้อง แจ้งผู้ดูแล');
     }
+    // A damaged teams file is ignored (the settings file's departments count) rather than stopping AI for everyone.
+    const saved = await teamsStore?.read().catch((error) => {
+      console.error('ai-teams.json ไม่ถูกต้อง ใช้หน่วยงานจากไฟล์ตั้งค่าแทน', (error as Error).name);
+      return undefined;
+    });
+    return saved ? withTeams(config, saved) : config;
   }
 
   type StoredRouting = {
@@ -358,7 +370,10 @@ export function createAiProxy(options: AiProxyOptions) {
     const department = departmentOf(config, who.email);
     if (totals.org.usd >= config.budget.orgMonthlyUsd)
       throw new ProxyError(429, 'quota_exceeded', 'งบ AI ขององค์กรเดือนนี้หมดแล้ว แจ้งผู้ดูแล');
-    if (department && (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd)
+    if (
+      department?.monthlyUsd !== undefined &&
+      (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd
+    )
       throw new ProxyError(429, 'quota_exceeded', `งบ AI ของ${department.name}เดือนนี้หมดแล้ว`);
     if ((totals.users.get(who.userId)?.usd ?? 0) >= userCapUsd(config, who.email))
       throw new ProxyError(429, 'quota_exceeded', 'โควตา AI ของคุณเดือนนี้หมดแล้ว');
@@ -502,11 +517,9 @@ export function createAiProxy(options: AiProxyOptions) {
       const { choices, usage } = result.data;
       const model = { id: 'openrouter-free-trial', upstream: trial.upstream, price: { input: 0, output: 0 } };
       const charged = usage.cost !== undefined && usage.cost !== 0;
-      await recorder(
-        who,
-        departmentOf(config, who.email)?.id ?? UNASSIGNED.id,
-        model,
-      )(charged ? 'error' : 'ok', costOf(model, usage));
+      await recorder(who, departmentOf(config, who.email)?.id ?? UNASSIGNED.id, model, {
+        feature: 'trial',
+      })(charged ? 'error' : 'ok', costOf(model, usage));
       if (charged)
         throw new ProxyError(502, 'free_trial_unexpected_cost', 'ผู้ให้บริการรายงานค่าใช้จ่ายสำหรับการทดลอง');
       return send(res, 200, { text: choices[0].message.content, usage, data_policy: 'free-may-train' });
@@ -547,6 +560,7 @@ export function createAiProxy(options: AiProxyOptions) {
     if (selected?.includes('/') && !pickedForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
     const first = imageModel ?? documentOverride ?? modelForChat ?? asked;
+    const kind = { feature: chatFeature(asked.id, hasAttachment), toolStep: continuesTool(input.messages) };
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
@@ -559,7 +573,7 @@ export function createAiProxy(options: AiProxyOptions) {
       for (let attempt = 0; ; attempt++) {
         const response = await callUpstream(input, model, config, who, abort.signal);
         if (!response) return;
-        const record = recorder(who, department, model);
+        const record = recorder(who, department, model, kind);
         if (!response.ok) {
           const reason = await upstreamError(response);
           console.error('ai upstream', response.status, reason.code, model.id);
@@ -599,7 +613,7 @@ export function createAiProxy(options: AiProxyOptions) {
             if (!(result.empty || result.failed) || abort.signal.aborted) break;
             const again = await callUpstream(next.input, next.model, config, who, abort.signal);
             if (!again) break;
-            const recordAgain = recorder(who, department, next.model);
+            const recordAgain = recorder(who, department, next.model, kind);
             if (!again.ok) {
               const reason = await upstreamError(again);
               console.error('ai upstream', again.status, reason.code, next.model.id, 'retry');
@@ -631,7 +645,9 @@ export function createAiProxy(options: AiProxyOptions) {
           } catch {
             throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
           }
-          await record('ok', costOf(model, data?.usage));
+          const tools = new ToolNames();
+          tools.addMessage(data?.choices?.[0]?.message);
+          await record('ok', costOf(model, data?.usage), { tools: tools.names() });
           send(res, 200, data);
         }
         return;
@@ -676,7 +692,7 @@ export function createAiProxy(options: AiProxyOptions) {
     const providers = model.providers ?? config.providers;
     body.provider = { zdr: true, ...(providers?.length ? { only: providers } : {}) };
     body.user = createHash('sha256').update(`step:${who.userId}`).digest('hex').slice(0, 32);
-    const record = recorder(who, department, model);
+    const record = recorder(who, department, model, { feature: 'image' });
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
     const onClose = () => {
@@ -753,16 +769,32 @@ export function createAiProxy(options: AiProxyOptions) {
     }
   }
 
-  function recorder(who: Who, department: string, model: Pick<AiModel, 'id' | 'upstream'>) {
+  function recorder(
+    who: Who,
+    department: string,
+    model: Pick<AiModel, 'id' | 'upstream'>,
+    kind: { feature: Feature; toolStep?: boolean },
+  ) {
     const base = {
       userId: who.userId,
       email: who.email,
       department,
       model: model.id,
       upstream: model.upstream,
+      feature: kind.feature,
+      source: who.cloud ? ('web' as const) : ('desktop' as const),
+      ...(kind.toolStep ? { toolStep: true } : {}),
     };
-    return (outcome: UsageEntry['outcome'], cost: Cost) =>
-      options.ledger.record({ at: new Date(now()).toISOString(), ...base, ...cost, outcome }).catch(() => {});
+    return (outcome: UsageEntry['outcome'], cost: Cost, extra: { tools?: string[] } = {}) =>
+      options.ledger
+        .record({
+          at: new Date(now()).toISOString(),
+          ...base,
+          ...cost,
+          outcome,
+          ...(extra.tools?.length ? { tools: extra.tools } : {}),
+        })
+        .catch(() => {});
   }
 
   /** Undefined when the employee went away before OpenRouter answered. */
@@ -867,6 +899,54 @@ export function createAiProxy(options: AiProxyOptions) {
       [UNASSIGNED.id, UNASSIGNED.name],
       ...config.departments.map((d) => [d.id, d.name] as [string, string]),
     ]);
+    const featureRows = (map: Map<string, FeatureTally>) =>
+      [...map]
+        .sort((a, b) => b[1].requests - a[1].requests || b[1].usd - a[1].usd)
+        .map(([id, t]) => ({
+          id,
+          name: featureName(id),
+          requests: t.requests,
+          spentUsd: usd(t.usd),
+          spentThb: thb(t.usd),
+          toolSteps: t.toolSteps,
+        }));
+    // Teams follow who is in which team now, so a team made mid-month also shows what its people used before.
+    const teamOf = (email: string) => departmentOf(config, email)?.id ?? UNASSIGNED.id;
+    type TeamTally = { usd: number; requests: number; people: number; features: Map<string, FeatureTally> };
+    const teams = new Map<string, TeamTally>(
+      config.departments.map((d) => [d.id, { usd: 0, requests: 0, people: 0, features: new Map() }]),
+    );
+    for (const u of totals.users.values()) {
+      const id = teamOf(u.email);
+      const team = teams.get(id) ?? { usd: 0, requests: 0, people: 0, features: new Map() };
+      team.usd += u.usd;
+      team.requests += u.requests;
+      team.people += 1;
+      for (const [feature, f] of u.features) {
+        const sum = team.features.get(feature) ?? {
+          ...f,
+          usd: 0,
+          requests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          images: 0,
+          toolSteps: 0,
+        };
+        sum.usd += f.usd;
+        sum.requests += f.requests;
+        sum.inputTokens += f.inputTokens;
+        sum.outputTokens += f.outputTokens;
+        sum.images += f.images;
+        sum.toolSteps += f.toolSteps;
+        team.features.set(feature, sum);
+      }
+      teams.set(id, team);
+    }
+    const source = (id: 'desktop' | 'web') => {
+      const t = totals.sources.get(id);
+      return { requests: t?.requests ?? 0, spentUsd: usd(t?.usd ?? 0), spentThb: thb(t?.usd ?? 0) };
+    };
+    const saved = await teamsSaved();
     return {
       month,
       org: {
@@ -875,19 +955,29 @@ export function createAiProxy(options: AiProxyOptions) {
         spentThb: thb(totals.org.usd),
         requests: totals.org.requests,
       },
-      departments: [...totals.departments].map(([id, t]) => ({
-        id,
-        name: names.get(id) ?? id,
-        spentUsd: usd(t.usd),
-        spentThb: thb(t.usd),
-        capUsd: config.departments.find((d) => d.id === id)?.monthlyUsd,
-        requests: t.requests,
-      })),
+      departments: [...teams]
+        .sort((a, b) => b[1].usd - a[1].usd || b[1].requests - a[1].requests)
+        .map(([id, t]) => ({
+          id,
+          name: names.get(id) ?? id,
+          spentUsd: usd(t.usd),
+          spentThb: thb(t.usd),
+          capUsd: config.departments.find((d) => d.id === id)?.monthlyUsd,
+          requests: t.requests,
+          people: t.people,
+          features: featureRows(t.features).slice(0, 3),
+        })),
+      features: featureRows(totals.features),
+      tools: [...totals.tools]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([name, calls]) => ({ name, calls })),
+      sources: { desktop: source('desktop'), web: source('web') },
       users: [...totals.users.values()]
         .sort((a, b) => b.usd - a.usd)
         .map((u) => ({
           email: u.email,
-          department: names.get(u.department) ?? u.department,
+          department: names.get(teamOf(u.email)) ?? teamOf(u.email),
           spentUsd: usd(u.usd),
           spentThb: thb(u.usd),
           capUsd: userCapUsd(config, u.email),
@@ -895,8 +985,18 @@ export function createAiProxy(options: AiProxyOptions) {
           inputTokens: u.inputTokens,
           outputTokens: u.outputTokens,
           images: u.images,
+          ...(u.features.size ? { topFeature: featureRows(u.features)[0].name } : {}),
         })),
+      teams: {
+        editable: Boolean(options.teamsFile),
+        ...(saved?.updatedAt ? { updatedAt: saved.updatedAt } : {}),
+        list: config.departments.map((d) => ({ id: d.id, name: d.name, members: d.members })),
+      },
     };
+  }
+
+  async function teamsSaved() {
+    return teamsStore?.read().catch(() => undefined);
   }
 
   return createServer(async (req, res) => {
@@ -1038,6 +1138,20 @@ export function createAiProxy(options: AiProxyOptions) {
         await writeRouting(next);
         return send(res, 200, formatRouting(next));
       }
+      if (req.method === 'PUT' && path === '/v1/admin/teams') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (!options.teamsFile) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งค่าทีม');
+        const parsed = TeamsUpdate.safeParse(await readJson(req));
+        if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'ข้อมูลทีมไม่ถูกต้อง');
+        const config = await settings();
+        const next = nextTeams(config.departments, parsed.data, who.email, new Date(now()).toISOString());
+        if (!next.teams) throw new ProxyError(400, 'invalid_request', next.problem ?? 'ข้อมูลทีมไม่ถูกต้อง');
+        await writeTeams(options.teamsFile, next.teams);
+        return send(res, 200, {
+          teams: next.teams.teams.map((t) => ({ id: t.id, name: t.name, members: t.members })),
+          updatedAt: next.teams.updatedAt,
+        });
+      }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         const month = url.searchParams.get('month') ?? monthOf(now());
@@ -1075,7 +1189,7 @@ async function stream(
   res: ServerResponse,
   signal: AbortSignal,
   model: AiModel,
-  record: (outcome: UsageEntry['outcome'], cost: Cost) => Promise<void>,
+  record: (outcome: UsageEntry['outcome'], cost: Cost, extra?: { tools?: string[] }) => Promise<void>,
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
   started: boolean,
@@ -1092,6 +1206,8 @@ async function stream(
   let answerChars = 0;
   let reasoningChars = 0;
   let toolCalls = false;
+  // Names of the host tools the answer asks for, for the monthly report; the text itself is dropped at the end.
+  const toolNames = new ToolNames();
   let finishReason = '';
   let ended = false;
   // A provider failure reported inside the stream: OpenRouter keeps HTTP 200 and sends {"error": {...}}.
@@ -1129,11 +1245,17 @@ async function stream(
         if (parsed.usage) usage = parsed.usage;
         for (const choice of Array.isArray(parsed.choices) ? parsed.choices : []) {
           const delta = choice?.delta;
-          if (typeof delta?.content === 'string') answerChars += delta.content.length;
+          if (typeof delta?.content === 'string') {
+            answerChars += delta.content.length;
+            toolNames.addText(delta.content);
+          }
           if (typeof delta?.reasoning === 'string') reasoningChars += delta.reasoning.length;
           else if (typeof delta?.reasoning_content === 'string')
             reasoningChars += delta.reasoning_content.length;
-          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) toolCalls = true;
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) {
+            toolCalls = true;
+            toolNames.addToolCalls(delta.tool_calls);
+          }
           if (delta?.function_call) toolCalls = true;
           if (typeof choice?.finish_reason === 'string') finishReason = choice.finish_reason;
         }
@@ -1192,7 +1314,7 @@ async function stream(
     );
   else if (holding) for (const event of tail.splice(0)) if (!res.writableEnded) res.write(event);
   void (usage ? Promise.resolve(costOf(model, usage)) : settle(generationId, model, estimateTokens)).then(
-    (cost) => record(outcome, cost),
+    (cost) => record(outcome, cost, { tools: toolNames.names() }),
   );
   return { empty, failed, tail };
 }
