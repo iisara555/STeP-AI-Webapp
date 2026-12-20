@@ -89,6 +89,8 @@ export const ProviderGrant = EndpointGrant.extend({
   /** Optional memory-only shared bearer tokens for authenticated local sidecars (SEC-002). */
   browserToken: z.string().max(512).optional(),
   webSearchToken: z.string().max(512).optional(),
+  /** The task browser (click, fill, sign-in by the employee) is on for this person (gateway/browser-actions.ts). */
+  browserActions: z.boolean().optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
@@ -432,6 +434,33 @@ export const HostCalls = {
     operation: z.string().min(1).max(80),
     params: z.record(z.string(), z.unknown()).optional(),
     body: z.record(z.string(), z.unknown()).optional(),
+  }),
+  /** The task browser; the Gateway checks it again (BrowserHostCall in gateway/browser-actions.ts) and approves. */
+  browser: z.object({
+    sessionId: z.string().min(1).max(200),
+    action: z.enum([
+      'open',
+      'read',
+      'click',
+      'fill',
+      'close',
+      'vault_list',
+      'vault_fill',
+      'vault_save',
+      'vault_code',
+    ]),
+    /** A Vault handle from vault_list (never a stored id or a secret). */
+    handle: z.string().max(80).optional(),
+    submit: z.boolean().optional(),
+    tab: z.string().max(64).optional(),
+    url: z.string().max(4000).optional(),
+    snapshot: z.string().max(64).optional(),
+    ref: z.string().max(8).optional(),
+    value: z.string().max(4000).optional(),
+    fields: z
+      .array(z.object({ ref: z.string().max(8), value: z.string().max(4000) }))
+      .max(12)
+      .optional(),
   }),
 };
 export type HostCall = {
