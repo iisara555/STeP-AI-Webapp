@@ -2238,15 +2238,16 @@ test(
     await composer.fill('ข้อความค้างในแชต');
     await capture.click();
     const sheet = page.locator('.notes-sheet');
+    await sheet.getByRole('button', { name: 'จดโน้ต' }).click();
     await sheet
-      .getByLabel('ข้อความโน้ต')
+      .getByLabel('ต้นฉบับ')
       .fill(
         'Open House เปิดลงทะเบียน 22 ธ.ค. รับ 80 คน ใช้ QR code เดียวกัน มินทำแบบฟอร์ม 18 ธ.ค. นนท์ส่งโปสเตอร์ 19 ธ.ค.',
       );
-    await sheet.getByRole('button', { name: 'เปิดข้อความที่จด' }).click();
-    await sheet.getByText('ให้ AI สรุป').click();
+    await sheet.getByText('สรุปและแยกงาน').click();
     await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue(/เปิดลงทะเบียน/);
     await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+    await expect(sheet.getByRole('status')).toContainText('บันทึกแล้ว');
     await screenshot('summary');
     await sheet.getByRole('checkbox').first().check();
     await sheet.getByRole('button', { name: /ส่งโปสเตอร์/ }).click();
@@ -2257,8 +2258,9 @@ test(
     page.once('dialog', (d) => d.accept());
     await sheet.getByText('สรุปใหม่', { exact: true }).click();
     await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue('สวัสดีทีมงาน');
-    await sheet.getByRole('button', { name: 'บันทึกโน้ตและเช็กลิสต์' }).click();
-    await expect(sheet.getByText('คลังโน้ต', { exact: true })).toBeVisible();
+    await expect(sheet.getByRole('status')).toContainText('บันทึกแล้ว');
+    await sheet.getByRole('button', { name: 'โน้ตของฉัน' }).click();
+    await expect(sheet.getByText('จดโน้ต', { exact: true })).toBeVisible();
     await sheet.getByRole('button', { name: 'ปิด', exact: true }).click();
     await expect(composer).toHaveValue('ข้อความค้างในแชต');
     await page.reload();
@@ -2269,9 +2271,79 @@ test(
       await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
       expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
-    await sheet.getByText('เตรียมงาน Open House').click();
+    await sheet.getByText('งานจากโน้ต', { exact: true }).click();
+    await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+    await sheet.getByLabel('ค้นหางาน').fill('อิง');
+    await expect(sheet.getByRole('checkbox')).toHaveCount(1);
+    await sheet.getByRole('button', { name: /ส่งโปสเตอร์/ }).click();
     await expect(sheet.getByRole('checkbox').first()).toBeChecked();
     await expect(sheet.getByText(/อิง/)).toBeVisible();
+    await sheet.getByText('งานจากโน้ต', { exact: true }).click();
+    const form = sheet.getByRole('checkbox', { name: /ทำแบบฟอร์ม/ });
+    await form.uncheck();
+    await expect(form).not.toBeChecked();
+    await expect(sheet.getByRole('checkbox')).toHaveCount(2);
+    await sheet.getByRole('button', { name: /ส่งโปสเตอร์/ }).click();
+    await expect(sheet.getByRole('checkbox').first()).not.toBeChecked();
+    const lists = await page.request.get(GATEWAY + '/api/ai-notes/tasks', {
+      headers: { Origin: APP, 'X-Step-Request': '1' },
+    });
+    const [list] = await lists.json();
+    const item = list.tasks[1];
+    expect(item.key).toBeTruthy();
+    const headers = { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' };
+    const requests: unknown[] = [];
+    const token = crypto.randomUUID();
+    await page.route(GATEWAY + '/api/ai-notes/tasks/preview', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.continue()
+        : route.fulfill({
+            headers,
+            json: {
+              token,
+              email: 'demo@example.invalid',
+              lists: [
+                { id: 'mine', title: 'งานของฉัน' },
+                { id: 'team', title: 'Open House' },
+              ],
+              items: [
+                {
+                  key: item.key,
+                  title: item.name,
+                  text: 'ผู้รับผิดชอบ · ' + item.owner + '\nกำหนดส่ง · ' + item.due,
+                },
+                {
+                  key: list.tasks[0].key,
+                  title: list.tasks[0].name,
+                  text: 'ผู้รับผิดชอบ · มิน\nกำหนดส่ง · 18 ธ.ค.',
+                },
+              ],
+            },
+          }),
+    );
+    await page.route(GATEWAY + '/api/ai-notes/tasks/confirm', (route) => {
+      if (route.request().method() === 'OPTIONS') return route.continue();
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ headers, json: { [item.key]: 'confirmed' } });
+    });
+    const choose = sheet.getByText('เลือกสร้างใน Google Tasks');
+    await choose.click();
+    await expect(sheet.getByText('ยืนยันสร้าง 0 งาน')).toBeDisabled();
+    await sheet.getByText('กลับ', { exact: true }).click();
+    expect(requests).toEqual([]);
+    await choose.click();
+    await sheet.getByLabel('รายการปลายทาง').selectOption('team');
+    await sheet.getByRole('checkbox', { name: /ส่งโปสเตอร์/ }).check();
+    await screenshot('tasks');
+    await page.setViewportSize({ width: 320, height: 568 });
+    expect(await sheet.locator('.notes-inner').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(
+      true,
+    );
+    await sheet.getByText('ยืนยันสร้าง 1 งาน').click();
+    await expect(sheet.getByRole('status')).toContainText('สร้างแล้ว 1 จาก 1');
+    expect(requests).toEqual([{ token, listId: 'team', keys: [item.key], confirmed: true }]);
+    await expect(sheet.getByRole('checkbox').first()).toBeDisabled();
+    await sheet.getByText('กลับไปที่โน้ต').click();
     const other = await browser.newPage();
     try {
       await signInCloud(other, 'other-mobile-notes');
@@ -2285,7 +2357,52 @@ test(
     }
     page.once('dialog', (d) => d.accept());
     await sheet.getByRole('button', { name: 'ลบโน้ต' }).click();
-    await expect(sheet.getByText('ไม่พบโน้ต')).toBeVisible();
+    await expect(sheet.getByText('งานที่แยกจากโน้ตจะปรากฏที่นี่')).toBeVisible();
+    await sheet.getByText('โน้ตของฉัน', { exact: true }).click();
+    await expect(sheet.getByText('เริ่มจดโน้ตแรก')).toBeVisible();
+  },
+);
+
+test(
+  'mobile AI Note keeps manual work on close even without Google and recovers after a failed save',
+  { tag: '@mobile' },
+  async ({ page }) => {
+    await signInCloud(page, 'note-manual');
+    await page.goto(APP);
+    const open = page.locator('.unified-dock').getByRole('button', { name: 'AI Note' });
+    await open.click();
+    const sheet = page.locator('.notes-sheet');
+    const button = (name: string) => sheet.getByRole('button', { name, exact: true });
+    await button('จดโน้ต').click();
+    const saveUrl = GATEWAY + '/api/ai-notes';
+    await page.route(saveUrl, (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue(),
+    );
+    await sheet.getByLabel('ต้นฉบับ').fill('เตรียมประชุมรอบบ่าย');
+    await expect(sheet.getByRole('alert')).toContainText('ลองบันทึกอีกครั้ง');
+    await page.unroute(saveUrl);
+    await button('ลองบันทึกอีกครั้ง').click();
+    await expect(sheet.getByRole('status')).toContainText('บันทึกแล้ว');
+    await button('เพิ่มงานเอง').click();
+    await sheet.getByLabel('สิ่งที่ต้องทำ').fill('พิมพ์กำหนดการ');
+    await button('เสร็จแล้ว').click();
+    await button('เลือกสร้างใน Google Tasks').click();
+    await expect(sheet.getByRole('alert')).toContainText('Google Tasks');
+    await button('ปิด').click();
+    await open.click();
+    await sheet.getByText('เตรียมประชุมรอบบ่าย').click();
+    await expect(sheet.getByRole('checkbox', { name: 'พิมพ์กำหนดการ' })).not.toBeChecked();
+    await sheet.getByLabel('แก้ไขสรุป').fill('ประชุมบ่าย');
+    await button('ต้นฉบับ').click();
+    await sheet.getByRole('textbox', { name: 'ต้นฉบับ' }).fill('ประชุมเช้า');
+    await button('ปิด').click();
+    await open.click();
+    await sheet.getByText('เตรียมประชุมรอบบ่าย').click();
+    await expect(button('เลือกสร้างใน Google Tasks')).toBeDisabled();
+    await sheet.getByLabel('แก้ไขสรุป').fill('ประชุมเช้าแทน');
+    await expect(button('เลือกสร้างใน Google Tasks')).toBeEnabled();
+    await button('ปิด').click();
+    await expect(sheet).toBeHidden();
   },
 );
 
@@ -2316,7 +2433,7 @@ test(
     await dock.getByRole('button', { name: 'AI Note' }).click();
     const sheet = page.locator('.notes-sheet');
     const button = (name: string) => sheet.getByRole('button', { name, exact: true });
-    await button('จดด้วยเสียง').click();
+    await button('อัดเสียง').click();
     await button('เริ่มอัดเสียง').click();
     await expect(sheet.locator('.note-record strong')).toHaveText(/00:0[1-9]/);
     await page.screenshot({ path: info.outputPath('record.png') });
@@ -2351,7 +2468,7 @@ test(
     await sheet.getByText('ดูข้อความหลังตัดคำ').click();
     await expect(sheet.getByText('วันนี้ทำ Project อ่านงาน', { exact: true })).toBeVisible();
     await sheet.getByLabel('รูปแบบสรุป').selectOption('study');
-    await button('ให้ AI สรุป').click();
+    await button('สรุปไว้อ่านสอบ').click();
     await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue(/ประเด็นทบทวน/);
     await sheet.getByRole('checkbox').first().check();
     await page.screenshot({ path: info.outputPath('light.png') });
@@ -2371,12 +2488,13 @@ test(
     });
     for (const source of ['image', 'pdf', 'link', 'audio']) {
       await page.locator('.unified-dock').getByRole('button', { name: 'AI Note' }).click();
+      if (source !== 'audio') await sheet.getByRole('button', { name: 'นำเข้า' }).click();
       if (source === 'link') {
         await sheet.getByText('YouTube', { exact: true }).click();
         await sheet.getByLabel('ลิงก์ YouTube').fill('https://youtu.be/abcdefghijk');
         await sheet.getByText('อ่านคำบรรยาย', { exact: true }).click();
       } else if (source === 'audio') {
-        await sheet.getByRole('button', { name: 'จดด้วยเสียง' }).click();
+        await sheet.getByRole('button', { name: 'อัดเสียง', exact: true }).click();
         await sheet.locator('input[type=file]').setInputFiles({
           name: 'meeting.mp3',
           mimeType: 'audio/mpeg',
@@ -2395,7 +2513,6 @@ test(
         source === 'link' ? /คำบรรยาย/ : source === 'audio' ? /ประชุม/ : /Open House/,
       );
       await text.fill('แก้ข้อความก่อนสรุป');
-      page.once('dialog', (d) => d.accept());
       await sheet.getByRole('button', { name: 'ปิด', exact: true }).click();
     }
     expect(calls).toEqual([]);

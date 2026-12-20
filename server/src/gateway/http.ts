@@ -34,6 +34,7 @@ import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
+import { NoteTaskExports, noteTaskConfirmation } from './note-tasks.ts';
 import type { AiNotes } from './ai-notes.ts';
 import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/harness-core/src/ai-note.ts';
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
@@ -676,6 +677,16 @@ export function createGateway(options: GatewayOptions) {
     if (!aiNotes) throw new GatewayError('NOT_FOUND');
     return aiNotes;
   };
+  const taskExports =
+    aiNotes && google && options.externalActionJournal
+      ? new NoteTaskExports(
+          aiNotes,
+          google,
+          options.externalActionJournal,
+          () => !adminPolicy || adminPolicy.readSync().tools.googleWrite,
+          audit,
+        )
+      : null;
   const learningService = () => {
     if (!learning) throw new GatewayError('NOT_FOUND');
     return learning;
@@ -2086,6 +2097,28 @@ export function createGateway(options: GatewayOptions) {
       },
     ],
     // Account-private. Owner is always derived from the authenticated Gateway session.
+    ['GET', /^\/api\/ai-notes\/tasks$/, async ({ who }) => notes().checklists(who.userId)],
+    [
+      'POST',
+      /^\/api\/ai-notes\/tasks\/preview$/,
+      async ({ who, req }) => {
+        if (!taskExports) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
+        const input = parseBody(
+          z.object({ id: z.uuid(), revision: z.number().int().positive() }).strict(),
+          await readJson(req),
+        );
+        return taskExports.preview(who.userId, input.id, input.revision);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/ai-notes\/tasks\/confirm$/,
+      async ({ who, req }) => {
+        if (!taskExports) throw new GatewayError('GOOGLE_NOT_CONFIGURED');
+        const input = parseBody(noteTaskConfirmation, await readJson(req));
+        return taskExports.confirm(who.userId, input);
+      },
+    ],
     ['GET', /^\/api\/ai-notes$/, async ({ who }) => notes().list(who.userId)],
     [
       'GET',
@@ -2100,12 +2133,13 @@ export function createGateway(options: GatewayOptions) {
           z
             .object({
               note: noteBody,
+              createId: z.uuid().optional(),
               version: z.object({ id: z.uuid(), revision: z.number().int().positive() }).optional(),
             })
             .strict(),
           await readJson(req, DRAFT_BODY_LIMIT),
         );
-        const saved = await notes().save(who.userId, input.note, input.version);
+        const saved = await notes().save(who.userId, input.note, input.version, input.createId);
         audit({ actor: who.userId, action: 'note.save', outcome: 'saved' });
         return saved;
       },

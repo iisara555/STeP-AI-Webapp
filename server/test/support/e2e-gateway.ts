@@ -445,7 +445,9 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
-  const noteActor = ['mobile-notes', 'other-mobile-notes', 'mobile-import'].indexOf(claims.sub);
+  const noteActor = ['mobile-notes', 'other-mobile-notes', 'mobile-import', 'note-manual'].indexOf(
+    claims.sub,
+  );
   if (noteActor >= 0)
     return { userId: 'g9000000000000000003' + noteActor, email: 'e2e@step.example', admin: false };
   const personaActor = ['e2e-persona-desktop', 'e2e-persona-mobile'].indexOf(claims.sub);
@@ -535,7 +537,7 @@ for (const userId of [
   ...[0, 1, 2, 3].map((n) => `g9000000000000000001${n}`),
   'g90000000000000000020',
   'g90000000000000000021',
-  ...[0, 1, 2].map((n) => 'g9000000000000000003' + n),
+  ...[0, 1, 2, 3].map((n) => 'g9000000000000000003' + n),
 ]) {
   await onboarding.seeSetup(userId, 1000);
   await onboarding.seeTour(userId, 1000);

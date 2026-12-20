@@ -1306,6 +1306,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               `/api/schedules/${input.id}/${action === 'schedule.run' ? 'run' : 'cancel'}`,
             );
           }
+          case 'aiNote.tasks':
+            return request('GET', '/api/ai-notes/tasks');
+          case 'aiNote.preview':
+            return request('POST', '/api/ai-notes/tasks/preview', input);
+          case 'aiNote.confirm':
+            return request('POST', '/api/ai-notes/tasks/confirm', input, 130000);
           case 'aiNote.list':
             return request('GET', '/api/ai-notes');
           case 'aiNote.get':
