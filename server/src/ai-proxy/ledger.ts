@@ -20,6 +20,14 @@ export type UsageEntry = {
   outcome: 'ok' | 'error' | 'cancelled';
   /** Pictures this request created (only picture requests carry it). */
   images?: number;
+  /** What the request was for (usage-kind.ts); entries written before it existed have none. */
+  feature?: string;
+  /** Which app sent it: STeP Desktop or a web (Cloud Workspace) runtime. */
+  source?: 'desktop' | 'web';
+  /** The request carried host tool results back to the AI (one step of a tool loop). */
+  toolStep?: boolean;
+  /** Host tools the answer asked for, by name only. */
+  tools?: string[];
 };
 
 export type Tally = {
@@ -29,16 +37,31 @@ export type Tally = {
   outputTokens: number;
   images: number;
 };
+export type FeatureTally = Tally & { toolSteps: number };
 export type MonthTotals = {
   org: Tally;
-  users: Map<string, Tally & { email: string; department: string }>;
+  users: Map<string, Tally & { email: string; department: string; features: Map<string, FeatureTally> }>;
   departments: Map<string, Tally>;
+  /** Per kind of work (usage-kind.ts FEATURES). */
+  features: Map<string, FeatureTally>;
+  /** How many answers asked for each host tool. */
+  tools: Map<string, number>;
+  sources: Map<string, Tally>;
 };
 
 const BANGKOK_OFFSET_MS = 7 * 3_600_000;
 /** The billing month in Bangkok time, e.g. 2026-11. */
 export const monthOf = (ms: number) => new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(0, 7);
 const emptyTally = (): Tally => ({ usd: 0, requests: 0, inputTokens: 0, outputTokens: 0, images: 0 });
+const emptyFeature = (): FeatureTally => ({ ...emptyTally(), toolSteps: 0 });
+export const emptyTotals = (): MonthTotals => ({
+  org: emptyTally(),
+  users: new Map(),
+  departments: new Map(),
+  features: new Map(),
+  tools: new Map(),
+  sources: new Map(),
+});
 
 function add(tally: Tally, entry: UsageEntry) {
   tally.usd += entry.costUsd;
@@ -54,6 +77,7 @@ function apply(totals: MonthTotals, entry: UsageEntry) {
     ...emptyTally(),
     email: entry.email,
     department: entry.department,
+    features: new Map<string, FeatureTally>(),
   };
   // The latest request decides which department a person shows under this month.
   user.email = entry.email;
@@ -63,6 +87,21 @@ function apply(totals: MonthTotals, entry: UsageEntry) {
   const department = totals.departments.get(entry.department) ?? emptyTally();
   add(department, entry);
   totals.departments.set(entry.department, department);
+  const feature = typeof entry.feature === 'string' && entry.feature ? entry.feature : 'unknown';
+  for (const map of [totals.features, user.features]) {
+    const tally = map.get(feature) ?? emptyFeature();
+    add(tally, entry);
+    if (entry.toolStep === true) tally.toolSteps += 1;
+    map.set(feature, tally);
+  }
+  if (Array.isArray(entry.tools))
+    for (const name of entry.tools)
+      if (typeof name === 'string') totals.tools.set(name, (totals.tools.get(name) ?? 0) + 1);
+  if (entry.source === 'desktop' || entry.source === 'web') {
+    const source = totals.sources.get(entry.source) ?? emptyTally();
+    add(source, entry);
+    totals.sources.set(entry.source, source);
+  }
 }
 
 export class UsageLedger {
@@ -96,7 +135,7 @@ export class UsageLedger {
   }
 
   private async load(month: string): Promise<MonthTotals> {
-    const totals: MonthTotals = { org: emptyTally(), users: new Map(), departments: new Map() };
+    const totals = emptyTotals();
     const text = await readFile(join(this.dir, `${month}.jsonl`), 'utf8').catch(() => '');
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;

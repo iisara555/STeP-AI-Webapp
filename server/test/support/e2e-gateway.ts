@@ -484,7 +484,36 @@ await ledger.record({
   costUsd: 0.017,
   costSource: 'provider',
   outcome: 'ok',
+  feature: 'chat',
+  source: 'desktop',
 });
+// The administrator's own synthetic month, so the admin page shows what the AI was used for. Kept below e2e@'s
+// spend and tokens, which the member list test expects first.
+for (const [feature, source, toolStep, tools, costUsd] of [
+  ['document', 'desktop', false, [], 0.004],
+  ['document', 'desktop', true, ['reference'], 0.003],
+  ['file', 'web', false, [], 0.002],
+  ['chat', 'web', true, ['web_search'], 0.001],
+  ['chat', 'web', false, ['web_search'], 0.001],
+] as const)
+  await ledger.record({
+    at: new Date().toISOString(),
+    userId: 'g90000000000000000001',
+    email: 'admin@step.example',
+    department: 'unassigned',
+    model: 'synthetic',
+    upstream: 'synthetic',
+    inputTokens: 6,
+    outputTokens: 4,
+    cachedTokens: 0,
+    costUsd,
+    costSource: 'provider',
+    outcome: 'ok',
+    feature,
+    source,
+    ...(toolStep ? { toolStep } : {}),
+    ...(tools.length ? { tools: [...tools] } : {}),
+  });
 const ai = createAiProxy({
   authenticate,
   invited,
@@ -493,6 +522,7 @@ const ai = createAiProxy({
   key: 'synthetic',
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
+  teamsFile: join(dataRoot, 'ai-teams.json'),
   ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
   fetch: async (url) => {

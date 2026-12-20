@@ -206,6 +206,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     key: 'sk-or-test-key-1234567890',
     cloudModelFile: join(aiDir, 'cloud-model'),
     routingFile: join(aiDir, 'ai-routing.json'),
+    teamsFile: join(aiDir, 'ai-teams.json'),
     config: async () => config,
     invited: () => new Set(['admin@step.cmu.ac.th', 'staff@step.cmu.ac.th']),
     admins: new Set(['admin@step.cmu.ac.th']),
@@ -370,6 +371,20 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     assert.equal(usageBody.configured, true);
     assert.equal(usageBody.userOverrides['staff@step.cmu.ac.th'].runsPerDay, 25);
     assert.equal(usageBody.accounts[0].email, 'staff@step.cmu.ac.th');
+    assert.equal(usageBody.features[0].id, 'document');
+    assert.equal(usageBody.teams.editable, true);
+
+    // Teams set on the admin page reach the AI gateway; only administrators may set them
+    const teams = JSON.stringify({ teams: [{ name: 'งานพัสดุ', members: ['staff@step.cmu.ac.th'] }] });
+    assert.equal((await call('/api/admin/ai-teams', 'staff', { method: 'PUT', body: teams })).status, 403);
+    const putTeams = await call('/api/admin/ai-teams', 'admin', { method: 'PUT', body: teams });
+    assert.equal(putTeams.status, 200);
+    const afterTeams = await (await call('/api/admin/usage?month=2026-12', 'admin')).json();
+    assert.deepEqual(
+      afterTeams.departments.map((d: any) => [d.name, d.people]),
+      [['งานพัสดุ', 1]],
+    );
+    assert.equal(afterTeams.teams.list[0].members[0], 'staff@step.cmu.ac.th');
 
     // Audit viewer & CSV export
     await new Promise((r) => setTimeout(r, 50));

@@ -10,6 +10,7 @@ import { AiGatewayConfig, configFile } from '../src/ai-proxy/config.ts';
 import { internalTokens } from '../src/ai-proxy/internal-token.ts';
 import { monthOf, UsageLedger } from '../src/ai-proxy/ledger.ts';
 import { createAiProxy } from '../src/ai-proxy/proxy.ts';
+import { chatFeature, continuesTool, ToolNames } from '../src/ai-proxy/usage-kind.ts';
 import { compatibleRun } from '../../harness/src/modules/providers/compatible.js';
 
 // Synthetic people, departments and a fake OpenRouter; nothing leaves the machine.
@@ -120,6 +121,7 @@ async function setup(
     key: options.key ?? KEY,
     freeTrialKey: options.freeTrialKey,
     cloudModelFile: join(dir, 'cloud-model'),
+    teamsFile: join(dir, 'ai-teams.json'),
     managementKey: async () => 'synthetic-billing',
     authenticate,
     invited: () => invited,
@@ -536,7 +538,13 @@ test('people see their own month; only administrators see the department and per
       inputTokens: 2000,
       outputTokens: 40,
       images: 0,
+      topFeature: 'แชต',
     });
+    assert.deepEqual(
+      report.features.map((f: any) => [f.id, f.name, f.requests]),
+      [['chat', 'แชต', 1]],
+    );
+    assert.deepEqual(report.sources.desktop, { requests: 1, spentUsd: 0.0123, spentThb: 0 });
   } finally {
     await t.close();
   }
@@ -1323,4 +1331,137 @@ test('the engine reads a stream recovered from a provider error as one answer', 
   } finally {
     await t.close();
   }
+});
+
+test('each request is tagged with its kind of work, the tools its answer asked for and the app that sent it', async () => {
+  const toolAnswer = (seen: Seen, res: import('node:http').ServerResponse) => {
+    if (seen.path.startsWith('/generation')) return streamReply()(seen, res);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    // The fence arrives split across deltas, as a real stream does.
+    for (const piece of ['กำลังค้นข้อมูล\n```step-', 'tool\n{"tool":"web_', 'search","input":"ปฏิทิน"}\n```'])
+      res.write(`data: ${JSON.stringify({ id: 'gen-3', choices: [{ delta: { content: piece } }] })}\n\n`);
+    res.write(
+      `data: ${JSON.stringify({ id: 'gen-3', choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 } })}\n\n`,
+    );
+    res.end('data: [DONE]\n\n');
+  };
+  const t = await setup(toolAnswer, { internalSecret: 'y'.repeat(40) });
+  try {
+    await (await t.call('/v1/chat/completions', 'staff', ask())).text();
+    await (await t.call('/v1/chat/completions', 'staff', ask('step-long'))).text();
+    const picture = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'ใบเสร็จ' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+      ],
+    };
+    await (await t.call('/v1/chat/completions', 'staff', ask('step-chat', { messages: [picture] }))).text();
+    const web = t.internal!.sign({ userId: 'g1002', email: 'other@step.example' });
+    const toolTurn = { role: 'user', content: '<tool_results>\n[web_search] ...\n</tool_results>' };
+    await (await t.call('/v1/chat/completions', web, ask('step-chat', { messages: [toolTurn] }))).text();
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 4,
+    );
+    const lines = (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(lines.map((l) => [l.feature, l.source, l.toolStep ?? false, l.tools ?? []]).sort(), [
+      ['chat', 'desktop', false, ['web_search']],
+      ['chat', 'web', true, ['web_search']],
+      ['document', 'desktop', false, ['web_search']],
+      ['file', 'desktop', false, ['web_search']],
+    ]);
+    // Only the kind and tool names are written: no prompt or answer text.
+    const raw = await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8');
+    assert.ok(!raw.includes('ปฏิทิน') && !raw.includes('ใบเสร็จ') && !raw.includes('กำลังค้น'));
+    assert.equal(totals.tools.get('web_search'), 4);
+    const report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    assert.deepEqual(
+      report.features.map((f: any) => [f.id, f.requests, f.toolSteps]),
+      [
+        ['chat', 2, 1],
+        ['document', 1, 0],
+        ['file', 1, 0],
+      ],
+    );
+    assert.deepEqual(report.tools, [{ name: 'web_search', calls: 4 }]);
+    assert.equal(report.sources.web.requests, 1);
+    assert.equal(report.sources.desktop.requests, 3);
+  } finally {
+    await t.close();
+  }
+});
+
+test('administrators set teams from the web; the report follows who is in each team now, caps carry over', async () => {
+  const t = await setup();
+  try {
+    await (await t.call('/v1/chat/completions', 'other', ask())).text();
+    await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    let report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    assert.equal(report.teams.editable, true);
+    assert.deepEqual(
+      report.departments.map((d: any) => [d.id, d.requests]),
+      [
+        ['unassigned', 1],
+        ['it', 0],
+      ],
+    );
+    const put = (who: string, body: unknown) => t.call('/v1/admin/teams', who, body, { method: 'PUT' });
+    const teams = {
+      teams: [
+        { id: 'it', name: 'งานไอที', members: ['staff@step.example'] },
+        { name: 'งานการเงิน', members: ['OTHER@step.example'] },
+      ],
+    };
+    assert.equal((await put('staff', teams)).status, 403);
+    const twice = {
+      teams: [
+        { name: 'ก', members: ['staff@step.example'] },
+        { name: 'ข', members: ['staff@step.example'] },
+      ],
+    };
+    const refused = await put('admin', twice);
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).error.message, 'หนึ่งคนอยู่ได้ทีมเดียว');
+    const saved = await (await put('admin', teams)).json();
+    const finance = saved.teams.find((x: any) => x.name === 'งานการเงิน');
+    assert.match(finance.id, /^t-[0-9a-f]{8}$/);
+    assert.deepEqual(finance.members, ['other@step.example']);
+    report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    // What other@ used before the team existed now shows under the new team.
+    assert.deepEqual(
+      report.departments.map((d: any) => [d.name, d.requests, d.people, d.capUsd, d.features[0]?.name]),
+      [
+        ['งานการเงิน', 1, 1, undefined, 'แชต'],
+        ['งานไอที', 0, 0, 10, undefined],
+      ],
+    );
+    assert.equal(report.users[0].department, 'งานการเงิน');
+    // The settings file's cap for งานไอที still applies to its members.
+    const mine = await (await t.call('/v1/usage', 'staff')).json();
+    assert.equal(mine.capUsd, 5);
+  } finally {
+    await t.close();
+  }
+});
+
+test('tool names come from step-tool fences and native step_tool calls, never anything else of the answer', () => {
+  const names = new ToolNames();
+  names.addText(
+    'ดูให้ครับ\n```step-tool\n{"tool":"reference","input":"x"}\n```\n```step-tool\n{"tool":"bad name!"}\n```',
+  );
+  names.addToolCalls([{ index: 0, function: { name: 'step_tool', arguments: '{"tool":"google_' } }]);
+  names.addToolCalls([{ index: 0, function: { arguments: 'workspace","input":""}' } }]);
+  assert.deepEqual(names.names(), ['reference', 'google_workspace']);
+  assert.equal(chatFeature('step-long', false), 'document');
+  assert.equal(chatFeature('step-long', true), 'file');
+  assert.equal(chatFeature('step-chat', false), 'chat');
+  assert.equal(continuesTool([{ role: 'tool', content: '' }]), true);
+  assert.equal(continuesTool([{ role: 'user', content: 'สวัสดี' }]), false);
 });
