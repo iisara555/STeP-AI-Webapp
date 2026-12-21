@@ -757,7 +757,7 @@ export function Chat({
                 ? result.session
                 : current,
             );
-            // As on Desktop, a fresh document answer is staged in the draft pane for review; saving stays manual.
+            // Stage a fresh proposal for editing and let the transcript show it without opening the pane.
             const tool = chatDocumentTool(
               result.documentTool ||
                 result.runs.find((entry) => entry.document_tool)?.document_tool ||
@@ -765,12 +765,12 @@ export function Chat({
               result.messages,
             );
             setDocumentTool(tool);
-            const answer = [...result.messages].reverse().find((m) => m.role === 'assistant');
-            const staged = tool && answer ? documentParts(answer.body, tool) : null;
-            if (staged?.draft && !draftDirty(drafts.get(result.session))) {
-              setDraft(staged.draft);
-              setDraftOpen(true);
-            }
+            const answer = result.messages.at(-1);
+            const staged =
+              updated.status === 'completed' && tool && answer?.role === 'assistant'
+                ? documentParts(answer.body, tool)
+                : null;
+            if (staged && !draftDirty(drafts.get(result.session))) drafts.edit(result.session, staged.draft);
             await refresh();
           }
         }

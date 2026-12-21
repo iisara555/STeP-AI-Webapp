@@ -17,7 +17,13 @@ const SavedThinking = lazy(() =>
 export const documentParts = (body: string, tool?: DocumentToolId) => {
   if (!body.includes('<document_draft>')) return null;
   try {
-    return parseDocumentOutput(body, tool || 'tor');
+    // Some saved proposals wrap the whole draft in a Markdown fence. Unwrap it before parsing
+    // headings and review notes so the preview, copy and editor all receive the same source.
+    const unwrapped = body.replace(
+      /(<document_draft>)[ \t]*\r?\n[ \t]*(```|~~~)(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\2[ \t]*\r?\n[ \t]*(<\/document_draft>)/i,
+      '$1\n$3\n$4',
+    );
+    return parseDocumentOutput(unwrapped, tool || 'tor');
   } catch {
     return null;
   }
@@ -66,6 +72,15 @@ export const ChatTranscript = memo(function ChatTranscript({
   onRemember,
 }: Props) {
   const [copied, setCopied] = useState('');
+  const copy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+      setTimeout(() => setCopied((current) => (current === id ? '' : current)), 1500);
+    } catch (error) {
+      onError(error);
+    }
+  };
   const [shown, setShown] = useState(FIRST_TURNS);
   const start = Math.max(0, messages.length - shown);
   const marker = useRef<HTMLSpanElement>(null);
@@ -115,18 +130,45 @@ export const ChatTranscript = memo(function ChatTranscript({
       >
         {document ? (
           <>
-            <p className="draft-staged">
-              <FileText size={14} />
-              ร่างเอกสารอยู่ในแผงผลงาน · ด้านล่างคือผลตรวจและสิ่งที่ต้องยืนยัน ไม่อยู่ในตัวเอกสาร
-            </p>
-            <ChatAnswer
-              text={document.review || 'ไม่มีรายการที่ต้องตรวจเพิ่ม'}
-              fromAI
-              host={host}
-              workspaceId={workspaceId}
-              documents={documents}
-              onPreviewFile={onPreviewFile}
-            />
+            <section className="chat-draft" aria-label="ร่างเอกสาร">
+              <header className="chat-draft-header">
+                <strong>
+                  <FileText size={16} aria-hidden="true" />
+                  ร่างเอกสาร
+                </strong>
+                <div className="chat-draft-actions">
+                  <button type="button" className="quiet" onClick={() => void copy(m.id, document.draft)}>
+                    {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
+                    {copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอกร่าง'}
+                  </button>
+                  <button type="button" onClick={() => onOpenDraft({ text: document.draft })}>
+                    เปิดในผลงาน
+                  </button>
+                </div>
+              </header>
+              <div className="chat-draft-content">
+                <ChatAnswer
+                  text={document.draft}
+                  host={host}
+                  workspaceId={workspaceId}
+                  documents={documents}
+                  onPreviewFile={onPreviewFile}
+                />
+              </div>
+            </section>
+            {document.review && (
+              <section className="chat-draft-review" aria-label="ผลตรวจร่าง">
+                <strong>ผลตรวจร่าง</strong>
+                <ChatAnswer
+                  text={document.review}
+                  fromAI
+                  host={host}
+                  workspaceId={workspaceId}
+                  documents={documents}
+                  onPreviewFile={onPreviewFile}
+                />
+              </section>
+            )}
           </>
         ) : m.role === 'assistant' ? (
           <>
@@ -183,30 +225,26 @@ export const ChatTranscript = memo(function ChatTranscript({
         {m.role === 'assistant' && (
           // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
           <div className="message-actions">
-            <button
-              className="icon-button"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(m.body)
-                  .then(() => {
-                    setCopied(m.id);
-                    setTimeout(() => setCopied((id) => (id === m.id ? '' : id)), 1500);
-                  })
-                  .catch(onError)
-              }
-              aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
-              title="คัดลอก"
-            >
-              {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
-            </button>
-            <button
-              className="message-open"
-              title="เปิดในผลงาน"
-              onClick={() => onOpenDraft({ text: document?.draft ?? m.body })}
-            >
-              <FileText size={15} />
-              เปิดในผลงาน
-            </button>
+            {!document && (
+              <>
+                <button
+                  className="icon-button"
+                  onClick={() => void copy(m.id, m.body)}
+                  aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                  title="คัดลอก"
+                >
+                  {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
+                </button>
+                <button
+                  className="message-open"
+                  title="เปิดในผลงาน"
+                  onClick={() => onOpenDraft({ text: m.body })}
+                >
+                  <FileText size={15} />
+                  เปิดในผลงาน
+                </button>
+              </>
+            )}
             <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
               {typeof m.index === 'number' && (
                 <>

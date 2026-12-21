@@ -35,21 +35,43 @@ async function signIn(page: Page) {
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
 }
 
-test('a natural chat request starts the Desktop document mode without visiting a form', async ({
+test('a draft requested in chat keeps its formatting in the transcript, clipboard and editor', async ({
   page,
 }, info) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP });
   await signIn(page);
   const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
   await page
     .getByRole('textbox', { name: 'ข้อความถึง AI' })
-    .fill(`ช่วยร่างบันทึกข้อความขออนุมัติกิจกรรมสังเคราะห์ ${info.project.name}`);
+    .fill(`ช่วยร่างบันทึกข้อความขออนุมัติกิจกรรมสังเคราะห์ ${info.project.name} __E2E_CHAT_MEMO__`);
   await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   expect((await request).postDataJSON().documentTool).toBe('memo');
-  await expect(page.locator('.message.assistant')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 15000 });
-  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+
+  const card = page.getByRole('region', { name: 'ร่างเอกสาร', exact: true });
+  const review = page.getByRole('region', { name: 'ผลตรวจร่าง' });
   const pane = page.getByRole('complementary', { name: 'ผลงาน' });
+  await expect(card.getByRole('heading', { name: 'บันทึกข้อความ' })).toBeVisible({ timeout: 15000 });
+  await expect(card.getByRole('listitem')).toHaveCount(2);
+  await expect(card.getByRole('cell', { name: 'อุปกรณ์สังเคราะห์' })).toBeVisible();
+  const fields = card.getByText(/ส่วนราชการ หน่วยงานสังเคราะห์/);
+  expect(await fields.innerText()).toBe('ส่วนราชการ หน่วยงานสังเคราะห์\nเรื่อง กิจกรรมสังเคราะห์');
+  await expect(card).not.toContainText(/ยืนยันผู้รับผิดชอบกิจกรรม|document_draft/);
+  await expect(review).toContainText('ยืนยันผู้รับผิดชอบกิจกรรม');
+  await expect(pane).toHaveCount(0);
+  expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+
+  await card.getByRole('button', { name: 'คัดลอกร่าง' }).click();
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
+  expect(copied).toMatch(/^# บันทึกข้อความ\n/);
+  expect(copied).toContain('| อุปกรณ์สังเคราะห์ | 10 |');
+  expect(copied).not.toMatch(/ยืนยันผู้รับผิดชอบกิจกรรม|document_(?:draft|review)|```/);
+
+  await card.getByRole('button', { name: 'เปิดในผลงาน' }).click();
   await expect(pane).toBeVisible();
+  const editor = pane.getByRole('textbox', { name: 'ร่างเอกสาร' });
+  await expect(editor.getByRole('heading', { name: 'บันทึกข้อความ' })).toBeVisible();
+  await expect(editor.getByRole('table')).toContainText('อุปกรณ์สังเคราะห์');
+  await expect(editor).not.toContainText('ยืนยันผู้รับผิดชอบกิจกรรม');
   await pane.getByRole('button', { name: 'ตั้งค่าส่งออก' }).click();
   await expect(pane.getByLabel('การจัดหน้า', { exact: true })).toHaveValue('saraban');
 });
@@ -59,11 +81,15 @@ test('a saved chat draft without document metadata keeps the official Word layou
   isMobile,
 }, info) => {
   await signIn(page);
-  const workspaces = await (await page.request.get(GATEWAY + '/api/workspaces')).json();
-  const home = workspaces.find((workspace: { name: string }) => workspace.name === 'งานของฉัน');
-  expect(home).toBeTruthy();
+  const workspaces = GATEWAY + '/api/workspaces';
+  const workspace = await page.request.post(workspaces, {
+    headers,
+    data: { name: `งานทดสอบการจัดหน้า ${info.project.name}` },
+  });
+  expect(workspace.ok()).toBe(true);
+  const { id: workspaceId } = await workspace.json();
   const title = `ช่วยร่างบันทึกข้อความสังเคราะห์สำหรับตรวจ Word ${info.project.name}`;
-  const root = `${GATEWAY}/api/workspaces/${home.id}`;
+  const root = `${workspaces}/${workspaceId}`;
   const created = await page.request.post(root + '/runs', { headers, data: { text: title } });
   expect(created.ok()).toBe(true);
   const { id: runId, sessionId } = await created.json();

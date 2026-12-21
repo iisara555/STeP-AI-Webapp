@@ -152,9 +152,7 @@ test('rich tools keep document structure through saving, history and A4 export',
   expect(await pane.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
-test('a drafted document lands in the workbench while the review stays in the conversation', async ({
-  page,
-}) => {
+test('a form draft opens from its chat card while the review stays in the conversation', async ({ page }) => {
   await page.goto('/?demo=1');
   await menu(page, 'เครื่องมือร่างเอกสาร');
   await page.getByRole('button', { name: 'ร่างบันทึกข้อความ', exact: true }).click();
@@ -163,8 +161,12 @@ test('a drafted document lands in the workbench while the review stays in the co
   await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
   await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
-  await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('ผลตรวจตัวอย่าง', { exact: false })).toBeVisible();
+  const card = page.getByRole('region', { name: 'ร่างเอกสาร', exact: true });
+  await expect(card.getByRole('heading', { name: 'ขอบเขตของงาน (ตัวอย่าง)' })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByRole('region', { name: 'ผลตรวจร่าง' })).toContainText('ผลตรวจตัวอย่าง');
+  await card.getByRole('button', { name: 'เปิดในผลงาน' }).click();
   const draft = page.getByRole('textbox', { name: 'ร่างเอกสาร', exact: true });
   await expect(draft).toContainText(/ขอบเขตของงาน \(ตัวอย่าง\)/);
   await expect(draft).not.toContainText(/ผลตรวจตัวอย่าง|document_review/);
@@ -174,7 +176,7 @@ test('a drafted document lands in the workbench while the review stays in the co
   await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('นี่คือคำตอบตัวอย่าง', { exact: false })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByText('ร่างเอกสารอยู่ในแผงผลงาน', { exact: false })).toHaveCount(1);
+  await expect(card).toHaveCount(1);
 });
 test('the owning unit starts as the employee organization and stays editable', async ({ page }) => {
   await page.goto('/?demo=1');
