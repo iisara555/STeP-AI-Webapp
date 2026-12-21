@@ -266,6 +266,7 @@ export type DraftSnapshot = { text: string; document?: DraftNode };
 export type DraftState = DraftSnapshot & {
   revision: number;
   documentTool?: string;
+  documentVariant?: string;
   versions?: DraftVersion[];
 };
 export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
@@ -326,6 +327,7 @@ export type MessageThinking = {
 };
 
 export type ConversationMessage = {
+  draftSummary?: boolean;
   role: 'user' | 'assistant';
   text: string;
   at?: string;

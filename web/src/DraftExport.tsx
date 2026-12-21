@@ -121,6 +121,7 @@ const settingsOpen = () => {
 
 /** Desktop's export settings, file choice and the honest result of what the file contains. */
 export function DraftExport({
+  missing = [],
   draft,
   richDocument,
   loadImage,
@@ -136,6 +137,7 @@ export function DraftExport({
 }: {
   draft: string;
   richDocument?: DraftNode;
+  missing?: string[];
   loadImage?: DraftImageLoader;
   title: string;
   documentTool?: DocumentToolId;
@@ -419,6 +421,11 @@ export function DraftExport({
           {pendingCount ? 'ส่งออกเป็นร่าง' : 'ส่งออก'}
         </button>
       </footer>
+      {!!missing.length && !writing && (
+        <p className="export-draft-note small muted" role="note">
+          ตรวจสอบก่อนเสนอ ยังไม่พบ {missing.join(' · ')}
+        </p>
+      )}
       {pendingCount > 0 && !writing && !info && (
         <p className="export-draft-note small muted" role="note">
           ยังมี {pendingCount} จุดรอยืนยัน ไฟล์จะติดป้าย “ร่าง” และมีรายการท้ายไฟล์

@@ -150,7 +150,8 @@ const savedDraft = (raw: any) =>
   Number.isInteger(raw.revision) &&
   (raw.versions === undefined || Array.isArray(raw.versions)) &&
   (raw.document === undefined || (raw.document && typeof raw.document === 'object')) &&
-  (raw.documentTool === undefined || typeof raw.documentTool === 'string')
+  (raw.documentTool === undefined || typeof raw.documentTool === 'string') &&
+  (raw.documentVariant === undefined || typeof raw.documentVariant === 'string')
     ? (raw as DraftState)
     : undefined;
 const savedPlan = (raw: any) =>

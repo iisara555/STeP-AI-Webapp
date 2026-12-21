@@ -85,6 +85,14 @@ import {
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { chatDocumentTool, requestedChatDocumentTool } from './chat-document-tool.ts';
+import {
+  missingParts,
+  officialDraft,
+  officialLayout,
+  otherVariant,
+  printDocument,
+} from './official-draft.ts';
+import { markdownDocument } from '../../harness/desktop/src/draft.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { useStaffGuide } from './staff-guide.tsx';
 import { LiveMascotStage } from './pure-mascot.tsx';
@@ -239,6 +247,7 @@ const carriesFiles = (transfer: DataTransfer) =>
   transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
 
 export type ChatSessionRead = {
+  documentVariant?: string;
   session: Conversation;
   messages: ChatMessage[];
   runs: Run[];
@@ -374,7 +383,7 @@ export function Chat({
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
     chatDocumentTool(initialToolCandidate, initialCached?.messages ?? []),
   );
-  // The document form's kind until the first draft run carries it (Desktop sends documentVariant with that run).
+  // Keep the subtype for page preview and export, including after a reload.
   const [documentVariant, setDocumentVariant] = useState<string | undefined>();
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
@@ -503,6 +512,22 @@ export function Chat({
   useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';
+  const formatted = useMemo(
+    () => (draftState?.document ? draft : officialDraft(draft, documentTool)),
+    [draft, draftState?.document, documentTool],
+  );
+  const layoutTool = officialLayout(documentTool, documentVariant);
+  const printDraft = useMemo(
+    () =>
+      layoutTool !== documentTool
+        ? printDocument(draftState?.document ?? markdownDocument(formatted), documentVariant)
+        : draftState?.document,
+    [layoutTool, documentTool, draftState?.document, formatted, documentVariant],
+  );
+  const missing = useMemo(
+    () => missingParts(formatted, draftState?.document, documentTool, documentVariant),
+    [formatted, draftState?.document, documentTool, documentVariant],
+  );
   const unsavedDraft = draftState && draftDirty(draftState);
   const setDraft = (value: string, document?: Conversation['draft_document']) => {
     if (session) drafts.edit(session, value, document);
@@ -511,17 +536,19 @@ export function Chat({
     (value: { text: string; document?: Conversation['draft_document'] }) => {
       if (!session) return;
       const current = drafts.get(session);
-      if (draftDirty(current) && (value.text !== current.text || value.document !== current.document)) {
+      const same = value.text === current.text && (!value.document || value.document === current.document);
+      if (!same && draftDirty(current) && !current.staged) {
         setDraftReplacement(value);
         return;
       }
-      drafts.edit(session, value.text, value.document);
+      if (!same) drafts.edit(session, value.text, value.document);
       setDraftOpen(true);
       setWorkPanel('draft');
       setDraftView('edit');
       setDraftHistory(false);
       const targetSession = session;
-      const matches = !value.document && richDraft ? extractStepFileImageMatches(value.text) : [];
+      const matches =
+        !drafts.get(session).document && richDraft ? extractStepFileImageMatches(value.text) : [];
       if (matches.length && (fileWorkspaceId || data.documents.length)) {
         const gen = navigation.current;
         void (async () => {
@@ -563,8 +590,16 @@ export function Chat({
               // Keep original text if image embedding fails.
             }
           }
-          if (changed && navigation.current === gen && currentSession.current === targetSession.id) {
-            drafts.edit(targetSession, updatedText);
+          const latest = drafts.get(targetSession);
+          if (
+            changed &&
+            navigation.current === gen &&
+            currentSession.current === targetSession.id &&
+            latest.text === value.text &&
+            !latest.document
+          ) {
+            if (latest.staged) drafts.stage(targetSession, updatedText);
+            else drafts.edit(targetSession, updatedText);
           }
         })();
       }
@@ -623,6 +658,7 @@ export function Chat({
         result.runs.find((entry) => entry.document_tool)?.document_tool;
       const selected = chatDocumentTool(tool, result.messages);
       setDocumentTool(selected);
+      if (!preparedTool) setDocumentVariant(result.documentVariant);
       setRun(
         result.runs.find((entry) => ['queued', 'running', 'waiting_approval'].includes(entry.status)) ||
           result.runs[0] ||
@@ -673,7 +709,7 @@ export function Chat({
     setText(handoff ? handoff.text : (cache.unsent.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
-    setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : undefined);
+    setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : cached?.documentVariant);
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
@@ -708,6 +744,7 @@ export function Chat({
               id,
               documentIds: handoff.documents ?? [],
               tool,
+              preparedVariant: handoff.documentVariant,
               hasAnswer: false,
               source: handoff.aiSource,
               images: handoff.images,
@@ -771,12 +808,13 @@ export function Chat({
               result.messages,
             );
             setDocumentTool(tool);
+            if (result.documentVariant) setDocumentVariant(result.documentVariant);
             const answer = result.messages.at(-1);
             const staged =
               updated.status === 'completed' && tool && answer?.role === 'assistant'
                 ? documentParts(answer.body, tool)
                 : null;
-            if (staged && !draftDirty(drafts.get(result.session))) drafts.edit(result.session, staged.draft);
+            if (staged) drafts.stage(result.session, staged.draft);
             await refresh();
           }
         }
@@ -1112,6 +1150,7 @@ export function Chat({
       providerConsent,
       source = aiSource,
       tool = documentTool,
+      preparedVariant,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
       images,
       continuePlan,
@@ -1122,6 +1161,7 @@ export function Chat({
       providerConsent?: string;
       source?: AiSource;
       tool?: DocumentToolId;
+      preparedVariant?: string;
       hasAnswer?: boolean;
       images?: VisionImage[];
       /** Carry on with the approved plan's open tasks instead of a new request. */
@@ -1132,12 +1172,18 @@ export function Chat({
     if (!id) return;
     const generation = navigation.current;
     const turnTool = turnDocumentTool(
-      tool || requestedChatDocumentTool(message, messages),
+      (hasAnswer && requestedChatDocumentTool(message, [])) ||
+        tool ||
+        requestedChatDocumentTool(message, messages),
       message,
       hasAnswer,
     );
     // The first drafting turn carries its kind; the engine keeps it on the conversation after that.
-    const variant = turnTool && !hasAnswer ? documentVariant : undefined;
+    const variant =
+      turnTool &&
+      ((!hasAnswer && (preparedVariant || documentVariant)) ||
+        (turnTool === 'other' && otherVariant(message)) ||
+        undefined);
     setBusy(true);
     try {
       const result = await host.call<Run>('run.start', {
@@ -1160,7 +1206,7 @@ export function Chat({
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       if (turnTool) setDocumentTool(turnTool);
-      if (variant) setDocumentVariant(undefined);
+      if (turnTool && (variant || turnTool !== documentTool)) setDocumentVariant(variant);
       if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
       setGoogleConsent(false);
@@ -2404,7 +2450,7 @@ export function Chat({
                       <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
                         <DraftEditor
                           key={session.id}
-                          value={draftState!}
+                          value={{ ...draftState!, text: formatted }}
                           onChange={(value) => setDraft(value.text, value.document)}
                           onUnavailable={() => setDraftView('markdown')}
                           onError={fail}
@@ -2420,10 +2466,10 @@ export function Chat({
                 {draftView === 'page' && draft.trim() ? (
                   <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
                     <DraftPage
-                      draft={draft}
-                      richDocument={draftState?.document}
+                      draft={formatted}
+                      richDocument={printDraft}
                       loadImage={loadDraftImage}
-                      documentTool={documentTool}
+                      documentTool={layoutTool}
                       choice={exportChoice}
                       presentation={presentation}
                     />
@@ -2490,11 +2536,12 @@ export function Chat({
               >
                 <DraftExport
                   key={session.id}
-                  draft={draft}
-                  richDocument={draftState?.document}
+                  draft={formatted}
+                  missing={missing}
+                  richDocument={printDraft}
                   loadImage={loadDraftImage}
                   title={session.title}
-                  documentTool={documentTool}
+                  documentTool={layoutTool}
                   choice={exportChoice}
                   onChoice={setExportChoice}
                   presentation={presentation}

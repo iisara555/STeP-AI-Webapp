@@ -8,6 +8,7 @@ type Draft = {
   savedDocument?: DraftNode;
   version: number;
   saving: boolean;
+  staged?: boolean;
 };
 
 /** Whether a task has a saved draft: Cloud task lists say so with a flag, other rows carry the draft itself. */
@@ -25,7 +26,7 @@ const fromSession = (session: Conversation): Draft => ({
 });
 
 function withEdit(draft: Readonly<Draft>, text: string, document?: DraftNode): Draft {
-  const { document: _previous, ...state } = draft;
+  const { document: _previous, staged: _staged, ...state } = draft;
   return { ...state, text, ...(document && { document }) };
 }
 
@@ -59,6 +60,13 @@ export class DraftBook {
     // A remote read cannot discard local edits or regress an acknowledged save.
     if (current && (current.saving || draftDirty(current) || current.version >= session.version)) return;
     this.entries.set(session.id, fromSession(session));
+    this.changed();
+  }
+  stage(session: Conversation, text: string) {
+    if (session.tenant_id !== this.tenant) return;
+    const current = this.get(session);
+    if (current.saving || (draftDirty(current) && !current.staged) || current.text === text) return;
+    this.entries.set(session.id, { ...withEdit(current, text), staged: true });
     this.changed();
   }
   edit(session: Conversation, text: string, document?: DraftNode) {

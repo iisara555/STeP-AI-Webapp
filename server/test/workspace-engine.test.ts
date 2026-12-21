@@ -388,6 +388,39 @@ test('a scheduled task drafts in a fresh conversation named after it, filed unde
   });
 });
 
+test('draft revisions retain the source, pending text and separate replies after restart', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const { sessionId } = await manager.newConversation('alice', w.id);
+    const ask = (text: string) =>
+      manager.ask('alice', w.id, {
+        sessionId,
+        text,
+        skill: 'thai-official-documents',
+        documentTool: 'memo',
+      });
+    await manager.ask('alice', w.id, { sessionId, text: 'ต้นเรื่อง SyntheticOrchid' });
+    const first = await ask('ช่วยร่างบันทึกข้อความตามต้นเรื่อง');
+    assert.match(provider.requests.at(-1)!.prompt, /SyntheticOrchid/);
+    provider.script((system) =>
+      system.includes('<document_tool_contract>')
+        ? '<document_draft>บันทึกข้อความ\n\nเรื่อง ฉบับปรับปรุง</document_draft>\n<document_review>ตรวจวันที่</document_review>'
+        : undefined,
+    );
+    const next = await ask('แก้ไขร่างเดิมให้กระชับ');
+    assert.match(next.answer ?? '', /<document_draft>[\s\S]*ฉบับปรับปรุง/);
+    const prompt = provider.requests.at(-1)!.prompt;
+    assert.match(prompt, /SyntheticOrchid/);
+    assert.match(prompt, /<current_draft>[\s\S]*ขอใช้ห้องประชุม/);
+    await manager.stop('alice', w.id);
+    const replies = (await manager.messages('alice', w.id, sessionId)).filter((m) => m.draftSummary);
+    assert.deepEqual(
+      replies.map((m) => m.text),
+      [first.answer, next.answer],
+    );
+  });
+});
+
 test('a drafting page’s document is drafted, kept with its conversation and saved only on the latest revision', async () => {
   await withWorkspaces(async (manager, _provider) => {
     const w = await manager.create('alice', { name: 'A' });

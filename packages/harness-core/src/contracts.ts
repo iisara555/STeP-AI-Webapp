@@ -121,6 +121,7 @@ export interface SourceRef {
   kind: 'organization' | 'document' | 'google';
 }
 export interface ChatMessage {
+  draftSummary?: boolean;
   id: string;
   role: 'user' | 'assistant' | 'status';
   body: string;

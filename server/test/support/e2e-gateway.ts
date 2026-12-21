@@ -237,6 +237,15 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (params.documentTool && params.text.includes('__E2E_FORMAT__')) {
+              const body = params.text.split('__E2E_FORMAT__')[1].trim();
+              const answer =
+                '<document_draft>\n' +
+                body +
+                '\n</document_draft>\n<document_review>ReviewOnly</document_review>';
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             if (params.documentTool === 'memo' && params.text.includes('__E2E_CHAT_MEMO__')) {
               const answer = [
                 '<document_draft>',

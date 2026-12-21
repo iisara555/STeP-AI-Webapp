@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-21 · Revisions, source continuity and official document formatting
+
+- Include the Workspace image-reference changes from #248. The pinned runtime retains a single pending proposal. Detect replacements by ID, associate the latest proposal with its own summary, and preserve earlier replies inside the same private conversation before another run. An old summary whose text was already discarded cannot reconstruct the original document.
+- Resume edits through Desktop's document task with conversation context, including previously mentioned uploads. New untouched proposals can replace other untouched proposals. Local edits and pending saves are protected. Never treat a legacy summary as an editable document.
+- Normalize Markdown field labels and memo number/date lines for chat, editor, preview and Word. Preserve saved rich content. Show nonblocking missing-field checks for correspondence and minutes. Carry the selected subtype into the page and export so official announcements, orders and certificates can use a centered Garuda. TOR and project work use their own presets and require review against the applicable agency template.
+- Browser tests exercise exports of ten synthetic examples across six document tools, including a second proposal in one conversation. Local checks cover multi-turn history, image reads and ownership, rich drafts and Word rendering. Windows has existing line-ending, filesystem-mode, native process and runtime test failures. Require full Linux CI including isolation. No production account, model quality or institutional approval is implied.
+
 ## 2026-12-21 · Document drafts in the chat transcript
 
 - Chat displays each document proposal in its own formatted block with a separate review below. The workbench opens on demand for editing, page preview and export. A new proposal still stages an editable draft without replacing unsaved edits.

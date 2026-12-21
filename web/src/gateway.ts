@@ -217,6 +217,7 @@ type GatewayDraft = {
   text: string;
   revision: number;
   documentTool?: string;
+  documentVariant?: string;
   document?: Conversation['draft_document'];
   versions?: Conversation['draft_versions'];
 };
@@ -628,6 +629,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   async function messages(workspaceId: string, sessionId: string): Promise<ChatMessage[]> {
     const rows = await request<
       {
+        draftSummary?: boolean;
         role: 'user' | 'assistant';
         text: string;
         at?: string;
@@ -641,6 +643,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       id: `${sessionId}:${m.index ?? position}`,
       role: m.role,
       body: m.text,
+      ...(m.draftSummary && { draftSummary: true }),
       sources: [],
       created_at: m.at ?? '',
       ...(typeof m.index === 'number' ? { index: m.index } : {}),
@@ -880,6 +883,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 } satisfies Conversation,
                 messages: rows,
                 documentTool: draft.documentTool,
+                documentVariant: draft.documentVariant,
                 // A reopened drafting task keeps its document tool; the Workspace remembers it with the draft.
                 runs: await Promise.all(
                   mine.map(async (run) => ({

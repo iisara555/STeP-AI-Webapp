@@ -3,6 +3,7 @@ import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harn
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { officialDraft } from './official-draft.ts';
 import { extractUserMessageImages } from './chat-images.ts';
 import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
@@ -23,7 +24,8 @@ export const documentParts = (body: string, tool?: DocumentToolId) => {
       /(<document_draft>)[ \t]*\r?\n[ \t]*(```|~~~)(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\2[ \t]*\r?\n[ \t]*(<\/document_draft>)/i,
       '$1\n$3\n$4',
     );
-    return parseDocumentOutput(unwrapped, tool || 'tor');
+    const parts = parseDocumentOutput(unwrapped, tool || 'tor');
+    return { ...parts, draft: officialDraft(parts.draft, tool) };
   } catch {
     return null;
   }
@@ -235,18 +237,20 @@ export const ChatTranscript = memo(function ChatTranscript({
                 >
                   {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
                 </button>
-                <button
-                  className="message-open"
-                  title="เปิดในผลงาน"
-                  onClick={() => onOpenDraft({ text: m.body })}
-                >
-                  <FileText size={15} />
-                  เปิดในผลงาน
-                </button>
+                {!m.draftSummary && (
+                  <button
+                    className="message-open"
+                    title="เปิดในผลงาน"
+                    onClick={() => onOpenDraft({ text: m.body })}
+                  >
+                    <FileText size={15} />
+                    เปิดในผลงาน
+                  </button>
+                )}
               </>
             )}
             <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
-              {typeof m.index === 'number' && (
+              {!m.draftSummary && typeof m.index === 'number' && (
                 <>
                   <button
                     className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}

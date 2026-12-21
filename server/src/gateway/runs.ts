@@ -219,6 +219,7 @@ export class RunService {
           skill: input.skill,
           ...(input.personalSkill ? { personalSkill: input.personalSkill } : {}),
           documentTool: input.documentTool,
+          ...(input.sourceText ? { sourceText: input.sourceText } : {}),
           ...(input.documentVariant ? { documentVariant: input.documentVariant } : {}),
           memories: input.memories,
           preferences: input.preferences,
