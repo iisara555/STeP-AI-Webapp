@@ -8,7 +8,7 @@ import {
 // port, IPC channel, Docker socket or SQLite file is ever exposed. Every route but /healthz needs an invited
 // identity, and a Workspace or run is found only under its owner.
 import { createHash, randomUUID } from 'node:crypto';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
@@ -388,6 +388,7 @@ const STATUS: Record<string, number> = {
   QUOTA_ACTIVE_RUNS: 429,
   QUOTA_DAILY_RUNS: 429,
   RUNTIME_CAPACITY: 503,
+  GATEWAY_DRAINING: 503,
   PROVIDER_NOT_CONNECTED: 503,
   AUTH_KEYS_UNAVAILABLE: 503,
   KNOWLEDGE_NOT_FOUND: 404,
@@ -440,7 +441,9 @@ const WS = '(ws_[0-9a-f]{32})';
 const TASK = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 const RUN = '(run_[0-9a-f]{32})';
 
-export function createGateway(options: GatewayOptions) {
+export type GatewayServer = Server & { beginDrain(): void; closeStreams(): void };
+
+export function createGateway(options: GatewayOptions): GatewayServer {
   const {
     manager,
     runs,
@@ -477,6 +480,18 @@ export function createGateway(options: GatewayOptions) {
   } = options;
   const admins = options.admins ?? new Set<string>();
   const activeStreams = new Map<string, Set<() => void>>();
+  let draining = false;
+  const isDraining = () => draining || runs.isDraining();
+  const beginDrain = () => {
+    draining = true;
+    runs.beginDrain();
+  };
+  const closeStreams = () => {
+    for (const set of [...activeStreams.values()]) {
+      for (const close of [...set]) close();
+    }
+    activeStreams.clear();
+  };
   const knownUserIdsByEmail = new Map<string, Set<string>>();
   const knownEmailByUserId = new Map<string, string>();
   const trackIdentity = (who: Pick<Identity, 'userId' | 'email'>) => {
@@ -3165,7 +3180,7 @@ export function createGateway(options: GatewayOptions) {
     ],
   ];
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -3173,7 +3188,13 @@ export function createGateway(options: GatewayOptions) {
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const url = new URL(req.url ?? '/', 'http://gateway');
     try {
-      if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { ok: true });
+      if (req.method === 'GET' && url.pathname === '/healthz') {
+        if (isDraining()) {
+          res.setHeader('Retry-After', '5');
+          return send(res, 503, { ok: false, draining: true });
+        }
+        return send(res, 200, { ok: true });
+      }
       // Google sends the person's browser back here from its consent page: no credential comes with it, so the
       // one-time state ties it to who started. Either way the browser goes back to the app's Google settings.
       if (req.method === 'GET' && url.pathname === '/api/google/callback') {
@@ -3319,6 +3340,7 @@ export function createGateway(options: GatewayOptions) {
     } catch (error) {
       const code =
         error instanceof WorkspaceError || error instanceof GatewayError ? error.code : codeOf(error);
+      if (code === 'GATEWAY_DRAINING') res.setHeader('Retry-After', '5');
       if (!res.headersSent) send(res, STATUS[code] ?? (code === 'RUN_FAILED' ? 500 : 502), { code });
       else res.end();
     }
@@ -3337,6 +3359,7 @@ export function createGateway(options: GatewayOptions) {
   ) {
     const after = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new WorkspaceError('INVALID_INPUT');
+    if (isDraining() && runs.stats().active === 0) throw new GatewayError('GATEWAY_DRAINING');
     const currentStreams = activeSsePerUser.get(who.userId) ?? 0;
     if (currentStreams >= MAX_SSE_PER_USER) throw new GatewayError('RATE_LIMITED');
     activeSsePerUser.set(who.userId, currentStreams + 1);
@@ -3385,6 +3408,7 @@ export function createGateway(options: GatewayOptions) {
       if (streams && !streams.size && activeStreams.get(who.userId) === streams) {
         activeStreams.delete(who.userId);
       }
+      if (isDraining() && !res.writableEnded && !res.destroyed) res.write('retry: 2000\n\n');
       if (!res.writableEnded) res.end();
     };
     const heartbeat = setInterval(() => {
@@ -3408,6 +3432,8 @@ export function createGateway(options: GatewayOptions) {
     streams.add(closeStream);
     res.on('close', closeStream);
   }
+
+  return Object.assign(server, { beginDrain, closeStreams }) as GatewayServer;
 }
 
 function isLoopback(address: string) {

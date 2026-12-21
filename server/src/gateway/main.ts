@@ -577,22 +577,48 @@ const assistantSweep = assistant ? setInterval(checkAssistant, 60_000) : undefin
 checkAssistant();
 const host = process.env.STEP_GATEWAY_HOST ?? '127.0.0.1';
 const port = number('STEP_GATEWAY_PORT', 8787);
+const drainTimeoutMs = number('STEP_DRAIN_TIMEOUT_MS', 45_000);
 server.listen(port, host, () => console.log(`STeP Gateway: http://${host}:${port}`));
 
+let shuttingDown = false;
 const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   clearInterval(sweep);
   clearInterval(assistantSweep);
-  server.close();
-  void schedules
-    .stop()
-    .then(() => manager.shutdown())
-    .finally(() => {
+  server.beginDrain();
+  console.log(`gateway draining (activeRuns=${runs.stats().active} busyRuntimes=${manager.stats().busy})`);
+  void (async () => {
+    try {
+      await schedules.stop();
+      const deadline = Date.now() + drainTimeoutMs;
+      await runs.waitForIdle(drainTimeoutMs);
+      while (manager.stats().busy > 0 && Date.now() < deadline) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      server.closeStreams();
+      await new Promise<void>((done) => {
+        const force = setTimeout(() => {
+          server.closeAllConnections();
+          done();
+        }, 5_000);
+        force.unref?.();
+        server.close(() => {
+          clearTimeout(force);
+          done();
+        });
+        server.closeIdleConnections();
+      });
+      await manager.shutdown();
+    } finally {
       sessionStore.close();
       quotaStore.close();
       runStore.close();
       feedbackStore.close();
+      console.log('gateway drained');
       process.exit(0);
-    });
+    }
+  })();
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

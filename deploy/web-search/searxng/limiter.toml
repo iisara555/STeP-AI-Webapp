@@ -1,0 +1,1 @@
+# Bot limiter is disabled in settings.yml because SearXNG listens on loopback only behind the authenticated web-search front.

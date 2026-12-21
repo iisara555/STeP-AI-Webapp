@@ -3,6 +3,7 @@ use_default_settings: true
 general:
   instance_name: 'step-search'
   enable_metrics: false
+  contact_url: 'https://step.cmu.ac.th'
 search:
   safe_search: 1
   autocomplete: ''
@@ -20,3 +21,8 @@ server:
 outgoing:
   request_timeout: 4.0
   max_request_timeout: 8.0
+engines:
+  - name: ahmia
+    disabled: true
+  - name: torch
+    disabled: true

@@ -17,6 +17,7 @@ Environment=STEP_REQUIRE_RUNTIME_SANDBOX=1
 ExecStart=%h/.local/node-v24/bin/node --import tsx --import ./server/src/register.mjs server/src/gateway/main.ts
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=60
 NoNewPrivileges=yes
 UMask=0077
 PrivateTmp=yes

@@ -19,5 +19,5 @@ deploy/gateway-host/deploy.sh --rollback           # กลับไป commit �
 ```
 
 ไม่ทำให้: แก้ `gateway-host.env` / `.env` / compose, recreate container ถอดเสียง (สคริปต์เตือนเมื่อโค้ดถอดเสียงเปลี่ยน), รีโหลด nginx
-การรอ `busy=0` ยังไม่กันคำขอใหม่ที่เข้ามาในช่วงไม่กี่วินาทีระหว่าง restart ส่วนนั้นต้องมี drain ใน Gateway (แผนระยะ 2.3)
+ระหว่าง restart `step-gateway` รองรับ graceful drain เมื่อได้รับ `SIGTERM`: `/healthz` จะตอบ `503` (`Retry-After: 5`), ปฏิเสธคำขอเริ่มงานใหม่ด้วย `503 GATEWAY_DRAINING` (`Retry-After: 5`) โดยไม่หักโควตา, รอให้งานที่กำลังทำเสร็จภายใน `STEP_DRAIN_TIMEOUT_MS` (ค่าเริ่มต้น 45 วินาที ภายใน `TimeoutStopSec=60`), ปิด SSE stream พร้อมส่ง `retry: 2000`, แล้วจึงปิด HTTP connection และ SQLite อย่างสะอาด
 การ deploy บน production ยังต้องให้เจ้าของพิมพ์อนุมัติทุกครั้งเหมือนเดิม

@@ -108,6 +108,8 @@ export class RunService {
   /** Gateway-owned human approvals (e.g. external Google writes), never controllable by a runtime. */
   private readonly hostApprovals = new Map<string, PendingHostApproval>();
   private onNotify?: (userId: string, kind: 'run-complete' | 'approval-needed') => void;
+  private draining = false;
+  private readonly idleWaiters = new Set<() => void>();
   private today = {
     day: '',
     started: 0,
@@ -137,6 +139,34 @@ export class RunService {
     return this.quotasFor ? this.quotasFor(actor, email) : this.quotas;
   }
 
+  beginDrain() {
+    this.draining = true;
+  }
+
+  isDraining() {
+    return this.draining;
+  }
+
+  waitForIdle(timeoutMs: number): Promise<boolean> {
+    if (this.active.size === 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.idleWaiters.delete(wake);
+        resolve(this.active.size === 0);
+      };
+      const wake = () => {
+        if (this.active.size === 0) done();
+      };
+      const timer = setTimeout(done, Math.max(0, timeoutMs));
+      timer.unref?.();
+      this.idleWaiters.add(wake);
+    });
+  }
+
   async start(
     actor: string,
     workspaceId: string,
@@ -162,6 +192,7 @@ export class RunService {
       | 'allowWeb'
     > & { actorEmail?: string },
   ): Promise<Run> {
+    if (this.draining) throw new GatewayError('GATEWAY_DRAINING');
     await this.manager.get(actor, workspaceId);
     const limits = this.limitsFor(actor, input.actorEmail);
     if (this.activeCount(actor) >= limits.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
@@ -178,6 +209,7 @@ export class RunService {
     const key = this.sessionKey(actor, workspaceId, sessionId);
     if (this.active.has(key)) throw new GatewayError('RUN_ALREADY_ACTIVE');
     // Checked again after the awaits above, so two requests at once cannot both pass the limit.
+    if (this.draining) throw new GatewayError('GATEWAY_DRAINING');
     if (this.activeCount(actor) >= limits.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
     // Counted at once with the check, with no await before the run is recorded, so nothing needs giving back.
     if (this.quotaStore) {
@@ -249,6 +281,7 @@ export class RunService {
    * limit as chat; QUOTA_DAILY_RUNS when none is left.
    */
   reserveDaily(actor: string, email?: string) {
+    if (this.draining) throw new GatewayError('GATEWAY_DRAINING');
     const limits = this.limitsFor(actor, email);
     const day = this.day();
     if (this.quotaStore) {
@@ -553,6 +586,9 @@ export class RunService {
       this.onNotify?.(run.ownerId, 'run-complete');
     }
     this.prune();
+    if (this.active.size === 0 && this.idleWaiters.size > 0) {
+      for (const wake of [...this.idleWaiters]) wake();
+    }
   }
 
   private async feed(actor: string, workspaceId: string) {

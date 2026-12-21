@@ -166,6 +166,12 @@ export function errorView(code: string): ErrorView {
       action: 'ลองอีกครั้ง',
       retry: true,
     },
+    GATEWAY_DRAINING: {
+      title: 'ระบบกำลังอัปเดตสักครู่',
+      detail: 'รอไม่กี่วินาทีแล้วส่งคำขอใหม่อีกครั้ง งานที่ส่งไว้ก่อนหน้าไม่สูญหาย',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
     HARNESS_INCOMPLETE: {
       title: 'Skill หรือเอกสารประกอบยังไม่พร้อม',
       detail:
