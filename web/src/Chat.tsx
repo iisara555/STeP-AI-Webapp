@@ -145,7 +145,13 @@ type Plan = {
   profile?: boolean;
 };
 /** A Workspace file already uploaded for the request; a photo or PDF keeps its File so its pictures can go too. */
-export type PreparedAttachment = { id: string; name: string; file?: File; audio?: boolean };
+export type PreparedAttachment = {
+  id: string;
+  name: string;
+  file?: File;
+  audio?: boolean;
+  reference?: string;
+};
 /** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
@@ -381,7 +387,7 @@ export function Chat({
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
     [attached, setAttached] = useState<
-      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string }[]
+      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string; reference?: string }[]
     >([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -967,6 +973,7 @@ export function Chat({
               {
                 id: doc.id,
                 name: fileName,
+                ...(isImageFileName(fileName) && doc.file_reference ? { reference: doc.file_reference } : {}),
                 ...(mayCarryPictures(file.name) ? { file } : {}),
                 ...(previewUrl ? { previewUrl } : {}),
               },
@@ -988,7 +995,7 @@ export function Chat({
   const request = (base = text) => {
     if (!attached.length) return base;
     const trimmed = base.trim();
-    const list = attached.map((f) => f.name).join(', ');
+    const list = attached.map((f) => f.reference || f.name).join(', ');
     return trimmed ? `${trimmed}\n\nไฟล์แนบ: ${list}` : `ไฟล์แนบ: ${list}`;
   };
   const visibleDocs = data.documents.filter(

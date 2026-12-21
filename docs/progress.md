@@ -7,6 +7,14 @@
 - Synthetic browser coverage checks Thai field line breaks, headings, lists and tables in chat, copying, opening the editor, ordinary follow-up answers and official Word layout after reload on desktop and mobile.
 - Local type checks, build, database tests (29/29) and focused unit tests (11/11) passed. The Windows checkout encounters line-ending, POSIX and runtime failures in the full suites. Linux CI must pass before merging. Live AI and deployment were outside local validation.
 
+## 2026-12-21 · Keep source images available across chat turns
+
+- Timestamp-like image filenames could be masked as personal identifiers in chat history. The original file retained its real name, but the tool inventory omitted it and the chat image validator rejected the masked name. A later revision could therefore lose the source reference and its preview.
+- Gateway uploads and file lists now provide stable opaque references. Image attachments carry those references into the conversation, including attachments handed off from document forms. Workspace tools advertise privacy-safe references and resolve both them and unique legacy masked names inside the current Workspace. Instructions explicitly keep earlier attachments available for follow-up reads.
+- Sent image thumbnails open an in-chat lightbox. Reloaded conversations resolve images from their own Workspace, including legacy masked names and copy suffixes such as `(2)`. Missing or ambiguous matches never select another file. Downloads keep the original filename.
+- Existing ownership, real-path, symlink, hardlink, size and content-privacy checks remain enforced after reference resolution. No document content, credentials or real employee images are included in tests.
+- Synthetic local validation: image parsing/reading tests 13/13, including a two-turn engine run through the real privacy gate; desktop/mobile browser image flows 8/8; Gateway host tests and upload-isolation checks passed. Full `check`, build, database tests (29/29) and engine-pin verification passed. The broader Windows suites encounter existing POSIX/bash, permission, native-process and SQLite cleanup failures; the full engine attempt was stopped after native-process failures and a stalled worker. Linux CI is required before readiness. Live AI reading and production acceptance remain separate checks.
+
 ## 2026-12-21 · Word layout for drafts started in chat
 
 - Natural chat drafting requests now use the pinned Desktop `requestedDocumentTool` rules before starting a run. Memo, letter, TOR, minutes, project and other supported drafts carry the same document mode as the corresponding form; questions, partial requests, cancellation and non-document work remain ordinary chat.

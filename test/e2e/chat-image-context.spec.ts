@@ -1,0 +1,123 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const APP = 'http://127.0.0.1:5175';
+const GATEWAY = 'http://127.0.0.1:8799';
+const headers = { Origin: APP, 'X-Step-Request': '1' };
+const IMAGE_NAME = 'messageImage_1234567890123 (2).png';
+const REFERENCE = /^workspace-file-(?:h[a-f0-9]{8}-){3}h[a-f0-9]{8}\.png$/;
+
+async function sourceImage(page: Page) {
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 100;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 160, 100);
+    ctx.fillStyle = '#000';
+    ctx.fillText('SYNTHETIC SOURCE', 12, 50);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  return Buffer.from(data, 'base64');
+}
+
+async function signIn(page: Page) {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const credential = `${part({ alg: 'RS256' })}.${part({ sub: 'e2e-employee', email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+  expect(
+    (await page.request.post(GATEWAY + '/api/auth/session', { headers, data: { credential } })).ok(),
+  ).toBe(true);
+  await page.goto(APP);
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
+}
+
+async function reopen(page: Page, title: string, isMobile: boolean) {
+  await page.reload();
+  if (isMobile) await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).click();
+  await page
+    .getByRole('button', { name: new RegExp('^' + title) })
+    .first()
+    .click();
+}
+
+test('an uploaded source image previews in chat and keeps its safe reference over a follow-up and reload', async ({
+  page,
+  isMobile,
+}, info) => {
+  await signIn(page);
+  const uploaded = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/files'),
+  );
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'แนบไฟล์', exact: true }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: IMAGE_NAME,
+    mimeType: 'image/png',
+    buffer: await sourceImage(page),
+  });
+  const stored = await (await uploaded).json();
+  expect(stored.reference).toMatch(REFERENCE);
+  const title = `ต้นเรื่องภาพใหม่ ${info.project.name}`;
+  await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(title);
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
+  const first = (await sent).postDataJSON();
+  expect(first.text).toContain(stored.reference);
+  expect(first.text).not.toContain('1234567890123');
+  expect(first.images).toHaveLength(1);
+  const image = page.locator('.message.user .workspace-image-card img');
+  await expect(image).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'ขยายภาพ ภาพที่แนบ', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'ภาพที่แนบ', exact: true });
+  await expect(modal.locator('img')).toBeVisible();
+  await modal.getByRole('button', { name: 'ปิด', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 15000 });
+  const next = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
+  await page
+    .getByRole('textbox', { name: 'ข้อความถึง AI' })
+    .fill('rewrite อีกรอบให้ถูก format โดยใช้ภาพต้นเรื่องเดิม');
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
+  expect((await next).postDataJSON().sessionId).toBe(first.sessionId);
+  await expect(page.locator('.message.assistant')).toHaveCount(2, { timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 15000 });
+  await reopen(page, title, isMobile);
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('.message.user').last()).toContainText('rewrite อีกรอบ');
+});
+
+test('a historical masked attachment name resolves its stored image after reload', async ({
+  page,
+  isMobile,
+}, info) => {
+  await signIn(page);
+  const home = (await (await page.request.get(GATEWAY + '/api/workspaces')).json()).find(
+    (w: { name: string }) => w.name === 'งานของฉัน',
+  );
+  const root = `${GATEWAY}/api/workspaces/${home.id}`;
+  const uploaded = await page.request.post(root + '/files?name=' + encodeURIComponent(IMAGE_NAME), {
+    headers: { ...headers, 'Content-Type': 'application/octet-stream' },
+    data: await sourceImage(page),
+  });
+  expect(uploaded.ok()).toBe(true);
+  const stored = await uploaded.json();
+  const title = `ต้นเรื่องภาพเก่า ${info.project.name}`;
+  const body = title + '\n\nไฟล์แนบ: ' + stored.name.replace('1234567890123', '[หมายเลขบัตรถูกปิดบัง]');
+  const started = await page.request.post(root + '/runs', { headers, data: { text: body } });
+  expect(started.ok()).toBe(true);
+  const run = await started.json();
+  await expect
+    .poll(async () => (await (await page.request.get(root + '/runs/' + run.id)).json()).status, {
+      timeout: 15000,
+    })
+    .toBe('done');
+  await reopen(page, title, isMobile);
+  const image = page.locator('.message.user .workspace-image-card img');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.locator('.message.user .workspace-image-trigger').click();
+  await expect(page.getByRole('dialog').locator('img')).toBeVisible();
+});
