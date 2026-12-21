@@ -4095,14 +4095,52 @@ summary {
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
-/* A document answer: the draft sits in the pane, the review stays in the conversation, as on Desktop. */
-.draft-staged {
+.chat-draft {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  min-width: 0;
+}
+.chat-draft-header,
+.chat-draft-header strong,
+.chat-draft-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-xs);
+  gap: var(--space-2);
+}
+.chat-draft-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  font-size: var(--text-sm);
+}
+.chat-draft-header strong svg {
   color: var(--accent-ink);
+}
+.chat-draft-actions {
+  flex-wrap: wrap;
+}
+.chat-draft-actions button {
+  gap: var(--space-1-5);
+  padding: var(--pad-control-sm);
+  font-size: var(--text-xs);
+}
+.chat-draft-content {
+  padding: var(--space-4);
+}
+.chat-draft-content .rich-text p {
+  white-space: pre-line;
+}
+.chat-draft-review {
+  margin-top: var(--space-3);
+}
+.chat-draft-review > strong {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
 }
 .document-skill-info {
   margin: 0 0 var(--space-3-5);

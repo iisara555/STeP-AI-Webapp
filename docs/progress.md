@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-21 · Document drafts in the chat transcript
+
+- Chat displays each document proposal in its own formatted block with a separate review below. The workbench opens on demand for editing, page preview and export. A new proposal still stages an editable draft without replacing unsaved edits.
+- Whole-draft Markdown fences are unwrapped before rendering, copying or editing. Copy includes the draft's Markdown only, with no review or response delimiters.
+- Synthetic browser coverage checks Thai field line breaks, headings, lists and tables in chat, copying, opening the editor, ordinary follow-up answers and official Word layout after reload on desktop and mobile.
+- Local type checks, build, database tests (29/29) and focused unit tests (11/11) passed. The Windows checkout encounters line-ending, POSIX and runtime failures in the full suites. Linux CI must pass before merging. Live AI and deployment were outside local validation.
+
 ## 2026-12-21 · Word layout for drafts started in chat
 
 - Natural chat drafting requests now use the pinned Desktop `requestedDocumentTool` rules before starting a run. Memo, letter, TOR, minutes, project and other supported drafts carry the same document mode as the corresponding form; questions, partial requests, cancellation and non-document work remain ordinary chat.

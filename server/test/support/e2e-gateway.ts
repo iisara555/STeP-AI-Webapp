@@ -237,6 +237,32 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (params.documentTool === 'memo' && params.text.includes('__E2E_CHAT_MEMO__')) {
+              const answer = [
+                '<document_draft>',
+                '```markdown',
+                '# บันทึกข้อความ',
+                '',
+                'ส่วนราชการ หน่วยงานสังเคราะห์',
+                'เรื่อง กิจกรรมสังเคราะห์',
+                '',
+                'ขอเสนอ **รายการสังเคราะห์** เพื่อพิจารณา',
+                '',
+                '- ตรวจสอบอุปกรณ์',
+                '- จัดเตรียมสถานที่',
+                '',
+                '| รายการ | จำนวน |',
+                '| --- | --- |',
+                '| อุปกรณ์สังเคราะห์ | 10 |',
+                '```',
+                '</document_draft>',
+                '<document_review>',
+                'ยืนยันผู้รับผิดชอบกิจกรรม',
+                '</document_review>',
+              ].join('\n');
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             // An approved plan the AI could not finish in one request (phase 4 of the long-chat plan), then carried on
             // with "ทำต่อตามแผน" (continuePlan): no new message, the checklist follows the plan events.
             if (params.workflow === 'plan') {
