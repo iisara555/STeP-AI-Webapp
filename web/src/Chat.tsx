@@ -84,6 +84,7 @@ import {
 } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
+import { chatDocumentTool, requestedChatDocumentTool } from './chat-document-tool.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { useStaffGuide } from './staff-guide.tsx';
 import { LiveMascotStage } from './pure-mascot.tsx';
@@ -365,7 +366,7 @@ export function Chat({
     [fixing, setFixing] = useState<ChatMessage | null>(null),
     [fixNote, setFixNote] = useState('');
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
-    isDocumentTool(initialToolCandidate) ? initialToolCandidate : undefined,
+    chatDocumentTool(initialToolCandidate, initialCached?.messages ?? []),
   );
   // The document form's kind until the first draft run carries it (Desktop sends documentVariant with that run).
   const [documentVariant, setDocumentVariant] = useState<string | undefined>();
@@ -614,7 +615,7 @@ export function Chat({
         preparedTool ||
         result.documentTool ||
         result.runs.find((entry) => entry.document_tool)?.document_tool;
-      const selected = isDocumentTool(tool) ? tool : undefined;
+      const selected = chatDocumentTool(tool, result.messages);
       setDocumentTool(selected);
       setRun(
         result.runs.find((entry) => ['queued', 'running', 'waiting_approval'].includes(entry.status)) ||
@@ -757,8 +758,15 @@ export function Chat({
                 : current,
             );
             // As on Desktop, a fresh document answer is staged in the draft pane for review; saving stays manual.
+            const tool = chatDocumentTool(
+              result.documentTool ||
+                result.runs.find((entry) => entry.document_tool)?.document_tool ||
+                documentTool,
+              result.messages,
+            );
+            setDocumentTool(tool);
             const answer = [...result.messages].reverse().find((m) => m.role === 'assistant');
-            const staged = documentTool && answer ? documentParts(answer.body, documentTool) : null;
+            const staged = tool && answer ? documentParts(answer.body, tool) : null;
             if (staged?.draft && !draftDirty(drafts.get(result.session))) {
               setDraft(staged.draft);
               setDraftOpen(true);
@@ -1116,8 +1124,12 @@ export function Chat({
   ) => {
     if (!id) return;
     const generation = navigation.current;
-    const turnTool = turnDocumentTool(tool, message, hasAnswer);
-    // Only the form's first draft carries its kind; the engine keeps it on the conversation after that.
+    const turnTool = turnDocumentTool(
+      tool || requestedChatDocumentTool(message, messages),
+      message,
+      hasAnswer,
+    );
+    // The first drafting turn carries its kind; the engine keeps it on the conversation after that.
     const variant = turnTool && !hasAnswer ? documentVariant : undefined;
     setBusy(true);
     try {
@@ -1140,6 +1152,7 @@ export function Chat({
         ...(cloud && !continuePlan && workflow ? { workflow } : {}),
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
+      if (turnTool) setDocumentTool(turnTool);
       if (variant) setDocumentVariant(undefined);
       if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
