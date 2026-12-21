@@ -212,7 +212,7 @@ type GatewayRun = {
   startedAt: string;
 };
 type Finished = { answer?: string; sources: string[] };
-type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string };
+type GatewayFile = { name: string; bytes: number; modifiedAt: string; mime: string; reference?: string };
 type GatewayDraft = {
   text: string;
   revision: number;
@@ -447,6 +447,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       source_kind: 'upload',
       drive_file_id: null,
       object_path: id,
+      ...(file.reference ? { file_reference: file.reference } : {}),
       status: 'ready',
       error_code: null,
       created_at: file.modifiedAt,
