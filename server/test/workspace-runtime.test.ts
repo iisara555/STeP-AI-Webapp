@@ -526,6 +526,16 @@ test('overlapping updates of one Workspace record do not fail each other', async
     };
     // The Gateway touches a Workspace from several requests at once (a run finishing while the chat reads it).
     await Promise.all(Array.from({ length: 25 }, () => saveRecord(dataRoot, { ...record })));
+    // Reopening a chat reads messages, the draft and the workspace list while
+    // the last-active timestamp is being flushed on the same record.
+    for (let i = 0; i < 10; i++) {
+      await Promise.all([
+        saveRecord(dataRoot, { ...record }),
+        ...Array.from({ length: 8 }, async () => {
+          assert.equal((await manager.get('alice', w.id)).name, record.name);
+        }),
+      ]);
+    }
     assert.equal((await manager.get('alice', w.id)).name, 'พร้อมกัน');
   });
 });
