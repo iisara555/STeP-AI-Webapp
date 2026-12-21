@@ -632,3 +632,82 @@ test('Phase 3: Closed-Loop Mute Rules & Cross-Run Follow-up Tracker enforce user
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('Phase 2: meeting-auto-prep preserves this binding on GoogleService.readMeeting', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-class-google-'));
+  const now = { value: Date.parse('2026-11-30T13:20:00+07:00') };
+  const audit: AuditEntry[] = [];
+
+  class ClassGoogleStub {
+    private readonly details: Record<string, unknown> = {
+      'm-class-1': {
+        id: 'm-class-1',
+        summary: 'ประชุมติดตามงานวิจัย',
+        description: '<p>วาระ: ทบทวนความก้าวหน้า</p>ตัดสินใจ: อนุมัติแผนไตรมาสหน้า<br>เตรียม: สรุปงบคงเหลือ',
+        location: 'ห้องประชุม 201',
+        start: { dateTime: '2026-11-30T14:00:00+07:00' },
+        end: { dateTime: '2026-11-30T15:00:00+07:00' },
+      },
+    };
+    readonly meetingReads: string[] = [];
+
+    async connection(userId: string) {
+      if (userId !== 'alice') return null;
+      return {
+        email: 'alice@step.example',
+        services: ['calendar-read'] as 'calendar-read'[],
+        connectedAt: '2026-11-30T00:00:00.000Z',
+        activeReadGeneration: 'grant-class-1',
+      };
+    }
+
+    async read(_userId: string, req: { operation: string }) {
+      if (req.operation === 'calendar.events') {
+        return {
+          items: [
+            {
+              id: 'm-class-1',
+              summary: 'ประชุมติดตามงานวิจัย',
+              start: { dateTime: '2026-11-30T14:00:00+07:00' },
+              end: { dateTime: '2026-11-30T15:00:00+07:00' },
+            },
+          ],
+        };
+      }
+      return {};
+    }
+
+    private lookupMeeting(eventId: string) {
+      this.meetingReads.push(eventId);
+      return this.details[eventId] ?? {};
+    }
+
+    async readMeeting(_userId: string, eventId: string) {
+      return this.lookupMeeting(eventId);
+    }
+  }
+
+  const google = new ClassGoogleStub();
+  const active = new ActiveAssistant({
+    dataRoot,
+    google,
+    invited: async () => true,
+    audit: (e) => audit.push(e),
+    now: () => now.value,
+  });
+  try {
+    await active.setEnabled('alice', 'alice@step.example', true, { 'meeting-auto-prep': true });
+    await active.sweep();
+
+    assert.deepEqual(google.meetingReads, ['m-class-1']);
+    const prep = (await active.state('alice', 'alice@step.example')).suggestions.find(
+      (s) => s.kind === 'meeting-prep',
+    );
+    assert.ok(prep?.preparedPack);
+    assert.match(prep.preparedPack.topic ?? '', /ทบทวนความก้าวหน้า/);
+    assert.ok(audit.some((e) => e.action === 'assistant.meeting-prep' && e.outcome === 'prepared'));
+    assert.ok(!audit.some((e) => e.action === 'assistant.meeting-prep' && e.outcome === 'failed'));
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

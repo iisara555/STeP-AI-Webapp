@@ -10,6 +10,7 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { evaluatePrivacyGate } from '../../../harness/src/modules/privacy/index.js';
 import { decodeBase64Image } from '../image-magic.ts';
@@ -2176,15 +2177,20 @@ export function createGateway(options: GatewayOptions) {
       async ({ res, who, params }) => {
         const name = fileName(params[1]);
         const file = await fileStore().open(who.userId, params[0], name);
-        res.writeHead(200, {
-          'Content-Type': file.mime,
-          'Content-Length': String(file.bytes),
-          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
-          'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'private, no-store',
-        });
-        file.stream.pipe(res);
-        await new Promise((done) => res.on('close', done));
+        try {
+          res.writeHead(200, {
+            'Content-Type': file.mime,
+            'Content-Length': String(file.bytes),
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+          });
+          await pipeline(file.stream, res);
+        } catch (error) {
+          if (!file.stream.destroyed) file.stream.destroy();
+          if (!res.headersSent) throw error;
+          if (!res.destroyed) res.destroy();
+        }
         return undefined;
       },
     ],

@@ -1633,8 +1633,7 @@ export class ActiveAssistant {
       existingSuggestions,
       nextSuggestions,
     } = input;
-    const readMeeting = this.options.google?.readMeeting;
-    if (!readMeeting) return;
+    if (typeof this.options.google?.readMeeting !== 'function') return;
     const windowMs = manual ? MANUAL_PREP_WINDOW_MS : IMMINENT_MEETING_WINDOW_MS;
     const candidates = meetingsToday
       .filter((slot) => {
@@ -1678,7 +1677,7 @@ export class ActiveAssistant {
           const active = await this.file.read(userId);
           const latestInfo = await this.grantInfo(userId, consent.email);
           if (active.consent?.id !== consent.id || latestInfo?.grant !== consent.grant) return;
-          const raw = await readMeeting(userId, googleEventId, consent.grant);
+          const raw = await this.options.google.readMeeting(userId, googleEventId, consent.grant);
           const detail = Event.extend({
             description: z.unknown().optional(),
             location: z.unknown().optional(),

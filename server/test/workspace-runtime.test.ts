@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile, symlink } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -543,4 +543,96 @@ test('A1: explicitly managed production refuses plain and unbounded sandbox runt
   );
   assert.throws(() => runtimeSandboxConfig({ STEP_REQUIRE_RUNTIME_SANDBOX: 'yes' }));
   assert.equal(runtimeSandboxConfig({}).sandbox, 'none');
+});
+
+test('concurrent IPC calls on one processDriver runtime do not emit MaxListenersExceededWarning and reject on exit', async () => {
+  const warnings: string[] = [];
+  const onWarning = (w: Error) => {
+    warnings.push(`${w.name}:${w.message}`);
+  };
+  process.on('warning', onWarning);
+  try {
+    await withManager(async (manager) => {
+      const w = await manager.create('alice', { name: 'IPC พร้อมกัน' });
+      assert.equal((await manager.start('alice', w.id)).state, 'running');
+      const results = await Promise.all(Array.from({ length: 20 }, () => manager.health('alice', w.id)));
+      assert.equal(results.length, 20);
+      for (const h of results) {
+        assert.equal(h.ok, true);
+        assert.equal(h.workspaceId, w.id);
+      }
+      assert.deepEqual(
+        warnings.filter((w) => w.includes('MaxListenersExceededWarning')),
+        [],
+      );
+    });
+
+    const dataRoot = await mkdtemp(join(tmpdir(), 'step-ipc-exit-'));
+    let markEntered!: () => void;
+    const providerEntered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const slowProvider = createHttpServer((_req, _res) => {
+      markEntered();
+      // Hold open until runtime is killed so `ask` remains pending in IPC.
+    });
+    await new Promise<void>((resolve) => slowProvider.listen(0, '127.0.0.1', resolve));
+    const providerPort = (slowProvider.address() as { port: number }).port;
+    const driver = processDriver();
+    let handle: Awaited<ReturnType<typeof driver.start>> | undefined;
+    try {
+      const dir = join(dataRoot, 'ws');
+      const filesDir = join(dir, 'files');
+      await mkdir(filesDir, { recursive: true });
+      handle = await driver.start({
+        workspaceId: 'ws_00000000000000000000000000000001',
+        ownerId: 'alice',
+        dir,
+        filesDir,
+      });
+      await handle.call('connect', {
+        baseUrl: `http://127.0.0.1:${providerPort}/v1`,
+        model: 'synthetic',
+      });
+      const conv = await handle.call('newConversation', {});
+      const askSettled = handle
+        .call('ask', {
+          sessionId: conv.sessionId,
+          text: 'ทดสอบยกเลิกเมื่อโปรเซสจบ',
+        })
+        .then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (reason: unknown) => ({ status: 'rejected' as const, reason }),
+        );
+      await providerEntered;
+      const pendingCalls = Promise.allSettled(
+        Array.from({ length: 14 }, () => handle!.call('conversations', {})),
+      );
+      if (handle.pid) process.kill(handle.pid, 'SIGKILL');
+      const askResult = await askSettled;
+      assert.equal(askResult.status, 'rejected');
+      assert.equal((askResult.reason as { code?: string })?.code, 'RUNTIME_EXITED');
+      const callResults = await pendingCalls;
+      for (const item of callResults) {
+        if (item.status === 'rejected') {
+          const codeValue = (item.reason as { code?: string })?.code;
+          assert.ok(
+            codeValue === 'RUNTIME_EXITED' || codeValue === 'RUNTIME_NOT_RUNNING',
+            `Unexpected error code: ${String(item.reason)}`,
+          );
+        }
+      }
+      assert.deepEqual(
+        warnings.filter((w) => w.includes('MaxListenersExceededWarning')),
+        [],
+      );
+    } finally {
+      await handle?.stop().catch(() => {});
+      slowProvider.closeAllConnections();
+      await new Promise<void>((resolve) => slowProvider.close(() => resolve()));
+      await rm(dataRoot, { recursive: true, force: true });
+    }
+  } finally {
+    process.off('warning', onWarning);
+  }
 });

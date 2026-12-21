@@ -252,34 +252,50 @@ export function processDriver({
       });
       await ready(child, startTimeoutMs);
       let nonce = 0;
+      const pending = new Map<number, (error?: Error, result?: unknown) => void>();
       const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
+      void exited.then(() => {
+        for (const [id, finish] of pending) {
+          pending.delete(id);
+          finish(new WorkspaceError('RUNTIME_EXITED'));
+        }
+      });
       const request = (method: string, params: unknown, timeoutMs?: number) =>
         new Promise<unknown>((done, fail) => {
+          if (!child.connected || child.exitCode !== null || child.signalCode !== null)
+            return fail(new WorkspaceError('RUNTIME_NOT_RUNNING'));
           const id = ++nonce;
-          if (!child.connected) return fail(new WorkspaceError('RUNTIME_NOT_RUNNING'));
+          let settled = false;
           const timer = timeoutMs
             ? setTimeout(() => finish(new Error('RUNTIME_CALL_TIMEOUT')), timeoutMs)
             : undefined;
-          const onMessage = (message: RuntimeReply) => {
-            if (message.type !== 'result' || message.nonce !== id) return;
-            if (message.ok) finish(undefined, message.result);
-            else finish(Object.assign(new Error(message.code), { code: message.code }));
-          };
-          const onExit = () => finish(new WorkspaceError('RUNTIME_EXITED'));
           const finish = (error?: Error, result?: unknown) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(timer);
-            child.off('message', onMessage);
-            child.off('exit', onExit);
+            pending.delete(id);
             if (error) fail(error);
             else done(result);
           };
-          child.on('message', onMessage);
-          child.once('exit', onExit);
-          child.send({ type: 'call', nonce: id, method, params } satisfies RuntimeRequest);
+          pending.set(id, finish);
+          try {
+            child.send({ type: 'call', nonce: id, method, params } satisfies RuntimeRequest, (error) => {
+              if (error) finish(new WorkspaceError('RUNTIME_NOT_RUNNING'));
+            });
+          } catch {
+            finish(new WorkspaceError('RUNTIME_NOT_RUNNING'));
+          }
         });
       const eventListeners = new Set<(event: RuntimeEvent) => void>();
       let host: HostHandler | undefined;
       child.on('message', (message: RuntimeReply) => {
+        if (message.type === 'result') {
+          const finish = pending.get(message.nonce);
+          if (!finish) return;
+          if (message.ok) finish(undefined, message.result);
+          else finish(Object.assign(new Error(message.code), { code: message.code }));
+          return;
+        }
         if (message.type === 'event') for (const listener of eventListeners) listener(message.event);
         if (message.type !== 'host' || !Number.isSafeInteger(message.nonce)) return;
         const answer = (reply: RuntimeRequest) => child.connected && child.send(reply);
