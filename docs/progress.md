@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-21 · Recheck old proposals and delayed image imports
+
+- Opening an earlier proposal now uses its own document kind and subtype, even after a different kind was requested. Saving carries a session-local message index. The runtime checks the source, retains the other replies, and resumes the saved document task on subsequent edits. Unsaved manual changes stay local.
+- Resolve referenced Workspace images when the workbench opens or receives another proposal. Convert inline images to standalone owned asset paragraphs. Delay Word/PDF export while links are unresolved, report import failures and allow retry. Keep bold dates intact on combined memo headers.
+- Added synthetic browser checks for reopening and editing an earlier memo after a letter and for an image upload that stalls, fails and is retried. Opened the resulting files in Microsoft Word to check the heading, table, manual addition and embedded image. These checks do not measure live provider quality or imply deployment.
+
 ## 2026-12-21 · Revisions, source continuity and official document formatting
 
 - Include the Workspace image-reference changes from #248. The pinned runtime retains a single pending proposal. Detect replacements by ID, associate the latest proposal with its own summary, and preserve earlier replies inside the same private conversation before another run. An old summary whose text was already discarded cannot reconstruct the original document.

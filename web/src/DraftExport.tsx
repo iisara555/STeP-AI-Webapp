@@ -122,6 +122,7 @@ const settingsOpen = () => {
 /** Desktop's export settings, file choice and the honest result of what the file contains. */
 export function DraftExport({
   missing = [],
+  unresolvedImages = false,
   draft,
   richDocument,
   loadImage,
@@ -138,6 +139,7 @@ export function DraftExport({
   draft: string;
   richDocument?: DraftNode;
   missing?: string[];
+  unresolvedImages?: boolean;
   loadImage?: DraftImageLoader;
   title: string;
   documentTool?: DocumentToolId;
@@ -165,7 +167,7 @@ export function DraftExport({
     setInfo(null);
   };
   const run = async () => {
-    if (busy || writing || !draft.trim()) return;
+    if (busy || writing || !draft.trim() || (unresolvedImages && format !== 'md')) return;
     setBusy(true);
     try {
       if (format === 'md') {
@@ -414,7 +416,7 @@ export function DraftExport({
           data-word-step="export"
           className="primary"
           title={writing ? 'รอ AI เขียนเสร็จ' : undefined}
-          disabled={busy || writing || !draft.trim()}
+          disabled={busy || writing || !draft.trim() || (unresolvedImages && format !== 'md')}
           onClick={() => void run()}
         >
           <Download size={15} />

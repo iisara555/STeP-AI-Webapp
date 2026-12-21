@@ -86,6 +86,10 @@ function scriptedDriver(): RuntimeDriver {
     title: string;
     messages: ConversationMessage[];
     draft: string;
+    sourceIndex?: number;
+    documentTool?: string;
+    documentVariant?: string;
+    images?: Map<string, string>;
     document?: DraftState['document'];
     revision: number;
     pinned?: boolean;
@@ -169,17 +173,35 @@ function scriptedDriver(): RuntimeDriver {
             else delete message.feedback;
             return { rating: params.rating };
           }
+          if (method === 'addDraftImage' || method === 'draftImage') {
+            const conversation = conversations.get(params.sessionId);
+            if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
+            const images = (conversation.images ??= new Map<string, string>());
+            if (method === 'addDraftImage') {
+              const assetId = crypto.randomUUID();
+              images.set(assetId, params.data);
+              return { assetId, widthCm: 12, alt: '' };
+            }
+            const data = images.get(params.assetId);
+            if (!data) throw new Error('DOCUMENT_IMAGE_NOT_FOUND');
+            const bytes = Buffer.from(data, 'base64');
+            return { data, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+          }
           if (method === 'draft' || method === 'saveDraft') {
             const conversation = conversations.get(params.sessionId);
             if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
             if (method === 'saveDraft') {
               if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
               conversation.draft = params.text;
+              conversation.sourceIndex = params.sourceIndex;
               conversation.document = params.document;
               conversation.revision++;
             }
             return {
               text: conversation.draft,
+              sourceIndex: conversation.sourceIndex,
+              documentTool: conversation.documentTool,
+              documentVariant: conversation.documentVariant,
               revision: conversation.revision,
               document: conversation.document,
             };
@@ -238,12 +260,21 @@ function scriptedDriver(): RuntimeDriver {
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
             if (params.documentTool && params.text.includes('__E2E_FORMAT__')) {
+              conversation.documentTool = params.documentTool;
+              conversation.documentVariant = params.documentVariant;
               const body = params.text.split('__E2E_FORMAT__')[1].trim();
               const answer =
                 '<document_draft>\n' +
                 body +
                 '\n</document_draft>\n<document_review>ReviewOnly</document_review>';
-              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              conversation.messages.push({
+                role: 'assistant',
+                text: answer,
+                at: new Date().toISOString(),
+                draftSummary: true,
+                documentTool: params.documentTool,
+                documentVariant: params.documentVariant,
+              });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
             }
             if (params.documentTool === 'memo' && params.text.includes('__E2E_CHAT_MEMO__')) {

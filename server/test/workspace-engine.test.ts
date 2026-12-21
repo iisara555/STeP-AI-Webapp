@@ -418,6 +418,46 @@ test('draft revisions retain the source, pending text and separate replies after
       replies.map((m) => m.text),
       [first.answer, next.answer],
     );
+    const third = await manager.ask('alice', w.id, {
+      sessionId,
+      text: 'ช่วยร่างประกาศหน่วยงานสังเคราะห์ฉบับใหม่',
+      documentTool: 'other',
+      documentVariant: 'announcement',
+    });
+    assert.equal(third.status, 'review', String(third.code));
+    const all = (await manager.messages('alice', w.id, sessionId)).filter((m) => m.draftSummary);
+    assert.deepEqual(
+      all.map((m) => [m.documentTool, m.documentVariant]),
+      [
+        ['memo', undefined],
+        ['memo', undefined],
+        ['other', 'announcement'],
+      ],
+    );
+    await assert.rejects(
+      manager.saveDraft('alice', w.id, { sessionId, text: 'Invalid', revision: 0, sourceIndex: 0 }),
+      /INVALID_INPUT/,
+    );
+    await manager.saveDraft('alice', w.id, {
+      sessionId,
+      text: 'Saved revision',
+      revision: 0,
+      sourceIndex: all[0].index,
+    });
+    await manager.stop('alice', w.id);
+    assert.equal((await manager.draft('alice', w.id, sessionId)).sourceIndex, all[0].index);
+    assert.equal((await manager.draft('alice', w.id, sessionId)).documentTool, 'memo');
+    const resumed = await ask('แก้เนื้อหาให้เป็นทางการ');
+    assert.equal(resumed.status, 'review', String(resumed.code));
+    const latest = provider.requests.at(-1)!.prompt;
+    assert.match(latest, /<current_draft>[\s\S]*Saved revision/);
+    assert.match(latest, /ช่วยร่างบันทึกข้อความตามต้นเรื่อง/);
+    const restored = (await manager.messages('alice', w.id, sessionId)).filter((m) => m.draftSummary);
+    assert.deepEqual(
+      restored.map((m) => m.documentTool),
+      ['memo', 'memo', 'other', 'memo'],
+    );
+    assert.equal(restored[2].text, third.answer);
   });
 });
 

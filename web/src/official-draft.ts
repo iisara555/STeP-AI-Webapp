@@ -26,8 +26,9 @@ export function officialDraft(text: string, tool?: DocumentToolId) {
       result.push(raw);
       continue;
     }
-    for (const part of raw.split(/<br\s*\/?>/i)) {
+    for (const [partIndex, part] of raw.split(/<br\s*\/?>/i).entries()) {
       let line = part.trim();
+      if (partIndex && result.at(-1)?.trim() && !field.test(line)) result.push('');
       if (!result.length) {
         const name = line
           .replace(/^#{1,6}\s+/, '')
@@ -40,8 +41,14 @@ export function officialDraft(text: string, tool?: DocumentToolId) {
       if (label) line = (label[2] + ' ' + line.slice(label[0].length)).trimEnd();
       if (/^(?:เรื่อง|เรียน)(?:\s|$)/.test(line)) header = false;
       if (tool === 'memo' && header) {
-        if (/^ที่\s/.test(line))
-          line = line.replace(/[ \t]+(?:\*\*)?วันที่(?:\*\*)?[ \t:：]+(?:\*\*)?[ \t]*/, '\tวันที่ ');
+        if (/^ที่\s/.test(line)) {
+          const dateAt = line.search(/[ \t]+(?=(?:\*\*|__)?วันที่(?:[ \t:：]|\*\*|__))/);
+          if (dateAt > 0) {
+            const date = line.slice(dateAt).trimStart();
+            const dateLabel = field.exec(date);
+            if (dateLabel) line = line.slice(0, dateAt) + '\tวันที่ ' + date.slice(dateLabel[0].length);
+          }
+        }
         if (/^วันที่\s/.test(line)) {
           let i = result.length - 1;
           while (i >= 0 && !result[i].trim()) i--;

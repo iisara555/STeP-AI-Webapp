@@ -12,6 +12,7 @@ import {
 } from '../../../harness/desktop/electron/document-assets.ts';
 import { documentMarkdown } from '../../../harness/desktop/src/draft.ts';
 import { documentTool as findDocumentTool } from '../../../harness/desktop/src/document-tools.ts';
+import type { DocumentTask, Session } from '../../../harness/desktop/src/types.ts';
 import { CompatibleAdapter } from '../../../harness/desktop/electron/providers.ts';
 import { searchPublicWeb } from '../../../harness/desktop/electron/public-search.ts';
 import { inferIntentFromText } from '../../../harness/src/modules/router/context-scanner.js';
@@ -360,9 +361,46 @@ const proposalReply = (proposal?: { text?: string; review?: string }) =>
 
 const draftAssets = new DocumentAssets(engine.store);
 
+type ArchivedReply = {
+  webDraftReply?: string;
+  webDocumentTool?: Session['documentTool'];
+  webDocumentVariant?: string;
+  webTask?: DocumentTask;
+  webPresentation?: Session['presentation'];
+};
+
+// Store the task alongside its answer before Desktop replaces the pending proposal.
+// Only the display text and the document kind are sent to the browser.
+function archiveProposal(session: Session) {
+  const pending = session.proposals.at(-1);
+  const summary = session.messages.filter((m) => m.role === 'assistant' && m.draftSummary).at(-1);
+  if (!pending || !summary || 'webDraftReply' in summary) return false;
+  const task = session.documentTask ?? session;
+  Object.assign(summary, {
+    webDraftReply: proposalReply(pending),
+    webDocumentTool: session.documentTool,
+    webDocumentVariant: session.documentVariant,
+    webPresentation: session.presentation,
+    webTask: {
+      originalQuery: task.originalQuery,
+      answers: task.answers,
+      followUps: task.followUps || [],
+      skill: task.skill,
+      contextStart: task.contextStart,
+    },
+  } satisfies ArchivedReply);
+  return true;
+}
+
 const draftState = (sessionId: string): DraftState => {
   const session = engine.store.session(sessionId);
+  const { webDraftSource } = session as typeof session & {
+    webDraftSource?: { revision: number; index: number };
+  };
   return {
+    ...(webDraftSource && webDraftSource.revision === session.revision
+      ? { sourceIndex: webDraftSource.index }
+      : {}),
     text: draftText(session),
     document: session.document,
     versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
@@ -387,7 +425,17 @@ function messagesOf(sessionId: string): ConversationMessage[] {
                 (m.webDraftReply || (m === last && proposalReply(session.proposals.at(-1))))) ||
               m.text ||
               '',
-            ...(m.draftSummary ? { draftSummary: true } : {}),
+            ...(m.draftSummary
+              ? {
+                  draftSummary: true,
+                  documentTool: m.webDocumentTool ?? (m === last ? session.documentTool : undefined),
+                  documentVariant: m.webDraftReply
+                    ? m.webDocumentVariant
+                    : m === last
+                      ? session.documentVariant
+                      : undefined,
+                }
+              : {}),
             index,
             ...(m.at ? { at: m.at } : {}),
             ...(m.feedback === 'good' || m.feedback === 'fix' ? { feedback: m.feedback } : {}),
@@ -498,12 +546,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       engine.store.save(session);
     }
     const previous = current.proposals.at(-1);
-    const summary = current.messages.filter((m) => m.role === 'assistant' && m.draftSummary).at(-1);
-    // Keep the exact previous answer in this private session. Desktop still uses its short text for history.
-    if (previous && summary && !('webDraftReply' in summary)) {
-      Object.assign(summary, { webDraftReply: proposalReply(previous) });
-      engine.store.put('session', id, current);
-    }
+    if (archiveProposal(current)) engine.store.put('session', id, current);
     const resumeDocument = Boolean(
       current.documentTool &&
       (!documentTool || current.documentTool === documentTool) &&
@@ -775,10 +818,31 @@ const methods: Record<string, (params: unknown) => unknown> = {
     return draftState(sessionId);
   },
   saveDraft(params): DraftState {
-    const { sessionId, text, revision, document } = DraftEdit.parse(params);
+    const { sessionId, text, revision, document, sourceIndex } = DraftEdit.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    // A saved draft may have been opened from an earlier proposal. Its layout comes
+    // only from an assistant proposal in this session, never from client-supplied prose.
+    if (sourceIndex !== undefined) {
+      const message = engine.store.session(sessionId).messages[sourceIndex];
+      if (message?.role !== 'assistant' || !message.draftSummary) throw new Error('INVALID_INPUT');
+    }
     // The engine refuses an edit made on an older revision (DRAFT_CONFLICT) and keeps the replaced text as a version.
-    engine.store.edit(sessionId, text, revision, document);
+    const edited = engine.store.edit(sessionId, text, revision, document);
+    if (sourceIndex !== undefined) {
+      archiveProposal(edited);
+      const selected = edited.messages[sourceIndex] as ArchivedReply;
+      if (selected.webDocumentTool && selected.webTask && !edited.documentTemplate) {
+        // Saving a previous answer makes it the working document, including for
+        // the next edit. Retire the other pending proposal after archiving it.
+        edited.documentTool = selected.webDocumentTool;
+        edited.documentVariant = selected.webDocumentVariant;
+        edited.presentation = selected.webPresentation;
+        edited.documentTask = selected.webTask;
+        edited.proposals = [];
+      }
+      Object.assign(edited, { webDraftSource: { revision: edited.revision, index: sourceIndex } });
+      engine.store.put('session', sessionId, edited);
+    }
     return draftState(sessionId);
   },
   draftVersion(params) {

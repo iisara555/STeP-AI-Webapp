@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
 
 const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
@@ -39,6 +41,70 @@ async function reopen(page: Page, title: string, isMobile: boolean) {
     .first()
     .click();
 }
+
+test('Word waits for the source image and embeds its bytes when opening the staged draft', async ({
+  page,
+}, info) => {
+  await signIn(page);
+  const uploaded = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/files'),
+  );
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'แนบไฟล์', exact: true }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'proof_1234567890123.png', mimeType: 'image/png', buffer: await sourceImage(page) });
+  const stored = await (await uploaded).json();
+  const send = async (message: string) => {
+    await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(message);
+    await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
+  };
+  await send('ต้นเรื่องรูปภาพทดสอบ Word ' + info.project.name);
+  await expect(page.locator('.message.assistant')).toHaveCount(1, { timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 15000 });
+  await send(
+    'ช่วยร่างรายงานผลกิจกรรม __E2E_FORMAT__\nรายงานผลกิจกรรมสังเคราะห์\n\nBeforeImage ![Source](step-file://' +
+      stored.reference +
+      ') AfterImage',
+  );
+  await expect(page.getByRole('region', { name: 'ร่างเอกสาร', exact: true })).toBeVisible({ timeout: 15000 });
+  let release!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/draft/images', async (route) => {
+    await delay;
+    await route.fulfill({ status: 400, json: { code: 'DOCUMENT_IMAGE_INVALID' } });
+  });
+  const request = page.waitForRequest((r) => r.url().endsWith('/draft/images'), { timeout: 10000 });
+  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  const pane = page.getByRole('complementary', { name: 'ผลงาน' });
+  const button = pane.getByRole('button', { name: 'ส่งออก', exact: true });
+  try {
+    await request;
+    await expect(button).toBeDisabled();
+    await expect(pane.getByRole('button', { name: 'บันทึก', exact: true })).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(pane.getByRole('alert')).toContainText('ยังแนบรูปภาพในร่างไม่สำเร็จ');
+  await expect(button).toBeDisabled();
+  await page.unroute('**/draft/images');
+  await pane.getByRole('button', { name: 'ลองอีกครั้ง', exact: true }).click();
+  await expect(button).toBeEnabled();
+  const download = page.waitForEvent('download');
+  await button.click();
+  const file = await download;
+  await file.saveAs(info.outputPath('source-image.docx'));
+  const zip = await JSZip.loadAsync(await readFile((await file.path())!));
+  const xml = await zip.file('word/document.xml')!.async('string');
+  expect(xml).toMatch(/BeforeImage[\s\S]*<w:drawing>[\s\S]*AfterImage/);
+  expect(xml).not.toMatch(/step-file:|step-asset:|workspace-file-/);
+  const media = zip.file(/^word\/media\/.+\.png$/);
+  expect(media).toHaveLength(1);
+  const png = await media[0].async('nodebuffer');
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([160, 100]);
+});
 
 test('an uploaded source image previews in chat and keeps its safe reference over a follow-up and reload', async ({
   page,

@@ -194,6 +194,60 @@ for (const [kind, name, body] of samples) {
   });
 }
 
+test('an earlier memo keeps its own layout after a letter, manual editing, save and reload', async ({
+  page,
+  isMobile,
+}, info) => {
+  await signIn(page);
+  const title = 'ช่วยร่างบันทึกข้อความหลายฉบับ ' + info.project.name;
+  const cards = page.getByRole('region', { name: 'ร่างเอกสาร', exact: true });
+  const send = async (request: string, count: number) => {
+    await page.getByRole('textbox', { name: 'ข้อความถึง AI' }).fill(request);
+    await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
+    await expect(cards).toHaveCount(count, { timeout: 15000 });
+    await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 15000 });
+  };
+  await send(title + ' __E2E_FORMAT__\n' + memo, 1);
+  await send(
+    'ช่วยร่างหนังสือภายนอกฉบับใหม่ __E2E_FORMAT__\nที่ ก ๒\nหน่วยงานสังเคราะห์\nเรื่อง SecondLetter\nเรียน ผู้รับ',
+    2,
+  );
+  await cards.first().getByRole('button', { name: 'เปิดในผลงาน' }).click();
+  const pane = page.getByRole('complementary', { name: 'ผลงาน' });
+  const editor = pane.getByRole('textbox', { name: 'ร่างเอกสาร' });
+  await expect(editor).toContainText('อุปกรณ์สังเคราะห์');
+  await editor.click();
+  await editor.press('Control+End');
+  await editor.press('Enter');
+  await page.keyboard.insertText('ManualAddition');
+  await expect(editor).toContainText('ManualAddition');
+  await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
+  await expect(pane.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await page.reload();
+  if (isMobile) await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).click();
+  await page
+    .getByRole('button', { name: new RegExp('^' + title) })
+    .first()
+    .click();
+  await expect(cards).toHaveCount(2);
+  await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
+  await expect(editor).toContainText('ManualAddition');
+  const download = page.waitForEvent('download');
+  await pane.getByRole('button', { name: 'ส่งออก', exact: true }).click();
+  const file = await download;
+  await file.saveAs(info.outputPath('reopened-memo.docx'));
+  const zip = await JSZip.loadAsync(await readFile((await file.path())!));
+  const xml = await zip.file('word/document.xml')!.async('string');
+  expect(xml).toContain('ManualAddition');
+  expect(xml).not.toContain('SecondLetter');
+  expect(xml).toContain('<w:tbl>');
+  const heads = (await Promise.all(zip.file(/^word\/header\d+\.xml$/).map((f) => f.async('string')))).join(
+    '',
+  );
+  expect(heads).toContain('cx="540000"');
+  expect(heads.replace(/\u200b/g, '')).toContain('บันทึกข้อความ');
+});
+
 test('a saved chat draft without document metadata keeps the official Word layout after reload', async ({
   page,
   isMobile,

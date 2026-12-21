@@ -32,6 +32,9 @@ test('memo fields survive Markdown labels, line breaks and repeated conversion w
   assert.deepEqual(missingParts(text, doc, 'memo'), []);
   const body = 'เรียน ผู้รับ\nที่ ก ๒\nวันที่ ๑ มกราคม ๒๕๖๙';
   assert.equal(officialDraft(body, 'memo'), body);
+  assert.equal(officialDraft('ที่ ก ๑  วันที่ **๑ มกราคม**', 'memo'), 'ที่ ก ๑\tวันที่ **๑ มกราคม**');
+  assert.equal(officialDraft('ที่ ก ๑  **วันที่:** **๑ มกราคม**', 'memo'), 'ที่ ก ๑\tวันที่ **๑ มกราคม**');
+  assert.equal(officialDraft('ข้อความแรก<br>ข้อความถัดไป', 'memo'), 'ข้อความแรก\n\nข้อความถัดไป');
 });
 
 test('preserve lists, tables, soft wraps and code samples, without guessing missing details', () => {

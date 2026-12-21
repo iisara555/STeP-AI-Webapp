@@ -103,6 +103,7 @@ export interface Conversation {
   version: number;
   draft: string;
   draft_document?: DraftNode;
+  draft_source_index?: number;
   draft_versions?: { revision: number; at: string }[];
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
@@ -122,6 +123,8 @@ export interface SourceRef {
 }
 export interface ChatMessage {
   draftSummary?: boolean;
+  documentTool?: string;
+  documentVariant?: string;
   id: string;
   role: 'user' | 'assistant' | 'status';
   body: string;
