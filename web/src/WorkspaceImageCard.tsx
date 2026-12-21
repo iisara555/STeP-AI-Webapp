@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
-import { safeStepImageName, resolveWorkspaceImagePath } from './chat-images.ts';
+import { safeStepImageName, resolveWorkspaceImagePath, isWorkspaceImageReference } from './chat-images.ts';
 import { Busy, Modal } from './components.tsx';
 import { Download, Eye, Search } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
@@ -30,6 +30,9 @@ export function WorkspaceImageCard({
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const downloadPath = resolveWorkspaceImagePath(fileName, workspaceId, documents);
+  const caption = isWorkspaceImageReference(fileName) ? 'ภาพที่แนบ' : fileName;
+  const imageAlt = isWorkspaceImageReference(fileName) ? caption : alt || fileName;
+  const previewName = documents?.find((document) => document.object_path === downloadPath)?.name || fileName;
 
   useEffect(() => {
     if (!downloadPath) {
@@ -60,11 +63,11 @@ export function WorkspaceImageCard({
     return (
       <p className="small muted">
         {onPreviewFile ? (
-          <button type="button" className="document-open-link" onClick={() => onPreviewFile(fileName)}>
-            เปิดภาพ {fileName} ในเอกสาร
+          <button type="button" className="document-open-link" onClick={() => onPreviewFile(previewName)}>
+            เปิดภาพ {caption} ในเอกสาร
           </button>
         ) : (
-          `เปิดภาพ ${fileName} ไม่ได้ (เปิดดูได้ที่หน้า เอกสาร)`
+          `เปิดภาพ ${caption} ไม่ได้ (เปิดดูได้ที่หน้า เอกสาร)`
         )}
       </p>
     );
@@ -77,11 +80,11 @@ export function WorkspaceImageCard({
           <button
             type="button"
             className="workspace-image-trigger"
-            aria-label={onPreviewFile ? `ดูภาพ ${fileName} ในเอกสาร` : `ขยายภาพ ${fileName}`}
-            title={onPreviewFile ? 'คลิกเพื่อดูภาพในเอกสาร' : 'คลิกเพื่อขยายดู'}
-            onClick={() => (onPreviewFile ? onPreviewFile(fileName) : setLightboxOpen(true))}
+            aria-label={!compact && onPreviewFile ? `ดูภาพ ${caption} ในเอกสาร` : `ขยายภาพ ${caption}`}
+            title={!compact && onPreviewFile ? 'คลิกเพื่อดูภาพในเอกสาร' : 'คลิกเพื่อขยายดู'}
+            onClick={() => (!compact && onPreviewFile ? onPreviewFile(previewName) : setLightboxOpen(true))}
           >
-            <img src={url} alt={alt || fileName} />
+            <img src={url} alt={imageAlt} />
           </button>
         ) : (
           <div className="workspace-image-loading">
@@ -89,16 +92,16 @@ export function WorkspaceImageCard({
           </div>
         )}
         <figcaption>
-          <span className="small muted" title={fileName}>
-            {fileName}
+          <span className="small muted" title={caption}>
+            {caption}
           </span>
           <span className="workspace-image-actions">
             {onPreviewFile && (
               <button
                 type="button"
                 className="quiet"
-                aria-label={`ดูในเอกสาร ${fileName}`}
-                onClick={() => onPreviewFile(fileName)}
+                aria-label={`ดูในเอกสาร ${caption}`}
+                onClick={() => onPreviewFile(previewName)}
               >
                 <Eye size={14} />
                 ดูในเอกสาร
@@ -108,7 +111,7 @@ export function WorkspaceImageCard({
               <button
                 type="button"
                 className="quiet"
-                aria-label={`ขยายดู ${fileName}`}
+                aria-label={`ขยายดู ${caption}`}
                 onClick={() => setLightboxOpen(true)}
               >
                 <Search size={14} />
@@ -116,7 +119,7 @@ export function WorkspaceImageCard({
               </button>
             )}
             {blob && (
-              <button type="button" onClick={() => saveBlob(blob, fileName)}>
+              <button type="button" onClick={() => saveBlob(blob, previewName)}>
                 <Download size={14} />
                 {compact ? 'โหลด' : 'ดาวน์โหลดภาพ'}
               </button>
@@ -125,8 +128,8 @@ export function WorkspaceImageCard({
         </figcaption>
       </figure>
       {lightboxOpen && url && (
-        <Modal className="wide" title={fileName} onClose={() => setLightboxOpen(false)}>
-          <img className="image-lightbox-img" src={url} alt={alt || fileName} />
+        <Modal className="wide" title={caption} onClose={() => setLightboxOpen(false)}>
+          <img className="image-lightbox-img" src={url} alt={imageAlt} />
           {(onPreviewFile || blob) && (
             <footer>
               {onPreviewFile && (
@@ -134,7 +137,7 @@ export function WorkspaceImageCard({
                   type="button"
                   onClick={() => {
                     setLightboxOpen(false);
-                    onPreviewFile(fileName);
+                    onPreviewFile(previewName);
                   }}
                 >
                   <Eye size={15} />
@@ -142,7 +145,7 @@ export function WorkspaceImageCard({
                 </button>
               )}
               {blob && (
-                <button type="button" className="primary" onClick={() => saveBlob(blob, fileName)}>
+                <button type="button" className="primary" onClick={() => saveBlob(blob, previewName)}>
                   <Download size={15} />
                   ดาวน์โหลดภาพ
                 </button>

@@ -18,6 +18,7 @@ import { ApiError } from './host.ts';
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
 import { uploadAccept, uploadFile } from './uploads.ts';
 import { mayCarryPictures } from './vision-images.ts';
+import { isImageFileName } from './chat-images.ts';
 
 const cloud = cloudMode();
 
@@ -110,7 +111,15 @@ export function DocumentTools({
       const name = doc.name || file.name;
       // An agency form is used for its structure only, so only a Word file can be one (Desktop's templateReady).
       const role: DocumentAttachmentRole = /\.docx$/i.test(name) && !invitation ? 'template' : 'source';
-      update({ source: { id: doc.id, name, ...(mayCarryPictures(name) ? { file } : {}), role } });
+      update({
+        source: {
+          id: doc.id,
+          name,
+          ...(isImageFileName(name) && doc.file_reference ? { reference: doc.file_reference } : {}),
+          ...(mayCarryPictures(name) ? { file } : {}),
+          role,
+        },
+      });
     } catch (error) {
       fail(error);
     } finally {
@@ -215,7 +224,15 @@ export function DocumentTools({
               const source = form.source;
               await onPrepare(prepareDocument(id, form.values, form.variant, source?.role ?? 'source'), {
                 attachments: source
-                  ? [{ id: source.id, name: source.name, file: source.file, audio: source.audio }]
+                  ? [
+                      {
+                        id: source.id,
+                        name: source.name,
+                        reference: source.reference,
+                        file: source.file,
+                        audio: source.audio,
+                      },
+                    ]
                   : [],
               });
               // A started draft takes the attachment with it, as Desktop's send consumes it.

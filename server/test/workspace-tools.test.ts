@@ -8,6 +8,7 @@ import { workspaceInstructions, workspaceToolsHost } from '../src/workspace-tool
 import { runtimeEnv } from '../src/workspace/process-driver.ts';
 import { withGoogle } from '../src/google-tool.ts';
 import { verifyWorkbookStructure } from '../src/workbook-verification.ts';
+import { workspaceFileReference } from '../src/workspace-file-references.ts';
 
 const tool = (name: string, input: string, args?: Record<string, unknown>) =>
   '```step-tool\n' + JSON.stringify({ tool: name, input, ...(args ? { args } : {}) }) + '\n```';
@@ -274,11 +275,15 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     assert.equal(((await run('files', 'a.md', { offset: 40_000 })) as any).text.length, 10_000);
     // A symbolic link is not listed, and reading it is refused below.
     const listed: any = await run('files', '.', { action: 'list' });
-    assert.deepEqual(listed.entries.map((e: any) => e.name).sort(), ['a.md', 'secret.md', 'sub', 'tool.exe']);
+    assert.deepEqual(
+      listed.entries.map((e: any) => e.name).sort(),
+      ['a.md', 'sub', 'tool.exe', workspaceFileReference('secret.md')].sort(),
+    );
     await assert.rejects(() => run('files', '../outside.md'), /INVALID_PATH/);
     await assert.rejects(() => run('files', 'link.md'), /INVALID_PATH/);
     await assert.rejects(() => run('files', 'tool.exe'), /ATTACH_UNSUPPORTED/);
     await assert.rejects(() => run('files', 'secret.md'), /PRIVACY_REVIEW_REQUIRED/);
+    await assert.rejects(() => run('files', workspaceFileReference('secret.md')), /PRIVACY_REVIEW_REQUIRED/);
     for (const name of ['terminal', 'changes', 'web_fetch', 'browser_control', 'mcp_call', 'patch'])
       await assert.rejects(() => run(name, 'x'), /TOOL_DENIED/);
     await assert.rejects(
@@ -348,7 +353,10 @@ test("the instructions name this Workspace's own files, without names the privac
     await writeFile(join(dir, 'สมชาย 0812345678.txt'), 'x');
     await writeFile(join(dir, '.secret'), 'x');
     const text = workspaceInstructions(dir, privacy);
-    assert.match(text, /Files in this Workspace \(read them with files\): notes\.md, งบ\/ใบเสร็จ\.csv\./);
+    assert.deepEqual(
+      text.split('read them with files): ')[1].slice(0, -1).split(', ').sort(),
+      ['notes.md', 'งบ/ใบเสร็จ.csv', workspaceFileReference('สมชาย 0812345678.txt')].sort(),
+    );
     assert.match(text, /never say a file is missing/);
     for (const hidden of ['0812345678', '.secret', 'hidden-depth'])
       assert.equal(text.includes(hidden), false, hidden);

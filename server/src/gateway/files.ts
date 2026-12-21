@@ -13,10 +13,11 @@ import type { RuntimeManager } from '../workspace/manager.ts';
 import { isolatedFilePreview, type SafeFilePreview } from './office-preview-safe.ts';
 import { GatewayError } from './runs.ts';
 import { safeFileName } from '../file-names.ts';
+import { workspaceFileReference } from '../workspace-file-references.ts';
 
 export { safeFileName };
 
-export type StoredFile = { name: string; bytes: number; modifiedAt: string; mime: string };
+export type StoredFile = { name: string; bytes: number; modifiedAt: string; mime: string; reference: string };
 
 export type WorkspaceFilePreview =
   | SafeFilePreview
@@ -184,6 +185,7 @@ export class FileStore {
       const info = await lstat(join(dir, entry.name));
       files.push({
         name: entry.name,
+        reference: workspaceFileReference(entry.name),
         bytes: info.size,
         modifiedAt: info.mtime.toISOString(),
         mime: mimeOf(entry.name),
@@ -252,7 +254,13 @@ export class FileStore {
         if (latest.usedBytes + size > this.limits.userBytes) throw new GatewayError('STORAGE_FULL');
         const final = await this.place(dir, temp, name);
         const info = await lstat(join(dir, final));
-        return { name: final, bytes: info.size, modifiedAt: info.mtime.toISOString(), mime: mimeOf(final) };
+        return {
+          name: final,
+          reference: workspaceFileReference(final),
+          bytes: info.size,
+          modifiedAt: info.mtime.toISOString(),
+          mime: mimeOf(final),
+        };
       });
     } finally {
       if (reserved > 0) {

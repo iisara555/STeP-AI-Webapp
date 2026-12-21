@@ -85,6 +85,8 @@ export interface DocumentRecord {
   source_kind: 'upload' | 'drive';
   drive_file_id: string | null;
   object_path: string | null;
+  /** Cloud Workspace's privacy-safe locator for the file-reading tool; downloads still use object_path. */
+  file_reference?: string;
   status: 'uploading' | 'ready' | 'processing' | 'error';
   error_code: string | null;
   derived_from?: string | null;
