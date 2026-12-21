@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-21 · Word layout for drafts started in chat
+
+- Natural chat drafting requests now use the pinned Desktop `requestedDocumentTool` rules before starting a run. Memo, letter, TOR, minutes, project and other supported drafts carry the same document mode as the corresponding form; questions, partial requests, cancellation and non-document work remain ordinary chat.
+- Older conversations without document-mode metadata recover their export/preview layout from their own user turns, including a generic drafting request after discussion. Explicit saved metadata wins. Generated answers and attached examples never choose a document kind, and recovery does not rewrite the saved draft.
+- Initial cached views, conversation reloads and completed runs resolve the same mode, so the default presentation, font size, official margins, Garuda and page numbers follow the existing Desktop layout instead of the generic report preset. The Word generator itself remains unchanged.
+- Synthetic validation: intent/export tests 4/4; new desktop/mobile Playwright flows 4/4; existing document-form/rich-editing/draft-review flows 6/6; database tests 29/29; build and both type checks passed. Microsoft Word opened the browser-exported desktop/mobile memo files and rendered each as one page with one table; the exported XML includes the official margins, 16 pt body style, Garuda, page numbering and all four embedded font faces. Visual Word rendering was inspected.
+- Full local `check` and unit suites encounter existing Windows CRLF/POSIX/bash fixture failures outside these changes; Linux CI remains required. No live AI calls, employee document tests or production deployment of this formatting change were performed.
+
 ## 2026-12-21 · Feedback delivery from an existing web session
 
 - A returning employee can have a valid 15-day Gateway session without the short-lived Google ID token required by the shared Apps Script intake. The intake can also reject the web client's audience. Either case previously requested another Google sign-in, which could repeat indefinitely.
