@@ -200,10 +200,10 @@ test('admin feedback inbox mirrors accepted items, preserves anonymity, filters,
         .status,
       422,
     );
-    const nonJwtRes = await call('plain', '/api/feedback', post({ category: 'idea', text: 'ไม่มี jwt' }));
+    const nonJwtRes = await call('unknown', '/api/feedback', post({ category: 'idea', text: 'Unsigned' }));
     assert.deepEqual(
       [nonJwtRes.status, ((await nonJwtRes.json()) as { code?: string }).code],
-      [401, 'FEEDBACK_SUBMIT_SIGN_IN'],
+      [401, 'UNAUTHENTICATED'],
     );
     setReply({ body: { ok: false, error: 'SENDER_LIMIT' } });
     assert.equal(
@@ -301,6 +301,125 @@ test('admin feedback inbox mirrors accepted items, preserves anonymity, filters,
     assert.equal(updateAudits.length, 1);
     assert.equal(updateAudits[0].outcome, 'resolved');
     assert.doesNotMatch(JSON.stringify(updateAudits), /แก้คำตอบ|วันหยุดผิด|อลิซ/);
+  });
+});
+
+test('verified members deliver locally without a fresh Google token or when the intake rejects its audience', async () => {
+  await withFeedbackGateway(async ({ call, audit, setReply }) => {
+    const local = await call(
+      'plain',
+      '/api/feedback',
+      post({ category: 'idea', text: 'Synthetic local report' }),
+    );
+    assert.equal(local.status, 200);
+    const result = await local.json();
+    assert.equal(result.delivery, 'local');
+    assert.match(result.reference, /^FB-WEB-[0-9a-f-]{36}$/);
+
+    await call(ALICE, '/api/profile', put({ display_name: 'Synthetic Alice', team: 'cc' }));
+    setReply({ body: { ok: false, error: 'IDENTITY' } });
+    const named = await call(
+      ALICE,
+      '/api/feedback',
+      post({
+        category: 'problem',
+        text: 'Synthetic intake refusal',
+        includeName: true,
+      }),
+    );
+    assert.equal(named.status, 200);
+    assert.equal((await named.json()).delivery, 'local');
+    const inbox = await (await call(ROOT, '/api/admin/feedback')).json();
+    assert.equal(inbox.counts.total, 2);
+    const anonymous = inbox.items.find((item: any) => item.reference === result.reference);
+    assert.deepEqual([anonymous.senderName, anonymous.senderTeam, anonymous.senderEmail], ['', '', '']);
+    const identified = inbox.items.find((item: any) => item.senderName === 'Synthetic Alice');
+    assert.equal(identified.senderEmail, 'alice@step.example');
+    assert.equal(identified.senderTeam, 'CC');
+    assert.doesNotMatch(JSON.stringify(audit), /Synthetic local report|Synthetic intake refusal/);
+
+    // Privacy, ownership and upstream quota failures still fail rather than being accepted locally.
+    assert.equal(
+      (await call('plain', '/api/feedback', post({ category: 'idea', text: '1234567890123' }))).status,
+      422,
+    );
+    const inaccessible = await call(
+      'plain',
+      '/api/feedback',
+      post({
+        category: 'answer',
+        text: 'Synthetic attachment',
+        answer: { workspaceId: 'ws_' + 'a'.repeat(32), sessionId: 'private', index: 1 },
+      }),
+    );
+    assert.equal(inaccessible.status, 404);
+    setReply({ body: { ok: false, error: 'LIMIT' } });
+    assert.equal(
+      (await call(ALICE, '/api/feedback', post({ category: 'idea', text: 'Synthetic quota' }))).status,
+      429,
+    );
+    assert.equal((await (await call(ROOT, '/api/admin/feedback')).json()).counts.total, 2);
+  });
+});
+
+test('local delivery keeps a persistent per-account daily limit without identifying anonymous reports', async () => {
+  await withFeedbackGateway(async ({ call, dbPath, setNow }) => {
+    for (let i = 0; i < 20; i++) {
+      assert.equal(
+        (await call('plain', '/api/feedback', post({ category: 'idea', text: `Synthetic report ${i}` })))
+          .status,
+        200,
+      );
+    }
+    assert.equal(
+      (await call('plain', '/api/feedback', post({ category: 'idea', text: 'Over limit' }))).status,
+      429,
+    );
+    // The counter survives another connection; another member has their own quota.
+    const reopened = new FeedbackStore(dbPath, () => Date.parse('2026-12-03T10:00:00Z'));
+    try {
+      assert.equal(reopened.takeSubmissionSlot('u_plain'), false);
+    } finally {
+      reopened.close();
+    }
+    assert.equal(
+      (await call(BOB, '/api/feedback', post({ category: 'idea', text: 'Another member' }))).status,
+      200,
+    );
+    const raw = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const counters = raw.prepare('SELECT * FROM feedback_daily_limits').all();
+      assert.equal(counters.length, 2);
+      assert.doesNotMatch(JSON.stringify(counters), /u_plain|u_bob|@step/);
+    } finally {
+      raw.close();
+    }
+    setNow(Date.parse('2026-12-04T00:00:00Z'));
+    assert.equal(
+      (await call('plain', '/api/feedback', post({ category: 'idea', text: 'Next day' }))).status,
+      200,
+    );
+  });
+});
+
+test('local delivery never reports success if the admin inbox cannot be written', async () => {
+  await withFeedbackGateway(async ({ call, dbPath }) => {
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.exec(
+        "CREATE TRIGGER fail_feedback BEFORE INSERT ON feedback_items BEGIN SELECT RAISE(FAIL, 'Synthetic disk failure'); END;",
+      );
+    } finally {
+      raw.close();
+    }
+    const response = await call(
+      'plain',
+      '/api/feedback',
+      post({ category: 'problem', text: 'Synthetic write failure' }),
+    );
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'FEEDBACK_SUBMIT_FAILED');
+    assert.equal((await (await call(ROOT, '/api/admin/feedback')).json()).counts.total, 0);
   });
 });
 

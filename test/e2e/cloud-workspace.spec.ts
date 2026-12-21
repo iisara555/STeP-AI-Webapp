@@ -1752,57 +1752,58 @@ test(
   },
 );
 
-test('sliding cookie session stays HttpOnly across tabs, re-verifies feedback inline, and signs out cleanly', async ({
-  page,
-}) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
-  await signInCloud(page);
-  await page.goto(APP + '/');
-  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
+test(
+  'sliding cookie session stays HttpOnly across tabs, delivers feedback without another sign-in, and signs out cleanly',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await signInCloud(page);
+    await page.goto(APP + '/');
+    await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
 
-  // Session cookie is HttpOnly (unreadable to JS) and nothing is stored in sessionStorage.
-  expect(await page.evaluate(() => document.cookie)).not.toContain('step_session');
-  expect(await page.evaluate(() => sessionStorage.getItem('step-gateway-credential'))).toBeNull();
+    // Session cookie is HttpOnly (unreadable to JS) and nothing is stored in sessionStorage.
+    expect(await page.evaluate(() => document.cookie)).not.toContain('step_session');
+    expect(await page.evaluate(() => sessionStorage.getItem('step-gateway-credential'))).toBeNull();
 
-  // Opening a second tab shares the 15-day cookie session automatically.
-  const second = await page.context().newPage();
-  await second.goto(APP + '/');
-  await expect(second.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
-  await second.close();
+    // Opening a second tab shares the 15-day cookie session automatically.
+    const second = await page.context().newPage();
+    await second.goto(APP + '/');
+    await expect(second.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
+    await second.close();
 
-  // On a subsequent visit without an in-memory Google ID token, sending feedback asks for Google re-verification inline
-  // without signing the user out.
-  await mockGoogleSignIn(page);
-  await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
-  const report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
-  await report.getByRole('textbox').fill('ทดสอบยืนยัน Google ก่อนส่ง');
-  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
-  await page
-    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
-    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
-    .click();
-  await expect(report.getByRole('alert')).toContainText('ยืนยันบัญชี Google');
-  await report.getByTestId('mock-google-btn').click();
-  await expect(report.getByRole('alert')).toHaveCount(0);
-  await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
-  await page
-    .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
-    .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
-    .click();
-  await expect(page.getByText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-E2E-0001', { exact: false })).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
+    // A subsequent visit has a verified session but no in-memory Google ID token. The local inbox accepts the report.
+    const googleRequests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().startsWith('https://accounts.google.com/gsi/')) googleRequests.push(request.url());
+    });
+    if (isMobile) await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+    await page.getByRole('button', { name: 'แจ้งปัญหา / เสนอแนะ' }).click();
+    const report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
+    await report.getByRole('textbox').fill('ทดสอบยืนยัน Google ก่อนส่ง');
+    await report.getByRole('button', { name: 'ส่งถึงผู้ดูแล' }).click();
+    await page
+      .getByRole('dialog', { name: 'ส่งเรื่องนี้ถึงผู้ดูแลแอป' })
+      .getByRole('button', { name: 'ส่งถึงผู้ดูแล' })
+      .click();
+    await expect(report.getByRole('status')).toContainText('ส่งถึงผู้ดูแลแล้ว เลขที่ FB-WEB-');
+    await expect(
+      report.getByText('บันทึกเรื่องไว้ในหน้าผู้ดูแลระบบของเว็บแล้ว โดยไม่ได้ส่งไป Google Sheet'),
+    ).toBeVisible();
+    expect(googleRequests).toEqual([]);
+    await page.getByRole('dialog').getByRole('button', { name: 'ปิด', exact: true }).last().click();
 
-  // Explicit logout revokes the cookie and keeps the browser signed out across reload.
-  await page.unroute('https://accounts.google.com/gsi/client');
-  await page.route('https://accounts.google.com/gsi/client', (route) => route.abort());
-  await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'ออกจากระบบ' }).click();
-  await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
-  expect(pageErrors).toEqual([]);
-});
+    // Explicit logout revokes the cookie and keeps the browser signed out across reload.
+    await page.unroute('https://accounts.google.com/gsi/client');
+    await page.route('https://accounts.google.com/gsi/client', (route) => route.abort());
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'ออกจากระบบ' }).click();
+    await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  },
+);
 
 test('administrators view answer ratings and manage feedback without breaking anonymity', async ({
   page,

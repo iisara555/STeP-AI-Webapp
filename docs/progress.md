@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-21 · Feedback delivery from an existing web session
+
+- A returning employee can have a valid 15-day Gateway session without the short-lived Google ID token required by the shared Apps Script intake. The intake can also reject the web client's audience. Either case previously requested another Google sign-in, which could repeat indefinitely.
+- When the intake requires sign-in and the Gateway has its feedback store, accept the privacy-checked report into the existing administrator inbox and return a `FB-WEB-...` reference. The confirmation describes this fallback, and the success screen identifies local delivery without claiming Google Sheet acceptance. Other upstream failures remain failures; local storage failures never report success.
+- Preserve membership, CSRF, private-answer ownership and anonymous sender handling. Persist a limit of 20 web attempts per account per UTC day using day-scoped account hashes in a separate counter table, with no report identifiers or raw account information.
+- Validation uses synthetic accounts and stubbed intake responses, including returning cookie sessions on desktop/mobile, intake identity rejection, privacy/ownership rejection, daily limits and storage failure. Live Google/Apps Script acceptance and production deployment remain separate checks.
+- Local results: feedback tests 5/5, Gateway host tests 16/16, database tests 29/29, relevant Playwright flows 4 passed (two existing desktop-only flows skip mobile), build and release-pin checks passed. Both type checks passed. Full `check` reports checkout CRLF formatting differences (the same Prettier check with automatic line endings passes); the full unit/engine suites also encounter Windows permission, POSIX/bash fixture and runtime-process failures outside the changed feedback code. Linux CI remains required before readiness.
+
 ## 2026-12-20 · เลื่อน harness pin ไป desktop-v0.6.68
 
 - รุ่นนี้พา Harness #538 (คำขอเปิดเอกสารที่เขียนนอกกรอบ step-tool ไม่ขึ้นเป็นคำตอบดิบอีก) และ #539 (คำถามสั้นเรื่อง STeP อ่านเอกสารได้ 3 รอบ พร้อมคำแนะนำเมื่อขอ reference ผิดรูปแบบ) ขึ้นเว็บ คู่กับ #243 (คลังความรู้ตาม Harness) เจ้าของอนุมัติให้ออกรุ่น ย้าย pin และ deploy :10000 (20 ธ.ค.)

@@ -980,7 +980,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               typeof input.answerOf === 'string' && typeof input.index === 'number'
                 ? { ...splitConversation(input.answerOf), index: input.index }
                 : undefined;
-            return request<{ reference: string }>('POST', '/api/feedback', {
+            return request<{ reference: string; delivery?: 'local' }>('POST', '/api/feedback', {
               category: input.category,
               text: String(input.text ?? ''),
               includeName: input.includeName === true,
