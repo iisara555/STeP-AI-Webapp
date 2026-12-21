@@ -5,9 +5,12 @@
 
 const SAFE_IMAGE_NAME = /^[\p{L}\p{M}\p{N}._() -]{1,200}\.(?:png|jpe?g|webp)$/iu;
 const IMAGE_FILE_EXT = /\.(?:png|jpe?g|webp)$/i;
-const STEP_FILE_LINK_RE = /!?\[([^\]]*)\]\(step-file:\/\/([^)\r\n]+)\)/g;
-const USER_STEP_FILE_IMAGE_RE = /!\[([^\]]*)\]\(step-file:\/\/([^)\r\n]+)\)/g;
+const STEP_FILE_LINK_RE = /!?\[([^\]]*)\]\(step-file:\/\/((?:[^()\r\n]|\([^()\r\n]*\))+)\)/g;
+const USER_STEP_FILE_IMAGE_RE = /!\[([^\]]*)\]\(step-file:\/\/((?:[^()\r\n]|\([^()\r\n]*\))+)\)/g;
 const TRAILING_ATTACHMENTS_RE = /(?:^|\n\n)ไฟล์แนบ:\s*([^\n]+)$/;
+const REDACTED_ID = '[หมายเลขบัตรถูกปิดบัง]';
+export const isWorkspaceImageReference = (name: string) =>
+  /^workspace-file-(?:h[a-f0-9]{8}-){3}h[a-f0-9]{8}\.(?:png|jpe?g|webp)$/i.test(name);
 
 export type ChatImageRef = { fileName: string; alt: string };
 
@@ -41,7 +44,7 @@ export function safeStepImageName(rawTarget: string): string | null {
   ) {
     return null;
   }
-  return SAFE_IMAGE_NAME.test(decoded) ? decoded : null;
+  return SAFE_IMAGE_NAME.test(decoded.replaceAll(REDACTED_ID, 'redacted')) ? decoded : null;
 }
 
 /** Finds safe `![alt](step-file://...)` or `[label](step-file://...)` image references inside Markdown. */
@@ -116,18 +119,30 @@ export function resolveWorkspaceImagePath(
     name: string;
     workspace_id: string | null;
     object_path?: string | null;
+    file_reference?: string;
   }[],
   activeWorkspaceScope?: string | null,
 ): string | null {
-  if (documents?.length) {
-    if (activeWorkspaceScope !== undefined) {
-      const scoped = documents.find(
-        (d) => d.name === fileName && d.workspace_id === activeWorkspaceScope && Boolean(d.object_path),
-      );
-      if (scoped?.object_path) return scoped.object_path;
-    }
-    const anyMatch = documents.find((d) => d.name === fileName && Boolean(d.object_path));
-    if (anyMatch?.object_path) return anyMatch.object_path;
-  }
+  if (!safeStepImageName(fileName)) return null;
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const legacy = fileName.includes(REDACTED_ID)
+    ? new RegExp('^' + fileName.split(REDACTED_ID).map(escape).join('[0-9]{13}') + '$', 'u')
+    : null;
+  const candidates = (documents ?? []).filter(
+    (d) =>
+      d.object_path &&
+      (/^ws_[0-9a-f]{32}$/.test(workspaceId || '')
+        ? d.object_path.startsWith(workspaceId + '/')
+        : activeWorkspaceScope !== undefined
+          ? d.workspace_id === activeWorkspaceScope
+          : !workspaceId || d.workspace_id === null || d.workspace_id === workspaceId),
+  );
+  const paths = new Set(
+    candidates
+      .filter((d) => d.name === fileName || d.file_reference === fileName || legacy?.test(d.name))
+      .map((d) => d.object_path!),
+  );
+  if (paths.size === 1) return [...paths][0];
+  if (paths.size > 1 || legacy || isWorkspaceImageReference(fileName)) return null;
   return workspaceId ? `${workspaceId}/${encodeURIComponent(fileName)}` : null;
 }

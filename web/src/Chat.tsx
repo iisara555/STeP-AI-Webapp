@@ -85,6 +85,14 @@ import {
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { chatDocumentTool, requestedChatDocumentTool } from './chat-document-tool.ts';
+import {
+  missingParts,
+  officialDraft,
+  officialLayout,
+  otherVariant,
+  printDocument,
+} from './official-draft.ts';
+import { markdownDocument } from '../../harness/desktop/src/draft.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { useStaffGuide } from './staff-guide.tsx';
 import { LiveMascotStage } from './pure-mascot.tsx';
@@ -145,7 +153,13 @@ type Plan = {
   profile?: boolean;
 };
 /** A Workspace file already uploaded for the request; a photo or PDF keeps its File so its pictures can go too. */
-export type PreparedAttachment = { id: string; name: string; file?: File; audio?: boolean };
+export type PreparedAttachment = {
+  id: string;
+  name: string;
+  file?: File;
+  audio?: boolean;
+  reference?: string;
+};
 /** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
@@ -233,6 +247,7 @@ const carriesFiles = (transfer: DataTransfer) =>
   transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
 
 export type ChatSessionRead = {
+  documentVariant?: string;
   session: Conversation;
   messages: ChatMessage[];
   runs: Run[];
@@ -368,7 +383,7 @@ export function Chat({
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
     chatDocumentTool(initialToolCandidate, initialCached?.messages ?? []),
   );
-  // The document form's kind until the first draft run carries it (Desktop sends documentVariant with that run).
+  // Keep the subtype for page preview and export, including after a reload.
   const [documentVariant, setDocumentVariant] = useState<string | undefined>();
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
@@ -381,7 +396,7 @@ export function Chat({
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
     [attached, setAttached] = useState<
-      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string }[]
+      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string; reference?: string }[]
     >([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -464,13 +479,14 @@ export function Chat({
   const [draftHistory, setDraftHistory] = useState(false);
   const [draftReplacement, setDraftReplacement] = useState<{
     text: string;
+    sourceIndex?: number;
     document?: Conversation['draft_document'];
   }>();
   const richDraft = cloud || host.demo;
   const fileWorkspaceId =
     session?.workspace_id ||
-    workspace?.id ||
     /^(ws_[0-9a-f]{32})\//.exec(session?.id ?? '')?.[1] ||
+    workspace?.id ||
     data.documents.map((d) => /^(ws_[0-9a-f]{32})\//.exec(d.object_path ?? '')?.[1]).find(Boolean) ||
     (host.demo ? data.workspaces[0]?.id : undefined);
   const openDocumentPreview = useCallback(
@@ -482,10 +498,6 @@ export function Chat({
     },
     [refresh],
   );
-  useEffect(() => {
-    setPresentation(resolvePresentation({}, documentTool || false));
-    setExportChoice({ font: 'auto', garuda: 'auto' });
-  }, [session?.id, documentTool]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const hydratedScrollRef = useRef<string | null>(
@@ -497,74 +509,151 @@ export function Chat({
   useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';
+  const proposal =
+    draftState?.sourceIndex === undefined
+      ? undefined
+      : messages.find((m) => m.role === 'assistant' && m.draftSummary && m.index === draftState.sourceIndex);
+  const draftTool = isDocumentTool(proposal?.documentTool) ? proposal.documentTool : documentTool;
+  const draftVariant = proposal?.documentTool ? proposal.documentVariant : documentVariant;
+  useEffect(() => {
+    setPresentation(resolvePresentation({}, draftTool || false));
+    setExportChoice({ font: 'auto', garuda: 'auto' });
+  }, [session?.id, draftTool, draftVariant]);
+  const formatted = useMemo(
+    () => (draftState?.document ? draft : officialDraft(draft, draftTool)),
+    [draft, draftState?.document, draftTool],
+  );
+  const layoutTool = officialLayout(draftTool, draftVariant);
+  const printDraft = useMemo(
+    () =>
+      layoutTool !== draftTool
+        ? printDocument(draftState?.document ?? markdownDocument(formatted), draftVariant)
+        : draftState?.document,
+    [layoutTool, draftTool, draftState?.document, formatted, draftVariant],
+  );
+  const missing = useMemo(
+    () => missingParts(formatted, draftState?.document, draftTool, draftVariant),
+    [formatted, draftState?.document, draftTool, draftVariant],
+  );
   const unsavedDraft = draftState && draftDirty(draftState);
   const setDraft = (value: string, document?: Conversation['draft_document']) => {
     if (session) drafts.edit(session, value, document);
   };
   const openDraft = useCallback(
-    (value: { text: string; document?: Conversation['draft_document'] }) => {
+    (
+      value: { text: string; document?: Conversation['draft_document']; sourceIndex?: number },
+      replace = false,
+    ) => {
       if (!session) return;
       const current = drafts.get(session);
-      if (draftDirty(current) && (value.text !== current.text || value.document !== current.document)) {
+      const same =
+        value.text === current.text &&
+        (!value.document || value.document === current.document) &&
+        (value.sourceIndex === undefined || value.sourceIndex === current.sourceIndex);
+      if (!replace && !same && draftDirty(current) && !current.staged) {
         setDraftReplacement(value);
         return;
       }
-      drafts.edit(session, value.text, value.document);
+      if (!same) {
+        if (!replace && !current.saving && value.sourceIndex !== undefined)
+          drafts.stage(session, value.text, value.sourceIndex);
+        else drafts.edit(session, value.text, value.document, value.sourceIndex ?? null);
+      }
       setDraftOpen(true);
       setWorkPanel('draft');
       setDraftView('edit');
       setDraftHistory(false);
-      const targetSession = session;
-      const matches = !value.document && richDraft ? extractStepFileImageMatches(value.text) : [];
-      if (matches.length && (fileWorkspaceId || data.documents.length)) {
-        const gen = navigation.current;
-        void (async () => {
-          let updatedText = value.text;
-          let changed = false;
-          const uploaded = new Map<string, string>();
-          for (const match of matches) {
-            if (navigation.current !== gen || currentSession.current !== targetSession.id) return;
+    },
+    [drafts, session],
+  );
+  // Resolve images for all ways of opening a draft, including the pane toggle and
+  // a later proposal arriving while the workbench is already visible.
+  const imageLinks = useMemo(() => (richDraft ? extractStepFileImageMatches(draft) : []), [richDraft, draft]);
+  const [failedImport, setFailedImport] = useState<{ id: string; text: string }>();
+  const importFailed = failedImport?.id === session?.id && failedImport?.text === draft;
+  const importing = imageLinks.length > 0 && !importFailed && !draftState?.document;
+  useEffect(() => {
+    if (!session || !draftOpen || workPanel !== 'draft' || !importing || draftState?.saving) return;
+    let cancelled = false;
+    const target = session;
+    const activeDraft = drafts.get(target);
+    void (async () => {
+      const assets = new Map<string, string>();
+      let next = '';
+      let offset = 0;
+      try {
+        for (const match of imageLinks) {
+          if (cancelled) return;
+          let id = assets.get(match.fileName);
+          if (!id) {
             const path = resolveWorkspaceImagePath(
               match.fileName,
               fileWorkspaceId,
               data.documents,
-              targetSession.workspace_id ?? null,
+              target.workspace_id ?? null,
             );
-            if (!path) continue;
-            try {
-              let assetId = uploaded.get(match.fileName);
-              if (!assetId) {
-                const blob = await host.download(path);
-                const lower = match.fileName.toLowerCase();
-                const fallbackMime = lower.endsWith('.png')
-                  ? 'image/png'
-                  : lower.endsWith('.webp')
-                    ? 'image/webp'
-                    : 'image/jpeg';
-                const prepared = await prepareDraftImage(
-                  new File([blob], match.fileName, { type: blob.type || fallbackMime }),
-                );
-                const added = await host.call<{ assetId: string }>('session.addDraftImage', {
-                  id: targetSession.id,
-                  ...prepared,
-                });
-                assetId = added.assetId;
-                uploaded.set(match.fileName, assetId);
-              }
-              updatedText = updatedText.replace(match.fullMatch, `![${match.alt}](step-asset:${assetId})`);
-              changed = true;
-            } catch {
-              // Keep original text if image embedding fails.
-            }
+            if (!path) throw new Error('DOCUMENT_IMAGE_NOT_FOUND');
+            const blob = await host.download(path);
+            if (cancelled) return;
+            const mime = /\.png$/i.test(match.fileName)
+              ? 'image/png'
+              : /\.webp$/i.test(match.fileName)
+                ? 'image/webp'
+                : 'image/jpeg';
+            const prepared = await prepareDraftImage(
+              new File([blob], match.fileName, { type: blob.type.startsWith('image/') ? blob.type : mime }),
+            );
+            if (cancelled) return;
+            const added = await host.call<{ assetId: string }>('session.addDraftImage', {
+              id: target.id,
+              ...prepared,
+            });
+            id = added.assetId;
+            assets.set(match.fileName, id);
           }
-          if (changed && navigation.current === gen && currentSession.current === targetSession.id) {
-            drafts.edit(targetSession, updatedText);
-          }
-        })();
+          // Desktop only recognizes a standalone asset paragraph.
+          next +=
+            draft.slice(offset, match.index) +
+            '\n\n![' +
+            match.alt.replace(/\\/g, '\\\\') +
+            '](step-asset:' +
+            id +
+            ')\n\n';
+          offset = match.index + match.length;
+        }
+        const latest = drafts.get(target);
+        if (
+          cancelled ||
+          latest.text !== draft ||
+          latest.document ||
+          latest.sourceIndex !== activeDraft.sourceIndex ||
+          latest.saving
+        )
+          return;
+        next = (next + draft.slice(offset)).trim();
+        if (latest.staged) drafts.stage(target, next, latest.sourceIndex);
+        else drafts.edit(target, next);
+      } catch {
+        if (!cancelled) setFailedImport({ id: target.id, text: draft });
       }
-    },
-    [drafts, session, richDraft, fileWorkspaceId, data.documents, host],
-  );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    session,
+    draftOpen,
+    workPanel,
+    importing,
+    draftState?.saving,
+    draftState?.sourceIndex,
+    drafts,
+    imageLinks,
+    fileWorkspaceId,
+    data.documents,
+    host,
+    draft,
+  ]);
   const draftSessionId = session?.id;
   const imageCache = useMemo(() => new Map<string, Promise<DraftImage>>(), [host, draftSessionId]);
   const loadDraftImage = useCallback(
@@ -617,6 +706,7 @@ export function Chat({
         result.runs.find((entry) => entry.document_tool)?.document_tool;
       const selected = chatDocumentTool(tool, result.messages);
       setDocumentTool(selected);
+      if (!preparedTool) setDocumentVariant(result.documentVariant);
       setRun(
         result.runs.find((entry) => ['queued', 'running', 'waiting_approval'].includes(entry.status)) ||
           result.runs[0] ||
@@ -667,7 +757,7 @@ export function Chat({
     setText(handoff ? handoff.text : (cache.unsent.get(session?.id ?? '') ?? ''));
     if (handoff) consumePrepared();
     setDocuments(handoff?.documents || []);
-    setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : undefined);
+    setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : cached?.documentVariant);
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
@@ -702,6 +792,7 @@ export function Chat({
               id,
               documentIds: handoff.documents ?? [],
               tool,
+              preparedVariant: handoff.documentVariant,
               hasAnswer: false,
               source: handoff.aiSource,
               images: handoff.images,
@@ -765,12 +856,14 @@ export function Chat({
               result.messages,
             );
             setDocumentTool(tool);
+            if (result.documentVariant) setDocumentVariant(result.documentVariant);
             const answer = result.messages.at(-1);
             const staged =
               updated.status === 'completed' && tool && answer?.role === 'assistant'
                 ? documentParts(answer.body, tool)
                 : null;
-            if (staged && !draftDirty(drafts.get(result.session))) drafts.edit(result.session, staged.draft);
+            if (staged)
+              drafts.stage(result.session, staged.draft, answer?.draftSummary ? answer.index : undefined);
             await refresh();
           }
         }
@@ -967,6 +1060,7 @@ export function Chat({
               {
                 id: doc.id,
                 name: fileName,
+                ...(isImageFileName(fileName) && doc.file_reference ? { reference: doc.file_reference } : {}),
                 ...(mayCarryPictures(file.name) ? { file } : {}),
                 ...(previewUrl ? { previewUrl } : {}),
               },
@@ -988,7 +1082,7 @@ export function Chat({
   const request = (base = text) => {
     if (!attached.length) return base;
     const trimmed = base.trim();
-    const list = attached.map((f) => f.name).join(', ');
+    const list = attached.map((f) => f.reference || f.name).join(', ');
     return trimmed ? `${trimmed}\n\nไฟล์แนบ: ${list}` : `ไฟล์แนบ: ${list}`;
   };
   const visibleDocs = data.documents.filter(
@@ -1105,6 +1199,7 @@ export function Chat({
       providerConsent,
       source = aiSource,
       tool = documentTool,
+      preparedVariant,
       hasAnswer = messages.some((m) => m.role === 'assistant'),
       images,
       continuePlan,
@@ -1115,6 +1210,7 @@ export function Chat({
       providerConsent?: string;
       source?: AiSource;
       tool?: DocumentToolId;
+      preparedVariant?: string;
       hasAnswer?: boolean;
       images?: VisionImage[];
       /** Carry on with the approved plan's open tasks instead of a new request. */
@@ -1125,12 +1221,18 @@ export function Chat({
     if (!id) return;
     const generation = navigation.current;
     const turnTool = turnDocumentTool(
-      tool || requestedChatDocumentTool(message, messages),
+      (hasAnswer && requestedChatDocumentTool(message, [])) ||
+        tool ||
+        requestedChatDocumentTool(message, messages),
       message,
       hasAnswer,
     );
     // The first drafting turn carries its kind; the engine keeps it on the conversation after that.
-    const variant = turnTool && !hasAnswer ? documentVariant : undefined;
+    const variant =
+      turnTool &&
+      ((!hasAnswer && (preparedVariant || documentVariant)) ||
+        (turnTool === 'other' && otherVariant(message)) ||
+        undefined);
     setBusy(true);
     try {
       const result = await host.call<Run>('run.start', {
@@ -1153,7 +1255,7 @@ export function Chat({
       });
       if (currentSession.current !== id || navigation.current !== generation) return;
       if (turnTool) setDocumentTool(turnTool);
-      if (variant) setDocumentVariant(undefined);
+      if (turnTool && (variant || turnTool !== documentTool)) setDocumentVariant(variant);
       if (!continuePlan && skill?.metadata.personal === true) clearSkill();
       setPlan(null);
       setGoogleConsent(false);
@@ -1280,8 +1382,13 @@ export function Chat({
       generation = navigation.current;
     try {
       const saved = await drafts.save(session, (input) => host.call<Conversation>('session.draft', input));
-      if (saved && navigation.current === generation)
+      if (saved && navigation.current === generation) {
         setSession((current) => (current?.id === id && current.version <= saved.version ? saved : current));
+        if (isDocumentTool(proposal?.documentTool) && saved.draft_source_index === proposal.index) {
+          setDocumentTool(proposal.documentTool);
+          setDocumentVariant(proposal.documentVariant);
+        }
+      }
     } catch (error) {
       if (navigation.current === generation) fail(error);
     }
@@ -2382,7 +2489,7 @@ export function Chat({
                 sessionId={session.id}
                 title={session.title}
                 draft={draft}
-                documentTool={documentTool}
+                documentTool={draftTool}
                 brief={homeAssistant?.fullBrief}
                 quietHours={homeAssistant?.inQuietHours}
                 onUsePrompt={(prompt) => {
@@ -2391,13 +2498,32 @@ export function Chat({
                 }}
               />
               <div className="draft-body">
-                {richDraft && (
+                {proposal &&
+                  unsavedDraft &&
+                  (!draftState?.staged ||
+                    messages.some((m) => m.draftSummary && (m.index ?? -1) > (proposal.index ?? -1))) && (
+                    <p className="small muted" role="note">
+                      บันทึกร่างนี้ก่อน หากต้องการให้ AI แก้ไขต่อจากฉบับที่เปิดอยู่
+                    </p>
+                  )}
+                {importing && <Busy label="กำลังเตรียมรูปภาพในร่าง" />}
+                {!importing && imageLinks.length > 0 && (
+                  <div role="alert">
+                    ยังแนบรูปภาพในร่างไม่สำเร็จ โปรดตรวจสอบไฟล์ต้นฉบับหรือลิงก์รูปภาพก่อนส่งออก
+                    {!draftState?.document && (
+                      <button type="button" onClick={() => setFailedImport(undefined)}>
+                        ลองอีกครั้ง
+                      </button>
+                    )}
+                  </div>
+                )}
+                {richDraft && !importing && (
                   <div className="rich-draft" hidden={draftView !== 'edit'}>
                     {draftView === 'edit' || draftState?.document ? (
                       <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
                         <DraftEditor
                           key={session.id}
-                          value={draftState!}
+                          value={{ ...draftState!, text: formatted }}
                           onChange={(value) => setDraft(value.text, value.document)}
                           onUnavailable={() => setDraftView('markdown')}
                           onError={fail}
@@ -2410,13 +2536,13 @@ export function Chat({
                     ) : null}
                   </div>
                 )}
-                {draftView === 'page' && draft.trim() ? (
+                {draftView === 'page' && draft.trim() && !importing ? (
                   <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
                     <DraftPage
-                      draft={draft}
-                      richDocument={draftState?.document}
+                      draft={formatted}
+                      richDocument={printDraft}
                       loadImage={loadDraftImage}
-                      documentTool={documentTool}
+                      documentTool={layoutTool}
                       choice={exportChoice}
                       presentation={presentation}
                     />
@@ -2483,11 +2609,13 @@ export function Chat({
               >
                 <DraftExport
                   key={session.id}
-                  draft={draft}
-                  richDocument={draftState?.document}
+                  draft={formatted}
+                  missing={missing}
+                  unresolvedImages={imageLinks.length > 0}
+                  richDocument={printDraft}
                   loadImage={loadDraftImage}
                   title={session.title}
-                  documentTool={documentTool}
+                  documentTool={layoutTool}
                   choice={exportChoice}
                   onChoice={setExportChoice}
                   presentation={presentation}
@@ -2495,7 +2623,10 @@ export function Chat({
                   onError={fail}
                   writing={active}
                   leading={
-                    <button onClick={() => void saveDraft()} disabled={!unsavedDraft || draftState?.saving}>
+                    <button
+                      onClick={() => void saveDraft()}
+                      disabled={!unsavedDraft || draftState?.saving || importing}
+                    >
                       <Save size={15} />
                       บันทึก
                     </button>
@@ -2516,12 +2647,8 @@ export function Chat({
             <button
               className="primary"
               onClick={() => {
-                setDraft(draftReplacement.text, draftReplacement.document);
+                openDraft(draftReplacement, true);
                 setDraftReplacement(undefined);
-                setDraftOpen(true);
-                setWorkPanel('draft');
-                setDraftView('edit');
-                setDraftHistory(false);
               }}
             >
               แทนที่ร่าง

@@ -23,6 +23,17 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test('new proposals replace untouched proposals but never local edits', () => {
+  const drafts = new DraftBook(tenant);
+  const task = session();
+  drafts.stage(task, 'first');
+  drafts.stage(task, 'second');
+  assert.equal(drafts.get(task).text, 'second');
+  drafts.edit(task, 'manual');
+  drafts.stage(task, 'third');
+  assert.equal(drafts.get(task).text, 'manual');
+});
+
 test('drafts remain separate across tasks and a delayed read cannot replace local text', () => {
   const drafts = new DraftBook(tenant),
     a = session(),

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   parse,
   UserId,
@@ -46,7 +47,19 @@ export async function saveRecord(dataRoot: string, record: WorkspaceRecord) {
   const temp = file + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temp, JSON.stringify(record, null, 2), { mode: 0o600 });
-    await rename(temp, file);
+    // Concurrent history reads can briefly lock the destination on Windows.
+    // Retry just the atomic rename, never the request or a non-atomic overwrite.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, file);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== 'win32' || (code !== 'EPERM' && code !== 'EBUSY') || attempt >= 5)
+          throw error;
+        await delay(5 * 2 ** attempt);
+      }
+    }
   } finally {
     await rm(temp, { force: true });
   }
@@ -150,7 +163,8 @@ const savedDraft = (raw: any) =>
   Number.isInteger(raw.revision) &&
   (raw.versions === undefined || Array.isArray(raw.versions)) &&
   (raw.document === undefined || (raw.document && typeof raw.document === 'object')) &&
-  (raw.documentTool === undefined || typeof raw.documentTool === 'string')
+  (raw.documentTool === undefined || typeof raw.documentTool === 'string') &&
+  (raw.documentVariant === undefined || typeof raw.documentVariant === 'string')
     ? (raw as DraftState)
     : undefined;
 const savedPlan = (raw: any) =>

@@ -85,6 +85,8 @@ export interface DocumentRecord {
   source_kind: 'upload' | 'drive';
   drive_file_id: string | null;
   object_path: string | null;
+  /** Cloud Workspace's privacy-safe locator for the file-reading tool; downloads still use object_path. */
+  file_reference?: string;
   status: 'uploading' | 'ready' | 'processing' | 'error';
   error_code: string | null;
   derived_from?: string | null;
@@ -101,6 +103,7 @@ export interface Conversation {
   version: number;
   draft: string;
   draft_document?: DraftNode;
+  draft_source_index?: number;
   draft_versions?: { revision: number; at: string }[];
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
@@ -119,6 +122,9 @@ export interface SourceRef {
   kind: 'organization' | 'document' | 'google';
 }
 export interface ChatMessage {
+  draftSummary?: boolean;
+  documentTool?: string;
+  documentVariant?: string;
   id: string;
   role: 'user' | 'assistant' | 'status';
   body: string;

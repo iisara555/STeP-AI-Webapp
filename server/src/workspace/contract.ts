@@ -264,8 +264,10 @@ export const DRAFT_MAX = 200_000;
 export type DraftVersion = { revision: number; at: string };
 export type DraftSnapshot = { text: string; document?: DraftNode };
 export type DraftState = DraftSnapshot & {
+  sourceIndex?: number;
   revision: number;
   documentTool?: string;
+  documentVariant?: string;
   versions?: DraftVersion[];
 };
 export const SessionRef = z.object({ sessionId: z.string().min(1).max(200) });
@@ -287,6 +289,7 @@ export const DraftImageRef = SessionRef.extend({ assetId: z.uuid() });
 export type DraftImage = { data: string; width: number; height: number };
 
 export const DraftEdit = z.object({
+  sourceIndex: z.number().int().nonnegative().optional(),
   sessionId: z.string().min(1).max(200),
   text: z.string().max(DRAFT_MAX),
   document: z.unknown().optional(),
@@ -326,6 +329,9 @@ export type MessageThinking = {
 };
 
 export type ConversationMessage = {
+  draftSummary?: boolean;
+  documentTool?: string;
+  documentVariant?: string;
   role: 'user' | 'assistant';
   text: string;
   at?: string;

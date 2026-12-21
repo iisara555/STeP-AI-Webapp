@@ -1,11 +1,33 @@
 # Progress
 
+## 2026-12-21 · Recheck old proposals and delayed image imports
+
+- Opening an earlier proposal now uses its own document kind and subtype, even after a different kind was requested. Saving carries a session-local message index. The runtime checks the source, retains the other replies, and resumes the saved document task on subsequent edits. Unsaved manual changes stay local.
+- Resolve referenced Workspace images when the workbench opens or receives another proposal. Convert inline images to standalone owned asset paragraphs. Delay Word/PDF export while links are unresolved, report import failures and allow retry. Keep bold dates intact on combined memo headers.
+- Added synthetic browser checks for reopening and editing an earlier memo after a letter and for an image upload that stalls, fails and is retried. Opened the resulting files in Microsoft Word to check the heading, table, manual addition and embedded image. These checks do not measure live provider quality or imply deployment.
+- Concurrent Workspace reads during a Windows activity update could interrupt a conversation reload with EPERM. Retry only the atomic metadata rename for bounded Windows sharing conflicts. No provider call, draft mutation or access decision is retried.
+
+## 2026-12-21 · Revisions, source continuity and official document formatting
+
+- Include the Workspace image-reference changes from #248. The pinned runtime retains a single pending proposal. Detect replacements by ID, associate the latest proposal with its own summary, and preserve earlier replies inside the same private conversation before another run. An old summary whose text was already discarded cannot reconstruct the original document.
+- Resume edits through Desktop's document task with conversation context, including previously mentioned uploads. New untouched proposals can replace other untouched proposals. Local edits and pending saves are protected. Never treat a legacy summary as an editable document.
+- Normalize Markdown field labels and memo number/date lines for chat, editor, preview and Word. Preserve saved rich content. Show nonblocking missing-field checks for correspondence and minutes. Carry the selected subtype into the page and export so official announcements, orders and certificates can use a centered Garuda. TOR and project work use their own presets and require review against the applicable agency template.
+- Browser tests exercise exports of ten synthetic examples across six document tools, including a second proposal in one conversation. Local checks cover multi-turn history, image reads and ownership, rich drafts and Word rendering. Windows has existing line-ending, filesystem-mode, native process and runtime test failures. Require full Linux CI including isolation. No production account, model quality or institutional approval is implied.
+
 ## 2026-12-21 · Document drafts in the chat transcript
 
 - Chat displays each document proposal in its own formatted block with a separate review below. The workbench opens on demand for editing, page preview and export. A new proposal still stages an editable draft without replacing unsaved edits.
 - Whole-draft Markdown fences are unwrapped before rendering, copying or editing. Copy includes the draft's Markdown only, with no review or response delimiters.
 - Synthetic browser coverage checks Thai field line breaks, headings, lists and tables in chat, copying, opening the editor, ordinary follow-up answers and official Word layout after reload on desktop and mobile.
 - Local type checks, build, database tests (29/29) and focused unit tests (11/11) passed. The Windows checkout encounters line-ending, POSIX and runtime failures in the full suites. Linux CI must pass before merging. Live AI and deployment were outside local validation.
+
+## 2026-12-21 · Keep source images available across chat turns
+
+- Timestamp-like image filenames could be masked as personal identifiers in chat history. The original file retained its real name, but the tool inventory omitted it and the chat image validator rejected the masked name. A later revision could therefore lose the source reference and its preview.
+- Gateway uploads and file lists now provide stable opaque references. Image attachments carry those references into the conversation, including attachments handed off from document forms. Workspace tools advertise privacy-safe references and resolve both them and unique legacy masked names inside the current Workspace. Instructions explicitly keep earlier attachments available for follow-up reads.
+- Sent image thumbnails open an in-chat lightbox. Reloaded conversations resolve images from their own Workspace, including legacy masked names and copy suffixes such as `(2)`. Missing or ambiguous matches never select another file. Downloads keep the original filename.
+- Existing ownership, real-path, symlink, hardlink, size and content-privacy checks remain enforced after reference resolution. No document content, credentials or real employee images are included in tests.
+- Synthetic local validation: image parsing/reading tests 13/13, including a two-turn engine run through the real privacy gate; desktop/mobile browser image flows 8/8; Gateway host tests and upload-isolation checks passed. Full `check`, build, database tests (29/29) and engine-pin verification passed. The broader Windows suites encounter existing POSIX/bash, permission, native-process and SQLite cleanup failures; the full engine attempt was stopped after native-process failures and a stalled worker. Linux CI is required before readiness. Live AI reading and production acceptance remain separate checks.
 
 ## 2026-12-21 · Word layout for drafts started in chat
 

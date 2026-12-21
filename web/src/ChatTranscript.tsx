@@ -3,6 +3,8 @@ import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harn
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { officialDraft } from './official-draft.ts';
+import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { extractUserMessageImages } from './chat-images.ts';
 import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
@@ -20,10 +22,11 @@ export const documentParts = (body: string, tool?: DocumentToolId) => {
     // Some saved proposals wrap the whole draft in a Markdown fence. Unwrap it before parsing
     // headings and review notes so the preview, copy and editor all receive the same source.
     const unwrapped = body.replace(
-      /(<document_draft>)[ \t]*\r?\n[ \t]*(```|~~~)(?:markdown|md)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\2[ \t]*\r?\n[ \t]*(<\/document_draft>)/i,
+      /(<document_draft>)\s*(```|~~~)(?:markdown|md|text|plaintext)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\2\s*(<\/document_draft>)/i,
       '$1\n$3\n$4',
     );
-    return parseDocumentOutput(unwrapped, tool || 'tor');
+    const parts = parseDocumentOutput(unwrapped, tool || 'tor');
+    return { ...parts, draft: officialDraft(parts.draft, tool) };
   } catch {
     return null;
   }
@@ -40,7 +43,7 @@ type Props = {
   onPreviewFile?: (fileName: string) => void;
   onError: (error: unknown) => void;
   onSource: (source: SourceRef) => Promise<void>;
-  onOpenDraft: (draft: { text: string }) => void;
+  onOpenDraft: (draft: { text: string; sourceIndex?: number }) => void;
   onRate: (message: ChatMessage, rating: 'good' | 'fix' | null) => Promise<boolean>;
   onFix: (message: ChatMessage) => void;
   onRemember: (message: ChatMessage) => void;
@@ -117,7 +120,10 @@ export const ChatTranscript = memo(function ChatTranscript({
   const turns = messages.map((m, index) => {
     if (m.role === 'user') asked = Date.parse(m.created_at);
     if (index < start) return null;
-    const document = m.role === 'assistant' ? documentParts(m.body, documentTool) : null;
+    const document =
+      m.role === 'assistant'
+        ? documentParts(m.body, isDocumentTool(m.documentTool) ? m.documentTool : documentTool)
+        : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
     return (
@@ -141,7 +147,12 @@ export const ChatTranscript = memo(function ChatTranscript({
                     {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
                     {copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอกร่าง'}
                   </button>
-                  <button type="button" onClick={() => onOpenDraft({ text: document.draft })}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenDraft({ text: document.draft, sourceIndex: m.draftSummary ? m.index : undefined })
+                    }
+                  >
                     เปิดในผลงาน
                   </button>
                 </div>
@@ -235,18 +246,20 @@ export const ChatTranscript = memo(function ChatTranscript({
                 >
                   {copied === m.id ? <Check size={15} /> : <Copy size={15} />}
                 </button>
-                <button
-                  className="message-open"
-                  title="เปิดในผลงาน"
-                  onClick={() => onOpenDraft({ text: m.body })}
-                >
-                  <FileText size={15} />
-                  เปิดในผลงาน
-                </button>
+                {!m.draftSummary && (
+                  <button
+                    className="message-open"
+                    title="เปิดในผลงาน"
+                    onClick={() => onOpenDraft({ text: m.body })}
+                  >
+                    <FileText size={15} />
+                    เปิดในผลงาน
+                  </button>
+                )}
               </>
             )}
             <span className="feedback-actions" role="group" aria-label="ให้ความเห็นต่อคำตอบนี้">
-              {typeof m.index === 'number' && (
+              {!m.draftSummary && typeof m.index === 'number' && (
                 <>
                   <button
                     className={'icon-button' + (m.feedback === 'good' ? ' active' : '')}

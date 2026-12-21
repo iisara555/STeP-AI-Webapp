@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { workspaceFileReference } from '../server/src/workspace-file-references.ts';
 import {
   extractStepFileImageMatches,
   extractUserMessageImages,
@@ -23,6 +24,50 @@ test('safeStepImageName accepts ASCII, Thai, and URL-encoded image names and blo
 
   assert.equal(isImageFileName('sample.webp'), true);
   assert.equal(isImageFileName('notes.md'), false);
+});
+
+test('legacy redacted image names and parentheses remain recognizable without allowing unsafe paths', () => {
+  const name = 'messageImage_[หมายเลขบัตรถูกปิดบัง] (2).jpg';
+  assert.equal(safeStepImageName(name), name);
+  assert.deepEqual(extractUserMessageImages('อันนี้คือต้นเรื่อง\n\nไฟล์แนบ: ' + name), {
+    text: 'อันนี้คือต้นเรื่อง',
+    images: [{ fileName: name, alt: name }],
+  });
+  assert.equal(safeStepImageName('../' + name), null);
+  assert.equal(safeStepImageName('unrecognized[mask].jpg'), null);
+  assert.deepEqual(
+    extractStepFileImageMatches('![ภาพ](step-file://sample%20(2).jpg)').map((image) => image.fileName),
+    ['sample (2).jpg'],
+  );
+});
+
+test('opaque and legacy references resolve uniquely in the conversation workspace', () => {
+  const ws = 'ws_' + '1'.repeat(32);
+  const other = 'ws_' + '2'.repeat(32);
+  const name = 'messageImage_1234567890123 (2).jpg';
+  const legacy = 'messageImage_[หมายเลขบัตรถูกปิดบัง] (2).jpg';
+  const reference = workspaceFileReference(name);
+  const docs = [
+    {
+      name,
+      workspace_id: null,
+      object_path: `${other}/${encodeURIComponent(name)}`,
+      file_reference: reference,
+    },
+    { name, workspace_id: null, object_path: `${ws}/${encodeURIComponent(name)}`, file_reference: reference },
+  ];
+  assert.equal(resolveWorkspaceImagePath(reference, ws, docs), docs[1].object_path);
+  assert.equal(resolveWorkspaceImagePath(legacy, ws, docs), docs[1].object_path);
+  assert.equal(resolveWorkspaceImagePath(reference, ws, docs.slice(0, 1)), null);
+  assert.equal(resolveWorkspaceImagePath(legacy, ws, docs.slice(0, 1)), null);
+  assert.equal(resolveWorkspaceImagePath(reference, undefined, docs), null);
+  assert.equal(resolveWorkspaceImagePath(reference, ws, []), null);
+  const collision = {
+    name: 'messageImage_2345678901234 (2).jpg',
+    workspace_id: null,
+    object_path: `${ws}/second.jpg`,
+  };
+  assert.equal(resolveWorkspaceImagePath(legacy, ws, [docs[1], collision]), null);
 });
 
 test('extractUserMessageImages splits attached images from plain user text without hiding non-image files', () => {
