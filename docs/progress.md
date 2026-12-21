@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · Graceful drain ตอน deploy, ปรับตั้งค่า SearXNG และตรวจเหตุเครื่องรีบูต
+
+- **Graceful drain (`server/src/gateway/runs.ts`, `http.ts`, `main.ts`, `packages/harness-core/src/index.ts`, `deploy/gateway-host/step-gateway.service`):** เมื่อได้รับ `SIGTERM`/`SIGINT` Gateway จะเข้าสถานะ drain (`/healthz` ตอบ `503` พร้อม `Retry-After: 5`), ปฏิเสธการเริ่มงานใหม่และ `reserveDaily` ด้วย `503 GATEWAY_DRAINING` (`Retry-After: 5`) โดยไม่หักโควตา, รอให้งานที่กำลังทำงานเสร็จผ่าน `RunService.waitForIdle` และ runtime ที่ยังทำงานอยู่ภายใน `STEP_DRAIN_TIMEOUT_MS` (ค่าเริ่มต้น 45 วินาที ภายใต้ `TimeoutStopSec=60`), ปิด SSE stream อย่างสะอาดพร้อม `retry: 2000` และปิด HTTP/runtime/SQLite ก่อนออก; เพิ่มข้อความไทย `GATEWAY_DRAINING` ใน `errorView`
+- **SearXNG (`deploy/web-search/searxng/`):** ตั้ง `general.contact_url` ให้ Wikipedia/Wikidata/OpenStreetMap, ลบ Tor engines (`ahmia`, `torch`) ผ่าน `use_default_settings.engines.remove` ใน `settings.example.yml`, เพิ่ม `limiter.toml` เพื่อลดคำเตือนตอนเริ่ม, และปรับบน `ik-node-01` ให้บูตสะอาดไม่มี startup error (ค้นหาผ่าน `127.0.0.1:8890` สำเร็จ 8 ผลลัพธ์)
+- **เหตุ `ik-node-01` รีบูต 3 ครั้ง (21 ธ.ค. `09:45`, `13:57`, `14:01 น.`):** ตรวจ `journalctl` ของ boot `-3`, `-2`, `-1` พบ `systemd-fsck-root` กู้ journal และ `hermes` บันทึก `exited UNCLEANLY` โดยไม่พบ OOM, kernel panic, thermal throttling หรือคำสั่ง `shutdown`/`reboot` (RAM ว่าง 58/60 GiB, CPU 32–36°C) และไม่มี NUT/UPS จึงบ่งชี้ไฟดับ/ไฟกระชากหรือสายไฟ/ปุ่มรีเซ็ตระดับกายภาพ
+- **ทดสอบ:** เพิ่ม `server/test/gateway-drain.test.ts` (ข้อมูลสังเคราะห์ด้วย `heldDriver`, ไม่เรียก AI จริง), รันตรวจ type check, Prettier, `check:engine-pin`, `test:db`, `build` และ Linux CI
+
 ## 2026-12-21 · Recheck old proposals and delayed image imports
 
 - Opening an earlier proposal now uses its own document kind and subtype, even after a different kind was requested. Saving carries a session-local message index. The runtime checks the source, retains the other replies, and resumes the saved document task on subsequent edits. Unsaved manual changes stay local.

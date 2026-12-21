@@ -27,8 +27,7 @@ server อยู่ในเครือข่าย มช. ระบบภา�
 ## ติดตั้ง
 
 1. คัดลอก `deploy/web-search/` ไปที่ server (เช่น `~/step-web-search`)
-2. `cp searxng/settings.example.yml searxng/settings.yml` ใส่ `secret_key` จาก `openssl rand -hex 32` แล้ว `chmod 600`
-   (เจ้าของไฟล์ต้องตรงกับ `user:` ใน `compose.yml`)
+2. `cp searxng/settings.example.yml searxng/settings.yml` และคัดลอก `searxng/limiter.toml` ไปคู่กัน จากนั้นใส่ `secret_key` จาก `openssl rand -hex 32` ใน `settings.yml` แล้ว `chmod 600 searxng/settings.yml` (แม่แบบตั้ง `general.contact_url` ให้ Wikipedia/Wikidata/OpenStreetMap และลบ Tor engines `ahmia`, `torch` ผ่าน `use_default_settings.engines.remove` แล้ว; เจ้าของไฟล์ต้องตรงกับ `user:` ใน `compose.yml`)
 3. `.env` ใส่ `STEP_REPO=<checkout ของ Webapp ที่ติดตั้ง dependencies แล้ว>` แล้ว `docker compose up -d`
 4. ตรวจ: `curl -s 'http://127.0.0.1:8890/search?q=test'` ต้องได้ JSON และ `ss -ltnp | grep -E ':88(88|90)'` ต้องเห็น 127.0.0.1 เท่านั้น
 5. ใน `gateway.env` ของ Gateway ใส่ `STEP_WEB_SEARCH_URL=http://127.0.0.1:8890` แล้ว restart Gateway

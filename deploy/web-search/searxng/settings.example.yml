@@ -1,8 +1,13 @@
 # Copy to settings.yml, set secret_key (openssl rand -hex 32), chmod 600. Never commit the real file.
-use_default_settings: true
+use_default_settings:
+  engines:
+    remove:
+      - ahmia
+      - torch
 general:
   instance_name: 'step-search'
   enable_metrics: false
+  contact_url: 'https://step.cmu.ac.th'
 search:
   safe_search: 1
   autocomplete: ''
