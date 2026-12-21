@@ -1,7 +1,9 @@
 // "แจ้งปัญหา / เสนอแนะ" from the web, to the same intake as STeP Desktop (harness scripts/skill-intake): the same
-// payload, the same personal-data check and the same verified organization sign-in. The Gateway sends it, so the
+// payload and the same personal-data check. A verified Gateway session can also deliver to the local admin inbox
+// when the intake requires a fresh Google sign-in. The Gateway sends it, so the
 // employee's text is checked here before it leaves, and only the employee's own answer can be attached.
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { DEFAULT_SKILL_SUBMIT_URL } from '../../../harness/desktop/electron/policy.ts';
 import {
   FEEDBACK_CATEGORIES,
@@ -60,7 +62,7 @@ export class FeedbackService {
     identity: string,
     input: SendFeedback,
     senderEmail?: string,
-  ): Promise<{ reference: string }> {
+  ): Promise<{ reference: string; delivery?: 'local' }> {
     let answer: string | undefined;
     if (input.answer) {
       const shown = await this.options.manager.messages(
@@ -75,6 +77,8 @@ export class FeedbackService {
     // The full personal-data scan, as Desktop does: this text leaves for a shared sheet.
     if (this.options.privacy([input.text, answer || ''].join('\n')).action !== 'pass')
       throw new GatewayError('FEEDBACK_PRIVACY');
+    if (this.options.store && !this.options.store.takeSubmissionSlot(userId))
+      throw new GatewayError('FEEDBACK_SUBMIT_LIMIT');
     const profile = input.includeName ? await this.options.profiles?.get(userId) : null;
     const submission: FeedbackSubmission = {
       schema: 1,
@@ -94,11 +98,18 @@ export class FeedbackService {
       identity,
     };
     let sent: { reference: string };
+    let local = false;
     try {
       sent = await submitFeedback(this.url, submission, this.options.fetcher);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
-      throw new GatewayError(/^FEEDBACK_SUBMIT_[A-Z_]+$/.test(code) ? code : 'FEEDBACK_SUBMIT_FAILED');
+      if (code === 'FEEDBACK_SUBMIT_SIGN_IN' && this.options.store) {
+        // The route already verified membership and CSRF. Do not make local delivery depend on Google's intake.
+        sent = { reference: `FB-WEB-${randomUUID()}` };
+        local = true;
+      } else {
+        throw new GatewayError(/^FEEDBACK_SUBMIT_[A-Z_]+$/.test(code) ? code : 'FEEDBACK_SUBMIT_FAILED');
+      }
     }
     if (this.options.store) {
       const senderName = submission.contributor.name.trim();
@@ -116,9 +127,10 @@ export class FeedbackService {
           errorCode: input.errorCode,
         });
       } catch {
+        if (local) throw new GatewayError('FEEDBACK_SUBMIT_FAILED');
         console.error('feedback mirror failed');
       }
     }
-    return sent;
+    return local ? { ...sent, delivery: 'local' } : sent;
   }
 }

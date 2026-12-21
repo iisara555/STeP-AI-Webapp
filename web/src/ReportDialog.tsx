@@ -65,19 +65,21 @@ export function ReportDialog({
     [confirming, setConfirming] = useState(false),
     [sending, setSending] = useState(false),
     [error, setError] = useState(''),
-    [reference, setReference] = useState('');
+    [reference, setReference] = useState(''),
+    [localDelivery, setLocalDelivery] = useState(false);
   const who = userName + (team ? ' · ' + team.toUpperCase() : '');
   const send = async () => {
     setSending(true);
     setError('');
     try {
-      const sent = await host.call<{ reference: string }>('feedback.send', {
+      const sent = await host.call<{ reference: string; delivery?: 'local' }>('feedback.send', {
         tenant,
         category,
         text,
         includeName,
         ...(fromAnswer && attachAnswer ? { answerOf: ask.answerOf, index: ask.index } : {}),
       });
+      setLocalDelivery(sent.delivery === 'local');
       setReference(sent.reference);
     } catch (e) {
       const code = (e as { code?: string })?.code || '';
@@ -91,6 +93,7 @@ export function ReportDialog({
     return (
       <Modal title="แจ้งปัญหา / เสนอแนะ" onClose={onClose}>
         <p role="status">ส่งถึงผู้ดูแลแล้ว เลขที่ {reference} ขอบคุณที่ช่วยให้แอปดีขึ้นครับ</p>
+        {localDelivery && <p>บันทึกเรื่องไว้ในหน้าผู้ดูแลระบบของเว็บแล้ว โดยไม่ได้ส่งไป Google Sheet</p>}
         <footer>
           <button className="primary" onClick={onClose}>
             ปิด
@@ -105,6 +108,9 @@ export function ReportDialog({
           ระบบจะส่งข้อความของคุณ{fromAnswer && attachAnswer ? ' คำตอบของ AI ที่แนบ' : ''}
           {includeName && userName ? ` ชื่อผู้ส่ง (${who})` : ''} ไปยังช่องทางรับความเห็นของผู้ดูแล ({intake}{' '}
           และหน้าผู้ดูแลระบบของเว็บนี้) ไม่มีการส่งบทสนทนา ไฟล์ หรือร่างเอกสารอื่น
+        </p>
+        <p className="small muted">
+          หากช่องทาง Google Sheet ขอให้เข้าสู่ระบบซ้ำ ระบบจะรับเรื่องไว้ในหน้าผู้ดูแลระบบของเว็บแทน
         </p>
         <p className="small muted">
           {includeName && userName

@@ -1,5 +1,5 @@
 // Local SQLite store for Cloud Workspace "แจ้งปัญหา / เสนอแนะ" inbox and anonymized 👍/👎 answer rating totals.
-// Only accepted, privacy-checked feedback is mirrored here; anonymous submissions store empty sender fields, and
+// Only accepted, privacy-checked feedback is stored here; anonymous submissions store empty sender fields, and
 // answer_ratings stores only a one-way SHA-256 digest of the message location so no private chat content is exposed.
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
@@ -97,6 +97,11 @@ export class FeedbackStore {
       );
       CREATE INDEX IF NOT EXISTS feedback_items_created_idx ON feedback_items (created_at DESC);
       CREATE INDEX IF NOT EXISTS feedback_items_status_idx ON feedback_items (status, created_at DESC);
+      CREATE TABLE IF NOT EXISTS feedback_daily_limits (
+        sender_key TEXT PRIMARY KEY,
+        day TEXT NOT NULL,
+        attempts INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS answer_ratings (
         message_key TEXT PRIMARY KEY,
         rating TEXT NOT NULL CHECK (rating IN ('good', 'fix')),
@@ -104,6 +109,22 @@ export class FeedbackStore {
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS answer_ratings_day_idx ON answer_ratings (day);`);
+  }
+
+  /** Bounds web submissions, including local delivery, without linking anonymous reports to an account. */
+  takeSubmissionSlot(userId: string): boolean {
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const key = createHash('sha256').update(`${day}\x00${userId}`).digest('hex');
+    this.db.prepare('DELETE FROM feedback_daily_limits WHERE day < ?').run(day);
+    return Boolean(
+      this.db
+        .prepare(
+          `INSERT INTO feedback_daily_limits (sender_key, day, attempts) VALUES (?, ?, 1)
+           ON CONFLICT(sender_key) DO UPDATE SET attempts = attempts + 1
+           WHERE attempts < 20 RETURNING attempts`,
+        )
+        .get(key, day),
+    );
   }
 
   /** Stores one accepted feedback item locally. Anonymous items clear team/email as well as name. */
