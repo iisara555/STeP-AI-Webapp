@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1083,4 +1084,108 @@ test('requests are validated before they reach a runtime', async () => {
     assert.equal(badCursor.status, 400);
     assert.equal((await fetch(url + '/healthz', { method: 'POST' })).status, 401);
   });
+});
+
+test('aborted file downloads close the backing read stream immediately without FileHandle leak warnings', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-gateway-file-abort-'));
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const files = new FileStore(manager, { fileBytes: 8 * 1024 * 1024, userBytes: 16 * 1024 * 1024 });
+  const opened: Awaited<ReturnType<FileStore['open']>>[] = [];
+  const origOpen = files.open.bind(files);
+  files.open = async (...args) => {
+    const result = await origOpen(...args);
+    opened.push(result);
+    return result;
+  };
+  const warnings: string[] = [];
+  const onWarning = (w: Error & { code?: string }) => {
+    warnings.push(`${w.code ?? w.name}:${w.message}`);
+  };
+  process.on('warning', onWarning);
+  const server = createGateway({
+    manager,
+    runs: new RunService(manager, () => {}),
+    authenticate,
+    audit: () => {},
+    origin: ORIGIN,
+    files,
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const ws = (
+      await (
+        await fetch(`${baseUrl}/api/workspaces`, {
+          method: 'POST',
+          headers: { authorization: 'Bearer alice', 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'ดาวน์โหลด' }),
+        })
+      ).json()
+    ).id;
+    const payload = 'ข้อมูลทดสอบการดาวน์โหลดไฟล์\n'.repeat(100_000);
+    const up = await fetch(`${baseUrl}/api/workspaces/${ws}/files?name=${encodeURIComponent('big.txt')}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer alice', 'content-type': 'application/octet-stream' },
+      body: payload,
+    });
+    assert.equal(up.status, 201);
+
+    await new Promise<void>((resolve, reject) => {
+      const req = httpRequest(
+        `${baseUrl}/api/workspaces/${ws}/files/big.txt`,
+        { headers: { authorization: 'Bearer alice' } },
+        (res) => {
+          assert.equal(res.statusCode, 200);
+          res.destroy();
+          req.destroy();
+          resolve();
+        },
+      );
+      req.on('error', (err) => {
+        if ((err as NodeJS.ErrnoException).code === 'ECONNRESET') resolve();
+        else reject(err);
+      });
+      req.end();
+    });
+
+    const aborted = opened[0];
+    assert.ok(aborted);
+    await new Promise<void>((resolve, reject) => {
+      if (aborted.stream.closed) return resolve();
+      const timer = setTimeout(() => reject(new Error('READ_STREAM_NOT_CLOSED_ON_ABORT')), 2_000);
+      aborted.stream.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    assert.equal(aborted.stream.closed, true);
+
+    // Normal full download still returns 200 with exact content and closes cleanly.
+    const full = await fetch(`${baseUrl}/api/workspaces/${ws}/files/big.txt`, {
+      headers: { authorization: 'Bearer alice' },
+    });
+    assert.equal(full.status, 200);
+    assert.equal(await full.text(), payload);
+    const completed = opened[1];
+    assert.ok(completed);
+    await new Promise<void>((resolve, reject) => {
+      if (completed.stream.closed) return resolve();
+      const timer = setTimeout(() => reject(new Error('READ_STREAM_NOT_CLOSED_ON_COMPLETE')), 2_000);
+      completed.stream.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    assert.deepEqual(
+      warnings.filter((w) => w.includes('DEP0137')),
+      [],
+    );
+  } finally {
+    process.off('warning', onWarning);
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
 });

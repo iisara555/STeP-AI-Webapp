@@ -299,7 +299,12 @@ export class FileStore {
 
   async open(actor: string, workspaceId: string, name: string) {
     const { handle, size } = await this.openPlain(actor, workspaceId, name);
-    return { stream: handle.createReadStream(), bytes: size, mime: mimeOf(name) };
+    try {
+      return { stream: handle.createReadStream({ autoClose: true }), bytes: size, mime: mimeOf(name) };
+    } catch (error) {
+      await handle.close().catch(() => {});
+      throw error;
+    }
   }
 
   /** The whole file, for a check that reads it (a receipt); FILE_TOO_LARGE above `limit`. */
