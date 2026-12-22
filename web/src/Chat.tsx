@@ -32,11 +32,13 @@ import {
   LoaderCircle,
   Mic,
   Paperclip,
+  Pencil,
   Plus,
   Receipt,
   Save,
   Sparkles,
   Square,
+  Timer,
   Trash2,
   X,
 } from './icons.tsx';
@@ -54,6 +56,13 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
+import {
+  appendActivityStep,
+  resolvePendingFollowUp,
+  SETTLED_RUN_STATUSES,
+  type ActivityStep,
+} from './chat-activity.ts';
 import { onForeground } from './foreground.ts';
 import {
   ApiError,
@@ -68,8 +77,7 @@ import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/sr
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
 import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
-import { runClock, useElapsed } from './run-clock.ts';
-import { ThinkingScribble, waitingKind } from '../../harness/desktop/src/thinking-scribble.tsx';
+import { runClock } from './run-clock.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
@@ -238,11 +246,6 @@ function StreamingAnswer({
   ) : null;
 }
 
-function ActivityTimer({ since }: { since: number }) {
-  const elapsed = useElapsed(since);
-  return <span className="activity-detail">{elapsed || '0:00'}</span>;
-}
-
 const carriesFiles = (transfer: DataTransfer) =>
   transfer.types.includes('Files') || Array.from(transfer.items).some((item) => item.kind === 'file');
 
@@ -349,6 +352,15 @@ export function Chat({
    * starts (several round trips), so the screen changes layout right after the tap instead of a moment later.
    */
   const [pending, setPending] = useState<ChatMessage | null>(null);
+  const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; sessionId: string } | null>(null);
+  const [interruptPending, setInterruptPending] = useState<{ text: string; sessionId: string } | null>(null);
+  const [activityLog, setActivityLog] = useState<{
+    runId: string;
+    sessionId: string;
+    steps: ActivityStep[];
+    endedAt?: number;
+  } | null>(null);
+  const dispatchedFollowUpRef = useRef('');
   const [localModel, setLocalModel] = useState<string | null>(null);
   useEffect(preloadChatAnswer, []);
   useEffect(() => {
@@ -761,6 +773,9 @@ export function Chat({
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
+    setQueuedPrompt((current) => (current?.sessionId === session?.id ? current : null));
+    setInterruptPending((current) => (current?.sessionId === session?.id ? current : null));
+    dispatchedFollowUpRef.current = '';
     for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
     attachedPreviewUrls.current.clear();
     setAttached(handoff?.attachments ?? []);
@@ -961,6 +976,48 @@ export function Chat({
     run?.status === 'queued'
       ? 'กำลังรอคิว AI'
       : run?.activity || (visibleStream(run?.partial ?? '') ? 'กำลังเขียนคำตอบ' : 'กำลังเตรียมคำตอบ');
+  // Track live activity steps chronologically for the active run (instant SSE + polling fallback).
+  useEffect(() => {
+    const runId = run?.id;
+    const sessionId = session?.id;
+    if (!runId || !sessionId || !active) return;
+    setActivityLog((current) => {
+      const base = current && current.runId === runId && current.sessionId === sessionId ? current.steps : [];
+      const steps = appendActivityStep(base, working);
+      if (current && current.runId === runId && current.sessionId === sessionId && steps === current.steps)
+        return current;
+      return { runId, sessionId, steps };
+    });
+  }, [active, run?.id, session?.id, working]);
+  useEffect(() => {
+    const runId = run?.id;
+    const sessionId = session?.id;
+    if (!runId || !sessionId || !active || !host.watchEvents) return;
+    return host.watchEvents((event) => {
+      if (
+        event.type !== 'activity' ||
+        event.sessionId !== sessionId ||
+        (event.runId && event.runId !== runId) ||
+        typeof event.text !== 'string'
+      )
+        return;
+      const stepText = event.text;
+      setActivityLog((current) => {
+        const base =
+          current && current.runId === runId && current.sessionId === sessionId ? current.steps : [];
+        const steps = appendActivityStep(base, stepText);
+        if (current && current.runId === runId && current.sessionId === sessionId && steps === current.steps)
+          return current;
+        return { runId, sessionId, steps };
+      });
+    });
+  }, [active, host, run?.id, session?.id]);
+  useEffect(() => {
+    if (active || !run?.id || !SETTLED_RUN_STATUSES.has(run.status)) return;
+    setActivityLog((current) =>
+      current && current.runId === run.id && !current.endedAt ? { ...current, endedAt: Date.now() } : current,
+    );
+  }, [active, run?.id, run?.status]);
   const lastAnswer = messages.findLastIndex((m) => m.role === 'assistant');
   const lastRequest = [...messages].reverse().find((m) => m.role === 'user')?.body ?? '';
   // "/" lists the Skills this person can use, their team's first, as Desktop's composer does.
@@ -1116,16 +1173,77 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
+  // Dispatch a pending interrupt (on any settled status) or queued follow-up (only on completed).
+  useEffect(() => {
+    if (active || busy || !session?.id || !run?.id) return;
+    const decision = resolvePendingFollowUp({
+      runStatus: run.status,
+      interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
+      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
+    });
+    if (!decision) return;
+    const key = `${run.id}:${decision.kind}:${decision.text}`;
+    if (dispatchedFollowUpRef.current === key) return;
+    dispatchedFollowUpRef.current = key;
+    if (decision.kind === 'interrupt') setInterruptPending(null);
+    else setQueuedPrompt(null);
+    void submit(decision.text, { id: session.id });
+  }, [active, busy, interruptPending, queuedPrompt, run?.id, run?.status, session?.id]);
   const hasAttachedImage = attached.some((f) => Boolean(f.previewUrl) || isImageFileName(f.name));
+  const reusePrompt = useCallback(
+    (value: string) => {
+      setText(value);
+      writeUnsent(session?.id ?? '', value);
+      requestAnimationFrame(() => composer.current?.focus());
+    },
+    [session?.id, writeUnsent],
+  );
+  const queueFollowUp = (rawBody: string) => {
+    const trimmed = rawBody.trim();
+    if (!session?.id || !trimmed) return;
+    setQueuedPrompt({ text: trimmed, sessionId: session.id });
+    setText('');
+    writeUnsent(session.id, '');
+    composer.current?.focus();
+  };
+  const interruptAndSend = async (overrideText?: string) => {
+    if (!session?.id || !run?.id || !active || run.actor_id !== data.user.id) return;
+    const raw = (overrideText ?? text).trim();
+    if (!raw) return;
+    const targetSession = session.id;
+    const targetRun = run.id;
+    const fromComposer = overrideText === undefined;
+    dispatchedFollowUpRef.current = '';
+    setInterruptPending({ text: raw, sessionId: targetSession });
+    if (queuedPrompt?.sessionId === targetSession) setQueuedPrompt(null);
+    if (fromComposer) {
+      setText('');
+      writeUnsent(targetSession, '');
+    }
+    try {
+      await host.call('run.cancel', { tenant, id: targetRun });
+      setRun((r) => (r && r.id === targetRun ? { ...r, status: 'cancelled' } : r));
+    } catch (e) {
+      setInterruptPending(null);
+      if (fromComposer) {
+        setText(raw);
+        writeUnsent(targetSession, raw);
+      }
+      fail(e);
+    }
+  };
   const send = async () => {
     if (
       (!text.trim() && !hasAttachedImage) ||
-      active ||
       busy ||
       attaching ||
       uploadGeneration.current === navigation.current
     )
       return;
+    if (active) {
+      if (session?.id && text.trim()) queueFollowUp(text);
+      return;
+    }
     const slashPlan = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (slashPlan && !slashPlan[1]?.trim()) {
       setPlanMode(true);
@@ -1293,6 +1411,22 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
+  // Dispatch a pending interrupt (on any settled status) or queued follow-up (only on completed).
+  useEffect(() => {
+    if (active || busy || !session?.id || !run?.id) return;
+    const decision = resolvePendingFollowUp({
+      runStatus: run.status,
+      interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
+      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
+    });
+    if (!decision) return;
+    const key = `${run.id}:${decision.kind}:${decision.text}`;
+    if (dispatchedFollowUpRef.current === key) return;
+    dispatchedFollowUpRef.current = key;
+    if (decision.kind === 'interrupt') setInterruptPending(null);
+    else setQueuedPrompt(null);
+    void submit(decision.text, { id: session.id });
+  }, [active, busy, interruptPending, queuedPrompt, run?.id, run?.status, session?.id]);
   const openSource = useCallback(
     async (ref: SourceRef) => {
       try {
@@ -1376,6 +1510,22 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
+  // Dispatch a pending interrupt (on any settled status) or queued follow-up (only on completed).
+  useEffect(() => {
+    if (active || busy || !session?.id || !run?.id) return;
+    const decision = resolvePendingFollowUp({
+      runStatus: run.status,
+      interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
+      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
+    });
+    if (!decision) return;
+    const key = `${run.id}:${decision.kind}:${decision.text}`;
+    if (dispatchedFollowUpRef.current === key) return;
+    dispatchedFollowUpRef.current = key;
+    if (decision.kind === 'interrupt') setInterruptPending(null);
+    else setQueuedPrompt(null);
+    void submit(decision.text, { id: session.id });
+  }, [active, busy, interruptPending, queuedPrompt, run?.id, run?.status, session?.id]);
   const saveDraft = async () => {
     if (!session) return;
     const id = session.id,
@@ -1785,9 +1935,18 @@ export function Chat({
               onRate={rate}
               onFix={fixAnswer}
               onRemember={setRemember}
+              onReuse={reusePrompt}
+              latestActivity={
+                activityLog &&
+                activityLog.sessionId === session?.id &&
+                activityLog.endedAt &&
+                run?.status === 'completed'
+                  ? { steps: activityLog.steps, endedAt: activityLog.endedAt }
+                  : undefined
+              }
             />
             {active && (
-              // As on Desktop: the answer streams in place, with one quiet working line under it.
+              // As on Desktop: the answer streams in place, with a collapsible live activity timeline under it.
               <article className="message assistant" aria-label={assistant}>
                 {run && (
                   <StreamingAnswer
@@ -1799,11 +1958,16 @@ export function Chat({
                     run={run}
                   />
                 )}
-                <div className="activity" role="status" aria-live="polite">
-                  <ThinkingScribble kind={waitingKind(working)} />
-                  <span>{working}</span>
-                  <ActivityTimer since={startedAt} />
-                </div>
+                <ChatActivityTimeline
+                  steps={
+                    activityLog && activityLog.runId === run?.id && activityLog.sessionId === session?.id
+                      ? activityLog.steps
+                      : []
+                  }
+                  working={working}
+                  startedAt={startedAt}
+                  active
+                />
               </article>
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
@@ -2087,6 +2251,89 @@ export function Chat({
                   </button>
                 </div>
               )}
+              {session?.id &&
+                ((interruptPending && interruptPending.sessionId === session.id) ||
+                  (queuedPrompt && queuedPrompt.sessionId === session.id)) && (
+                  <div className="queued-prompt-banner" role="status" aria-live="polite">
+                    <Timer size={14} aria-hidden="true" />
+                    <div className="queued-prompt-body">
+                      <strong>
+                        {interruptPending?.sessionId === session.id
+                          ? compact
+                            ? 'กำลังส่งแทรก…'
+                            : 'กำลังหยุดงานเดิมเพื่อส่งคำสั่งแทรก…'
+                          : active
+                            ? compact
+                              ? 'เข้าคิวรอส่ง'
+                              : 'เข้าคิวรอส่งหลังงานนี้จบ'
+                            : compact
+                              ? 'รอส่งอีกครั้ง'
+                              : 'งานก่อนหน้าไม่สำเร็จ · คำสั่งยังรอส่ง'}
+                      </strong>
+                      <span className="queued-prompt-text">
+                        {interruptPending?.sessionId === session.id
+                          ? interruptPending.text
+                          : queuedPrompt?.text}
+                      </span>
+                    </div>
+                    <div className="queued-prompt-actions">
+                      {queuedPrompt?.sessionId === session.id && !interruptPending && (
+                        <>
+                          {active ? (
+                            <button
+                              type="button"
+                              className="quiet"
+                              disabled={run?.actor_id !== data.user.id || busy}
+                              onClick={() => void interruptAndSend(queuedPrompt.text)}
+                            >
+                              แทรกทันที
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="quiet"
+                              disabled={busy}
+                              onClick={() => {
+                                const nextText = queuedPrompt.text;
+                                setQueuedPrompt(null);
+                                void submit(nextText, { id: session.id });
+                              }}
+                            >
+                              ส่งเลย
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label="แก้ไขคำสั่งที่รอส่ง"
+                            title="แก้ไข"
+                            onClick={() => {
+                              const nextText = queuedPrompt.text;
+                              setQueuedPrompt(null);
+                              reusePrompt(nextText);
+                            }}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label="ยกเลิกคำสั่งที่รอส่ง"
+                        title="ยกเลิก"
+                        onClick={() => {
+                          setQueuedPrompt((current) => (current?.sessionId === session.id ? null : current));
+                          setInterruptPending((current) =>
+                            current?.sessionId === session.id ? null : current,
+                          );
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
               <div className="composer-entry">
                 <textarea
                   ref={composer}
@@ -2096,13 +2343,17 @@ export function Chat({
                   aria-controls={activeSlash ? 'composer-skills' : undefined}
                   aria-activedescendant={activeSlash ? `composer-skill-${activeSlash.skill_key}` : undefined}
                   placeholder={
-                    skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
-                      ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
-                      : documentTool
-                        ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
-                        : compact
-                          ? 'ถาม STeP AI'
-                          : example
+                    active && !skill && !documentTool
+                      ? compact
+                        ? 'พิมพ์คำสั่งถัดไป…'
+                        : 'พิมพ์คำสั่งถัดไป (Enter เพื่อเข้าคิว) หรือกดแทรกทันที…'
+                      : skill && (!documentTool || findDocumentTool(documentTool)?.skill !== skill.skill_key)
+                        ? `บอกงานสำหรับ ${skill.title} เช่น สิ่งที่ต้องการหรือแนบเอกสารประกอบ…`
+                        : documentTool
+                          ? 'พิมพ์สิ่งที่อยากแก้ในเอกสารนี้ เช่น ระยะเวลาดำเนินการ 90 วัน หรือถามเกี่ยวกับร่างได้'
+                          : compact
+                            ? 'ถาม STeP AI'
+                            : example
                   }
                   value={text}
                   maxLength={20000}
@@ -2260,21 +2511,34 @@ export function Chat({
                         />
                       )}
                     {active ? (
-                      <button
-                        type="button"
-                        className="send stop"
-                        title="หยุดงาน"
-                        disabled={run?.actor_id !== data.user.id}
-                        onClick={() =>
-                          void host
-                            .call('run.cancel', { tenant, id: run?.id })
-                            .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
-                            .catch(fail)
-                        }
-                      >
-                        <Square size={15} aria-hidden="true" />
-                        <span className={compact ? 'sr-only' : undefined}>หยุดงาน</span>
-                      </button>
+                      <>
+                        {text.trim() && run?.actor_id === data.user.id && !busy && (
+                          <button
+                            type="button"
+                            className="send steer"
+                            title="หยุดงานเดิมแล้วส่งคำสั่งนี้ทันที (กด Enter เพื่อเข้าคิวหลังงานจบ)"
+                            onClick={() => void interruptAndSend()}
+                          >
+                            <ArrowUp size={16} aria-hidden="true" />
+                            <span className={compact ? 'sr-only' : undefined}>ส่งแทรกทันที</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="send stop"
+                          title="หยุดงาน"
+                          disabled={run?.actor_id !== data.user.id}
+                          onClick={() =>
+                            void host
+                              .call('run.cancel', { tenant, id: run?.id })
+                              .then(() => setRun((r) => (r ? { ...r, status: 'cancelled' } : null)))
+                              .catch(fail)
+                          }
+                        >
+                          <Square size={15} aria-hidden="true" />
+                          <span className={compact ? 'sr-only' : undefined}>หยุดงาน</span>
+                        </button>
+                      </>
                     ) : (
                       <button
                         className="send"
