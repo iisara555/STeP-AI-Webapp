@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · ลบแจ้งเตือนผู้ช่วยที่เลยเวลา ถูกลบ หรือค้างนานอัตโนมัติ
+
+- **ล้างข้อมูลหมดอายุทั้งในผลลัพธ์และบนดิสก์ (`server/src/gateway/active-assistant.ts`):** เพิ่ม `pruneBrief()`, `hasStaleSettings()` และ `pruneSettings()` เพื่อลบรายการที่หมดอายุ (`suggestions`, `workspaceSuggestions`), ประชุมที่จบแล้วใน `brief.meetingsToday` พร้อมอัปเดต `brief.headline` และตัด `meetingIds` ที่ไม่ใช้แล้ว, ลบ `brief` ของวันก่อนหน้า และลบ `dismissed`/`snoozed` ที่หมดอายุ โดยทำงานทั้งใน `state()` และใน `sweep()` (แม้ในช่วง Quiet Hours หรือผู้ใช้ที่ไม่ได้เชื่อม Google)
+- **กันแจ้งเตือนค้างและกันหายเมื่อ API ขัดข้องชั่วคราว (`server/src/gateway/active-assistant.ts`):** ใส่ `expiresAt` บนการ์ดปฏิทิน (`overlap`, `invitation`, `meeting-prep`), แยกสถานะล้มเหลวของ Calendar/Gmail/Tasks เพื่อให้เมื่อ Calendar ลบหรือยกเลิกนัดจะหายทันทีในรอบถัดไป แต่ถ้า Calendar ขัดข้องชั่วคราวจะคงนัดอนาคตที่ยังไม่หมดอายุไว้ก่อน
+- **ลบรายการติดตาม (follow-up) ที่เลยกำหนดนานเกินไปอัตโนมัติ:** กำหนด `FOLLOWUP_MAX_OVERDUE_MS` (14 วันหลัง `dueAt`) เพื่อให้รายการติดตามที่ถูกปล่อยค้างนานเกินไปถูกลบออกพร้อม `dismissed`/`snoozed` ที่ผูกกันโดยอัตโนมัติ
+- **ทดสอบ:** เพิ่ม regression test ใน `server/test/proactive-assistant.test.ts` (ข้อมูลสังเคราะห์เท่านั้น ไม่เรียก AI หรือ Google จริง)
+
 ## 2026-12-22 · แก้ความแม่นยำของตัวเลขการใช้งาน, Timezone ไทย, และสถิติรายวันแบบถาวร
 
 - **รวมผู้ใช้ในรายงาน AI Proxy ตามอีเมลตัวพิมพ์เล็ก (`server/src/ai-proxy/proxy.ts`, `web/src/CloudUsage.tsx`):** แก้บั๊กผู้ใช้ที่เคยมีหลาย `userId` โดน `Map` ในแท็บ "การใช้จ่ายและโควตา" ทับเหลือแถวท้ายสุดที่ยอดน้อยที่สุด ตอนนี้ `report()` รวมยอดคำขอ ค่าใช้จ่าย token และฟีเจอร์ตาม `email.toLowerCase()` ก่อนส่งออก และนับ `departments[].people` จากจำนวนคนที่ไม่ซ้ำ (ฝั่ง UI รวมซ้ำแบบป้องกันด้วย)
