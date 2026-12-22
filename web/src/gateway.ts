@@ -1456,6 +1456,32 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             );
           case 'knowledge.restore':
             return request('POST', '/api/admin/knowledge/restore', { version: input.version });
+          case 'adminSkills.list':
+            return request('GET', '/api/admin/skills');
+          case 'adminSkills.history':
+            return request('GET', '/api/admin/skills/history');
+          case 'adminSkills.source':
+            return request('GET', `/api/admin/skills/${encodeURIComponent(String(input.key ?? ''))}`);
+          case 'adminSkills.save': {
+            const body = {
+              key: input.key,
+              title: input.title,
+              description: input.description ?? '',
+              instructions: input.instructions,
+              ...(input.owner ? { owner: input.owner } : {}),
+              teams: input.teams ?? [],
+              triggers: input.triggers ?? [],
+              ...(input.note ? { note: input.note } : {}),
+              ...(input.privacyConfirmed ? { privacyConfirmed: true } : {}),
+            };
+            return input.isEdit
+              ? request('PUT', `/api/admin/skills/${encodeURIComponent(String(input.key ?? ''))}`, body)
+              : request('POST', '/api/admin/skills', body);
+          }
+          case 'adminSkills.withdraw':
+            return request('DELETE', `/api/admin/skills/${encodeURIComponent(String(input.key ?? ''))}`);
+          case 'adminSkills.restore':
+            return request('POST', '/api/admin/skills/restore', { version: input.version });
           case 'document.preview': {
             const { workspaceId, encoded } = splitDocument(input.id);
             return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);

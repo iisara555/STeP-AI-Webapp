@@ -7,6 +7,7 @@ import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as yaml from 'js-yaml';
 import { skillTitle } from '../../../packages/harness-core/src/skill-labels.ts';
+import type { SkillOverride, SkillPublisher } from './skill-publisher.ts';
 
 export type SkillView = {
   id: string;
@@ -25,6 +26,18 @@ export type SkillLibrary = {
   read(key: string): Promise<SkillView | undefined>;
   /** True when a run may name this Skill: staff may use it and the web supports it. */
   usable(key: string): Promise<boolean>;
+  /** Base harness Skills before web overlays (used by admin publisher editor). */
+  base?(key: string): Promise<SkillView | undefined>;
+  /** All base + web-published/withdrawn Skills for the administrator's publishing view. */
+  adminList?(): Promise<{
+    currentVersion?: number;
+    skills: (SkillView & {
+      managedOnWeb: boolean;
+      withdrawn: boolean;
+      updatedBy?: string;
+      updatedAt?: string;
+    })[];
+  }>;
 };
 
 export const SkillKey = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -120,10 +133,32 @@ async function load(root: string, version: string) {
   return skills;
 }
 
-/** Reads the harness once; the pinned harness changes only with a new deploy, which restarts the Gateway. */
-export function skillLibrary(root = HARNESS_ROOT): SkillLibrary {
+function overlayToView(override: SkillOverride, base?: SkillView): SkillView {
+  return {
+    id: override.key,
+    skill_key: override.key,
+    title: override.title || base?.title || override.key,
+    description: override.description || base?.description || '',
+    instructions: override.instructions,
+    metadata: {
+      ...(base?.metadata ?? {}),
+      owner: override.owner || String(base?.metadata.owner ?? 'common'),
+      stage: 'active',
+      skill_version: override.versionLabel,
+      teams: override.teams.length ? override.teams : (base?.metadata.teams ?? []),
+      triggers: override.triggers.length ? override.triggers : (base?.metadata.triggers ?? []),
+      developerOnly: false,
+      webUnsupported: false,
+      managedOnWeb: true,
+    },
+    source_version: override.versionLabel || 'web',
+  };
+}
+
+/** Reads the harness once and hot-merges web-published overrides from SkillPublisher (no restart needed). */
+export function skillLibrary(root = HARNESS_ROOT, publisher?: SkillPublisher): SkillLibrary {
   let loading: Promise<Map<string, SkillView>> | undefined;
-  const all = () => {
+  const allBase = () => {
     loading ??= (async () => {
       const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { version?: string };
       return load(root, `harness ${pkg.version ?? ''}`.trim());
@@ -132,18 +167,73 @@ export function skillLibrary(root = HARNESS_ROOT): SkillLibrary {
     void loading.catch(() => (loading = undefined));
     return loading;
   };
+  const merged = async () => {
+    const base = await allBase();
+    if (!publisher) return base;
+    const overrides = await publisher.overrides();
+    if (!overrides.size) return base;
+    const next = new Map(base);
+    for (const [key, entry] of overrides) {
+      if (entry.action === 'withdraw') {
+        next.delete(key);
+      } else {
+        next.set(key, overlayToView(entry, base.get(key)));
+      }
+    }
+    return next;
+  };
   return {
     async list() {
-      return [...(await all()).values()].map((skill) => ({ ...skill, instructions: '' }));
+      return [...(await merged()).values()].map((skill) => ({ ...skill, instructions: '' }));
     },
     async read(key) {
       if (!SkillKey.test(key)) return undefined;
-      const skill = (await all()).get(key);
+      const skill = (await merged()).get(key);
       return skill && structuredClone(skill);
     },
     async usable(key) {
-      const skill = SkillKey.test(key) ? (await all()).get(key) : undefined;
+      const skill = SkillKey.test(key) ? (await merged()).get(key) : undefined;
       return Boolean(skill && !skill.metadata.webUnsupported);
+    },
+    async base(key) {
+      if (!SkillKey.test(key)) return undefined;
+      const skill = (await allBase()).get(key);
+      return skill && structuredClone(skill);
+    },
+    async adminList() {
+      const base = await allBase();
+      const overrides = publisher ? await publisher.overrides() : new Map<string, SkillOverride>();
+      const currentVersion = publisher ? await publisher.currentVersion() : undefined;
+      const keys = new Set<string>([...base.keys(), ...overrides.keys()]);
+      const skills = [...keys]
+        .sort((a, b) => a.localeCompare(b))
+        .map((key) => {
+          const override = overrides.get(key);
+          const orig = base.get(key);
+          if (override?.action === 'withdraw') {
+            const view = orig ?? overlayToView(override);
+            return {
+              ...view,
+              instructions: '',
+              managedOnWeb: true,
+              withdrawn: true,
+              updatedBy: override.updatedBy,
+              updatedAt: override.updatedAt,
+            };
+          }
+          if (override) {
+            return {
+              ...overlayToView(override, orig),
+              instructions: '',
+              managedOnWeb: true,
+              withdrawn: false,
+              updatedBy: override.updatedBy,
+              updatedAt: override.updatedAt,
+            };
+          }
+          return { ...orig!, instructions: '', managedOnWeb: false, withdrawn: false };
+        });
+      return { ...(currentVersion ? { currentVersion } : {}), skills };
     },
   };
 }

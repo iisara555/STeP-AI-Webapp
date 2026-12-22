@@ -21,6 +21,7 @@ import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { RunStore } from './run-store.ts';
 import { skillLibrary } from './skills.ts';
+import { SkillPublisher } from './skill-publisher.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
@@ -372,7 +373,8 @@ void knowledge
       );
   })
   .catch((error) => console.error('knowledge: could not follow the Harness', (error as Error).message));
-const skills = skillLibrary();
+const skillPublisher = new SkillPublisher({ dataRoot });
+const skills = skillLibrary(undefined, skillPublisher);
 const search = new SearchService({
   knowledge,
   skills,
@@ -434,6 +436,7 @@ const server = createGateway({
   quotas,
   origin: env('STEP_APP_ORIGIN'),
   skills,
+  skillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
   learning,

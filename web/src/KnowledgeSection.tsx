@@ -3,6 +3,7 @@ import { BookOpen, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from '.
 import type { ViewProps } from './App.tsx';
 import { Busy, Modal, Segmented } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { AdminSkillsSection } from './AdminSkillsSection.tsx';
 import { extractText } from './extract.ts';
 
 type KnowledgeStatus = {
@@ -73,6 +74,7 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
   const [selected, setSelected] = useState<KnowledgeDocDetail | null>(null);
   const [editing, setEditing] = useState<KnowledgeSource | 'new' | null>(null);
   const [history, setHistory] = useState<{ current?: number; versions: KnowledgeVersion[] } | null>(null);
+  const [section, setSection] = useState<'docs' | 'skills'>('docs');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -188,151 +190,170 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
   return (
     <>
       <h2 className="sr-only">คลังความรู้องค์กร STeP</h2>
-      <div className="settings-card">
-        <h3>คลังความรู้องค์กร STeP</h3>
-        {!status?.managedHere && (
-          <p className="muted">
-            อัปเดตเอกสารระเบียบและคู่มือ STeP ล่าสุดได้ทันทีโดยไม่ต้องรออัปเดตแอปทั้งชุด ทุกไฟล์ตรวจรหัส
-            SHA-256 ก่อนใช้งาน
-          </p>
-        )}
-        {loading ? (
-          <Busy label="กำลังโหลดคลังความรู้องค์กร" />
-        ) : status ? (
-          <>
-            <p className="small muted">
-              {status.managedHere
-                ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} · ${status.documentCount} ฉบับ · ${status.publishedAt ? thaiDate(status.publishedAt) : ''}`
-                : status.source === 'pack'
-                  ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
-                  : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
-              {!status.managedHere && status.lastCheckedAt
-                ? ` · ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
-                : ''}
-            </p>
-            {overview?.canManage && (
-              <div className="inline-actions">
-                <button disabled={Boolean(busy)} onClick={() => setEditing('new')}>
-                  <Plus size={15} />
-                  เพิ่มเอกสาร
-                </button>
-                {status.managedHere ? (
-                  <button className="quiet" disabled={Boolean(busy)} onClick={() => void openHistory()}>
-                    <History size={15} />
-                    ประวัติรุ่น
-                  </button>
-                ) : (
-                  <>
-                    <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
-                      <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
-                      {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
-                    </button>
-                    {status.source === 'pack' && (
-                      <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
-                        <RotateCcw size={15} />
-                        {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-            {note && (
-              <p className="small muted" role="status">
-                {note}
-              </p>
-            )}
-          </>
-        ) : null}
-      </div>
-
-      {overview && (
-        <div className="settings-card">
-          <h3>เอกสารองค์กรที่ลงทะเบียน ({docs.length})</h3>
-          <label className="search">
-            <Search size={16} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label="ค้นหาเอกสารในคลังความรู้"
-              placeholder="ค้นหาชื่อเอกสาร ทีม หรือเรื่อง เช่น วันลา เบิกจ่าย สวัสดิการ"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <div className="document-list">
-            {docs.map((doc) => (
-              <article key={doc.id} className="document-row">
-                <div className="document-icon">
-                  <BookOpen size={22} />
-                </div>
-                <div className="document-info">
-                  <h2>{doc.title}</h2>
-                  {doc.summary && <p className="small muted">{doc.summary}</p>}
-                  <p>
-                    {doc.owner && <span>ทีม {doc.owner.toUpperCase()}</span>}
-                    {doc.sections.length > 0 && <span>{doc.sections.length} หัวข้อ</span>}
-                  </p>
-                </div>
-                <div className="inline-actions">
-                  {overview.canManage && doc.path.startsWith('docs/knowledge/') && (
-                    <button
-                      className="quiet"
-                      disabled={opening}
-                      aria-label={`แก้ไข ${doc.title}`}
-                      onClick={() => void openEditor(doc.id)}
-                    >
-                      <Pencil size={15} />
-                      แก้ไข
-                    </button>
-                  )}
-                  <button disabled={opening} onClick={() => void openDocument(doc.id)}>
-                    เปิดอ่าน
-                  </button>
-                </div>
-              </article>
-            ))}
-            {!docs.length && <p className="muted">ไม่พบเอกสารที่ตรงกับคำค้น</p>}
-          </div>
+      {overview?.canManage && (
+        <div style={{ marginBottom: 'var(--space-3)' }}>
+          <Segmented
+            label="หมวดการจัดการองค์กร"
+            value={section}
+            onChange={setSection}
+            options={[
+              { value: 'docs', label: 'เอกสารความรู้องค์กร' },
+              { value: 'skills', label: 'Skill องค์กร' },
+            ]}
+          />
         </div>
       )}
-
-      {selected && (
-        <Modal title={selected.title} onClose={() => setSelected(null)}>
-          <div className="knowledge-doc-body">
-            {selected.owner && (
-              <p className="small muted">
-                รหัสเอกสาร: {selected.id} · เจ้าของเรื่อง: {selected.owner.toUpperCase()}
+      {overview?.canManage && section === 'skills' ? (
+        <AdminSkillsSection host={host} fail={fail} />
+      ) : (
+        <>
+          <div className="settings-card">
+            <h3>คลังความรู้องค์กร STeP</h3>
+            {!status?.managedHere && (
+              <p className="muted">
+                อัปเดตเอกสารระเบียบและคู่มือ STeP ล่าสุดได้ทันทีโดยไม่ต้องรออัปเดตแอปทั้งชุด ทุกไฟล์ตรวจรหัส
+                SHA-256 ก่อนใช้งาน
               </p>
             )}
-            <ChatAnswer text={selected.content} />
+            {loading ? (
+              <Busy label="กำลังโหลดคลังความรู้องค์กร" />
+            ) : status ? (
+              <>
+                <p className="small muted">
+                  {status.managedHere
+                    ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} · ${status.documentCount} ฉบับ · ${status.publishedAt ? thaiDate(status.publishedAt) : ''}`
+                    : status.source === 'pack'
+                      ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
+                      : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
+                  {!status.managedHere && status.lastCheckedAt
+                    ? ` · ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
+                    : ''}
+                </p>
+                {overview?.canManage && (
+                  <div className="inline-actions">
+                    <button disabled={Boolean(busy)} onClick={() => setEditing('new')}>
+                      <Plus size={15} />
+                      เพิ่มเอกสาร
+                    </button>
+                    {status.managedHere ? (
+                      <button className="quiet" disabled={Boolean(busy)} onClick={() => void openHistory()}>
+                        <History size={15} />
+                        ประวัติรุ่น
+                      </button>
+                    ) : (
+                      <>
+                        <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
+                          <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
+                          {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
+                        </button>
+                        {status.source === 'pack' && (
+                          <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
+                            <RotateCcw size={15} />
+                            {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {note && (
+                  <p className="small muted" role="status">
+                    {note}
+                  </p>
+                )}
+              </>
+            ) : null}
           </div>
-          <footer>
-            <button onClick={() => setSelected(null)}>ปิด</button>
-          </footer>
-        </Modal>
-      )}
 
-      {editing && (
-        <KnowledgeEditor
-          host={host}
-          fail={fail}
-          source={editing === 'new' ? null : editing}
-          owners={[
-            ...new Set((overview?.documents ?? []).map((d) => d.owner).filter((o): o is string => !!o)),
-          ].sort()}
-          onClose={() => setEditing(null)}
-          onPublished={published}
-        />
-      )}
+          {overview && (
+            <div className="settings-card">
+              <h3>เอกสารองค์กรที่ลงทะเบียน ({docs.length})</h3>
+              <label className="search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="ค้นหาเอกสารในคลังความรู้"
+                  placeholder="ค้นหาชื่อเอกสาร ทีม หรือเรื่อง เช่น วันลา เบิกจ่าย สวัสดิการ"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <div className="document-list">
+                {docs.map((doc) => (
+                  <article key={doc.id} className="document-row">
+                    <div className="document-icon">
+                      <BookOpen size={22} />
+                    </div>
+                    <div className="document-info">
+                      <h2>{doc.title}</h2>
+                      {doc.summary && <p className="small muted">{doc.summary}</p>}
+                      <p>
+                        {doc.owner && <span>ทีม {doc.owner.toUpperCase()}</span>}
+                        {doc.sections.length > 0 && <span>{doc.sections.length} หัวข้อ</span>}
+                      </p>
+                    </div>
+                    <div className="inline-actions">
+                      {overview.canManage && doc.path.startsWith('docs/knowledge/') && (
+                        <button
+                          className="quiet"
+                          disabled={opening}
+                          aria-label={`แก้ไข ${doc.title}`}
+                          onClick={() => void openEditor(doc.id)}
+                        >
+                          <Pencil size={15} />
+                          แก้ไข
+                        </button>
+                      )}
+                      <button disabled={opening} onClick={() => void openDocument(doc.id)}>
+                        เปิดอ่าน
+                      </button>
+                    </div>
+                  </article>
+                ))}
+                {!docs.length && <p className="muted">ไม่พบเอกสารที่ตรงกับคำค้น</p>}
+              </div>
+            </div>
+          )}
 
-      {history && (
-        <KnowledgeHistory
-          host={host}
-          fail={fail}
-          history={history}
-          onClose={() => setHistory(null)}
-          onRestored={published}
-        />
+          {selected && (
+            <Modal title={selected.title} onClose={() => setSelected(null)}>
+              <div className="knowledge-doc-body">
+                {selected.owner && (
+                  <p className="small muted">
+                    รหัสเอกสาร: {selected.id} · เจ้าของเรื่อง: {selected.owner.toUpperCase()}
+                  </p>
+                )}
+                <ChatAnswer text={selected.content} />
+              </div>
+              <footer>
+                <button onClick={() => setSelected(null)}>ปิด</button>
+              </footer>
+            </Modal>
+          )}
+
+          {editing && (
+            <KnowledgeEditor
+              host={host}
+              fail={fail}
+              source={editing === 'new' ? null : editing}
+              owners={[
+                ...new Set((overview?.documents ?? []).map((d) => d.owner).filter((o): o is string => !!o)),
+              ].sort()}
+              onClose={() => setEditing(null)}
+              onPublished={published}
+            />
+          )}
+
+          {history && (
+            <KnowledgeHistory
+              host={host}
+              fail={fail}
+              history={history}
+              onClose={() => setHistory(null)}
+              onRestored={published}
+            />
+          )}
+        </>
       )}
     </>
   );

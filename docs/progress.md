@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · ผู้ดูแลออก/อัปเดต Skill องค์กรเผยแพร่จากเว็บได้ทันที
+
+- **ระบบจัดเก็บรุ่น Skill แบบ overlay (`server/src/gateway/skill-publisher.ts`, `server/src/gateway/skills.ts`, `server/src/gateway/main.ts`):** เพิ่ม `SkillPublisher` เก็บเป็นรุ่นเลขถัดไปแบบแก้ทับไม่ได้ใต้ `<dataRoot>/skills-org/versions/<n>/` พร้อม `current.json` ที่รวมเข้ากับ `skillLibrary` แบบ hot reload ทันทีโดยไม่ต้อง deploy หรือรีสตาร์ตเซิร์ฟเวอร์ และไม่แตะต้อง submodule `harness`; กันการใช้ prefix `personal-`, รองรับสร้างใหม่ แก้ไขทับ Skill เดิม เลิกใช้ และย้อนรุ่น (rollback)
+- **API ฝั่งผู้ดูแลและการส่งเข้าแชทจริง (`server/src/gateway/http.ts`):** เพิ่ม `/api/admin/skills*` จำกัดสิทธิ์เฉพาะ `adminOnly`, ตรวจข้อมูลส่วนบุคคล/ความลับด้วย `knowledge.privacyFindings` ก่อนเผยแพร่ (เหมือนตัวแก้คลังความรู้), บันทึก audit (`skills.publish`, `skills.edit`, `skills.withdraw`, `skills.restore`), และส่งคำสั่งของ Skill ที่เผยแพร่จากเว็บเข้าสู่ run ผ่าน `personalSkill` (จำกัดความยาวเท่า `PERSONAL_SKILL_CHARS` = 18,000 ตัวอักษร)
+- **หน้าจอจัดการรวมกับคลังความรู้ (`web/src/AdminSkillsSection.tsx`, `web/src/KnowledgeSection.tsx`, `web/src/gateway.ts`):** เพิ่มตัวสลับหมวด `เอกสารความรู้องค์กร` / `Skill องค์กร` สำหรับผู้ดูแลในหน้า `ตั้งค่า → คลังความรู้ STeP` พร้อมฟอร์มออก/แก้ไข Skill, พรีวิว Markdown, นำเข้าจากไฟล์ `.md`/`.txt`, ตรวจข้อมูลส่วนบุคคล, เลิกใช้ และประวัติรุ่นพร้อมปุ่มย้อนใช้รุ่นเดิม
+- **ทดสอบ:** เพิ่ม `server/test/skill-publisher.test.ts` (ข้อมูลสังเคราะห์เท่านั้น ไม่เรียก AI จริง) ตรวจสิทธิ์ `403` สำหรับพนักงานทั่วไป การกัน prefix `personal-` การออก Skill ใหม่แล้วพนักงานเห็นและรันได้ทันที การเลิกใช้ และการย้อนรุ่น
+
 ## 2026-12-22 · แก้ความแม่นยำของตัวเลขการใช้งาน, Timezone ไทย, และสถิติรายวันแบบถาวร
 
 - **รวมผู้ใช้ในรายงาน AI Proxy ตามอีเมลตัวพิมพ์เล็ก (`server/src/ai-proxy/proxy.ts`, `web/src/CloudUsage.tsx`):** แก้บั๊กผู้ใช้ที่เคยมีหลาย `userId` โดน `Map` ในแท็บ "การใช้จ่ายและโควตา" ทับเหลือแถวท้ายสุดที่ยอดน้อยที่สุด ตอนนี้ `report()` รวมยอดคำขอ ค่าใช้จ่าย token และฟีเจอร์ตาม `email.toLowerCase()` ก่อนส่งออก และนับ `departments[].people` จากจำนวนคนที่ไม่ซ้ำ (ฝั่ง UI รวมซ้ำแบบป้องกันด้วย)

@@ -14,6 +14,7 @@ import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
 import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
+import { SkillPublisher } from '../../src/gateway/skill-publisher.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { AiNotes } from '../../src/gateway/ai-notes.ts';
@@ -689,6 +690,7 @@ const greetings = new GreetingService({
     }),
 });
 // The organization's Skills from the pinned harness, as in production.
+const e2eSkillPublisher = new SkillPublisher({ dataRoot });
 createGateway({
   sessions: { store: sessionStore, invited, admins },
   localAi: { model: 'synthetic-local' },
@@ -703,7 +705,8 @@ createGateway({
   authenticate,
   audit,
   origin: ORIGIN,
-  skills: skillLibrary(),
+  skills: skillLibrary(undefined, e2eSkillPublisher),
+  skillPublisher: e2eSkillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
   files,
   onboarding,
