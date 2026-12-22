@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ActiveAssistantState, ActiveAssistantSuggestion } from '@step/harness-core/contracts';
-import { cardActions, feedOrder, headline, needsYou, whenText } from '../web/src/assistant-feed.ts';
+import {
+  briefChecklist,
+  cardActions,
+  cardWhy,
+  feedOrder,
+  headline,
+  needsYou,
+  urgentCount,
+  whenParts,
+  whenText,
+} from '../web/src/assistant-feed.ts';
 
 // 10:00 Bangkok time.
 const now = Date.parse('2026-12-22T03:00:00Z');
@@ -73,15 +83,51 @@ test('short when text', () => {
   assert.equal(whenText(card('d'), now), '');
 });
 
-test('headline names the first thing and how many more', () => {
-  assert.equal(headline([], now), 'ไม่มีเรื่องค้าง');
-  assert.equal(
-    headline(
-      [card('a', { title: 'ตอบอีเมลงบประมาณ' }), card('b', { priority: 'high', title: 'นัดซ้อน 14:00' })],
-      now,
-    ),
-    'เริ่มที่ นัดซ้อน 14:00 · อีก 1 เรื่อง',
-  );
+test('headline says how many things wait; the urgent count stands on its own', () => {
+  assert.equal(headline([]), 'ไม่มีเรื่องค้าง');
+  const items = [
+    card('a', { title: 'ตอบอีเมลงบประมาณ' }),
+    card('b', { priority: 'high', title: 'นัดซ้อน 14:00' }),
+  ];
+  assert.equal(headline(items), '2 เรื่องรอคุณ');
+  assert.equal(urgentCount(items), 1);
+});
+
+test('a close meeting shows its clock time with the minutes left under it', () => {
+  const parts = whenParts(card('a', { kind: 'meeting-prep', events: meeting(25) }), now);
+  assert.match(parts.main, /^\d{2}:\d{2}$/);
+  assert.equal(parts.sub, 'อีก 25 นาที');
+  assert.deepEqual(whenParts(card('b', { kind: 'task-due', meta: { dueAt: at(-120) } }), now), {
+    main: 'เลยกำหนด',
+  });
+});
+
+test('the line under a title never repeats the time column or the brief', () => {
+  const summary = 'อีก 25 นาที (09:30–10:30) · สถานที่: ห้อง 3 · เชื่อมโยงข้อมูลที่เกี่ยวข้อง 2 รายการ';
+  assert.equal(cardWhy(card('a', { summary })), 'สถานที่: ห้อง 3 · เชื่อมโยงข้อมูลที่เกี่ยวข้อง 2 รายการ');
+  const pack = {
+    status: 'needs_review' as const,
+    preparedAt: now.toString(),
+    location: 'ห้อง 3',
+    checklist: [],
+  };
+  assert.equal(cardWhy(card('b', { summary, preparedPack: pack })), 'ห้อง 3');
+  assert.equal(cardWhy(card('c', { meta: { from: 'pm@step.example' } })), 'จาก pm@step.example');
+});
+
+test('brief checklist drops steps that only repeat the decision or preparation', () => {
+  const pack = {
+    status: 'needs_review' as const,
+    preparedAt: now.toString(),
+    decision: 'อนุมัติขอบเขตเฟส 1',
+    preparation: 'ตารางราคากลาง',
+    checklist: [
+      'เตรียมข้อสรุป/การตัดสินใจ: อนุมัติขอบเขตเฟส 1',
+      'ตรวจสิ่งที่ต้องเตรียมล่วงหน้า: ตารางราคากลาง',
+      'อ่านอีเมลล่าสุดก่อนเข้าประชุม',
+    ],
+  };
+  assert.deepEqual(briefChecklist(pack), ['อ่านอีเมลล่าสุดก่อนเข้าประชุม']);
 });
 
 test('an all-day STeP date says วันนี้, not a clock time', () => {
@@ -97,9 +143,4 @@ test('an all-day STeP date says วันนี้, not a clock time', () => {
     ],
   });
   assert.equal(whenText(day, now), 'วันนี้');
-});
-
-test('a long first title is cut so the headline fits beside the mascot', () => {
-  const long = 'เตรียมประชุม: พิจารณาร่าง TOR อาคารนวัตกรรมและแผนงบประมาณปี 2570';
-  assert.equal(headline([card('a', { title: long })], now), 'เริ่มที่ เตรียมประชุม: พิจารณาร่าง TOR…');
 });

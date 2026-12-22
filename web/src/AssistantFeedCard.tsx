@@ -1,9 +1,17 @@
-// One card in "ผู้ช่วยของฉัน": a top line (where it came from, when), the title, one line of why, one main button and
-// a ⋯ menu for the rest. On touch screens a swipe left hides it and a swipe right snoozes it for an hour.
+// One row in "ผู้ช่วยของฉัน", like a note left on the desk: the time on the left, then the title, one quiet line, the
+// brief when there is one, one button and a ⋯ menu for the rest. Only the first row's button is yellow, so a view has
+// one main action. On touch screens a swipe left hides a row and a swipe right snoozes it for an hour.
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ActiveAssistantSuggestion } from '@step/harness-core/contracts';
 import { Ellipsis } from './icons.tsx';
-import { KIND_LABELS, cardActions, whenText, type CardAction } from './assistant-feed.ts';
+import {
+  KIND_LABELS,
+  briefChecklist,
+  cardActions,
+  cardWhy,
+  whenParts,
+  type CardAction,
+} from './assistant-feed.ts';
 
 const SOURCE_LABELS = { calendar: 'ปฏิทิน', gmail: 'Gmail', tasks: 'Tasks', workspace: 'Workspace' } as const;
 /** Past this many pixels a swipe counts; shorter drags spring back. */
@@ -29,7 +37,7 @@ export function AssistantFeedCard({
   item: ActiveAssistantSuggestion;
   now: number;
   busy: boolean;
-  /** The first card shows what was prepared without a click. */
+  /** The first row: its brief is open and its button is the view's one yellow button. */
   open: boolean;
   fallback: string;
   on: FeedCardHandlers;
@@ -42,11 +50,10 @@ export function AssistantFeedCard({
   const { primary, edit } = cardActions(item, fallback);
   const pack = item.preparedPack;
   const followUp = item.kind === 'followup-due';
-  const when = whenText(item, now);
-  const why =
-    item.summary ||
-    item.events.map((event) => event.title).join(' · ') ||
-    (item.meta?.from ? `จาก ${item.meta.from}` : '');
+  const when = whenParts(item, now);
+  const why = cardWhy(item);
+  const checklist = pack ? briefChecklist(pack) : [];
+  const from = item.source && item.kind !== 'org-date' ? SOURCE_LABELS[item.source] : '';
 
   useEffect(() => {
     if (!menu) return;
@@ -108,6 +115,7 @@ export function AssistantFeedCard({
     <li
       className={
         'assistant-card' +
+        (open ? ' is-lead' : '') +
         (item.priority === 'high' ? ' is-urgent' : '') +
         (dx ? ' is-swiping' : '') +
         (dx < 0 ? ' swipe-hide' : dx > 0 ? ' swipe-later' : '')
@@ -122,20 +130,25 @@ export function AssistantFeedCard({
         setDx(0);
       }}
     >
+      <p className="assistant-card-when">
+        {item.priority === 'high' && <span className="sr-only">ด่วน </span>}
+        {when.main ? (
+          <time>{when.main}</time>
+        ) : (
+          // No time to show: the gutter says where it came from instead of standing empty.
+          from && <span aria-hidden="true">{from}</span>
+        )}
+        {when.sub && <small>{when.sub}</small>}
+      </p>
       <div className="assistant-card-body">
-        <p className="assistant-card-meta">
-          <span>
-            {item.source && item.kind !== 'org-date' ? SOURCE_LABELS[item.source] + ' · ' : ''}
-            {KIND_LABELS[item.kind]}
-            {item.priority === 'high' && <span className="sr-only"> · ด่วน</span>}
-          </span>
-          {when && <time>{when}</time>}
-        </p>
-        <strong className="assistant-card-title">{item.title || KIND_LABELS[item.kind]}</strong>
+        <strong className="assistant-card-title">
+          {from && <span className="sr-only">{from}: </span>}
+          {item.title || KIND_LABELS[item.kind]}
+        </strong>
         {why && <p className="assistant-card-why">{why}</p>}
         {pack && (
           <details className="assistant-card-more" open={open || undefined}>
-            <summary>บรีฟที่เตรียมไว้</summary>
+            <summary>บรีฟประชุม</summary>
             <div className="assistant-prepared-pack" role="region" aria-label="บรีฟที่เตรียมไว้ล่วงหน้า">
               <dl className="assistant-pack-dl">
                 {pack.topic && (
@@ -154,12 +167,6 @@ export function AssistantFeedCard({
                   <div>
                     <dt>สิ่งที่ต้องเตรียม</dt>
                     <dd>{pack.preparation}</dd>
-                  </div>
-                )}
-                {pack.location && (
-                  <div>
-                    <dt>สถานที่</dt>
-                    <dd>{pack.location}</dd>
                   </div>
                 )}
               </dl>
@@ -191,9 +198,9 @@ export function AssistantFeedCard({
                   </ul>
                 </div>
               ) : null}
-              {pack.checklist.length > 0 && (
+              {checklist.length > 0 && (
                 <ul className="assistant-pack-checklist">
-                  {pack.checklist.map((step, idx) => (
+                  {checklist.map((step, idx) => (
                     <li key={idx}>{step}</li>
                   ))}
                 </ul>
@@ -213,7 +220,7 @@ export function AssistantFeedCard({
         <div className="assistant-card-actions">
           <button
             type="button"
-            className="primary small"
+            className={open ? 'primary small' : 'small'}
             disabled={busy}
             onClick={() => on.primary(item, primary)}
           >

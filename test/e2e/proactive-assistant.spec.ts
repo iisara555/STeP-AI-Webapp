@@ -224,8 +224,9 @@ test(
     const dialog = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
     const preparedRegion = dialog.getByRole('region', { name: 'เรื่องที่ต้องทำ' });
     await expect(preparedRegion).toBeVisible();
-    // One headline says where to start; the soonest meeting comes first with its brief open.
-    await expect(dialog.locator('.assistant-headline')).toContainText('เริ่มที่ เตรียมประชุม');
+    // The headline only counts; the soonest meeting comes first with its brief open and the view's one yellow button.
+    await expect(dialog.locator('.assistant-headline')).toHaveText('3 เรื่องรอคุณ');
+    await expect(preparedRegion.locator('button.primary')).toHaveCount(1);
     await expect(preparedRegion.getByRole('region', { name: 'บรีฟที่เตรียมไว้ล่วงหน้า' })).toBeVisible();
     await expect(preparedRegion.getByText('พิจารณาร่าง TOR อาคารนวัตกรรม')).toBeVisible();
     await expect(preparedRegion.getByText('ตรวจร่าง TOR อาคารนวัตกรรมฉบับแก้ไข')).toBeVisible();
