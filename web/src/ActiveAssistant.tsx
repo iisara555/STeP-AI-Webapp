@@ -7,6 +7,7 @@ import { priorities } from './assistant-priorities.ts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
 import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline } from './assistant-feed.ts';
+import { parseAssistantCommand } from './assistant-command.ts';
 import type {
   ActiveAssistantAutomationId,
   ActiveAssistantSource,
@@ -372,6 +373,8 @@ export function ActiveAssistantCard({
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
   const [showAll, setShowAll] = useState(false);
+  const [command, setCommand] = useState('');
+  const [commandNote, setCommandNote] = useState('');
   const [undo, setUndo] = useState<{ id: string; text: string }>();
   const undoTimer = useRef<number>(undefined);
   const [followTitle, setFollowTitle] = useState('');
@@ -462,6 +465,61 @@ export function ActiveAssistantCard({
         kind: item.kind,
       }),
   };
+  const runCommand = async () => {
+    const parsed = parseAssistantCommand(command);
+    if (!parsed) return;
+    setCommandNote('');
+    if (parsed.type === 'chat') {
+      setCommand('');
+      onDraft(parsed.text);
+      return;
+    }
+    if (parsed.type === 'snooze-all') {
+      const ids = ordered.map((item) => item.id);
+      for (const id of ids) await update('assistant.snooze', { id, preset: parsed.preset });
+      setCommandNote(
+        `เลื่อน ${ids.length} เรื่อง${parsed.preset === 'tomorrow' ? 'ไปพรุ่งนี้' : 'ไป 1 ชม.'}แล้ว`,
+      );
+    } else if (parsed.type === 'mute') {
+      await update('assistant.mute', { type: 'sender', value: parsed.value, label: parsed.value });
+      setCommandNote(`งดเตือน ${parsed.value} แล้ว · ยกเลิกได้ในงานอัตโนมัติ`);
+    } else {
+      await update('assistant.addFollowUp', {
+        title: parsed.title,
+        afterHours: parsed.afterHours,
+        ...(parsed.waitingOn ? { waitingOn: parsed.waitingOn } : {}),
+      });
+      const after =
+        parsed.afterHours % 24 === 0 ? `${parsed.afterHours / 24} วัน` : `${parsed.afterHours} ชม.`;
+      setCommandNote(`จะเตือนเรื่อง “${parsed.title}” อีก ${after}`);
+    }
+    setCommand('');
+  };
+  const commandBox = (
+    <form
+      className="assistant-command"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void runCommand();
+      }}
+    >
+      <input
+        type="text"
+        aria-label="บอกผู้ช่วย"
+        placeholder="บอกผู้ช่วย เช่น เลื่อนทั้งหมดไปพรุ่งนี้"
+        title="เช่น เลื่อนทั้งหมดไปพรุ่งนี้ · งดเตือน news@… · ติดตาม ร่าง TOR จาก ผอ. 2 วัน"
+        value={command}
+        maxLength={300}
+        disabled={busy}
+        onChange={(e) => setCommand(e.target.value)}
+      />
+      {commandNote && (
+        <small className="muted" role="status">
+          {commandNote}
+        </small>
+      )}
+    </form>
+  );
   const offer = state.muteOffer;
   const feed = (ordered.length > 0 || offer) && (
     <section className="assistant-feed" aria-label="เรื่องที่ต้องทำ">
@@ -608,6 +666,7 @@ export function ActiveAssistantCard({
         <>
           {tab === 'inbox' ? (
             <div className="assistant-tab-body">
+              {commandBox}
               {feed}
               {brief && (
                 <AssistantPlan
@@ -827,6 +886,48 @@ export function ActiveAssistantCard({
                   );
                 })}
               </ul>
+              <section className="assistant-permissions" aria-label="ผู้ช่วยทำอะไรได้บ้าง">
+                <strong>ผู้ช่วยทำอะไรได้บ้าง</strong>
+                <dl>
+                  <div>
+                    <dt>อ่านอย่างเดียว</dt>
+                    <dd>ปฏิทิน อีเมล และงานที่คุณเชื่อมไว้ ไฟล์ใน Workspace ของคุณ</dd>
+                  </div>
+                  <div>
+                    <dt>เตรียมให้ตรวจ</dt>
+                    <dd>
+                      บรีฟประชุม ร่างคำตอบ และประเด็นเตรียมประชุม (ใช้ AI เมื่อเปิด “ให้ AI ร่างไว้ก่อน”)
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>ไม่ทำเอง</dt>
+                    <dd>
+                      ส่งอีเมล สร้างร่างใน Gmail สร้างหรือแก้นัด สร้างงาน ทำในแชตหลังคุณกดยืนยันเท่านั้น
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+              {(state.activity?.length ?? 0) > 0 && (
+                <details className="inbox-group assistant-activity">
+                  <summary>{`สิ่งที่ผู้ช่วยทำล่าสุด (${state.activity!.length})`}</summary>
+                  <ul>
+                    {state.activity!.map((entry, index) => (
+                      <li key={entry.at + index}>
+                        <time className="muted small">
+                          {new Date(entry.at).toLocaleString('th-TH', {
+                            timeZone: 'Asia/Bangkok',
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </time>{' '}
+                        {entry.text}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           )}
         </>
