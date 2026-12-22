@@ -637,6 +637,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       fn({
         type,
         sessionId: fullSession,
+        ...(runId ? { runId } : {}),
         ...(typeof data.text === 'string' ? { text: data.text } : {}),
         ...(typeof data.count === 'number' ? { count: data.count } : {}),
         ...(typeof data.status === 'string' ? { status: data.status } : {}),
