@@ -506,7 +506,8 @@ export function ActiveAssistantCard({
       <input
         type="text"
         aria-label="บอกผู้ช่วย"
-        placeholder="บอกผู้ช่วย เช่น เลื่อนทั้งหมดไปพรุ่งนี้ · ติดตาม ร่าง TOR จาก ผอ. 2 วัน"
+        placeholder="บอกผู้ช่วย เช่น เลื่อนทั้งหมดไปพรุ่งนี้"
+        title="เช่น เลื่อนทั้งหมดไปพรุ่งนี้ · งดเตือน news@… · ติดตาม ร่าง TOR จาก ผอ. 2 วัน"
         value={command}
         maxLength={300}
         disabled={busy}
