@@ -7,6 +7,7 @@ import { Avatar, Segmented, number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
+import { ORG_KIND_WORDS, parseOrgDates, type OrgDateRow } from './org-calendar-lines.ts';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
 const bytes = (n: number) => {
@@ -1115,6 +1116,7 @@ const ASSISTANT_KIND_NAMES: Record<string, string> = {
   'meeting-transcript': 'ถอดเสียงเสร็จ',
   'receipt-review': 'ใบเสร็จต้องตรวจ',
   'followup-due': 'ครบกำหนดติดตาม',
+  'org-date': 'ปฏิทิน STeP',
 };
 
 /** Which "ผู้ช่วยของฉัน" cards people use and which they hide: counts per kind, no one's cards. */
@@ -1149,6 +1151,68 @@ function AssistantUsageStats({ host }: { host: Host }) {
             </li>
           ))}
       </ul>
+    </>
+  );
+}
+
+/** STeP's own dates (holidays, MIS closing days, claim deadlines) that the assistant shows from 3 days before. */
+function OrgCalendarEditor({ host }: { host: Host }) {
+  const [text, setText] = useState<string>();
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    host
+      .call<{ dates: OrgDateRow[] }>('cloud.adminOrgCalendar')
+      .then((r) =>
+        setText(
+          r.dates
+            .map((d) =>
+              [d.date, ORG_KIND_WORDS[d.kind], d.title, d.note ?? ''].join(' | ').replace(/ \| $/, ''),
+            )
+            .join('\n'),
+        ),
+      )
+      .catch(() => setText(undefined));
+  }, [host]);
+  if (text === undefined) return null;
+  const { dates, bad } = parseOrgDates(text);
+  return (
+    <>
+      <h3>ปฏิทิน STeP สำหรับผู้ช่วย</h3>
+      <p className="muted small">
+        วันหยุด วันปิดระบบ MIS กำหนดส่งเบิก ฯลฯ ผู้ช่วยขึ้นการ์ดให้ทุกคนล่วงหน้า 3 วัน · บรรทัดละวัน: วันที่ |
+        หยุด/กำหนดส่ง/กิจกรรม | ชื่อ | หมายเหตุ
+      </p>
+      <textarea
+        aria-label="วันสำคัญของ STeP"
+        rows={6}
+        value={text}
+        placeholder="2026-12-31 | หยุด | วันสิ้นปี"
+        onChange={(e) => {
+          setText(e.target.value);
+          setStatus('');
+        }}
+      />
+      {bad.length > 0 && <p className="small">{'บรรทัดที่อ่านไม่ได้: ' + bad.join(', ')}</p>}
+      <div className="row">
+        <button
+          type="button"
+          className="small"
+          disabled={bad.length > 0}
+          onClick={() =>
+            void host
+              .call('cloud.adminSaveOrgCalendar', { dates })
+              .then(() => setStatus(`บันทึก ${dates.length} วันแล้ว`))
+              .catch(() => setStatus('บันทึกไม่สำเร็จ'))
+          }
+        >
+          บันทึกปฏิทิน
+        </button>
+        {status && (
+          <span className="muted small" role="status">
+            {status}
+          </span>
+        )}
+      </div>
     </>
   );
 }
@@ -2219,6 +2283,7 @@ export function CloudAdmin({
         <>
           <AdminUsageAndQuotas host={host} onError={onError} />
           <AssistantUsageStats host={host} />
+          <OrgCalendarEditor host={host} />
         </>
       )}
       {section === 'ai' && (

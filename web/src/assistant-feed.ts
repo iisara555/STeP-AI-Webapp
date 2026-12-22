@@ -17,6 +17,7 @@ const KIND_RANK: Record<Kind, number> = {
   'email-reply': 5,
   'task-due': 6,
   'meeting-transcript': 7,
+  'org-date': 8,
 };
 
 export const KIND_LABELS: Record<Kind, string> = {
@@ -28,6 +29,7 @@ export const KIND_LABELS: Record<Kind, string> = {
   'meeting-transcript': 'ถอดเสียงเสร็จ',
   'receipt-review': 'ใบเสร็จต้องตรวจ',
   'followup-due': 'ครบกำหนดติดตาม',
+  'org-date': 'ปฏิทิน STeP',
 };
 
 const parse = (value?: string) => {
@@ -110,8 +112,9 @@ export function whenText(item: Item, now: number): string {
   const minutes = Math.round((at - now) / 60_000);
   const isDue = item.kind === 'task-due' || item.kind === 'followup-due';
   if (minutes < 0 && isDue) return 'เลยกำหนด';
-  if (minutes > 0 && minutes <= 90 && item.events.length) return `อีก ${minutes} นาที`;
-  if (dayKey.format(at) === dayKey.format(now)) return clock.format(at);
+  const allDay = item.events.length > 0 && item.events.every((event) => event.allDay);
+  if (minutes > 0 && minutes <= 90 && item.events.length && !allDay) return `อีก ${minutes} นาที`;
+  if (dayKey.format(at) === dayKey.format(now)) return allDay ? 'วันนี้' : clock.format(at);
   if (dayKey.format(at) === dayKey.format(now + 86_400_000)) return 'พรุ่งนี้';
   return shortDay.format(at);
 }

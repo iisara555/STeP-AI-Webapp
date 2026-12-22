@@ -151,3 +151,22 @@ test('reply parsing', () => {
   assert.equal(parseMeetingPoints('{"points": []}'), undefined);
   assert.deepEqual(parseMeetingPoints('{"points": ["  เตรียม   งบ  ", 3, "see http://x"]}'), ['เตรียม งบ']);
 });
+
+test('the AI can mark a mail urgent; a nudge goes out only when the subject rules missed it', async () => {
+  const nudged: string[] = [];
+  const { dataRoot, prep } = await setup(10, () =>
+    reply({ draft: 'เรียน ทีม รับทราบ จะส่งภายในวันนี้ ขอบคุณครับ', urgent: true }),
+  );
+  (prep as unknown as { options: { onUrgent: (u: string) => void } }).options.onUrgent = (u) =>
+    nudged.push(u);
+  try {
+    prep.queue('erin', [mail('u1'), { ...mail('u2'), urgent: true } as PrepJob]);
+    await prep.settled();
+    const got = await prep.prepared('erin');
+    const u1 = got.get('u1');
+    assert.equal(u1?.kind === 'email-reply' && u1.urgent, true);
+    assert.deepEqual(nudged, ['erin']);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

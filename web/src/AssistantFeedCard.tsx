@@ -125,7 +125,7 @@ export function AssistantFeedCard({
       <div className="assistant-card-body">
         <p className="assistant-card-meta">
           <span>
-            {item.source ? SOURCE_LABELS[item.source] + ' · ' : ''}
+            {item.source && item.kind !== 'org-date' ? SOURCE_LABELS[item.source] + ' · ' : ''}
             {KIND_LABELS[item.kind]}
             {item.priority === 'high' && <span className="sr-only"> · ด่วน</span>}
           </span>

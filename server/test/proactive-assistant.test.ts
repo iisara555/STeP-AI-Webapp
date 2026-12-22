@@ -7,6 +7,9 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import { ActiveAssistant, isQuietHours } from '../src/gateway/active-assistant.ts';
 import { AssistantPrep } from '../src/gateway/assistant-prep.ts';
+import { OrgCalendar } from '../src/gateway/org-calendar.ts';
+
+const DAY_MS = 86_400_000;
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import { FileStore } from '../src/gateway/files.ts';
 import { createGateway } from '../src/gateway/http.ts';
@@ -912,6 +915,109 @@ test('AI prep: off by default; with the switch on an email card shows the AI dra
     assert.equal((await prep.prepared('alice')).size, 0);
     const plain = (await active.state('alice', email)).suggestions.find((s) => s.kind === 'email-reply');
     assert.equal(plain?.aiPrepared, undefined);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('STeP dates show from three days before for everyone, hide like any card, and a deadline turns urgent the day before', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-org-'));
+  const now = { value: Date.parse('2026-12-27T09:00:00+07:00') };
+  const orgCalendar = new OrgCalendar(dataRoot, () => now.value);
+  await orgCalendar.save({
+    dates: [
+      { date: '2026-12-30', title: 'วันสิ้นปี', kind: 'holiday' },
+      { date: '2026-12-29', title: 'ปิดรับเบิกค่าใช้จ่ายปีงบ', kind: 'deadline', note: 'ส่งที่ฝ่ายการเงิน' },
+      { date: '2027-01-15', title: 'ไกลเกินไป', kind: 'event' },
+    ],
+  });
+  const active = new ActiveAssistant({
+    dataRoot,
+    invited: async () => true,
+    audit: () => {},
+    now: () => now.value,
+    orgCalendar,
+  });
+  try {
+    // No Google consent at all: the organization's dates still show.
+    const first = await active.state('bob', 'bob@step.example');
+    const org = first.suggestions.filter((s) => s.kind === 'org-date');
+    assert.deepEqual(org.map((s) => s.title).sort(), ['ปิดรับเบิกค่าใช้จ่ายปีงบ', 'วันหยุด: วันสิ้นปี']);
+    const deadline = org.find((s) => s.title === 'ปิดรับเบิกค่าใช้จ่ายปีงบ')!;
+    assert.equal(deadline.priority, 'normal');
+    assert.match(deadline.summary ?? '', /อีก 2 วัน · ส่งที่ฝ่ายการเงิน/);
+
+    now.value += DAY_MS;
+    const dayBefore = await active.state('bob', 'bob@step.example');
+    assert.equal(dayBefore.suggestions.find((s) => s.id === deadline.id)?.priority, 'high');
+
+    const hidden = await active.dismiss('bob', 'bob@step.example', deadline.id);
+    assert.ok(!hidden.suggestions.some((s) => s.id === deadline.id));
+    assert.ok(hidden.suggestions.some((s) => s.title === 'วันหยุด: วันสิ้นปี'));
+
+    // The admin removes a date: its card goes too.
+    await orgCalendar.save({ dates: [] });
+    now.value += 2 * 60_000;
+    assert.equal((await active.state('bob', 'bob@step.example')).suggestions.length, 0);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('three hides of one sender offer a mute once; "ไม่ต้อง" is remembered; a meeting card turns urgent at T-15', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-learn-'));
+  const now = { value: Date.parse('2026-11-30T10:15:00+07:00') };
+  const messages = [1, 2, 3].map((n) => ({
+    id: `news-${n}`,
+    subject: `ข่าวประจำสัปดาห์ ${n}`,
+    from: 'ข่าว <news@vendor.example>',
+    text: 'ข่าวสังเคราะห์',
+  }));
+  const { service } = fakeGoogleStub({
+    messages,
+    events: [
+      {
+        id: 'meet-1',
+        summary: 'ประชุมทีม',
+        start: { dateTime: '2026-11-30T11:00:00+07:00' },
+        end: { dateTime: '2026-11-30T12:00:00+07:00' },
+        attendees: [
+          { email: 'alice@step.example', self: true, responseStatus: 'accepted' },
+          { email: 'x@step.example' },
+        ],
+      },
+    ],
+  });
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: () => {},
+    now: () => now.value,
+  });
+  const email = 'alice@step.example';
+  try {
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+    let state = await active.state('alice', email);
+    const mail = state.suggestions.filter((s) => s.kind === 'email-reply');
+    assert.equal(mail.length, 3);
+    await active.dismiss('alice', email, mail[0].id);
+    await active.dismiss('alice', email, mail[1].id);
+    assert.equal((await active.state('alice', email)).muteOffer, undefined);
+    state = await active.dismiss('alice', email, mail[2].id);
+    assert.deepEqual(state.muteOffer, { from: 'ข่าว <news@vendor.example>', hides: 3 });
+    state = await active.declineMuteOffer('alice', email, 'ข่าว <news@vendor.example>');
+    assert.equal(state.muteOffer, undefined);
+
+    // The meeting at 11:00: normal at 10:15, urgent from 10:45.
+    const meetingCard = () =>
+      state.suggestions.find((s) => s.events.some((e) => e.start.startsWith('2026-11-30T04:00')));
+    assert.equal(meetingCard()?.priority, 'normal');
+    now.value = Date.parse('2026-11-30T10:46:00+07:00');
+    await active.sweep();
+    state = await active.state('alice', email);
+    assert.equal(meetingCard()?.priority, 'high');
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }

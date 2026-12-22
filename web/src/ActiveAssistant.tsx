@@ -462,21 +462,49 @@ export function ActiveAssistantCard({
         kind: item.kind,
       }),
   };
-  const feed = ordered.length > 0 && (
+  const offer = state.muteOffer;
+  const feed = (ordered.length > 0 || offer) && (
     <section className="assistant-feed" aria-label="เรื่องที่ต้องทำ">
-      <ul className="assistant-card-list">
-        {shown.map((item, index) => (
-          <AssistantFeedCard
-            key={item.id}
-            item={item}
-            now={now}
-            busy={busy}
-            open={index === 0}
-            fallback={fallbackDraftText(item)}
-            on={on}
-          />
-        ))}
-      </ul>
+      {offer && (
+        <div className="assistant-mute-offer" role="group" aria-label="ข้อเสนองดเตือน">
+          <span>{`ซ่อนอีเมลจาก ${offer.from} มา ${offer.hides} ครั้งแล้ว งดเตือนผู้ส่งนี้ไหม`}</span>
+          <span className="assistant-mute-offer-actions">
+            <button
+              type="button"
+              className="small"
+              disabled={busy}
+              onClick={() =>
+                void update('assistant.mute', { type: 'sender', value: offer.from, label: offer.from })
+              }
+            >
+              งดเตือน
+            </button>
+            <button
+              type="button"
+              className="quiet small"
+              disabled={busy}
+              onClick={() => void update('assistant.declineMuteOffer', { from: offer.from })}
+            >
+              ไม่ต้อง
+            </button>
+          </span>
+        </div>
+      )}
+      {shown.length > 0 && (
+        <ul className="assistant-card-list">
+          {shown.map((item, index) => (
+            <AssistantFeedCard
+              key={item.id}
+              item={item}
+              now={now}
+              busy={busy}
+              open={index === 0}
+              fallback={fallbackDraftText(item)}
+              on={on}
+            />
+          ))}
+        </ul>
+      )}
       {later > 0 && (
         <button type="button" className="quiet small assistant-feed-more" onClick={() => setShowAll(true)}>
           {'อีก ' + later + ' เรื่อง'}
