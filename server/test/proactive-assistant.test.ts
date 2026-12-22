@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { ActiveAssistant, isQuietHours } from '../src/gateway/active-assistant.ts';
+import { AssistantPrep } from '../src/gateway/assistant-prep.ts';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import { FileStore } from '../src/gateway/files.ts';
 import { createGateway } from '../src/gateway/http.ts';
@@ -413,9 +414,12 @@ test('Phase 2 Hero Flow: opt-in Meeting Auto-Prep Pack prepares cross-linked pac
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   try {
-    await active.setEnabled('alice', email, true);
+    const fresh = await active.setEnabled('alice', email, true);
+    // On by default since the 2026-12-22 assistant plan (it reads only meetings the person already shares).
+    assert.equal(fresh.automations?.find((a) => a.id === 'meeting-auto-prep')?.enabled, true);
+    await active.setEnabled('alice', email, true, { 'meeting-auto-prep': false });
 
-    // 1. Default opt-in guard: meeting-auto-prep is OFF -> 0 readMeeting calls!
+    // 1. Switched off -> 0 readMeeting calls!
     await active.sweep();
     assert.equal(calls.filter((c) => c.op === 'calendar.getEvent').length, 0);
     const defaultPrep = (await active.state('alice', email)).suggestions.find(
@@ -835,6 +839,79 @@ test('auto-expiry prunes past meetings, stale briefs, deleted events, and abando
     assert.equal(afterExpiry.suggestions.length, 0);
     const storedExpired = await readStored();
     assert.equal(storedExpired.followUps.length, 0);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('AI prep: off by default; with the switch on an email card shows the AI draft for review, off again deletes it', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-prep-'));
+  const now = { value: Date.parse('2026-11-30T10:15:00+07:00') };
+  const { service } = fakeGoogleStub({
+    messages: [
+      {
+        id: 'mail-1',
+        subject: 'ขออนุมัติแผนจัดกิจกรรม',
+        from: 'ทีมทดสอบ <test@step.example>',
+        text: 'รบกวนพิจารณาแผนจัดกิจกรรมที่แนบมา',
+      },
+    ],
+  });
+  const sent: string[] = [];
+  const prep = new AssistantPrep({
+    dataRoot,
+    ai: () => ({ baseUrl: 'http://ai.invalid/v1', model: 'synthetic', token: 't' }),
+    privacy: (text) => ({ action: 'pass', redactedText: text }),
+    audit: () => {},
+    now: () => now.value,
+    fetch: (async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '{"draft":"เรียน ทีมทดสอบ\\nรับทราบครับ จะพิจารณาและแจ้งกลับภายใน [เติมวันที่]\\nขอบคุณครับ"}',
+              },
+            },
+          ],
+        }),
+      );
+    }) as typeof fetch,
+  });
+  const active = new ActiveAssistant({
+    dataRoot,
+    google: service,
+    invited: async () => true,
+    audit: () => {},
+    now: () => now.value,
+    prep,
+  });
+  const email = 'alice@step.example';
+  try {
+    const off = await active.setEnabled('alice', email, true);
+    assert.equal(off.automations?.find((a) => a.id === 'ai-prep')?.enabled, false);
+    await active.sweep();
+    await prep.settled();
+    assert.equal(sent.length, 0, 'nothing goes to the AI until the person turns it on');
+
+    await active.setEnabled('alice', email, true, { 'ai-prep': true });
+    now.value += 31 * 60_000;
+    await active.sweep();
+    await prep.settled();
+    assert.equal(sent.length, 1);
+    const card = (await active.state('alice', email)).suggestions.find((s) => s.kind === 'email-reply');
+    assert.equal(card?.aiPrepared, true);
+    assert.equal(card?.status, 'needs_review');
+    assert.match(card?.preparedDraft ?? '', /\[เติมวันที่\]/);
+    assert.equal(card?.actions?.[0]?.label, 'ตรวจแล้วสร้างร่างใน Gmail');
+    assert.match(card?.actions?.[0]?.prompt ?? '', /ถามฉันก่อนสร้าง/);
+
+    await active.setEnabled('alice', email, true, { 'ai-prep': false });
+    assert.equal((await prep.prepared('alice')).size, 0);
+    const plain = (await active.state('alice', email)).suggestions.find((s) => s.kind === 'email-reply');
+    assert.equal(plain?.aiPrepared, undefined);
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }

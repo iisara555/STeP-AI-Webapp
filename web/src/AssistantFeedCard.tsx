@@ -181,6 +181,16 @@ export function AssistantFeedCard({
                   ))}
                 </ul>
               ) : null}
+              {pack.aiPoints?.length ? (
+                <div className="assistant-pack-ai">
+                  <small className="muted">ประเด็นที่ AI แนะนำให้เตรียม</small>
+                  <ul>
+                    {pack.aiPoints.map((point, idx) => (
+                      <li key={idx}>{point}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {pack.checklist.length > 0 && (
                 <ul className="assistant-pack-checklist">
                   {pack.checklist.map((step, idx) => (
@@ -192,8 +202,11 @@ export function AssistantFeedCard({
           </details>
         )}
         {!pack && item.preparedDraft && (
-          <details className="assistant-card-more assistant-prepared-draft">
-            <summary>ดูร่างที่เตรียมไว้</summary>
+          <details
+            className="assistant-card-more assistant-prepared-draft"
+            open={(open && item.aiPrepared) || undefined}
+          >
+            <summary>{item.aiPrepared ? 'ร่างจาก AI · ตรวจก่อนใช้' : 'ดูร่างที่เตรียมไว้'}</summary>
             <pre>{item.preparedDraft}</pre>
           </details>
         )}

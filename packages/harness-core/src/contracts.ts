@@ -209,7 +209,8 @@ export type ActiveAssistantAutomationId =
   | 'gmail-triage'
   | 'tasks-due'
   | 'workspace-events'
-  | 'meeting-auto-prep';
+  | 'meeting-auto-prep'
+  | 'ai-prep';
 export type ActiveAssistantSuggestionKind =
   | 'overlap'
   | 'invitation'
@@ -253,6 +254,8 @@ export type ActiveAssistantPreparedPack = {
   relatedTasks?: { title: string; overdue?: boolean; listTitle?: string }[];
   relatedFiles?: { name: string; workspaceId?: string }[];
   checklist: string[];
+  /** Points the organization's AI suggests preparing (only with the person's "ai-prep" switch on). */
+  aiPoints?: string[];
 };
 export type ActiveAssistantAction = {
   id: string;
@@ -270,6 +273,8 @@ export type ActiveAssistantSuggestion = {
   title?: string;
   summary?: string;
   preparedDraft?: string;
+  /** preparedDraft was written by the organization's AI for this card and waits for the person's review. */
+  aiPrepared?: boolean;
   preparedPack?: ActiveAssistantPreparedPack;
   events: { title: string; start: string; end: string; allDay: boolean }[];
   meta?: {

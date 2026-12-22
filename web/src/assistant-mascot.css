@@ -897,6 +897,18 @@
     transition: none;
   }
 }
+.assistant-pack-ai {
+  display: grid;
+  gap: 3px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.assistant-pack-ai ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+}
 .assistant-headline {
   display: -webkit-box;
   -webkit-box-orient: vertical;
