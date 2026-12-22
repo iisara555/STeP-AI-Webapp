@@ -1,0 +1,89 @@
+import { test, expect, type Page } from '@playwright/test';
+
+const APP = 'http://127.0.0.1:5175';
+const GATEWAY = 'http://127.0.0.1:8799';
+const SHOT_DIR = process.env.STEP_AUDIT_SHOT_DIR;
+
+function credential(subject = 'e2e-employee') {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'RS256' })}.${part({ sub: subject, email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+}
+
+async function signInCloud(page: Page, subject = 'e2e-employee') {
+  const response = await page.request.post(`${GATEWAY}/api/auth/session`, {
+    headers: { Origin: APP, 'X-Step-Request': '1' },
+    data: { credential: credential(subject) },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+test('user prompt copy/reuse, collapsible activity timeline, queue and interrupt-and-send', async ({
+  page,
+}, testInfo) => {
+  const theme = testInfo.project.name === 'mobile' ? 'light' : 'dark';
+  await page.addInitScript((nextTheme) => {
+    localStorage.setItem('step-theme', nextTheme);
+  }, theme);
+  await page.route('https://accounts.google.com/gsi/client', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
+  await signInCloud(page);
+  await page.goto(`${APP}/`);
+
+  const textbox = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(textbox).toBeVisible({ timeout: 20_000 });
+
+  // Start a multi-step synthetic run so live SSE activity events flow into the collapsible timeline.
+  await textbox.fill('__E2E_ACTIVITY_TIMELINE__ ช่วยตรวจสรุประเบียบการลา');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+
+  const timelineSummary = page.locator('.activity-timeline summary');
+  await expect(timelineSummary).toBeVisible({ timeout: 15_000 });
+  await timelineSummary.click();
+  await expect(page.locator('.activity-step').first()).toBeVisible();
+  await expect(page.getByText('กำลังค้นหาเอกสารที่เกี่ยวข้อง').first()).toBeVisible();
+  await expect(timelineSummary).toContainText('กำลังค้นหาเอกสารที่เกี่ยวข้อง');
+
+  // Queue a follow-up message with Enter while AI is still working.
+  await textbox.fill('คำสั่งที่สองรอเข้าคิว');
+  await textbox.press('Enter');
+  await expect(page.locator('.queued-prompt-banner')).toBeVisible();
+  await expect(page.locator('.queued-prompt-banner')).toContainText('เข้าคิวรอส่ง');
+
+  // Typing another message while active reveals Interrupt & Send beside Stop.
+  await textbox.fill('คำสั่งแทรกทันที');
+  const steerButton = page.locator('button.send.steer');
+  await expect(steerButton).toBeVisible();
+  await expect(page.locator('button.send.stop')).toBeVisible();
+
+  if (SHOT_DIR) {
+    await page.screenshot({
+      path: `${SHOT_DIR}/chat-ux-active-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+  }
+
+  // Click Interrupt & Send to cancel the active run and submit immediately in the same chat.
+  await steerButton.click();
+  await expect(page.locator('.message.user', { hasText: 'คำสั่งแทรกทันที' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText('ติดต่อฝ่ายบุคคล')).toBeVisible({ timeout: 15_000 });
+
+  // Hover/focus the user message to reveal Copy and Reuse/Edit buttons.
+  const userMessage = page.locator('.message.user', { hasText: 'คำสั่งแทรกทันที' });
+  await userMessage.hover();
+  const reuseButton = userMessage.getByRole('button', { name: 'นำคำสั่งกลับมาแก้ไข' });
+  await expect(reuseButton).toBeVisible();
+  await expect(userMessage.getByRole('button', { name: 'คัดลอกคำสั่ง' })).toBeVisible();
+
+  if (SHOT_DIR) {
+    await page.screenshot({
+      path: `${SHOT_DIR}/chat-ux-done-${testInfo.project.name}.png`,
+      fullPage: false,
+    });
+  }
+
+  await reuseButton.click();
+  await expect(textbox).toHaveValue('คำสั่งแทรกทันที');
+});

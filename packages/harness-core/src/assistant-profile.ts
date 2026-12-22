@@ -5,7 +5,7 @@
 import type { MemberProfile } from './contracts.ts';
 
 export type InteractionStyleId = 'standard' | 'witty' | 'ob-oon';
-export type LanguageStyleId = 'standard' | 'northern-thai';
+export type LanguageStyleId = 'standard' | 'northern-thai' | 'custom';
 export type Personality = 'coworker' | 'professional' | 'concise' | 'custom';
 export type ChatLanguage = 'auto' | 'th' | 'en';
 
@@ -71,7 +71,7 @@ Do not impersonate the referenced person and never fabricate quotations.`,
   },
 };
 
-export const LANGUAGE_STYLES: Record<Exclude<LanguageStyleId, 'standard'>, SpeakingStyle> = {
+export const LANGUAGE_STYLES: Record<'northern-thai', SpeakingStyle> = {
   'northern-thai': {
     id: 'northern-thai',
     displayName: 'ภาษาเหนือ',
@@ -129,6 +129,7 @@ export const DEFAULT_PROFILE: Omit<MemberProfile, 'tenant_id' | 'user_id'> = {
   assistant_tone: '',
   interaction_style: 'standard',
   language_style: 'standard',
+  custom_language_style: '',
 };
 /** Avatar ids match the bundled drawings avatar-01 … avatar-56; three near-copies stay valid but are not offered. */
 export const AVATAR_IDS = Array.from({ length: 56 }, (_, i) => `avatar-${String(i + 1).padStart(2, '0')}`);
@@ -162,7 +163,12 @@ export function normalizeProfile(input: Partial<MemberProfile> | null | undefine
       ['standard', 'witty', 'ob-oon'],
       'standard',
     ),
-    language_style: oneOf<LanguageStyleId>(p.language_style, ['standard', 'northern-thai'], 'standard'),
+    language_style: oneOf<LanguageStyleId>(
+      p.language_style,
+      ['standard', 'northern-thai', 'custom'],
+      'standard',
+    ),
+    custom_language_style: line(p.custom_language_style, 200),
   };
 }
 export const assistantName = (profile: Partial<MemberProfile> | null | undefined) =>
@@ -198,12 +204,16 @@ export function profileRules(input: Partial<MemberProfile> | null | undefined): 
   lines.push('- Document style: follow the selected Skill and its document standard.');
   const styles = [
     p.interaction_style !== 'standard' && INTERACTION_STYLES[p.interaction_style],
-    p.language_style !== 'standard' && LANGUAGE_STYLES[p.language_style],
+    p.language_style === 'northern-thai' && LANGUAGE_STYLES['northern-thai'],
   ].filter((style): style is SpeakingStyle => Boolean(style));
   if (styles.length)
     lines.push(
       'Speaking style (user-selected, wording only). It ranks below every rule above: governance, authority and approvals, sources of truth, Skills and the task itself. It applies to chat text; a draft or formal document keeps its Skill’s document standard. Where it overlaps the conversation tone above, follow this speaking style.',
       ...styles.map((style) => style.fragment),
+    );
+  if (p.language_style === 'custom' && p.custom_language_style)
+    lines.push(
+      `Custom speaking language / dialect (user-selected, wording only; ranks below every rule above): ${p.custom_language_style}. Keep answers clear and accurate as the base, and naturally apply this speaking language or dialect in chat replies without exaggerating or hurting clarity. For formal artifacts (TOR, policies, official letters, memos, contracts, reports), keep Standard Thai unless explicitly requested otherwise.`,
     );
   return lines.join('\n');
 }

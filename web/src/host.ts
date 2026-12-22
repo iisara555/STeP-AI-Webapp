@@ -13,6 +13,7 @@ export type HostQuestion = { id: string; sessionId: string; question: string; op
 export type HostWorkspaceEvent = {
   type: string;
   sessionId?: string;
+  runId?: string;
   text?: string;
   count?: number;
   status?: string;

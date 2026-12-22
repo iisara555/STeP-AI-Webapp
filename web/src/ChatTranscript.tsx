@@ -3,12 +3,14 @@ import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harn
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
+import { userMessageCopyText, type ActivityStep } from './chat-activity.ts';
 import { officialDraft } from './official-draft.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { extractUserMessageImages } from './chat-images.ts';
 import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
-import { BookOpen, Bookmark, Check, Copy, FileText, ThumbsDown, ThumbsUp } from './icons.tsx';
+import { BookOpen, Bookmark, Check, Copy, FileText, Pencil, ThumbsDown, ThumbsUp } from './icons.tsx';
 import { formatElapsed } from './run-clock.ts';
 
 // Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
@@ -47,6 +49,8 @@ type Props = {
   onRate: (message: ChatMessage, rating: 'good' | 'fix' | null) => Promise<boolean>;
   onFix: (message: ChatMessage) => void;
   onRemember: (message: ChatMessage) => void;
+  onReuse?: (text: string) => void;
+  latestActivity?: { steps: readonly ActivityStep[]; endedAt: number };
 };
 
 /** Turns drawn when a conversation opens; older ones follow in batches while the browser is idle. */
@@ -73,6 +77,8 @@ export const ChatTranscript = memo(function ChatTranscript({
   onRate,
   onFix,
   onRemember,
+  onReuse,
+  latestActivity,
 }: Props) {
   const [copied, setCopied] = useState('');
   const copy = async (id: string, text: string) => {
@@ -126,6 +132,7 @@ export const ChatTranscript = memo(function ChatTranscript({
         : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
+    const showActivity = index === latest && !m.thinking && latestActivity;
     return (
       <article
         key={m.id}
@@ -183,6 +190,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           </>
         ) : m.role === 'assistant' ? (
           <>
+            {showActivity && <ChatActivityTimeline {...showActivity} active={false} />}
             {Boolean(m.thinking) && (
               <Suspense fallback={null}>
                 <SavedThinking value={m.thinking} />
@@ -233,6 +241,35 @@ export const ChatTranscript = memo(function ChatTranscript({
             ))}
           </div>
         )}
+        {m.role === 'user' &&
+          (() => {
+            const promptText = userMessageCopyText(m.body);
+            if (!promptText.trim()) return null;
+            return (
+              <div className="message-actions user-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => void copy(m.id, promptText)}
+                  aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอกคำสั่ง'}
+                  title="คัดลอกคำสั่ง"
+                >
+                  {copied === m.id ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+                {onReuse && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => onReuse(promptText)}
+                    aria-label="นำคำสั่งกลับมาแก้ไข"
+                    title="นำคำสั่งกลับมาแก้ไขหรือส่งใหม่"
+                  >
+                    <Pencil size={14} />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         {m.role === 'assistant' && (
           // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
           <div className="message-actions">

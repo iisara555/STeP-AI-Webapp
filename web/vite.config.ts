@@ -24,31 +24,50 @@ export default defineConfig({
       generateBundle(_, bundle) {
         // Desktop's answer renderer (Markdown, KaTeX, Mermaid, charts) is several MB of lazy chunks. It loads the first
         // time an answer is shown and is left out of the offline shell; offline, answers show as plain text.
+        // Exclude the entire lazy answer-rendering graph (chat-answer-render, chat-markdown, mermaid-render and all
+        // diagram/layout chunks) from the offline shell so first visit & deploys never precache MBs of unused code.
+        // Keep only what is statically imported from entries or normal tool pages.
         const chunks = Object.values(bundle).filter((c) => c.type === 'chunk');
-        const reach = (from: typeof chunks, skip?: string) => {
+        const reach = (from: typeof chunks, skip: Set<string> = new Set()) => {
           const seen = new Set<string>();
           const queue = from.map((c) => c.fileName);
           while (queue.length) {
             const name = queue.pop()!;
             const chunk = bundle[name];
-            if (seen.has(name) || name === skip || chunk?.type !== 'chunk') continue;
+            if (seen.has(name) || skip.has(name) || chunk?.type !== 'chunk') continue;
             seen.add(name);
             queue.push(...chunk.imports, ...chunk.dynamicImports);
           }
           return seen;
         };
-        const renderer = chunks.find((c) => c.name === 'chat-answer-render');
+        const lazyRoots = chunks.filter(
+          (c) =>
+            c.name === 'chat-answer-render' ||
+            c.name === 'chat-markdown' ||
+            c.name === 'mermaid-render' ||
+            c.facadeModuleId?.replace(/\\/g, '/').endsWith('/chat-answer-render.tsx') ||
+            c.moduleIds?.some(
+              (id) =>
+                id.replace(/\\/g, '/').endsWith('/chat-answer-render.tsx') ||
+                id.replace(/\\/g, '/').endsWith('/mermaid-render.ts') ||
+                id.replace(/\\/g, '/').endsWith('/mermaid-render.tsx'),
+            ),
+        );
+        const lazySkip = new Set(lazyRoots.map((c) => c.fileName));
         const app = reach(
           chunks.filter((c) => c.isEntry),
-          renderer?.fileName,
+          lazySkip,
         );
         const answerOnly = new Set<string>();
-        for (const name of renderer ? reach([renderer]) : [])
+        for (const name of lazyRoots.length ? reach(lazyRoots) : [])
           if (!app.has(name)) {
             answerOnly.add(name);
             const chunk = bundle[name];
             if (chunk.type === 'chunk') chunk.viteMetadata?.importedCss.forEach((css) => answerOnly.add(css));
           }
+        // Guard against any extra lazy diagram/layout engine chunks escaping graph traversal.
+        const HEAVY_LAZY_RE =
+          /^assets\/(?:elk|cytoscape|katex|mermaid|code-highlight|d3-|dagre|graphlib|rough\.esm|cose-bilkent|swimlanes|usecaseDiagram|architectureDiagram|blockDiagram|c4Diagram|classDiagram|erDiagram|flowDiagram|ganttDiagram|gitGraph|infoDiagram|ishikawaDiagram|journeyDiagram|kanban|mindmap|packet|pie-|quadrantDiagram|radar-|railroad|requirementDiagram|sankey|sequenceDiagram|stateDiagram|timeline|treeView|treemap|vennDiagram|wardley|xychartDiagram)/i;
         // Document readers and exporters can be large on cellular. Cache only their public build files on first use.
         const documentTools = Object.keys(bundle)
           .filter((name) =>
@@ -75,6 +94,7 @@ export default defineConfig({
                 /\.(js|css|woff2|webp)$/.test(n) &&
                 !/(^|\/)avatar-\d+/.test(n) &&
                 !answerOnly.has(n) &&
+                !HEAVY_LAZY_RE.test(n) &&
                 !/(?:ReceiptPacketBridge|receipt-packet)/.test(n) &&
                 !documentTools.includes('/' + n) &&
                 !/(^|\/)KaTeX_/.test(n),
