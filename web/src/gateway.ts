@@ -135,8 +135,27 @@ export async function exchangeGatewaySession(
   }
   recentGoogleToken = { value: credential, storedAt: Date.now() };
   removeLegacyStoredCredential();
-  return (await response.json()) as { userId: string; email: string; admin: boolean; expiresAt: string };
+  const me = (await response.json()) as {
+    userId: string;
+    email: string;
+    admin: boolean;
+    expiresAt: string;
+  };
+  cachedSessionIdentity = {
+    baseUrl,
+    me: { userId: me.userId, email: me.email, admin: me.admin },
+    at: Date.now(),
+  };
+  return me;
 }
+
+/** Recently verified session identity from fetchGatewaySession so snapshot() avoids a duplicate GET /api/me. */
+let cachedSessionIdentity: {
+  baseUrl: string;
+  me: { userId: string; email: string; admin: boolean };
+  at: number;
+} | null = null;
+const SESSION_IDENTITY_TTL_MS = 30_000;
 
 export async function fetchGatewaySession(
   baseUrl: string,
@@ -160,13 +179,18 @@ export async function fetchGatewaySession(
       }
       throw new ApiError('NETWORK_ERROR');
     }
-    if (response.status === 401) return null;
+    if (response.status === 401) {
+      cachedSessionIdentity = null;
+      return null;
+    }
     if (response.status >= 502 && response.status <= 504 && attempt === 0) {
       if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
       continue;
     }
     if (!response.ok) throw new ApiError('SERVER_ERROR');
-    return (await response.json()) as { userId: string; email: string; admin: boolean };
+    const me = (await response.json()) as { userId: string; email: string; admin: boolean };
+    cachedSessionIdentity = { baseUrl, me, at: Date.now() };
+    return me;
   }
   throw new ApiError('NETWORK_ERROR');
 }
@@ -176,6 +200,7 @@ export async function clearGatewaySession(
   fetcher: typeof fetch = fetch.bind(globalThis),
 ): Promise<void> {
   recentGoogleToken = null;
+  cachedSessionIdentity = null;
   removeLegacyStoredCredential();
   try {
     await fetcher(`${baseUrl}/api/auth/session`, {
@@ -351,9 +376,18 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     readCache.clear();
     inFlight.clear();
   };
-  /** The signed-in employee, as the Gateway sees them; the chat lets only a run's owner stop it. */
+  /** The signed-in employee, as the Gateway sees them; reuses the fresh fetchGatewaySession result when available. */
   let identity: Promise<{ userId: string; email: string; admin: boolean }> | undefined;
   const whoAmI = () => {
+    if (!identity && !options.credential && cachedSessionIdentity) {
+      const fresh =
+        cachedSessionIdentity.baseUrl === options.baseUrl &&
+        Date.now() - cachedSessionIdentity.at < SESSION_IDENTITY_TTL_MS;
+      if (fresh) {
+        identity = Promise.resolve(cachedSessionIdentity.me);
+        return identity;
+      }
+    }
     identity ??= request<{ userId: string; email: string; admin: boolean }>('GET', '/api/me').catch(
       (error) => {
         identity = undefined;
@@ -398,6 +432,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       const code = typeof result.code === 'string' ? result.code : 'UNAUTHENTICATED';
       if (code === 'UNAUTHENTICATED') {
         recentGoogleToken = null;
+        cachedSessionIdentity = null;
+        identity = undefined;
         clearTransientCaches();
         options.onUnauthorized?.();
       }

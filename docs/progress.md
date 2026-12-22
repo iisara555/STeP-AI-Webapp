@@ -7,6 +7,12 @@
 - **ไทม์ไลน์ขั้นตอนการทำงานแบบพับเก็บได้ (`web/src/ChatActivityTimeline.tsx`, `web/src/Chat.tsx`, `web/src/ChatTranscript.tsx`):** ดักจับเหตุการณ์ `activity` แบบเรียลไทม์ผ่าน `host.watchEvents` ร่วมกับค่า `run.activity` จากการ poll แยกตาม `runId`/`sessionId` (ตัดข้อความซ้ำต่อเนื่องและจำกัดไม่เกิน 24 ขั้น) งานขั้นตอนเดียวยังแสดงบรรทัดสถานะเรียบง่ายเหมือนเดิม ส่วนงานหลายขั้นตอนสามารถกดกางดูลำดับขั้นและเวลาที่ใช้ในแต่ละขั้นได้ทั้งขณะทำงานและบนคำตอบล่าสุดที่เพิ่งเสร็จ ไม่แตะต้อง submodule `harness`
 - **ทดสอบ:** เพิ่ม `test/chat-ux.test.ts` (ข้อมูลสังเคราะห์ ไม่เรียก AI จริง) ครอบคลุมการเก็บขั้นตอน ตัดซ้ำ/จำกัดจำนวน การคำนวณเวลา การคัดลอกข้อความแนบภาพ และการตัดสินใจส่งคำสั่งแทรก/เข้าคิว
 
+## 2026-12-22 · ลดเวลาเข้าใช้งานครั้งแรกและ Refresh (`sw.js` precache + ตัด `/api/me` ซ้ำ)
+
+- **แก้ `web/vite.config.ts` (`private-safe-app-shell`):** ระบุ lazy roots ทั้ง `chat-answer-render`, `chat-markdown` และ `mermaid-render` (รองรับ Vite 8 / Rolldown ที่แยกชื่อ chunk ต่างจากเดิม) พร้อมตัวกันชั้นที่สองสำหรับ `elk`, `cytoscape`, `katex`, `code-highlight` และ chunk ไดอะแกรมทั้งหมด ลด `sw.js` `SHELL` precache จาก **160 ไฟล์ / 7.87 MB** เหลือ **66 ไฟล์ / 2.23 MB (−72%, −94 requests)**
+- **ตัด `GET /api/me` ซ้ำตอนเริ่มแอป (`web/src/gateway.ts`):** `fetchGatewaySession()` และ `exchangeGatewaySession()` เก็บ identity ล่าสุดไว้ใน RAM 30 วินาที (ล้างทิ้งทันทีเมื่อ `401` หรือออกจากระบบ) ให้ `whoAmI()` ใน `snapshot()` นำมาใช้ต่อได้โดยไม่ต้องยิง `/api/me` รอบสอง
+- **หมายเหตุฝั่งเครื่องจริง (`ik-node-01`):** `deploy/production/nginx.conf` เปิด `gzip on;` อยู่แล้ว แต่ `/home/itsara/step-gateway-trial/nginx.conf` บนเครื่อง `:10000` ยังไม่ได้เปิด — เปิดพร้อม deploy เพื่อลดขนาดส่งไฟล์ preload จาก **1.42 MB** ลงอีก ~3.5–4 เท่า
+
 ## 2026-12-22 · แก้ความแม่นยำของตัวเลขการใช้งาน, Timezone ไทย, และสถิติรายวันแบบถาวร
 
 - **รวมผู้ใช้ในรายงาน AI Proxy ตามอีเมลตัวพิมพ์เล็ก (`server/src/ai-proxy/proxy.ts`, `web/src/CloudUsage.tsx`):** แก้บั๊กผู้ใช้ที่เคยมีหลาย `userId` โดน `Map` ในแท็บ "การใช้จ่ายและโควตา" ทับเหลือแถวท้ายสุดที่ยอดน้อยที่สุด ตอนนี้ `report()` รวมยอดคำขอ ค่าใช้จ่าย token และฟีเจอร์ตาม `email.toLowerCase()` ก่อนส่งออก และนับ `departments[].people` จากจำนวนคนที่ไม่ซ้ำ (ฝั่ง UI รวมซ้ำแบบป้องกันด้วย)
