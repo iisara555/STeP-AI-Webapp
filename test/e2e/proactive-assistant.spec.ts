@@ -505,6 +505,15 @@ test(
     await dialog.getByRole('button', { name: 'บันทึกติดตาม' }).click();
     await expect(dialog.getByText('รอลงนามบันทึกข้อความจัดซื้อ')).toBeVisible();
 
+    // "บอกผู้ช่วย": an everyday ask is done without the AI.
+    const ask = dialog.getByRole('textbox', { name: 'บอกผู้ช่วย' });
+    await ask.fill('ติดตาม ใบเสนอราคา จาก ฝ่ายพัสดุ 2 วัน');
+    await ask.press('Enter');
+    await expect(
+      dialog.getByRole('status').filter({ hasText: 'จะเตือนเรื่อง “ใบเสนอราคา” อีก 2 วัน' }),
+    ).toBeVisible();
+    expect(modelRequests).toBe(0);
+
     // Mute the email sender from that card's ⋯ menu
     const showMore = dialog.getByRole('button', { name: /^อีก \d+ เรื่อง$/ });
     if (await showMore.isVisible()) await showMore.click();

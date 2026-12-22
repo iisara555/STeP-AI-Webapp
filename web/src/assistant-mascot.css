@@ -924,3 +924,48 @@
   display: flex;
   gap: 6px;
 }
+.assistant-command {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.assistant-command input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.assistant-permissions {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: var(--text-sm);
+}
+.assistant-permissions dl {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.assistant-permissions dl > div {
+  display: flex;
+  gap: 8px;
+}
+.assistant-permissions dt {
+  flex: none;
+  min-width: 96px;
+  color: var(--muted);
+}
+.assistant-permissions dd {
+  margin: 0;
+}
+.assistant-activity ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  font-size: var(--text-sm);
+}

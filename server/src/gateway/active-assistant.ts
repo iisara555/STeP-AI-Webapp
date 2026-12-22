@@ -209,6 +209,7 @@ const FollowUp = z.object({
   workspaceId: z.string().optional(),
   sessionId: z.string().optional(),
 });
+const ACTIVITY_MAX = 30;
 const Settings = z.object({
   consent: z.object({ id: z.string(), grant: z.string(), email: z.string() }).optional(),
   automations: AutomationToggles.optional(),
@@ -231,6 +232,11 @@ const Settings = z.object({
     .default({}),
   /** Senders the person said "ไม่ต้อง" to: never offered again. */
   muteOffersDeclined: z.array(z.string().max(320)).max(200).default([]),
+  /** What the assistant did on its own, for "สิ่งที่ผู้ช่วยทำล่าสุด": the person's own file, 7 days, 30 entries. */
+  activity: z
+    .array(z.object({ at: z.string(), kind: z.enum(['check', 'prep', 'nudge']), text: z.string().max(200) }))
+    .max(ACTIVITY_MAX)
+    .default([]),
 });
 type Settings = z.infer<typeof Settings>;
 type Consent = NonNullable<Settings['consent']>;
@@ -469,6 +475,14 @@ function pruneSettings(settings: Settings, nowMs: number): boolean {
   }
 
   return changed;
+}
+
+function logActivity(settings: Settings, now: number, kind: 'check' | 'prep' | 'nudge', text: string) {
+  const cutoff = new Date(now - 7 * DAY).toISOString();
+  settings.activity = [
+    { at: new Date(now).toISOString(), kind, text: cleanText(text, 200) },
+    ...settings.activity.filter((a) => a.at > cutoff),
+  ].slice(0, ACTIVITY_MAX);
 }
 
 /** Hides of one sender's mail within this many days count toward the mute offer. */
@@ -961,6 +975,11 @@ export class ActiveAssistant {
     },
   ) {
     this.now = options.now ?? Date.now;
+    options.prep?.onWritten((userId, text) =>
+      this.file
+        .change(userId, (settings) => logActivity(settings, this.now(), 'prep', text))
+        .catch(() => undefined),
+    );
     this.file = new UserJsonFile(
       options.dataRoot,
       'active-assistant.json',
@@ -1158,6 +1177,7 @@ export class ActiveAssistant {
       lastCheck: settings.lastCheck ?? null,
       brief: settings.brief ?? null,
       ...(this.muteOffer(settings) ? { muteOffer: this.muteOffer(settings) } : {}),
+      activity: settings.activity,
       suggestions: visible.map((item) =>
         withCountdown(withPrepared(stripInternal(item), prepared?.get(item.id)), nowMs),
       ),
@@ -2062,9 +2082,15 @@ export class ActiveAssistant {
             !previousIds.has(s.id) &&
             !(settings.dismissed[s.id] > timeMin),
         );
+        let added = 0;
         for (const s of boundedSuggestions) {
-          if (!previousIds.has(s.id) && !expired(s, timeMin)) bumpStat(settings.stats, now, s.kind, 'shown');
+          if (!previousIds.has(s.id) && !expired(s, timeMin)) {
+            bumpStat(settings.stats, now, s.kind, 'shown');
+            added++;
+          }
         }
+        if (added) logActivity(settings, now, 'check', `ตรวจแล้วพบเรื่องใหม่ ${added} เรื่อง`);
+        if (hasNewHighPriority) logActivity(settings, now, 'nudge', 'แจ้งเตือนเรื่องด่วนไปที่เครื่องของคุณ');
         settings.suggestions = boundedSuggestions;
         settings.brief = nextBrief;
         settings.meetingIds = nextBrief ? mergedMeetingIds : undefined;

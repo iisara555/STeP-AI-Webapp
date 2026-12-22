@@ -327,6 +327,11 @@ export type ActiveAssistantAutomation = {
   requiredService: ActiveAssistantSource;
   scheduleLabel: string;
 };
+export type ActiveAssistantActivity = {
+  at: string;
+  kind: 'check' | 'prep' | 'nudge';
+  text: string;
+};
 export type ActiveAssistantState = {
   available: boolean;
   enabled: boolean;
@@ -341,5 +346,7 @@ export type ActiveAssistantState = {
   brief?: ActiveAssistantBrief | null;
   /** The person hid this sender's mail several times: offer to stop cards from them (once, until they answer). */
   muteOffer?: { from: string; hides: number };
+  /** What the assistant did on its own lately (checks, AI drafts, nudges), newest first. */
+  activity?: ActiveAssistantActivity[];
   suggestions: ActiveAssistantSuggestion[];
 };

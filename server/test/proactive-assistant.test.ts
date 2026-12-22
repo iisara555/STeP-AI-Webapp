@@ -910,6 +910,13 @@ test('AI prep: off by default; with the switch on an email card shows the AI dra
     assert.match(card?.preparedDraft ?? '', /\[เติมวันที่\]/);
     assert.equal(card?.actions?.[0]?.label, 'ตรวจแล้วสร้างร่างใน Gmail');
     assert.match(card?.actions?.[0]?.prompt ?? '', /ถามฉันก่อนสร้าง/);
+    const activity = (await active.state('alice', email)).activity ?? [];
+    assert.ok(activity.some((a) => a.kind === 'check' && /พบเรื่องใหม่/.test(a.text)));
+    assert.ok(
+      activity.some(
+        (a) => a.kind === 'prep' && a.text === 'ร่างคำตอบอีเมลไว้ให้ตรวจ: ขออนุมัติแผนจัดกิจกรรม',
+      ),
+    );
 
     await active.setEnabled('alice', email, true, { 'ai-prep': false });
     assert.equal((await prep.prepared('alice')).size, 0);

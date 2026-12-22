@@ -140,6 +140,7 @@ export function parseMeetingPoints(content: string): string[] | undefined {
 export class AssistantPrep {
   private readonly file: UserJsonFile<Stored>;
   private readonly running = new Map<string, Promise<void>>();
+  private written?: (userId: string, text: string) => Promise<unknown> | void;
   private readonly now: () => number;
   private readonly http: typeof fetch;
 
@@ -200,6 +201,11 @@ export class AssistantPrep {
     this.running.set(userId, task);
   }
 
+  /** Told after each result is stored, for the assistant's activity list (a title only, never the draft). */
+  onWritten(listener: (userId: string, text: string) => Promise<unknown> | void) {
+    this.written = listener;
+  }
+
   async settled() {
     await Promise.allSettled([...this.running.values()]);
   }
@@ -254,6 +260,7 @@ export class AssistantPrep {
               ...(urgent ? { urgent } : {}),
             };
           });
+          await this.written?.(userId, `ร่างคำตอบอีเมลไว้ให้ตรวจ: ${job.subject}`);
           // A mail the subject rules missed but the AI finds urgent: the same content-free nudge as a new urgent card.
           if (urgent && !job.urgent) this.options.onUrgent?.(userId);
         } else {
@@ -268,6 +275,7 @@ export class AssistantPrep {
           await this.file.change(userId, (value) => {
             value.items[job.id] = { kind: 'meeting-prep', key, at, expiresAt: job.expiresAt, points };
           });
+          await this.written?.(userId, `เตรียมประเด็นประชุม: ${job.title}`);
         }
         outcome = 'written';
       } catch {
