@@ -9,6 +9,7 @@ import type { AuditEntry } from '../src/gateway/audit.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { QuotaStore } from '../src/gateway/quota-store.ts';
+import { bangkokDay } from '../src/gateway/thai-time.ts';
 import { DEFAULT_QUOTAS, GatewayError, RunService } from '../src/gateway/runs.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
 import { heldDriver } from './support/held-driver.ts';
@@ -106,7 +107,7 @@ test('in-flight runs finish cleanly while new runs fail with 503 GATEWAY_DRAININ
       await new Promise((done) => setTimeout(done, 15));
     }
     assert.equal(runtime.asks.length, 1);
-    const day = new Date().toISOString().slice(0, 10);
+    const day = bangkokDay();
     assert.equal(quotaStore.used('alice', day), 1);
 
     server.beginDrain();
@@ -169,7 +170,7 @@ test('new SSE streams return 503 when draining with no active runs, and reserveD
     assert.equal(sse.headers.get('retry-after'), '5');
     assert.deepEqual(await sse.json(), { code: 'GATEWAY_DRAINING' });
 
-    const day = new Date().toISOString().slice(0, 10);
+    const day = bangkokDay();
     assert.throws(
       () => runs.reserveDaily('alice', 'alice@step.example'),
       (err: unknown) => err instanceof GatewayError && err.code === 'GATEWAY_DRAINING',

@@ -68,6 +68,7 @@ import {
 } from './feedback-store.ts';
 import { clearSessionCookieHeader, parseCookie, sessionCookieHeader, type SessionStore } from './sessions.ts';
 import { SearchService } from './search.ts';
+import { bangkokDay, bangkokDayOfIso, bangkokMonth } from './thai-time.ts';
 import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
@@ -203,6 +204,7 @@ const MemberBillingReport = z.object({
       email: z.string(),
       inputTokens: z.number().nonnegative(),
       outputTokens: z.number().nonnegative(),
+      cachedTokens: z.number().nonnegative().optional(),
       spentUsd: z.number().nonnegative(),
     }),
   ),
@@ -513,7 +515,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       if (person.email.trim().toLowerCase() === email) userIds.add(person.userId);
     }
     if (accounts) {
-      const today = new Date(now()).toISOString().slice(0, 10);
+      const today = bangkokDay(now());
       for (const account of accounts.accounts(today, RECENT_DAYS)) {
         if (account.email.trim().toLowerCase() === email) userIds.add(account.userId);
       }
@@ -1211,7 +1213,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
               : body.model || 'step-image';
           let savedName: string | undefined;
           if (body.workspaceId && files) {
-            const stamp = `${new Date(now()).toISOString().slice(0, 10)}-${randomUUID().slice(0, 6)}`;
+            const stamp = `${bangkokDay(now())}-${randomUUID().slice(0, 6)}`;
             const stream = Object.assign(Readable.from([decoded.bytes]), {
               headers: { 'content-length': String(decoded.bytes.length) },
             }) as unknown as IncomingMessage;
@@ -1223,6 +1225,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             );
             savedName = saved.name;
           }
+          runs.recordFeatureUsage('image', who.userId);
           audit({
             actor: who.userId,
             action: 'image.generate',
@@ -1371,9 +1374,9 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         adminOnly(who);
         const url = new URL(req.url ?? '/', 'http://gateway');
         const monthParam = url.searchParams.get('month');
-        const month = monthParam || new Date(now()).toISOString().slice(0, 7);
+        const month = monthParam || bangkokMonth(now());
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new GatewayError('INVALID_INPUT');
-        const today = new Date(now()).toISOString().slice(0, 10);
+        const today = bangkokDay(now());
         const accts = (accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => ({
           email: a.email,
           lastSeen: a.lastSeen,
@@ -1416,6 +1419,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const report = (await response.json()) as {
           month?: string;
           org?: unknown;
+          eval?: unknown;
           departments?: unknown[];
           features?: unknown[];
           tools?: unknown[];
@@ -1427,6 +1431,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           configured: true,
           month: report.month ?? month,
           org: report.org ?? null,
+          eval: report.eval ?? null,
           departments: report.departments ?? [],
           features: report.features ?? [],
           tools: report.tools ?? [],
@@ -1584,7 +1589,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           ? await readAuditEntries(auditRoot, query)
           : { entries: [], daysAvailable: [], truncated: false };
         if (search.get('format') === 'csv') {
-          const stamp = day || new Date(now()).toISOString().slice(0, 10);
+          const stamp = day || bangkokDay(now());
           const csv = auditEntriesToCsv(result.entries);
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
@@ -1625,7 +1630,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       // Who has the app open now, with the face the member page shows; nothing about what they are doing.
       async ({ who }) => {
         adminOnly(who);
-        const today = new Date(now()).toISOString().slice(0, 10);
+        const today = bangkokDay(now());
         const known = new Map((accounts?.accounts(today, 1) ?? []).map((a) => [a.userId, a]));
         const online = presence?.online() ?? [];
         const people = await Promise.all(
@@ -1643,7 +1648,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       /^\/api\/admin\/photos\/(g[0-9]{1,40})$/,
       async ({ who, params }) => {
         adminOnly(who);
-        const today = new Date(now()).toISOString().slice(0, 10);
+        const today = bangkokDay(now());
         const account = accounts?.accounts(today, 1).find((a) => a.userId === params[0]);
         const src = account?.picture && photos ? await photos.get(account.picture) : null;
         if (!src) throw new GatewayError('NOT_FOUND');
@@ -1656,15 +1661,18 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       // Invited people with their usage counts; someone who has not signed in yet has no numbers.
       async ({ who }) => {
         adminOnly(who);
-        const today = new Date(now()).toISOString().slice(0, 10);
-        const seen = new Map((accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email, a]));
+        const today = bangkokDay(now());
+        const seen = new Map(
+          (accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => [a.email.toLowerCase(), a]),
+        );
         const [inviteList, billing] = await Promise.all([invites?.list(), memberBilling(who)]);
         const invited = [...(inviteList ?? [])].sort();
-        const paid = new Map<string, { tokens: number; spentUsd: number }>();
+        const paid = new Map<string, { tokens: number; cachedTokens: number; spentUsd: number }>();
         for (const entry of billing?.users ?? []) {
           const email = entry.email.toLowerCase();
-          const sum = paid.get(email) ?? { tokens: 0, spentUsd: 0 };
+          const sum = paid.get(email) ?? { tokens: 0, cachedTokens: 0, spentUsd: 0 };
           sum.tokens += entry.inputTokens + entry.outputTokens;
+          sum.cachedTokens += entry.cachedTokens ?? 0;
           sum.spentUsd += entry.spentUsd;
           paid.set(email, sum);
         }
@@ -1674,14 +1682,18 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           billingMonth: billing?.month ?? null,
           members: await Promise.all(
             invited.map(async (email) => {
-              const account = seen.get(email);
+              const account = seen.get(email.toLowerCase());
               const entry = paid.get(email.toLowerCase());
               return {
                 email,
                 admin: admins.has(email),
                 you: email === who.email,
                 ...(billing && (account || entry)
-                  ? { tokens: entry?.tokens ?? 0, spentUsd: entry?.spentUsd ?? 0 }
+                  ? {
+                      tokens: entry?.tokens ?? 0,
+                      ...(entry?.cachedTokens ? { cachedTokens: entry.cachedTokens } : {}),
+                      spentUsd: entry?.spentUsd ?? 0,
+                    }
                   : {}),
                 ...(account
                   ? {
@@ -1759,7 +1771,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             throw new GatewayError('INVALID_INPUT');
           limit = parsed;
         }
-        const today = new Date(now()).toISOString().slice(0, 10);
+        const today = bangkokDay(now());
         if (!feedbackStore) {
           return {
             enabled: false,
@@ -2326,6 +2338,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             );
             throw error;
           });
+        runs.recordFeatureUsage('meeting', who.userId);
         res.statusCode = 202;
         return job;
       },
@@ -2412,6 +2425,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           await readJson(req, DRAFT_BODY_LIMIT),
         );
         const result = await notes().analyze(who.userId, input.text, input.mode);
+        runs.recordFeatureUsage('note', who.userId);
         audit({ actor: who.userId, action: 'note.analyze', outcome: 'generated' });
         return result;
       },
@@ -2456,6 +2470,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const original = await fileStore().read(who.userId, params[0], name, RECEIPT_MAX_BYTES);
         const prepared = await readBytes(req, RECEIPT_MAX_BYTES);
         const check = await service.start(who.userId, params[0], name, prepared.length ? prepared : original);
+        runs.recordFeatureUsage('receipt', who.userId);
         // Who and where only: the audit never holds the receipt, its name or what was read from it.
         audit({ actor: who.userId, action: 'receipt.start', workspaceId: params[0], outcome: 'accepted' });
         res.statusCode = 202;
@@ -3160,7 +3175,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ who }) => {
         if (!who.admin) throw new GatewayError('FORBIDDEN');
         // Counts only: no Workspace names, owners, emails, prompts or answers.
-        const today = new Date(now()).toISOString().slice(0, 10);
+        const today = bangkokDay(now());
         const seen = accounts?.accounts(today, 1) ?? [];
         const invited = invites ? (await invites.list()).size : null;
         return {
@@ -3172,7 +3187,8 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           people: {
             invited,
             signedIn: seen.length,
-            activeToday: seen.filter((a) => a.lastSeen.startsWith(today)).length,
+            activeToday: seen.filter((a) => bangkokDayOfIso(a.lastSeen) === today).length,
+            aiActiveToday: runs.aiActiveToday(),
           },
           system: system ? await system() : null,
         };

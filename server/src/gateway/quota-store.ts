@@ -19,6 +19,17 @@ export type AccountUsage = {
   runsRecent: number;
 };
 
+export type DailyRunStats = {
+  started: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  codes: Record<string, number>;
+};
+
+export type DailyFeatureKey = 'receipt' | 'image' | 'note' | 'meeting';
+export type DailyFeatureCounts = Record<DailyFeatureKey, number>;
+
 export class QuotaStore {
   private readonly db: DatabaseSync;
   private prunedFor = '';
@@ -38,6 +49,30 @@ export class QuotaStore {
         user_id TEXT PRIMARY KEY,
         email TEXT NOT NULL,
         last_seen TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS daily_run_stats (
+        day TEXT PRIMARY KEY,
+        started INTEGER NOT NULL DEFAULT 0,
+        done INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        cancelled INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS daily_run_codes (
+        day TEXT NOT NULL,
+        code TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, code)
+      );
+      CREATE TABLE IF NOT EXISTS daily_feature_usage (
+        day TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, feature)
+      );
+      CREATE TABLE IF NOT EXISTS daily_feature_actors (
+        day TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        PRIMARY KEY (day, user_id)
       )`);
     // Added after the table first shipped: older files gain the columns in place.
     const columns = new Set(
@@ -123,6 +158,115 @@ export class QuotaStore {
     return Number(result.changes) === 1;
   }
 
+  /** Whether durable run statistics already exist for the given Bangkok day. */
+  hasRunStats(day: string): boolean {
+    const row = this.db.prepare('SELECT 1 AS ok FROM daily_run_stats WHERE day = ?').get(day);
+    return Boolean(row);
+  }
+
+  /** Seeds a day's run statistics once (e.g. from gateway-runs.sqlite after first upgrade). */
+  seedRunStatsIfEmpty(day: string, stats: DailyRunStats): void {
+    this.prune(day);
+    if (this.hasRunStats(day)) return;
+    if (!stats.started && !stats.done && !stats.failed && !stats.cancelled) return;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO daily_run_stats (day, started, done, failed, cancelled)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(day, stats.started, stats.done, stats.failed, stats.cancelled);
+    const insertCode = this.db.prepare(
+      `INSERT OR IGNORE INTO daily_run_codes (day, code, count) VALUES (?, ?, ?)`,
+    );
+    for (const [code, count] of Object.entries(stats.codes)) {
+      if (count > 0) insertCode.run(day, code, count);
+    }
+  }
+
+  /** Persistently increments one daily run lifecycle counter (and optional failure code). */
+  recordRunStat(day: string, kind: 'started' | 'done' | 'failed' | 'cancelled', code?: string): void {
+    this.prune(day);
+    const col =
+      kind === 'started' ? 'started' : kind === 'done' ? 'done' : kind === 'failed' ? 'failed' : 'cancelled';
+    this.db
+      .prepare(
+        `INSERT INTO daily_run_stats (day, ${col}) VALUES (?, 1)
+         ON CONFLICT (day) DO UPDATE SET ${col} = ${col} + 1`,
+      )
+      .run(day);
+    if (code) {
+      this.db
+        .prepare(
+          `INSERT INTO daily_run_codes (day, code, count) VALUES (?, ?, 1)
+           ON CONFLICT (day, code) DO UPDATE SET count = count + 1`,
+        )
+        .run(day, code);
+    }
+  }
+
+  /** Returns durable run counters and failure codes for the given Bangkok day. */
+  runStats(day: string): DailyRunStats {
+    const row = this.db
+      .prepare('SELECT started, done, failed, cancelled FROM daily_run_stats WHERE day = ?')
+      .get(day) as { started?: number; done?: number; failed?: number; cancelled?: number } | undefined;
+    const codeRows = this.db.prepare('SELECT code, count FROM daily_run_codes WHERE day = ?').all(day) as {
+      code: string;
+      count: number;
+    }[];
+    const codes: Record<string, number> = {};
+    for (const r of codeRows) codes[String(r.code)] = Number(r.count);
+    return {
+      started: Number(row?.started ?? 0),
+      done: Number(row?.done ?? 0),
+      failed: Number(row?.failed ?? 0),
+      cancelled: Number(row?.cancelled ?? 0),
+      codes,
+    };
+  }
+
+  /** Records one non-chat AI feature action (receipt, image, note, meeting) for daily overview counts. */
+  recordFeature(day: string, feature: DailyFeatureKey, userId?: string): void {
+    this.prune(day);
+    this.db
+      .prepare(
+        `INSERT INTO daily_feature_usage (day, feature, count) VALUES (?, ?, 1)
+         ON CONFLICT (day, feature) DO UPDATE SET count = count + 1`,
+      )
+      .run(day, feature);
+    if (userId) {
+      this.db
+        .prepare('INSERT OR IGNORE INTO daily_feature_actors (day, user_id) VALUES (?, ?)')
+        .run(day, userId);
+    }
+  }
+
+  /** Returns daily counts of non-chat AI features for the given Bangkok day. */
+  featuresToday(day: string): DailyFeatureCounts {
+    const rows = this.db.prepare('SELECT feature, count FROM daily_feature_usage WHERE day = ?').all(day) as {
+      feature: string;
+      count: number;
+    }[];
+    const counts: DailyFeatureCounts = { receipt: 0, image: 0, note: 0, meeting: 0 };
+    for (const r of rows) {
+      if (r.feature in counts) counts[r.feature as DailyFeatureKey] = Number(r.count);
+    }
+    return counts;
+  }
+
+  /** Distinct users who triggered at least one AI run or AI feature on the given Bangkok day. */
+  activeUsersOnDay(day: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM (
+           SELECT user_id FROM daily_usage WHERE day = ? AND runs > 0
+           UNION
+           SELECT user_id FROM daily_feature_actors WHERE day = ?
+         )`,
+      )
+      .get(day, day) as { n?: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
   close(): void {
     this.db.close();
   }
@@ -133,6 +277,10 @@ export class QuotaStore {
       .toISOString()
       .slice(0, 10);
     this.db.prepare('DELETE FROM daily_usage WHERE day < ?').run(oldest);
+    this.db.prepare('DELETE FROM daily_run_stats WHERE day < ?').run(oldest);
+    this.db.prepare('DELETE FROM daily_run_codes WHERE day < ?').run(oldest);
+    this.db.prepare('DELETE FROM daily_feature_usage WHERE day < ?').run(oldest);
+    this.db.prepare('DELETE FROM daily_feature_actors WHERE day < ?').run(oldest);
     this.prunedFor = day;
   }
 }

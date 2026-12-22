@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { bangkokDay } from './thai-time.ts';
 
 export const FEEDBACK_STATUSES = ['new', 'reviewing', 'resolved', 'dismissed'] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
@@ -113,7 +114,7 @@ export class FeedbackStore {
 
   /** Bounds web submissions, including local delivery, without linking anonymous reports to an account. */
   takeSubmissionSlot(userId: string): boolean {
-    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const day = bangkokDay(this.now());
     const key = createHash('sha256').update(`${day}\x00${userId}`).digest('hex');
     this.db.prepare('DELETE FROM feedback_daily_limits WHERE day < ?').run(day);
     return Boolean(
@@ -268,7 +269,7 @@ export class FeedbackStore {
       return;
     }
     const updatedAt = new Date(this.now()).toISOString();
-    const day = updatedAt.slice(0, 10);
+    const day = bangkokDay(this.now());
     this.db
       .prepare(
         `INSERT INTO answer_ratings (message_key, rating, day, updated_at) VALUES (?, ?, ?, ?)

@@ -35,11 +35,14 @@ export type Tally = {
   requests: number;
   inputTokens: number;
   outputTokens: number;
+  cachedTokens: number;
   images: number;
 };
 export type FeatureTally = Tally & { toolSteps: number };
 export type MonthTotals = {
   org: Tally;
+  /** Subset of `org` spent on evaluation/benchmark model aliases (e.g. step-eval-*). */
+  eval: Tally;
   users: Map<string, Tally & { email: string; department: string; features: Map<string, FeatureTally> }>;
   departments: Map<string, Tally>;
   /** Per kind of work (usage-kind.ts FEATURES). */
@@ -49,13 +52,23 @@ export type MonthTotals = {
   sources: Map<string, Tally>;
 };
 
+export const isEvalModel = (model: string) => /(?:^|[-_/])eval(?:$|[-_/])/i.test(model);
+
 const BANGKOK_OFFSET_MS = 7 * 3_600_000;
 /** The billing month in Bangkok time, e.g. 2026-11. */
 export const monthOf = (ms: number) => new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(0, 7);
-const emptyTally = (): Tally => ({ usd: 0, requests: 0, inputTokens: 0, outputTokens: 0, images: 0 });
+const emptyTally = (): Tally => ({
+  usd: 0,
+  requests: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedTokens: 0,
+  images: 0,
+});
 const emptyFeature = (): FeatureTally => ({ ...emptyTally(), toolSteps: 0 });
 export const emptyTotals = (): MonthTotals => ({
   org: emptyTally(),
+  eval: emptyTally(),
   users: new Map(),
   departments: new Map(),
   features: new Map(),
@@ -68,11 +81,16 @@ function add(tally: Tally, entry: UsageEntry) {
   tally.requests += 1;
   tally.inputTokens += entry.inputTokens;
   tally.outputTokens += entry.outputTokens;
+  tally.cachedTokens +=
+    typeof entry.cachedTokens === 'number' && entry.cachedTokens > 0 ? entry.cachedTokens : 0;
   tally.images += typeof entry.images === 'number' && entry.images > 0 ? entry.images : 0;
 }
 
 function apply(totals: MonthTotals, entry: UsageEntry) {
   add(totals.org, entry);
+  if (typeof entry.model === 'string' && isEvalModel(entry.model)) {
+    add(totals.eval, entry);
+  }
   const user = totals.users.get(entry.userId) ?? {
     ...emptyTally(),
     email: entry.email,
@@ -97,11 +115,10 @@ function apply(totals: MonthTotals, entry: UsageEntry) {
   if (Array.isArray(entry.tools))
     for (const name of entry.tools)
       if (typeof name === 'string') totals.tools.set(name, (totals.tools.get(name) ?? 0) + 1);
-  if (entry.source === 'desktop' || entry.source === 'web') {
-    const source = totals.sources.get(entry.source) ?? emptyTally();
-    add(source, entry);
-    totals.sources.set(entry.source, source);
-  }
+  const sourceKey = entry.source === 'desktop' || entry.source === 'web' ? entry.source : 'unknown';
+  const source = totals.sources.get(sourceKey) ?? emptyTally();
+  add(source, entry);
+  totals.sources.set(sourceKey, source);
 }
 
 export class UsageLedger {

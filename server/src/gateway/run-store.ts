@@ -6,6 +6,8 @@ import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Run, RunStatus } from './runs.ts';
 import type { ExternalActionKey, ExternalActionState } from './external-action-journal.ts';
+import type { DailyRunStats } from './quota-store.ts';
+import { bangkokDayUtcBounds } from './thai-time.ts';
 
 type RunRow = {
   id: string;
@@ -182,6 +184,25 @@ export class RunStore {
            AND run_id = ? AND state = 'pending'`,
       )
       .run(key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
+  }
+
+  /** Aggregate run counts for one Bangkok YYYY-MM-DD day (used to seed durable stats after upgrade). */
+  dailyStats(day: string): DailyRunStats {
+    if (this.closed) return { started: 0, done: 0, failed: 0, cancelled: 0, codes: {} };
+    const { startIso, endIso } = bangkokDayUtcBounds(day);
+    const rows = this.db
+      .prepare('SELECT status, code FROM runs WHERE started_at >= ? AND started_at < ?')
+      .all(startIso, endIso) as { status: string; code: string | null }[];
+    const stats: DailyRunStats = { started: 0, done: 0, failed: 0, cancelled: 0, codes: {} };
+    for (const row of rows) {
+      stats.started += 1;
+      if (row.status === 'done') stats.done += 1;
+      else if (row.status === 'failed') {
+        stats.failed += 1;
+        if (row.code) stats.codes[row.code] = (stats.codes[row.code] ?? 0) + 1;
+      } else if (row.status === 'cancelled') stats.cancelled += 1;
+    }
+    return stats;
   }
 
   close(): void {
