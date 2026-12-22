@@ -2,7 +2,7 @@
 // Shapes wording and conversational tone only; never overrides organization facts, sources, approvals, or privacy.
 
 export type InteractionStyleId = 'standard' | 'witty' | 'ob-oon';
-export type LanguageStyleId = 'standard' | 'northern-thai';
+export type LanguageStyleId = 'standard' | 'northern-thai' | 'custom';
 export type Personality = 'coworker' | 'professional' | 'concise' | 'custom';
 export type ChatLanguage = 'auto' | 'th' | 'en';
 
@@ -15,6 +15,7 @@ export type RuntimePreferences = {
   chatLanguage?: ChatLanguage;
   interactionStyle?: InteractionStyleId;
   languageStyle?: LanguageStyleId;
+  customLanguageStyle?: string;
 };
 
 const PERSONALITY_TONES: Record<Exclude<Personality, 'custom'>, string> = {
@@ -56,9 +57,10 @@ export function buildRuntimePersonaSection(preferences?: RuntimePreferences | nu
   );
   const languageStyle = oneOf<LanguageStyleId>(
     preferences.languageStyle,
-    ['standard', 'northern-thai'],
+    ['standard', 'northern-thai', 'custom'],
     'standard',
   );
+  const customLanguageStyle = line(preferences.customLanguageStyle, 200);
 
   const hasCustom =
     Boolean(userName) ||
@@ -68,7 +70,8 @@ export function buildRuntimePersonaSection(preferences?: RuntimePreferences | nu
     Boolean(assistantTone) ||
     chatLanguage !== 'auto' ||
     interactionStyle !== 'standard' ||
-    languageStyle !== 'standard';
+    languageStyle === 'northern-thai' ||
+    (languageStyle === 'custom' && Boolean(customLanguageStyle));
   if (!hasCustom) return null;
 
   const lines: string[] = [
@@ -109,6 +112,10 @@ export function buildRuntimePersonaSection(preferences?: RuntimePreferences | nu
   if (languageStyle === 'northern-thai') {
     lines.push(
       '- Language flavor (Northern Thai / ภาษาเหนือ): Keep Standard Thai clear and accurate as the base, and naturally weave subtle Chiang Mai / Northern Thai conversational words in chat replies (for example: เจ้า/ครับ, เน้อ, เฮา, ผ่อ, บ่, หื้อ, อะหยัง) without exaggerating or hurting clarity. IMPORTANT: Keep formal documents (TOR, memos, official letters, contracts, reports) strictly in Standard Thai unless explicitly asked otherwise.',
+    );
+  } else if (languageStyle === 'custom' && customLanguageStyle) {
+    lines.push(
+      `- Language flavor (Custom / กำหนดเอง): "${customLanguageStyle}". Keep replies clear and accurate as the base, and naturally apply this speaking language, dialect, or phrasing style in chat replies without exaggerating or hurting clarity. Applies independently alongside the interaction style above. IMPORTANT: Keep formal documents (TOR, memos, official letters, contracts, reports) strictly in Standard Thai unless explicitly asked otherwise.`,
     );
   }
   return lines.join('\n');
