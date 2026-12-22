@@ -123,6 +123,21 @@ export const VisionImages = z
   });
 
 export const PERSONAL_SKILL_CHARS = 18_000;
+/** What administrators changed on the web in the organization's Skills, over the pinned Harness files. */
+export const OrgSkillChanges = z.object({
+  /** Skills staff may no longer use: the AI does not see or choose them. */
+  withdrawn: z.array(z.string().max(81)),
+  /** Harness Skills with a newer text; it is read in place of their SKILL.md. */
+  edited: z.array(
+    z.object({
+      key: z.string().max(81),
+      title: z.string().max(120),
+      description: z.string().max(600),
+      instructions: z.string().min(1).max(PERSONAL_SKILL_CHARS),
+    }),
+  ),
+});
+export type OrgSkillChanges = z.infer<typeof OrgSkillChanges>;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),
@@ -144,6 +159,8 @@ export const AskInput = z.object({
       instructions: z.string().min(1).max(PERSONAL_SKILL_CHARS),
     })
     .optional(),
+  /** Set by the Manager on every run (RuntimeManager.orgSkills), never from the browser's request body. */
+  orgSkills: OrgSkillChanges.optional(),
   /**
    * A drafting page's document (TOR, memo…): the run revises this conversation's draft with that tool's Skill and
    * returns the document between <document_draft> tags, as on Desktop.

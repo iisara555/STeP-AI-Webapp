@@ -328,11 +328,40 @@ export class LearningStore {
   }
 }
 
-const LEARNING_CUE_RE =
-  /(?:^|(?:[\s,.;!?]|แต่|โอเค|ขอบคุณ(?:ครับ|ค่ะ|นะ)?|เข้าใจแล้ว|ดี(?:แล้ว|ครับ|ค่ะ)|ยังไม่ตรง|ไม่เอา(?:แบบนี้|แบบเดิม)|ช่วยแก้ให้(?:หน่อย)?))\s*((?:คราวหน้า|ครั้งหน้า|รอบหน้า|ต่อไป(?:ให้|นี้|ขอ)?|ต่อจากนี้|จากนี้ไป|จำไว้ว่า|ช่วยจำว่า|อยากให้จำว่า|ทุกครั้ง(?:ที่|ให้)?|เวลา(?:ตอบ|สรุป|เขียน)(?:ให้|ช่วย|ขอ)?|อย่า(?:ตอบ|เขียน|ใช้)|ขอให้(?:ตอบ|สรุป|เรียก|ใช้|ทำ)|from now on|next time|always respond|please always|remember to)\s*[:,-]?\s*(.+))$/i;
-
-const LEARNING_CUE_BODY_RE =
-  /^(?:คราวหน้า|ครั้งหน้า|รอบหน้า|ต่อไป(?:ให้|นี้|ขอ)?|ต่อจากนี้|จากนี้ไป|จำไว้ว่า|ช่วยจำว่า|อยากให้จำว่า|ทุกครั้ง(?:ที่|ให้)?|เวลา(?:ตอบ|สรุป|เขียน)(?:ให้|ช่วย|ขอ)?|อย่า(?:ตอบ|เขียน|ใช้)|ขอให้(?:ตอบ|สรุป|เรียก|ใช้|ทำ)|from now on|next time|always respond|please always|remember to)\s*[:,-]?\s*/i;
+// A suggestion needs two things: words that point past this answer ("คราวหน้า", "ทุกครั้งที่"), and an instruction about
+// how the AI should answer. Either one alone is an everyday request ("ครั้งหน้าจัดวันที่ 15", "ขอให้สรุปหน้าเดียว").
+/** What the person tells the AI to do with its answers. */
+const ANSWER_VERB =
+  '(?:ตอบ|สรุป|เขียน|ร่าง|เรียก|ใช้|ทำ(?:เป็น|ให้|ตาม|แบบ)|แยก|ใส่|เพิ่ม|ตัด|ลด|แปล|ตรวจ|เช็ค|เช็ก|ถาม|บอก|อธิบาย|แสดง|จัด(?:เป็น|รูปแบบ|เรียง)|เรียง|ลงท้าย|ขึ้นต้น|เริ่มด้วย|ค้น|อ้างอิง|ระบุ|พูด|พิมพ์)';
+const ANSWER_SHAPE =
+  '(?:เป็น(?:ตาราง|ข้อ|หัวข้อ|ภาษา|ทางการ|กันเอง|bullet)|แบบ(?:สั้น|ย่อ|ตาราง|ทางการ|เป็น|กระชับ|ละเอียด)|สั้น|กระชับ|ละเอียด|ภาษา|ตาราง)';
+const INSTRUCTION = `(?:ช่วย|ขอให้|ให้(?:ช่วย)?|ต้อง|ควร|กรุณา)\\s*${ANSWER_VERB}|ขอ(?:แบบ)?\\s*(?:${ANSWER_VERB}|${ANSWER_SHAPE})|(?:อย่า|ไม่ต้อง|ห้าม|เลิก)\\s*(?:${ANSWER_VERB}|มี|เอา|${ANSWER_SHAPE})`;
+const ENGLISH_INSTRUCTION =
+  "\\b(?:please|always|never|don['’]?t|do not|use|keep|answer|reply|respond|write|include|avoid|summari[sz]e|format|start|end|call me)\\b";
+/** Right after the cue, or after the case it applies to ("คราวหน้าเวลาสรุปประชุมให้แยก…"). */
+const DIRECTIVE_RE = new RegExp(
+  `^\\s*[:,-]?\\s*(?:(?:ถ้า|เวลา|ตอน|เมื่อ|when|if).{1,40}?)?(?:${INSTRUCTION}|${ANSWER_VERB}|${ANSWER_SHAPE}|${ENGLISH_INSTRUCTION})`,
+  'i',
+);
+/** "ทุกครั้งที่…" and "เวลาสรุป…" name the case first, then need an explicit instruction. */
+const AFTER_CASE_RE = new RegExp(`^.{0,40}?(?:${INSTRUCTION}|${ENGLISH_INSTRUCTION})`, 'i');
+/** Asked to remember: the words that follow are the lesson, whatever they say. */
+const REMEMBER_CUE = 'จำไว้(?:เลย)?ว่า|ช่วยจำ(?:ไว้)?ว่า|อยากให้จำว่า|ขอให้เรียก';
+/** Points past this answer; a lesson only with an instruction about the answer after it. */
+const FUTURE_CUE =
+  'คราวหน้า|ครั้งหน้า|คราวต่อไป|ครั้งต่อไป|รอบหน้า|ต่อไปนี้(?=\\s*(?:ขอ|ช่วย|ให้|อย่า|ไม่ต้อง))|ต่อไป(?!นี้)|ต่อจากนี้(?:ไป)?|จากนี้ไป|from now on|next time|remember to';
+const EVERY_CUE = 'ทุกครั้ง(?:ที่)?|เวลา(?=ตอบ|สรุป|เขียน|ร่าง|แปล)|every time';
+/** "อย่าตอบยาว" is about the answers themselves, so it counts without a word for later. */
+const CORRECTION_CUE = 'อย่าตอบ|อย่าเขียน|อย่าใช้|always respond|please always';
+const LEARNING_CUE_RE = new RegExp(
+  `(?:^|[\\s,.;!?]|แต่|โอเค|ขอบคุณ(?:ครับ|ค่ะ|นะ)?|เข้าใจแล้ว|ดี(?:แล้ว|ครับ|ค่ะ)|ยังไม่ตรง|ไม่เอา(?:แบบนี้|แบบเดิม)|ช่วยแก้ให้(?:หน่อย)?)\\s*((${REMEMBER_CUE})|(${CORRECTION_CUE})|(${EVERY_CUE})|(?:${FUTURE_CUE}))`,
+  'gi',
+);
+/** Work asked for before the cue: what follows then belongs to that text or letter, not to how the AI answers. */
+const TASK_BEFORE_RE =
+  /(?:ร่าง|แปล|แจ้ง|ประกาศ|เชิญ|ข้อความ|อีเมล|เมล|จดหมาย|หนังสือ|โพสต์|แคปชัน|ประโยค|สคริปต์|บทพูด|ถึง(?:ทีม|ลูกค้า|ผู้|คุณ|อาจารย์)|บอก(?:ทีม|ลูกค้า|เขา|น้อง|พี่)|ต่อไปนี้|[:"“”]|\b(?:draft|translate|email|letter|message|write)\b)/i;
+const QUESTION_RE =
+  /(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|หรือยัง|อะไร(?:บ้าง)?|ที่ไหน|วันไหน|อันไหน|เมื่อไร|เมื่อไหร่|เท่าไร|เท่าไหร่|กี่(?:โมง|วัน|คน|บาท|ครั้ง)|ยังไง|อย่างไร|ใคร(?:บ้าง)?|ทำไม|\?)\s*(?:ดี|คะ|ครับ|ค่ะ|นะ|หน่อย)*[.!?]*$/i;
 
 export function classifyLearningKind(text: string): LearningKind {
   const lower = text.toLowerCase();
@@ -356,8 +385,24 @@ export function classifyLearningKind(text: string): LearningKind {
   return 'preference';
 }
 
+/** The part of a message that states how the AI should answer from now on, or undefined for an everyday request. */
+function learningClause(text: string): { clause: string; body: string } | undefined {
+  for (const match of text.matchAll(LEARNING_CUE_RE)) {
+    const start = match.index + match[0].length - match[1].length;
+    const clause = text.slice(start);
+    const body = text.slice(start + match[1].length);
+    const before = text.slice(0, start);
+    if (QUESTION_RE.test(clause)) continue;
+    if (TASK_BEFORE_RE.test(before)) continue;
+    // An explicit "จำไว้ว่า" or "อย่าตอบ…" is enough by itself.
+    if (match[2] || match[3]) return { clause, body };
+    if ((match[4] ? AFTER_CASE_RE : DIRECTIVE_RE).test(body)) return { clause, body };
+  }
+  return undefined;
+}
+
 /**
- * Deterministically detects explicit user correction/preference cues (leading or mid-sentence)
+ * Deterministically detects an explicit correction or preference about the AI's answers (leading or mid-sentence)
  * suitable for a safe governed learning proposal. Always starts as `pending` until human approval.
  * Returns null for ordinary questions, ephemeral tasks, secrets, PII, or policy/approval bypass attempts.
  */
@@ -368,11 +413,10 @@ export function extractLearningCandidate(
   if (single.length < 10) return null;
   if (SECRET_RE.test(single) || PII_RE.test(single) || POLICY_BYPASS_RE.test(single)) return null;
 
-  const match = LEARNING_CUE_RE.exec(single);
-  if (!match) return null;
-
-  const clause = cleanLine(match[1], 600);
-  const body = match[1].replace(LEARNING_CUE_BODY_RE, '').trim();
+  const found = learningClause(single);
+  if (!found) return null;
+  const clause = cleanLine(found.clause, 600);
+  const body = found.body.replace(/^\s*[:,-]?\s*/, '').trim();
   if (body.length < 4) return null;
 
   const kind = classifyLearningKind(clause);

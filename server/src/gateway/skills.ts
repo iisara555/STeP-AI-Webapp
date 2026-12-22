@@ -7,6 +7,7 @@ import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as yaml from 'js-yaml';
 import { skillTitle } from '../../../packages/harness-core/src/skill-labels.ts';
+import type { OrgSkillChanges } from '../workspace/contract.ts';
 import type { SkillOverride, SkillPublisher } from './skill-publisher.ts';
 
 export type SkillView = {
@@ -28,6 +29,8 @@ export type SkillLibrary = {
   usable(key: string): Promise<boolean>;
   /** Base harness Skills before web overlays (used by admin publisher editor). */
   base?(key: string): Promise<SkillView | undefined>;
+  /** What the web changed in the Harness Skills, for the runs' own Skill catalog; undefined when nothing did. */
+  changes?(): Promise<OrgSkillChanges | undefined>;
   /** All base + web-published/withdrawn Skills for the administrator's publishing view. */
   adminList?(): Promise<{
     currentVersion?: number;
@@ -199,6 +202,16 @@ export function skillLibrary(root = HARNESS_ROOT, publisher?: SkillPublisher): S
       if (!SkillKey.test(key)) return undefined;
       const skill = (await allBase()).get(key);
       return skill && structuredClone(skill);
+    },
+    async changes() {
+      const overrides = publisher ? [...(await publisher.overrides()).values()] : [];
+      if (!overrides.length) return undefined;
+      return {
+        withdrawn: overrides.filter((entry) => entry.action === 'withdraw').map((entry) => entry.key),
+        edited: overrides
+          .filter((entry) => entry.action === 'upsert' && entry.instructions)
+          .map(({ key, title, description, instructions }) => ({ key, title, description, instructions })),
+      };
     },
     async adminList() {
       const base = await allBase();
