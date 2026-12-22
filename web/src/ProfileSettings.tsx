@@ -314,6 +314,7 @@ export function ProfileSettings({
             [
               ['standard', 'ภาษาไทยมาตรฐาน', 'ไม่เพิ่มสำเนียงท้องถิ่น'],
               ...Object.values(LANGUAGE_STYLES).map((s) => [s.id, s.displayName, s.summary]),
+              ['custom', 'กำหนดเอง', 'ระบุภาษาพูดหรือสำเนียงที่ต้องการ เช่น ภาษาใต้ อีสาน'],
             ] as [Draft['language_style'], string, string][]
           ).map(([id, label, summary]) => (
             <button
@@ -329,6 +330,17 @@ export function ProfileSettings({
             </button>
           ))}
         </div>
+        {draft.language_style === 'custom' && (
+          <label>
+            ภาษาพูดหรือสำเนียงที่ต้องการ
+            <input
+              value={draft.custom_language_style}
+              maxLength={200}
+              placeholder="เช่น ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย, หลาด, นิ เฉพาะแชต"
+              onChange={(e) => set('custom_language_style', e.target.value)}
+            />
+          </label>
+        )}
         <div className="persona-summary" aria-label="สรุปบุคลิกผู้ช่วยที่ใช้งาน">
           <strong>บุคลิกที่ใช้งานจริงทันทีเมื่อบันทึก</strong>
           <p className="small muted">
@@ -344,7 +356,11 @@ export function ProfileSettings({
             <b>
               {draft.language_style === 'northern-thai'
                 ? LANGUAGE_STYLES['northern-thai'].displayName
-                : 'ภาษาไทยมาตรฐาน'}
+                : draft.language_style === 'custom' && draft.custom_language_style
+                  ? draft.custom_language_style
+                  : draft.language_style === 'custom'
+                    ? 'กำหนดเอง'
+                    : 'ภาษาไทยมาตรฐาน'}
             </b>{' '}
             · ภาษา:{' '}
             <b>

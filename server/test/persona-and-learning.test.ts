@@ -47,6 +47,21 @@ test('buildRuntimePersonaSection returns null for default/empty profile and emit
   assert.match(built, /Northern Thai/);
   assert.match(built, /Standard Thai/);
   assert.match(built, /NEVER override organization facts/);
+
+  // Custom speaking language (e.g. Southern Thai) applies even when interactionStyle is witty/ob-oon.
+  const southern = buildRuntimePersonaSection({
+    interactionStyle: 'witty',
+    languageStyle: 'custom',
+    customLanguageStyle: 'ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย หลาด นิ',
+  });
+  assert.ok(southern);
+  assert.match(southern, /Witty/);
+  assert.match(southern, /Custom \/ กำหนดเอง/);
+  assert.match(southern, /ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย หลาด นิ/);
+  assert.match(southern, /strictly in Standard Thai/);
+
+  // Empty custom language style returns null when everything else is default.
+  assert.equal(buildRuntimePersonaSection({ languageStyle: 'custom', customLanguageStyle: '   ' }), null);
 });
 
 test('LearningStore governs pending proposals, approvals, revisions, rollback, usage matching, and security guards', async () => {

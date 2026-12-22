@@ -34,6 +34,7 @@ const DELTA_SWEEP_INTERVAL_MS = 30 * MINUTE;
 const IMMINENT_MEETING_WINDOW_MS = 60 * MINUTE;
 const IMMINENT_RETRY_INTERVAL_MS = 10 * MINUTE;
 const MANUAL_PREP_WINDOW_MS = 4 * 60 * MINUTE;
+const FOLLOWUP_MAX_OVERDUE_MS = 14 * DAY;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const Event = z.object({
@@ -310,6 +311,131 @@ const expired = (suggestion: StoredSuggestion, now: string) => {
   return false;
 };
 
+function briefHeadline(
+  meetingsToday: ActiveAssistantBrief['meetingsToday'],
+  unreadImportantEmails: ActiveAssistantBrief['unreadImportantEmails'],
+  dueTasks: ActiveAssistantBrief['dueTasks'],
+): string {
+  const parts: string[] = [];
+  if (meetingsToday.length) parts.push(`ประชุมวันนี้ ${meetingsToday.length} รายการ`);
+  if (unreadImportantEmails.length) parts.push(`อีเมลรออ่าน ${unreadImportantEmails.length} ฉบับ`);
+  if (dueTasks.length) parts.push(`งานใกล้กำหนด ${dueTasks.length} งาน`);
+  return parts.length ? `สรุปเช้าวันนี้ · ${parts.join(' · ')}` : 'วันนี้ไม่มีประชุมค้างหรือรายการเร่งด่วน';
+}
+
+function pruneBrief(
+  brief: ActiveAssistantBrief | null | undefined,
+  meetingIds: Record<string, string> | undefined,
+  nowMs: number,
+): {
+  brief: ActiveAssistantBrief | null | undefined;
+  meetingIds: Record<string, string> | undefined;
+  changed: boolean;
+} {
+  if (!brief) {
+    const hasIds = Boolean(meetingIds && Object.keys(meetingIds).length > 0);
+    return { brief, meetingIds: undefined, changed: hasIds };
+  }
+  if (thaiDay(Date.parse(brief.generatedAt)) !== thaiDay(nowMs)) {
+    return { brief: null, meetingIds: undefined, changed: true };
+  }
+  const activeMeetings = brief.meetingsToday.filter((slot) => {
+    const endMs = Date.parse(slot.end);
+    return Number.isFinite(endMs) && endMs > nowMs;
+  });
+  const meetingsChanged = activeMeetings.length !== brief.meetingsToday.length;
+  const activeKeys = new Set(
+    activeMeetings.map((slot) => slot.meetingKey).filter((k): k is string => Boolean(k)),
+  );
+  let nextMeetingIds = meetingIds;
+  let idsChanged = false;
+  if (meetingIds) {
+    const filtered: Record<string, string> = {};
+    for (const [key, value] of Object.entries(meetingIds)) {
+      if (activeKeys.has(key)) filtered[key] = value;
+      else idsChanged = true;
+    }
+    if (idsChanged) nextMeetingIds = Object.keys(filtered).length ? filtered : undefined;
+  }
+  if (!meetingsChanged && !idsChanged) {
+    return { brief, meetingIds, changed: false };
+  }
+  const nextBrief: ActiveAssistantBrief = meetingsChanged
+    ? {
+        ...brief,
+        meetingsToday: activeMeetings,
+        headline: briefHeadline(activeMeetings, brief.unreadImportantEmails, brief.dueTasks),
+      }
+    : brief;
+  return { brief: nextBrief, meetingIds: nextMeetingIds, changed: true };
+}
+
+function hasStaleSettings(settings: Settings, nowMs: number): boolean {
+  const nowIso = new Date(nowMs).toISOString();
+  const followUpCutoffIso = new Date(nowMs - FOLLOWUP_MAX_OVERDUE_MS).toISOString();
+  if (settings.suggestions.some((item) => expired(item, nowIso))) return true;
+  if (settings.workspaceSuggestions.some((item) => expired(item, nowIso))) return true;
+  if (settings.followUps.some((item) => item.dueAt <= followUpCutoffIso)) return true;
+  if (pruneBrief(settings.brief, settings.meetingIds, nowMs).changed) return true;
+  if (Object.values(settings.dismissed).some((until) => until <= nowIso)) return true;
+  if (Object.values(settings.snoozed).some((until) => until <= nowIso)) return true;
+  return false;
+}
+
+function pruneSettings(settings: Settings, nowMs: number): boolean {
+  const nowIso = new Date(nowMs).toISOString();
+  const followUpCutoffIso = new Date(nowMs - FOLLOWUP_MAX_OVERDUE_MS).toISOString();
+  let changed = false;
+
+  const nextSuggestions = settings.suggestions.filter((item) => !expired(item, nowIso));
+  if (nextSuggestions.length !== settings.suggestions.length) {
+    settings.suggestions = nextSuggestions;
+    changed = true;
+  }
+
+  const nextWorkspace = settings.workspaceSuggestions.filter((item) => !expired(item, nowIso));
+  if (nextWorkspace.length !== settings.workspaceSuggestions.length) {
+    settings.workspaceSuggestions = nextWorkspace;
+    changed = true;
+  }
+
+  const nextFollowUps: ActiveAssistantFollowUp[] = [];
+  for (const item of settings.followUps) {
+    if (item.dueAt <= followUpCutoffIso) {
+      delete settings.dismissed[item.id];
+      delete settings.snoozed[item.id];
+      changed = true;
+    } else {
+      nextFollowUps.push(item);
+    }
+  }
+  if (nextFollowUps.length !== settings.followUps.length) {
+    settings.followUps = nextFollowUps;
+  }
+
+  const prunedBrief = pruneBrief(settings.brief, settings.meetingIds, nowMs);
+  if (prunedBrief.changed) {
+    settings.brief = prunedBrief.brief;
+    settings.meetingIds = prunedBrief.meetingIds;
+    changed = true;
+  }
+
+  for (const [id, until] of Object.entries(settings.dismissed)) {
+    if (until <= nowIso) {
+      delete settings.dismissed[id];
+      changed = true;
+    }
+  }
+  for (const [id, until] of Object.entries(settings.snoozed)) {
+    if (until <= nowIso) {
+      delete settings.snoozed[id];
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 const stripInternal = ({ expiresAt: _expiresAt, ...rest }: StoredSuggestion): ActiveAssistantSuggestion =>
   rest;
 
@@ -379,6 +505,7 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
           { id: 'reschedule', label: 'เสนอเวลาเลื่อนนัด', prompt, autoSubmit: false },
           { id: 'draft', label: 'ร่างคำขอให้ช่วยต่อ', prompt, autoSubmit: false },
         ],
+        expiresAt: new Date(Math.min(...cleaned.map((e) => Date.parse(e.end)))).toISOString(),
       });
       return;
     }
@@ -403,6 +530,7 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
         { id: 'reply-invite', label: 'ช่วยพิจารณาและร่างคำตอบ', prompt, autoSubmit: false },
         { id: 'draft', label: 'ร่างคำขอให้ช่วยต่อ', prompt, autoSubmit: false },
       ],
+      expiresAt: target.end,
     });
   }
 
@@ -451,6 +579,7 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
         { id: 'prep', label: 'เตรียมบรีฟก่อนประชุม', prompt, autoSubmit: false },
         { id: 'draft', label: 'แก้ไขคำขอก่อน', prompt, autoSubmit: false },
       ],
+      expiresAt: clean.end,
     });
   }
   return found;
@@ -750,6 +879,12 @@ export class ActiveAssistant {
     );
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
+    if (hasStaleSettings(settings, nowMs)) {
+      pruneSettings(settings, nowMs);
+      await this.file.change(userId, (latest) => {
+        pruneSettings(latest, nowMs);
+      });
+    }
     const toggles = this.resolvedAutomations(settings);
     const quietHours = this.resolvedQuietHours(settings);
     const inQuietHours = isQuietHours(nowMs, quietHours);
@@ -1204,7 +1339,14 @@ export class ActiveAssistant {
     for (const userId of await this.file.users()) {
       try {
         const settings = await this.file.read(userId);
-        if (!settings.consent) continue;
+        if (!settings.consent) {
+          if (hasStaleSettings(settings, now)) {
+            await this.file.change(userId, (latest) => {
+              pruneSettings(latest, now);
+            });
+          }
+          continue;
+        }
         const info = await this.grantInfo(userId, settings.consent.email);
         if (info?.grant !== settings.consent.grant) {
           const consentId = settings.consent.id;
@@ -1220,7 +1362,14 @@ export class ActiveAssistant {
           });
           continue;
         }
-        if (!this.needsSweep(settings, now)) continue;
+        if (!this.needsSweep(settings, now)) {
+          if (hasStaleSettings(settings, now)) {
+            await this.file.change(userId, (latest) => {
+              pruneSettings(latest, now);
+            });
+          }
+          continue;
+        }
         await this.check(userId, settings.consent, now, info.sources, false);
       } catch (error) {
         this.options.audit({
@@ -1251,6 +1400,12 @@ export class ActiveAssistant {
     let anyAttempted = false;
     let anySucceeded = false;
     let anyPartialOrFailed = false;
+    let calAttempted = false;
+    let calFailed = false;
+    let gmailAttempted = false;
+    let gmailFailed = false;
+    let tasksAttempted = false;
+    let tasksFailed = false;
     const sourcesUsed: ActiveAssistantSource[] = [];
     const nextSuggestions: StoredSuggestion[] = [];
     const meetingIds: Record<string, string> = {};
@@ -1261,12 +1416,12 @@ export class ActiveAssistant {
     // 1. Google Calendar
     if (sources.includes('calendar')) {
       anyAttempted = true;
+      calAttempted = true;
       const events = new Map<string, CalendarEvent>();
       const ids = new Map<string, string>();
       const tokens = new Set<string>();
       let pageToken: string | undefined;
       let calPartial = false;
-      let calFailed = false;
       try {
         for (let page = 0; page < MAX_PAGES; page++) {
           const active = await this.file.read(userId);
@@ -1343,6 +1498,7 @@ export class ActiveAssistant {
     // 2. Gmail unread triage & brief
     if (sources.includes('gmail') && (automations['gmail-triage'] || automations['morning-brief'])) {
       anyAttempted = true;
+      gmailAttempted = true;
       try {
         const active = await this.file.read(userId);
         const latestInfo = await this.grantInfo(userId, consent.email);
@@ -1424,6 +1580,7 @@ export class ActiveAssistant {
         anySucceeded = true;
         sourcesUsed.push('gmail');
       } catch (error) {
+        gmailFailed = true;
         anyPartialOrFailed = true;
         this.options.audit({
           actor: userId,
@@ -1437,6 +1594,7 @@ export class ActiveAssistant {
     // 3. Google Tasks
     if (sources.includes('tasks') && (automations['tasks-due'] || automations['morning-brief'])) {
       anyAttempted = true;
+      tasksAttempted = true;
       try {
         const active = await this.file.read(userId);
         const latestInfo = await this.grantInfo(userId, consent.email);
@@ -1518,6 +1676,7 @@ export class ActiveAssistant {
         anySucceeded = true;
         sourcesUsed.push('tasks');
       } catch (error) {
+        tasksFailed = true;
         anyPartialOrFailed = true;
         this.options.audit({
           actor: userId,
@@ -1561,24 +1720,59 @@ export class ActiveAssistant {
     const latestInfo = await this.grantInfo(userId, consent.email);
     if (latestInfo?.grant !== consent.grant) return;
 
+    const seenIds = new Set(nextSuggestions.map((s) => s.id));
+    for (const previous of currentSettings.suggestions) {
+      if (seenIds.has(previous.id) || expired(previous, timeMin)) continue;
+      const isCalendar =
+        previous.source === 'calendar' ||
+        previous.kind === 'overlap' ||
+        previous.kind === 'invitation' ||
+        previous.kind === 'meeting-prep';
+      const isGmail = previous.source === 'gmail' || previous.kind === 'email-reply';
+      const isTasks = previous.source === 'tasks' || previous.kind === 'task-due';
+      const keepCalendar =
+        isCalendar &&
+        calAttempted &&
+        calFailed &&
+        (previous.kind === 'meeting-prep'
+          ? automations['calendar-conflicts'] || automations['meeting-auto-prep']
+          : automations['calendar-conflicts']);
+      const keepGmail = isGmail && gmailAttempted && gmailFailed && automations['gmail-triage'];
+      const keepTasks = isTasks && tasksAttempted && tasksFailed && automations['tasks-due'];
+      if (keepCalendar || keepGmail || keepTasks) {
+        nextSuggestions.push(previous);
+        seenIds.add(previous.id);
+      }
+    }
+
     nextSuggestions.sort((a, b) => priorityWeight(a) - priorityWeight(b));
     const boundedSuggestions = nextSuggestions.slice(0, MAX_SUGGESTIONS);
 
-    const briefParts: string[] = [];
-    if (meetingsToday.length) briefParts.push(`ประชุมวันนี้ ${meetingsToday.length} รายการ`);
-    if (unreadImportantEmails.length) briefParts.push(`อีเมลรออ่าน ${unreadImportantEmails.length} ฉบับ`);
-    if (dueTasks.length) briefParts.push(`งานใกล้กำหนด ${dueTasks.length} งาน`);
+    const previousBrief = pruneBrief(currentSettings.brief, currentSettings.meetingIds, now);
+    const mergedMeetingsToday =
+      calAttempted && calFailed && previousBrief.brief?.meetingsToday.length
+        ? previousBrief.brief.meetingsToday
+        : meetingsToday;
+    const mergedMeetingIds =
+      calAttempted && calFailed && previousBrief.meetingIds ? previousBrief.meetingIds : meetingIds;
+    const mergedEmails =
+      gmailAttempted && gmailFailed && previousBrief.brief?.unreadImportantEmails.length
+        ? previousBrief.brief.unreadImportantEmails
+        : unreadImportantEmails;
+    const mergedTasks =
+      tasksAttempted && tasksFailed && previousBrief.brief?.dueTasks.length
+        ? previousBrief.brief.dueTasks
+        : dueTasks;
+
     const nextBrief: ActiveAssistantBrief | null =
       automations['morning-brief'] && outcome !== 'failed' && sourcesUsed.length > 0
         ? {
             generatedAt: timeMin,
             dateLabel: thaiDateFormatter.format(new Date(now)),
-            headline: briefParts.length
-              ? `สรุปเช้าวันนี้ · ${briefParts.join(' · ')}`
-              : 'วันนี้ไม่มีประชุมค้างหรือรายการเร่งด่วน',
-            meetingsToday,
-            unreadImportantEmails,
-            dueTasks,
+            headline: briefHeadline(mergedMeetingsToday, mergedEmails, mergedTasks),
+            meetingsToday: mergedMeetingsToday,
+            unreadImportantEmails: mergedEmails,
+            dueTasks: mergedTasks,
             sourcesUsed,
           }
         : null;
@@ -1590,19 +1784,17 @@ export class ActiveAssistant {
       if (outcome !== 'failed') {
         const previousIds = new Set(settings.suggestions.map((s) => s.id));
         hasNewHighPriority = boundedSuggestions.some(
-          (s) => s.priority === 'high' && !previousIds.has(s.id) && !(settings.dismissed[s.id] > timeMin),
+          (s) =>
+            s.priority === 'high' &&
+            !expired(s, timeMin) &&
+            !previousIds.has(s.id) &&
+            !(settings.dismissed[s.id] > timeMin),
         );
         settings.suggestions = boundedSuggestions;
         settings.brief = nextBrief;
-        settings.meetingIds = nextBrief ? meetingIds : undefined;
+        settings.meetingIds = nextBrief ? mergedMeetingIds : undefined;
       }
-      settings.workspaceSuggestions = settings.workspaceSuggestions.filter((item) => !expired(item, timeMin));
-      for (const [id, until] of Object.entries(settings.dismissed)) {
-        if (until <= timeMin) delete settings.dismissed[id];
-      }
-      for (const [id, until] of Object.entries(settings.snoozed)) {
-        if (until <= timeMin) delete settings.snoozed[id];
-      }
+      pruneSettings(settings, now);
     });
     if (hasNewHighPriority) this.options.onNotify?.(userId);
   }
