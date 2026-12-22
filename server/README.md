@@ -197,7 +197,13 @@ node --no-warnings scripts/backup-workspace-data.mjs verify --backup ~/step-gate
 ```bash
 VITE_GATEWAY_URL=https://…/gateway   # แนะนำให้ reverse proxy เสิร์ฟ Gateway ใต้ origin เดียวกับหน้าเว็บ
 VITE_GOOGLE_CLIENT_ID=….apps.googleusercontent.com   # client id เดียวกับ STEP_GOOGLE_CLIENT_ID ของ Gateway
+VITE_GOOGLE_HD=step.cmu.ac.th   # ไม่บังคับ: โดเมนองค์กรโดเมนเดียว ปุ่ม Google จะแสดงเฉพาะบัญชีของโดเมนนี้
 ```
+
+`deploy/gateway-host/deploy.sh` ใส่ `VITE_GOOGLE_HD` ให้เองจาก `STEP_ALLOWED_DOMAINS` เมื่อมีโดเมนเดียว ถ้า Google ส่งบัญชีนอกโดเมนมา
+(เช่น Gmail ส่วนตัวในมือถือ) หน้าเว็บบอกอีเมลนั้นและให้เลือกบัญชีอื่นโดยไม่ส่งไป Gateway และไม่เลือกบัญชีนั้นเองอีก
+ถ้าเปิดลิงก์ในเบราว์เซอร์ของ LINE หน้าเว็บขอให้ LINE เปิดในเบราว์เซอร์ของเครื่อง (`openExternalBrowser=1`) แอปอื่นที่ Google
+ไม่ให้ลงชื่อเข้าใช้ (Facebook, Instagram, WeChat, Android WebView) ได้ปุ่มคัดลอกลิงก์แทนปุ่ม Google
 
 - `web/src/gateway.ts` เป็น `Host` แบบที่สามของหน้าจอ (คู่กับ Supabase และ demo) แปลงคำสั่งเดิม (`snapshot`, `session.create`,
   `session.read`, `run.start`, `run.read`, `run.cancel`, `workspace.create`) ไปเป็น API ของ Gateway และตาม event stream เพื่อให้

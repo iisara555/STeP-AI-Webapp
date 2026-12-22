@@ -4426,6 +4426,19 @@ summary {
   width: fit-content;
   color-scheme: light;
 }
+.google-sign-in .sign-in-refused {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.google-sign-in .sign-in-refused strong {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sign-in-outside p {
+  margin: 0 0 var(--space-3);
+}
 /* Cloud Workspace usage: a thin bar under each number, amber when nearly full. */
 .usage-bar {
   display: block;

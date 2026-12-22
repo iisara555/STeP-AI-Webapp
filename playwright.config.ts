@@ -48,6 +48,7 @@ export default defineConfig({
         VITE_SUPABASE_PUBLISHABLE_KEY: '',
         VITE_GATEWAY_URL: 'http://127.0.0.1:8799',
         VITE_GOOGLE_CLIENT_ID: 'synthetic-client.apps.googleusercontent.com',
+        VITE_GOOGLE_HD: 'step.example',
       },
     },
   ],
