@@ -21,7 +21,9 @@ test(
     });
     expect(r.ok()).toBe(true);
     const headers = { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' };
-    const now = Date.now();
+    // Noon in Bangkok: the app hides a brief from another day, so "18 minutes ago" on the real clock fails after midnight.
+    const now = Date.parse('2026-12-18T12:00:00+07:00');
+    await page.clock.setFixedTime(now);
     await page.route(`${GATEWAY}/api/assistant**`, async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.continue();
