@@ -26,7 +26,17 @@ import {
 } from './config.ts';
 import type { InternalIdentity } from './internal-token.ts';
 import { monthOf, type FeatureTally, type UsageEntry, type UsageLedger } from './ledger.ts';
-import { nextTeams, readTeams, TeamsUpdate, writeTeams, withTeams, type TeamsFile } from './teams.ts';
+import {
+  nextTeams,
+  readTeams,
+  ReportRequest,
+  reportTeams,
+  TeamsUpdate,
+  writeTeams,
+  withTeams,
+  type ChosenTeams,
+  type TeamsFile,
+} from './teams.ts';
 import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -891,14 +901,12 @@ export function createAiProxy(options: AiProxyOptions) {
     };
   }
 
-  async function report(config: AiGatewayConfig, month: string) {
+  async function report(config: AiGatewayConfig, month: string, chosen: ChosenTeams = []) {
     const totals = await options.ledger.totals(month);
     const thb = (n: number) =>
       config.budget.thbPerUsd ? Math.round(n * config.budget.thbPerUsd) : undefined;
-    const names = new Map<string, string>([
-      [UNASSIGNED.id, UNASSIGNED.name],
-      ...config.departments.map((d) => [d.id, d.name] as [string, string]),
-    ]);
+    const { names, teamOf: teamOfEmail } = reportTeams(config.departments, chosen);
+    names.set(UNASSIGNED.id, UNASSIGNED.name);
     const featureRows = (map: Map<string, FeatureTally>) =>
       [...map]
         .sort((a, b) => b[1].requests - a[1].requests || b[1].usd - a[1].usd)
@@ -963,7 +971,7 @@ export function createAiProxy(options: AiProxyOptions) {
       mergedUsers.set(email, merged);
     }
     // Teams follow who is in which team now, so a team made mid-month also shows what its people used before.
-    const teamOf = (email: string) => departmentOf(config, email)?.id ?? UNASSIGNED.id;
+    const teamOf = (email: string) => teamOfEmail.get(email) ?? UNASSIGNED.id;
     type TeamTally = { usd: number; requests: number; people: number; features: Map<string, FeatureTally> };
     const teams = new Map<string, TeamTally>(
       config.departments.map((d) => [d.id, { usd: 0, requests: 0, people: 0, features: new Map() }]),
@@ -1218,6 +1226,14 @@ export function createAiProxy(options: AiProxyOptions) {
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
           throw new ProxyError(400, 'invalid_request', 'เดือนไม่ถูกต้อง');
         return send(res, 200, await report(await settings(), month));
+      }
+      // The same report from the web Gateway, with the teams people picked in their own settings.
+      if (req.method === 'POST' && path === '/v1/admin/usage') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const parsed = ReportRequest.safeParse(await readJson(req));
+        if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
+        const { month = monthOf(now()), chosenTeams } = parsed.data;
+        return send(res, 200, await report(await settings(), month, chosenTeams));
       }
       throw new ProxyError(404, 'not_found', 'ไม่พบ');
     } catch (error) {

@@ -9,6 +9,7 @@ import { auditEntriesToCsv, fileAudit, readAuditEntries } from '../src/gateway/a
 import { systemStatus } from '../src/gateway/system-status.ts';
 import { createGateway } from '../src/gateway/http.ts';
 import { RunService } from '../src/gateway/runs.ts';
+import { ProfileStore } from '../src/gateway/profiles.ts';
 import { ReceiptService } from '../src/gateway/receipts.ts';
 import { createAiProxy } from '../src/ai-proxy/proxy.ts';
 import { UsageLedger } from '../src/ai-proxy/ledger.ts';
@@ -257,7 +258,8 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     ai: () => ({ baseUrl: aiUrl, model: 'step-chat', token: 'staff' }),
   });
 
-  const gw = createGateway({
+  const profiles = new ProfileStore(gwDir);
+  const gatewayOptions: Parameters<typeof createGateway>[0] = {
     manager: fakeManager,
     runs,
     receipts,
@@ -266,6 +268,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     auditRoot: gwDir,
     quotas: baseQuotas,
     organizationAi: { baseUrl: aiUrl, model: 'step-chat' },
+    profiles,
     accounts: {
       accounts: () => [
         {
@@ -283,7 +286,8 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
       return null;
     },
     now: () => Date.parse('2026-12-04T11:00:00Z'),
-  });
+  };
+  const gw = createGateway(gatewayOptions);
   await new Promise<void>((resolve) => gw.listen(0, '127.0.0.1', resolve));
   const gwUrl = `http://127.0.0.1:${(gw.address() as any).port}`;
 
@@ -374,7 +378,45 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     assert.equal(usageBody.features[0].id, 'document');
     assert.equal(usageBody.teams.editable, true);
 
-    // Teams set on the admin page reach the AI gateway; only administrators may set them
+    // The team a person picked in their own profile is the team the page counts them under
+    assert.deepEqual(usageBody.chosenTeams, {});
+    await profiles.save('u-staff', { team: 'afp' });
+    const picked = await (await call('/api/admin/usage?month=2026-12', 'admin')).json();
+    assert.deepEqual(picked.chosenTeams, {
+      'staff@step.cmu.ac.th': { id: 'afp', name: 'บัญชี การเงิน และจัดซื้อ' },
+    });
+    assert.deepEqual(
+      picked.departments.map((d: any) => [d.id, d.name, d.people]),
+      [['afp', 'บัญชี การเงิน และจัดซื้อ', 1]],
+    );
+
+    // An AI gateway from before that request still answers its plain report
+    const older = createServer(async (req, res) => {
+      if (req.method !== 'GET') return void res.writeHead(404).end('{}');
+      const plain = await fetch(`${aiUrl}${req.url}`, {
+        headers: { authorization: req.headers.authorization! },
+      });
+      res.writeHead(plain.status, { 'content-type': 'application/json' }).end(await plain.text());
+    });
+    await new Promise<void>((resolve) => older.listen(0, '127.0.0.1', resolve));
+    const withOlder = createGateway({
+      ...gatewayOptions,
+      organizationAi: { baseUrl: `http://127.0.0.1:${(older.address() as any).port}`, model: 'step-chat' },
+    });
+    await new Promise<void>((resolve) => withOlder.listen(0, '127.0.0.1', resolve));
+    try {
+      const plain = await fetch(
+        `http://127.0.0.1:${(withOlder.address() as any).port}/api/admin/usage?month=2026-12`,
+        { headers: { authorization: 'Bearer admin' } },
+      );
+      assert.equal(plain.status, 200);
+      assert.equal((await plain.json()).users[0].department, 'ไม่ระบุทีม');
+    } finally {
+      await new Promise((resolve) => withOlder.close(resolve));
+      await new Promise((resolve) => older.close(resolve));
+    }
+
+    // Teams set on the admin page reach the AI gateway and win over the picked one; only administrators may set them
     const teams = JSON.stringify({ teams: [{ name: 'งานพัสดุ', members: ['staff@step.cmu.ac.th'] }] });
     assert.equal((await call('/api/admin/ai-teams', 'staff', { method: 'PUT', body: teams })).status, 403);
     const putTeams = await call('/api/admin/ai-teams', 'admin', { method: 'PUT', body: teams });

@@ -43,6 +43,48 @@ export const TeamsUpdate = z
   })
   .strict();
 
+/** Teams people picked for themselves in their own settings; the web Gateway sends them with a report request. */
+export const ReportRequest = z
+  .object({
+    month: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+      .optional(),
+    chosenTeams: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/),
+            name: z.string().trim().min(1).max(120),
+            members: z.array(Email).max(2_000),
+          })
+          .strict(),
+      )
+      .max(100)
+      .default([]),
+  })
+  .strict();
+export type ChosenTeams = z.infer<typeof ReportRequest>['chosenTeams'];
+
+/**
+ * The team each person counts under in the report: the one an administrator put them in, else the one they picked. A
+ * picked team that matches an administrator's team by id or name joins it. This is for the report only: caps follow
+ * the administrator's teams (departmentOf), so nobody changes their own budget by picking another team.
+ */
+export function reportTeams(departments: AiGatewayConfig['departments'], chosen: ChosenTeams) {
+  const names = new Map(departments.map((d) => [d.id, d.name]));
+  const teamOf = new Map<string, string>();
+  for (const team of chosen) {
+    const name = team.name.toLowerCase();
+    const same =
+      departments.find((d) => d.id === team.id) ?? departments.find((d) => d.name.toLowerCase() === name);
+    if (!same) names.set(team.id, team.name);
+    for (const email of team.members) teamOf.set(email, same?.id ?? team.id);
+  }
+  for (const d of departments) for (const email of d.members) teamOf.set(email, d.id);
+  return { names, teamOf };
+}
+
 export function withTeams(config: AiGatewayConfig, saved: SavedTeams): AiGatewayConfig {
   return { ...config, departments: saved.teams };
 }

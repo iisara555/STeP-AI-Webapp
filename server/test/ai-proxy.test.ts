@@ -1451,6 +1451,54 @@ test('administrators set teams from the web; the report follows who is in each t
   }
 });
 
+test('a team people picked themselves counts in the report until an administrator sets one, and never moves a cap', async () => {
+  const t = await setup();
+  try {
+    await (await t.call('/v1/chat/completions', 'other', ask())).text();
+    await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    const usage = (who: string, body: unknown) => t.call('/v1/admin/usage', who, body, { method: 'POST' });
+    const picked = (id: string, name: string, ...members: string[]) => ({
+      chosenTeams: [{ id, name, members }],
+    });
+    assert.equal((await usage('staff', picked('afp', 'บัญชี', 'other@step.example'))).status, 403);
+    assert.equal((await usage('admin', { month: '2026-13' })).status, 400);
+    const rows = async (body: unknown) => {
+      const report = await (await usage('admin', body)).json();
+      assert.equal(report.users[0].capUsd, 3, 'งานไอที has its own $5 cap; picking it does not give it');
+      return [
+        report.users[0].department,
+        report.departments
+          .filter((d: any) => d.requests)
+          .map((d: any) => [d.id, d.people, d.features[0].name]),
+      ];
+    };
+    assert.deepEqual(await rows({}), ['ไม่ระบุทีม', [['unassigned', 1, 'แชต']]]);
+    assert.deepEqual(await rows(picked('afp', 'บัญชี', 'OTHER@step.example')), [
+      'บัญชี',
+      [['afp', 1, 'แชต']],
+    ]);
+    // The same team by name under an administrator's own id is one team, not two.
+    assert.deepEqual(await rows(picked('tech', 'งานไอที', 'other@step.example')), [
+      'งานไอที',
+      [['it', 1, 'แชต']],
+    ]);
+    const saved = await t.call(
+      '/v1/admin/teams',
+      'admin',
+      { teams: [{ name: 'งานพัสดุ', members: ['other@step.example'] }] },
+      { method: 'PUT' },
+    );
+    assert.equal(saved.status, 200);
+    const [name] = await rows(picked('afp', 'บัญชี', 'other@step.example'));
+    assert.equal(name, 'งานพัสดุ');
+  } finally {
+    await t.close();
+  }
+});
+
 test('tool names come from step-tool fences and native step_tool calls, never anything else of the answer', () => {
   const names = new ToolNames();
   names.addText(
