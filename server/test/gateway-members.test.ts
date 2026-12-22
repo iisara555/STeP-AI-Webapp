@@ -14,6 +14,7 @@ import { Presence } from '../src/gateway/presence.ts';
 import { PhotoCache, googlePhotoUrl } from '../src/gateway/photos.ts';
 import { systemStatus } from '../src/gateway/system-status.ts';
 import { DEFAULT_QUOTAS, RunService } from '../src/gateway/runs.ts';
+import { bangkokDay } from '../src/gateway/thai-time.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
 import { heldDriver } from './support/held-driver.ts';
 
@@ -145,7 +146,7 @@ test('only an administrator sees members and changes invites', async () => {
 
 test('the member list shows counts by email, and nothing for someone not signed in yet', async () => {
   await withMembers(async ({ call, accounts }) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokDay();
     accounts.seen('g1', 'alice@step.example', `${today}T01:00:00.000Z`);
     accounts.reserve('g1', today, 300);
     accounts.reserve('g1', today, 300);
@@ -210,13 +211,13 @@ test('invites are added and removed in the shared file, which keeps its other li
 
 test('the administrator overview counts people and shows machine checks, without any email', async () => {
   await withMembers(async ({ call, accounts }) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokDay();
     accounts.seen('g1', 'alice@step.example', `${today}T01:00:00.000Z`);
     accounts.seen('g7', 'bob@step.example', '2026-01-01T01:00:00.000Z');
     assert.equal((await call('alice', '/api/admin/health')).status, 403);
     const text = await (await call('root', '/api/admin/health')).text();
     const body = JSON.parse(text);
-    assert.deepEqual(body.people, { invited: 3, signedIn: 2, activeToday: 1 });
+    assert.deepEqual(body.people, { invited: 3, signedIn: 2, activeToday: 1, aiActiveToday: 0 });
     assert.equal(body.system.ai.model, 'test-model');
     assert.equal(body.system.ocr.reachable, false);
     assert.doesNotMatch(text, /@step\.example/);
