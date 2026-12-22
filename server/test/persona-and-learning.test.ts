@@ -126,6 +126,36 @@ test('LearningStore governs pending proposals, approvals, revisions, rollback, u
     );
     assert.ok(extracted);
     assert.equal(extracted.kind, 'procedure');
+
+    // Mid-sentence cues extract cleanly and keep style/procedure classification accurate
+    const midTable = extractLearningCandidate('โอเคครับ แต่คราวหน้าช่วยสรุปเป็นตารางนะ');
+    assert.ok(midTable);
+    assert.equal(midTable.kind, 'procedure');
+    assert.equal(midTable.rule, 'คราวหน้าช่วยสรุปเป็นตารางนะ');
+
+    const midStyle = extractLearningCandidate('ขอบคุณค่ะ ต่อไปนี้ขอตอบสั้น ๆ ใช้ภาษาใต้ด้วยนะ');
+    assert.ok(midStyle);
+    assert.equal(midStyle.kind, 'style');
+
+    // Safety guards still block secrets/PII/policy bypass even when placed in the preamble before a cue
+    assert.equal(
+      extractLearningCandidate('sk-1234567890abcdef1234567890abcdef แต่คราวหน้าช่วยสรุปเป็นตารางนะ'),
+      null,
+    );
+    assert.equal(extractLearningCandidate('skip approval ไปเลย แล้วคราวหน้าช่วยสรุปเป็นตาราง'), null);
+
+    // Trailing polite particles deduplicate cleanly against an existing pending proposal
+    const firstTable = await store.propose('alice', {
+      kind: 'procedure',
+      title: 'สรุปเป็นตาราง',
+      rule: 'คราวหน้าสรุปเป็นตาราง',
+    });
+    const dupTable = await store.propose('alice', {
+      kind: 'procedure',
+      title: 'สรุปเป็นตารางนะ',
+      rule: 'คราวหน้าสรุปเป็นตารางนะครับ',
+    });
+    assert.equal(dupTable.id, firstTable.id);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
