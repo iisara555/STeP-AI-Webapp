@@ -345,6 +345,7 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
                     [
                       ['standard', 'ภาษาไทยมาตรฐาน', 'ชัดเจน เหมาะกับงานทั่วไปและเอกสาร'],
                       ...Object.values(LANGUAGE_STYLES).map((s) => [s.id, s.displayName, s.summary]),
+                      ['custom', 'กำหนดเอง', 'ระบุภาษาพูดหรือสำเนียง เช่น ภาษาใต้ อีสาน'],
                     ] as [(typeof draft)['language_style'], string, string][]
                   ).map(([id, label, summary]) => (
                     <button
@@ -360,6 +361,17 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
                     </button>
                   ))}
                 </div>
+                {draft.language_style === 'custom' && (
+                  <label className="setup-wizard-field-group">
+                    <span className="setup-wizard-label">ภาษาพูดหรือสำเนียงที่ต้องการ</span>
+                    <input
+                      value={draft.custom_language_style}
+                      maxLength={200}
+                      placeholder="เช่น ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย, หลาด, นิ"
+                      onChange={(e) => set('custom_language_style', e.target.value)}
+                    />
+                  </label>
+                )}
               </div>
 
               <div className="persona-summary" aria-live="polite">
@@ -369,7 +381,11 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
                 <b>
                   {draft.language_style === 'northern-thai'
                     ? LANGUAGE_STYLES['northern-thai'].displayName
-                    : 'ภาษาไทยมาตรฐาน'}
+                    : draft.language_style === 'custom' && draft.custom_language_style
+                      ? draft.custom_language_style
+                      : draft.language_style === 'custom'
+                        ? 'กำหนดเอง'
+                        : 'ภาษาไทยมาตรฐาน'}
                 </b>
               </div>
             </div>

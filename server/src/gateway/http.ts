@@ -229,7 +229,8 @@ const SaveProfile = z.object({
   personality: z.enum(['coworker', 'professional', 'concise', 'custom']).default('coworker'),
   assistant_tone: z.string().max(300).default(''),
   interaction_style: z.enum(['standard', 'witty', 'ob-oon']).default('standard'),
-  language_style: z.enum(['standard', 'northern-thai']).default('standard'),
+  language_style: z.enum(['standard', 'northern-thai', 'custom']).default('standard'),
+  custom_language_style: z.string().max(200).default(''),
 });
 /** A run may carry the pictures of one turn (VISION_BYTES_MAX decoded, as base64 in JSON). */
 const RUN_BODY_LIMIT = Math.ceil(VISION_BYTES_MAX / 3) * 4 + 200_000;

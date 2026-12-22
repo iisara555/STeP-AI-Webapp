@@ -1551,7 +1551,11 @@ export function Chat({
   const assistantLabel = memberProfile?.assistant_name?.trim();
   const personaCue = [
     assistantLabel ? 'ผู้ช่วย ' + assistantLabel : '',
-    memberProfile?.language_style === 'northern-thai' ? 'สำเนียงภาษาเหนือ' : '',
+    memberProfile?.language_style === 'northern-thai'
+      ? 'สำเนียงภาษาเหนือ'
+      : memberProfile?.language_style === 'custom' && memberProfile.custom_language_style
+        ? memberProfile.custom_language_style
+        : '',
     memberProfile?.chat_language === 'en' ? 'English' : '',
   ]
     .filter(Boolean)

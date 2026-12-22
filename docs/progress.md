@@ -7,6 +7,12 @@
 - **ไทม์ไลน์ขั้นตอนการทำงานแบบพับเก็บได้ (`web/src/ChatActivityTimeline.tsx`, `web/src/Chat.tsx`, `web/src/ChatTranscript.tsx`):** ดักจับเหตุการณ์ `activity` แบบเรียลไทม์ผ่าน `host.watchEvents` ร่วมกับค่า `run.activity` จากการ poll แยกตาม `runId`/`sessionId` (ตัดข้อความซ้ำต่อเนื่องและจำกัดไม่เกิน 24 ขั้น) งานขั้นตอนเดียวยังแสดงบรรทัดสถานะเรียบง่ายเหมือนเดิม ส่วนงานหลายขั้นตอนสามารถกดกางดูลำดับขั้นและเวลาที่ใช้ในแต่ละขั้นได้ทั้งขณะทำงานและบนคำตอบล่าสุดที่เพิ่งเสร็จ ไม่แตะต้อง submodule `harness`
 - **ทดสอบ:** เพิ่ม `test/chat-ux.test.ts` (ข้อมูลสังเคราะห์ ไม่เรียก AI จริง) ครอบคลุมการเก็บขั้นตอน ตัดซ้ำ/จำกัดจำนวน การคำนวณเวลา การคัดลอกข้อความแนบภาพ และการตัดสินใจส่งคำสั่งแทรก/เข้าคิว
 
+## 2026-12-22 · เพิ่มสำเนียงภาษากำหนดเอง (เช่น ภาษาใต้ / อีสาน) ใช้คู่กับทุกสไตล์ได้
+
+- **เพิ่มตัวเลือก `language_style: 'custom'` + ช่อง `custom_language_style` (สูงสุด 200 ตัวอักษร)** ครบทุกชั้น: `packages/harness-core/src/contracts.ts`, `assistant-profile.ts`, `server/src/gateway/profiles.ts` (ตรวจ `assertSafeText` แบบเดียวกับ `assistant_tone`), `http.ts` (`SaveProfile`), `server/src/workspace/contract.ts`, `persona.ts`, `runtime-main.ts` (`PREFERENCE_KEYS`), `web/src/ProfileSettings.tsx`, `SetupWizard.tsx` และ `Chat.tsx`
+- **แยกการทำงานจาก `interactionStyle`:** ใช้สำเนียงที่กำหนดเอง (เช่น ภาษาใต้) ร่วมกับสไตล์ **Witty (คมคาย) / Ob-Oon (ชวนคิด) / เพื่อนร่วมงาน / มืออาชีพ / กระชับ / กำหนดเอง** ได้โดยไม่ถูกตัดทิ้ง พร้อมกำกับให้เอกสารทางการ (TOR/บันทึกข้อความ/หนังสือราชการ) ยังคงใช้ภาษาไทยมาตรฐาน
+- **ทดสอบ:** เพิ่มเทสต์ใน `test/profile.test.ts` และ `server/test/persona-and-learning.test.ts` (ข้อมูลสังเคราะห์เท่านั้น)
+
 ## 2026-12-22 · ลดเวลาเข้าใช้งานครั้งแรกและ Refresh (`sw.js` precache + ตัด `/api/me` ซ้ำ)
 
 - **แก้ `web/vite.config.ts` (`private-safe-app-shell`):** ระบุ lazy roots ทั้ง `chat-answer-render`, `chat-markdown` และ `mermaid-render` (รองรับ Vite 8 / Rolldown ที่แยกชื่อ chunk ต่างจากเดิม) พร้อมตัวกันชั้นที่สองสำหรับ `elk`, `cytoscape`, `katex`, `code-highlight` และ chunk ไดอะแกรมทั้งหมด ลด `sw.js` `SHELL` precache จาก **160 ไฟล์ / 7.87 MB** เหลือ **66 ไฟล์ / 2.23 MB (−72%, −94 requests)**
