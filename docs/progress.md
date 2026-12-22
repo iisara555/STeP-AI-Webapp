@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-22 · ย้าย engine ไป desktop-v0.6.69
+
+- **ได้อะไร:** Harness #541 (โมเดลที่ตั้ง native tools ขอเครื่องมือหลายตัวในคำตอบเดียว), #542 (ข้อความเมื่อเลือก Gmail ส่วนตัว ใช้ใน Desktop) และ #543 (ตัวกันข้อมูลส่วนบุคคลไม่นับ "ยังไม่กำหนดชื่อ…", "ออนไลน์" และนามสกุลไฟล์)
+- **ยังปิดอยู่:** การเรียกหลายเครื่องมือพร้อมกันเริ่มทำงานเมื่อผู้ดูแลตั้ง `nativeTools` ใน `ai-gateway.json` และ `STEP_AI_NATIVE_TOOLS` ใน env ของ Gateway
+- **ทดสอบ:** `server/test/native-tool-calls.test.ts` (runtime จริงกับ provider สังเคราะห์: 2 คำขอในคำตอบเดียวทำงานในรอบเดียว โมเดลที่ไม่ได้ตั้งไม่ส่ง `tools`)
+
 ## 2026-12-22 · รองรับ parallel tool calling ของ DeepSeek V4.1 Flash 1214
 
 - **AI gateway (`server/src/ai-proxy/config.ts`, `proxy.ts`):** โมเดลตั้ง `nativeTools: true` ได้ `/v1/models` บอก `native_tool_calls` และ `supports_tools` ให้ Desktop และเว็บส่งคำขอเครื่องมือเป็น native function call ที่ขอได้หลายตัวในคำตอบเดียว (gateway ส่ง `tools`/`tool_calls` ต่ออยู่แล้ว)
