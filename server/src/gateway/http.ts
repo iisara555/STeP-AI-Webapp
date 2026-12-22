@@ -45,6 +45,7 @@ import { chosenTeams, runPreferences, type ChosenTeam, type ProfileStore } from 
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
+import { OrgCalendarInput, type OrgCalendar } from './org-calendar.ts';
 import type { SkillLibrary } from './skills.ts';
 import { SKILL_LIMITS, type SkillPublisher } from './skill-publisher.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
@@ -119,6 +120,8 @@ export type GatewayOptions = {
   externalActionJournal?: ExternalActionJournal;
   morningBrief?: MorningBriefService;
   assistant?: ActiveAssistant;
+  /** STeP's own dates for the assistant, edited on the admin page. */
+  orgCalendar?: OrgCalendar;
   authenticateAssistantDesktop?: Authenticator;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: {
@@ -1301,6 +1304,26 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ who }) => {
         adminOnly(who);
         return assistantService().usageStats(7);
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/org-calendar$/,
+      async ({ who }) => {
+        adminOnly(who);
+        if (!options.orgCalendar) throw new GatewayError('NOT_FOUND');
+        return { dates: await options.orgCalendar.list() };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/org-calendar$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!options.orgCalendar) throw new GatewayError('NOT_FOUND');
+        const saved = await options.orgCalendar.save(parseBody(OrgCalendarInput, await readJson(req)));
+        audit({ actor: who.userId, action: 'admin.org-calendar', outcome: String(saved.dates.length) });
+        return saved;
       },
     ],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
@@ -2719,6 +2742,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ req, who }) => {
         const input = parseBody(MuteRuleInputSchema, await readJson(req));
         return assistantService().addMuteRule(who.userId, who.email, input);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/mute-offer\/decline$/,
+      async ({ req, who }) => {
+        const { from } = parseBody(z.strictObject({ from: z.string().min(1).max(320) }), await readJson(req));
+        return assistantService().declineMuteOffer(who.userId, who.email, from);
       },
     ],
     [

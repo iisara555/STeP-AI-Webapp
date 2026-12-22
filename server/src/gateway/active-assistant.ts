@@ -20,6 +20,7 @@ import { codeOf, GatewayError } from './runs.ts';
 import { invitation } from './invitation.ts';
 import { UserJsonFile } from './user-json.ts';
 import type { AssistantPrep, PrepJob, Prepared } from './assistant-prep.ts';
+import type { OrgCalendar, OrgDate } from './org-calendar.ts';
 import {
   AssistantStatsSchema,
   bumpStat,
@@ -85,6 +86,7 @@ const PreparedPack = z.object({
   checklist: z.array(z.string()),
 });
 const SuggestionKindEnum = z.enum([
+  'org-date',
   'overlap',
   'invitation',
   'meeting-prep',
@@ -223,6 +225,12 @@ const Settings = z.object({
   dismissed: z.record(z.string(), z.iso.datetime()).default({}),
   snoozed: z.record(z.string(), z.iso.datetime()).default({}),
   stats: AssistantStatsSchema.default({}),
+  /** Sender → how often the person hid their mail lately; three hides offer a mute (learning from "ซ่อน"). */
+  senderHides: z
+    .record(z.string(), z.object({ count: z.number().int().min(0), last: z.string() }))
+    .default({}),
+  /** Senders the person said "ไม่ต้อง" to: never offered again. */
+  muteOffersDeclined: z.array(z.string().max(320)).max(200).default([]),
 });
 type Settings = z.infer<typeof Settings>;
 type Consent = NonNullable<Settings['consent']>;
@@ -397,6 +405,8 @@ function hasStaleSettings(settings: Settings, nowMs: number): boolean {
   if (Object.values(settings.dismissed).some((until) => until <= nowIso)) return true;
   if (Object.values(settings.snoozed).some((until) => until <= nowIso)) return true;
   if (pruneStats(structuredClone(settings.stats), nowMs)) return true;
+  if (Object.values(settings.senderHides).some((h) => Date.parse(h.last) < nowMs - SENDER_HIDES_DAYS * DAY))
+    return true;
   return false;
 }
 
@@ -451,8 +461,61 @@ function pruneSettings(settings: Settings, nowMs: number): boolean {
     }
   }
   if (pruneStats(settings.stats, nowMs)) changed = true;
+  for (const [from, hides] of Object.entries(settings.senderHides)) {
+    if (Date.parse(hides.last) < nowMs - SENDER_HIDES_DAYS * DAY) {
+      delete settings.senderHides[from];
+      changed = true;
+    }
+  }
 
   return changed;
+}
+
+/** Hides of one sender's mail within this many days count toward the mute offer. */
+const SENDER_HIDES_DAYS = 14;
+export const MUTE_OFFER_AFTER = 3;
+
+/** A card for one of STeP's own dates, from ORG_DATE_LEAD_DAYS before it to the end of the day. */
+function buildOrgDateSuggestion(d: OrgDate & { daysAway: number }, now: number): StoredSuggestion {
+  const startMs = Date.parse(`${d.date}T00:00:00+07:00`);
+  const start = new Date(startMs).toISOString();
+  const end = new Date(startMs + DAY).toISOString();
+  const when = d.daysAway === 0 ? 'วันนี้' : d.daysAway === 1 ? 'พรุ่งนี้' : `อีก ${d.daysAway} วัน`;
+  const title = d.kind === 'holiday' ? `วันหยุด: ${d.title}` : d.title;
+  const prompt =
+    d.kind === 'holiday'
+      ? `วันที่ ${d.date} เป็นวันหยุดของ STeP (${d.title}) ช่วยดูนัดและงานของฉันที่ชนวันนั้น และเสนอว่าควรเลื่อนหรือทำให้เสร็จก่อนอะไรบ้าง`
+      : `ช่วยวางแผนให้ทันกำหนด "${d.title}" วันที่ ${d.date} ตามเอกสารของ STeP: ต้องเตรียมอะไร ส่งที่ไหน และควรเริ่มเมื่อไร`;
+  return {
+    id: findingId('org-date', d.date, d.title),
+    kind: 'org-date',
+    source: 'workspace',
+    priority: d.kind === 'deadline' && d.daysAway <= 1 ? 'high' : 'normal',
+    status: 'ready',
+    createdAt: new Date(now).toISOString(),
+    title,
+    summary: [when, d.note].filter(Boolean).join(' · '),
+    events: [{ title: d.title, start, end, allDay: true }],
+    actions: [
+      {
+        id: 'org-date-plan',
+        label: d.kind === 'holiday' ? 'ดูงานที่ชนวันหยุด' : 'วางแผนให้ทันกำหนด',
+        prompt,
+        autoSubmit: false,
+      },
+    ],
+    expiresAt: end,
+  };
+}
+
+/** A meeting card turns urgent in its last 15 minutes, so it leads the feed and the count (the T-15 reminder). */
+function withCountdown(item: ActiveAssistantSuggestion, nowMs: number): ActiveAssistantSuggestion {
+  if (item.priority === 'high' || !['meeting-prep', 'overlap', 'invitation'].includes(item.kind)) return item;
+  const soon = item.events.some((e) => {
+    const start = Date.parse(e.start);
+    return !e.allDay && start > nowMs && start - nowMs <= 15 * 60_000;
+  });
+  return soon ? { ...item, priority: 'high' } : item;
 }
 
 /** The kind of a card the person acted on, wherever it is kept (Google, Workspace event or a due follow-up). */
@@ -484,6 +547,7 @@ function withPrepared(item: ActiveAssistantSuggestion, prepared?: Prepared): Act
     ].join('\n');
     return {
       ...item,
+      ...(prepared.urgent ? { priority: 'high' as const } : {}),
       status: 'needs_review',
       aiPrepared: true,
       preparedDraft: prepared.draft,
@@ -865,6 +929,7 @@ function priorityWeight(s: StoredSuggestion) {
     'meeting-transcript': 5,
     invitation: 6,
     'task-due': 7,
+    'org-date': 8,
   };
   return (s.priority === 'high' ? 0 : 10) + (s.preparedPack ? 0 : 2) + rankKind[s.kind];
 }
@@ -885,6 +950,8 @@ export class ActiveAssistant {
       audit: Audit;
       now?: () => number;
       onNotify?: (userId: string) => void;
+      /** STeP's own dates (holidays, deadlines) kept by an administrator. */
+      orgCalendar?: OrgCalendar;
       /** AI that prepares drafts and meeting points (STEP_ASSISTANT_PREP=on); absent = cards keep fixed outlines. */
       prep?: AssistantPrep;
       /** Metadata-only list of recent filenames owned by this user for Meeting Auto-Prep correlation. */
@@ -933,7 +1000,60 @@ export class ActiveAssistant {
     return Boolean(until && until > nowIso);
   }
 
+  /** Puts STeP's upcoming dates among the person's Workspace cards, so hide, snooze and expiry work as for any card. */
+  private async syncOrgDates(userId: string) {
+    if (!this.options.orgCalendar) return;
+    const upcoming = await this.options.orgCalendar.upcoming().catch(() => []);
+    const now = this.now();
+    const want = new Map(upcoming.map((d) => [findingId('org-date', d.date, d.title), d]));
+    const same = (a: StoredSuggestion, b: StoredSuggestion) =>
+      a.priority === b.priority && a.summary === b.summary && a.title === b.title;
+    const current = (await this.file.read(userId)).workspaceSuggestions.filter((s) => s.kind === 'org-date');
+    const fresh = [...want.values()].map((d) => buildOrgDateSuggestion(d, now));
+    if (
+      current.length === fresh.length &&
+      fresh.every((f) => current.some((c) => c.id === f.id && same(c, f)))
+    )
+      return;
+    await this.file.change(userId, (settings) => {
+      const before = new Set(settings.workspaceSuggestions.map((s) => s.id));
+      settings.workspaceSuggestions = [
+        ...settings.workspaceSuggestions.filter((s) => s.kind !== 'org-date'),
+        ...fresh.map((f) => {
+          const old = settings.workspaceSuggestions.find((s) => s.id === f.id);
+          return old ? { ...f, createdAt: old.createdAt } : f;
+        }),
+      ];
+      for (const f of fresh) if (!before.has(f.id)) bumpStat(settings.stats, now, 'org-date', 'shown');
+    });
+  }
+
+  /** The sender whose mail the person hid MUTE_OFFER_AFTER times lately, if not muted or declined already. */
+  private muteOffer(settings: Settings): ActiveAssistantState['muteOffer'] {
+    for (const [from, hides] of Object.entries(settings.senderHides)) {
+      if (hides.count < MUTE_OFFER_AFTER || settings.muteOffersDeclined.includes(from)) continue;
+      const normalized = normalizeMuteValue('sender', from);
+      if (settings.mutedRules.some((r) => r.type === 'sender' && r.value === normalized)) continue;
+      return { from, hides: hides.count };
+    }
+    return undefined;
+  }
+
+  /** "ไม่ต้อง" to the mute offer: this sender is not offered again. */
+  async declineMuteOffer(userId: string, email: string, from: string) {
+    await this.file.change(userId, (settings) => {
+      if (!settings.senderHides[from]) return;
+      delete settings.senderHides[from];
+      settings.muteOffersDeclined = [...settings.muteOffersDeclined.filter((f) => f !== from), from].slice(
+        -200,
+      );
+    });
+    this.options.audit({ actor: userId, action: 'assistant.mute-offer', outcome: 'declined' });
+    return this.state(userId, email);
+  }
+
   async state(userId: string, email: string): Promise<ActiveAssistantState> {
+    await this.syncOrgDates(userId);
     const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
     const available = Boolean(info);
     const enabled = Boolean(
@@ -997,7 +1117,7 @@ export class ActiveAssistant {
         mutedRules,
         followUps,
         lastCheck: null,
-        suggestions: visibleWorkspace.map(stripInternal),
+        suggestions: visibleWorkspace.map((item) => withCountdown(stripInternal(item), nowMs)),
       };
     }
 
@@ -1037,7 +1157,10 @@ export class ActiveAssistant {
       followUps,
       lastCheck: settings.lastCheck ?? null,
       brief: settings.brief ?? null,
-      suggestions: visible.map((item) => withPrepared(stripInternal(item), prepared?.get(item.id))),
+      ...(this.muteOffer(settings) ? { muteOffer: this.muteOffer(settings) } : {}),
+      suggestions: visible.map((item) =>
+        withCountdown(withPrepared(stripInternal(item), prepared?.get(item.id)), nowMs),
+      ),
     };
   }
 
@@ -1206,9 +1329,18 @@ export class ActiveAssistant {
     let dismissedKind: string | undefined;
     await this.file.change(userId, (settings) => {
       const kind = kindOf(settings, id);
+      const from = settings.suggestions.find((item) => item.id === id && item.kind === 'email-reply')?.meta
+        ?.from;
       if (this.dismissIn(settings, info, email, id, defaultUntil) && kind) {
         bumpStat(settings.stats, this.now(), kind, 'dismissed');
         dismissedKind = kind;
+        if (from) {
+          const hides = settings.senderHides[from];
+          settings.senderHides[from] = {
+            count: (hides?.count ?? 0) + 1,
+            last: new Date(this.now()).toISOString(),
+          };
+        }
       }
     });
     if (dismissedKind)
@@ -1955,6 +2087,7 @@ export class ActiveAssistant {
             from: item.meta?.from ?? '',
             subject: item.meta?.subject ?? item.title ?? '',
             body: mailBodies.get(item.id) ?? '',
+            ...(item.priority === 'high' ? { urgent: true } : {}),
           });
         else if (item.preparedPack)
           jobs.push({

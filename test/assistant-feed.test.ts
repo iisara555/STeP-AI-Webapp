@@ -84,6 +84,21 @@ test('headline names the first thing and how many more', () => {
   );
 });
 
+test('an all-day STeP date says วันนี้, not a clock time', () => {
+  const day = card('org', {
+    kind: 'org-date',
+    events: [
+      {
+        title: 'ปิดรับเบิก',
+        start: '2026-12-21T17:00:00.000Z',
+        end: '2026-12-22T17:00:00.000Z',
+        allDay: true,
+      },
+    ],
+  });
+  assert.equal(whenText(day, now), 'วันนี้');
+});
+
 test('a long first title is cut so the headline fits beside the mascot', () => {
   const long = 'เตรียมประชุม: พิจารณาร่าง TOR อาคารนวัตกรรมและแผนงบประมาณปี 2570';
   assert.equal(headline([card('a', { title: long })], now), 'เริ่มที่ เตรียมประชุม: พิจารณาร่าง TOR…');

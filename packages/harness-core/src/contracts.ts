@@ -212,6 +212,7 @@ export type ActiveAssistantAutomationId =
   | 'meeting-auto-prep'
   | 'ai-prep';
 export type ActiveAssistantSuggestionKind =
+  | 'org-date'
   | 'overlap'
   | 'invitation'
   | 'meeting-prep'
@@ -338,5 +339,7 @@ export type ActiveAssistantState = {
   followUps?: ActiveAssistantFollowUp[];
   lastCheck: { at: string; outcome: 'complete' | 'partial' | 'failed' } | null;
   brief?: ActiveAssistantBrief | null;
+  /** The person hid this sender's mail several times: offer to stop cards from them (once, until they answer). */
+  muteOffer?: { from: string; hides: number };
   suggestions: ActiveAssistantSuggestion[];
 };

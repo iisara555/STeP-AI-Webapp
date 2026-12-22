@@ -1215,6 +1215,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'cloud.adminAssistantStats':
             return request('GET', '/api/admin/assistant-stats');
+          case 'cloud.adminOrgCalendar':
+            return request('GET', '/api/admin/org-calendar');
+          case 'cloud.adminSaveOrgCalendar':
+            return request('PUT', '/api/admin/org-calendar', { dates: input.dates });
           case 'cloud.adminPolicy':
             return request('GET', '/api/admin/policy');
           case 'cloud.adminPolicy.save':
@@ -1330,6 +1334,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
               ...(typeof input.kind === 'string' ? { kind: input.kind } : {}),
             });
+          case 'assistant.declineMuteOffer':
+            return request('POST', '/api/assistant/mute-offer/decline', { from: String(input.from ?? '') });
           case 'assistant.unmute':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('DELETE', `/api/assistant/mutes/${input.id}`);

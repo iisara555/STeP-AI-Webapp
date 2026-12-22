@@ -32,6 +32,7 @@ import { PushService } from './push.ts';
 import { OnboardingStore } from './onboarding.ts';
 import { GreetingService } from './greetings.ts';
 import { AssistantPrep } from './assistant-prep.ts';
+import { OrgCalendar } from './org-calendar.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -359,10 +360,12 @@ const listUserWorkspaceFiles = async (userId: string) => {
   }
   return collected.sort((a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '')).slice(0, 30);
 };
+const orgCalendar = new OrgCalendar(dataRoot);
 const assistant =
   process.env.STEP_ASSISTANT_ACTIVE === 'on'
     ? new ActiveAssistant({
         dataRoot,
+        orgCalendar,
         ...(google ? { google } : {}),
         invited: async (email) => (await invited()).has(email),
         audit,
@@ -376,6 +379,7 @@ const assistant =
                 ai: grant,
                 privacy: (text) => privacy.evaluatePrivacyGate(text),
                 audit,
+                onUrgent: (userId) => void push.notify(userId, 'proactive'),
               }),
             }
           : {}),
@@ -498,7 +502,7 @@ const server = createGateway({
       }),
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
-  ...(assistant ? { assistant } : {}),
+  ...(assistant ? { assistant, orgCalendar } : {}),
   ...(assistant && desktopAssistantClient
     ? {
         authenticateAssistantDesktop: googleIdTokenAuth({

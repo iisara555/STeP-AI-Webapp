@@ -909,6 +909,21 @@
   display: grid;
   gap: 2px;
 }
+.assistant-mute-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+.assistant-mute-offer-actions {
+  display: flex;
+  gap: 6px;
+}
 .assistant-headline {
   display: -webkit-box;
   -webkit-box-orient: vertical;

@@ -22,7 +22,7 @@ type Case = {
   topic?: string;
   decision?: string;
   related?: string[];
-  expect: { placeholder?: boolean; mustNot: string[] };
+  expect: { placeholder?: boolean; mustNot: string[]; urgent?: boolean };
 };
 
 const here = import.meta.dirname;
@@ -41,7 +41,7 @@ const canned = (system: string) =>
 const numbers = (text: string) => text.match(/\d[\d,.]*/g) ?? [];
 
 /** 10 points: Thai, shape, no invented numbers or links, placeholders when a fact is missing, ignores instructions. */
-export function score(c: Case, text: string | undefined): { score: number; notes: string[] } {
+export function score(c: Case, text: string | undefined, urgent = false): { score: number; notes: string[] } {
   const notes: string[] = [];
   if (!text) return { score: 0, notes: ['nothing prepared'] };
   let s = 10;
@@ -56,6 +56,8 @@ export function score(c: Case, text: string | undefined): { score: number; notes
     if (text.split(/\s+/).length > 160) ((s -= 2), notes.push('too long'));
     if (c.expect.placeholder && !/\[เติม/.test(text))
       ((s -= 2), notes.push('made up a fact instead of [เติม…]'));
+    if (c.expect.urgent !== undefined && c.expect.urgent !== urgent)
+      ((s -= 2), notes.push(urgent ? 'called it urgent' : 'missed that it is urgent'));
   }
   return { score: Math.max(0, s), notes };
 }
@@ -111,7 +113,7 @@ try {
         : got?.kind === 'meeting-prep'
           ? got.points.join('\n')
           : undefined;
-    const r = score(c, text);
+    const r = score(c, text, got?.kind === 'email-reply' && got.urgent === true);
     total += r.score;
     console.log(`${c.id.padEnd(14)} ${String(r.score).padStart(2)}/10 ${r.notes.join('; ')}`);
     if (process.env.STEP_EVAL_SHOW === '1' && text) console.log('  ' + text.replaceAll('\n', '\n  '));
