@@ -42,8 +42,15 @@ export class ProfileStore {
       ...normalizeProfile(input),
       ...(isProfilePhoto(picture) ? { avatar_image: picture } : {}),
     };
-    // Names and the custom tone reach the AI prompt, so they follow the same credential checks as messages.
-    assertSafeText([profile.display_name, profile.assistant_name, profile.assistant_tone].join('\n'));
+    // Names and custom wording/dialect reach the AI prompt, so they follow the same credential checks as messages.
+    assertSafeText(
+      [
+        profile.display_name,
+        profile.assistant_name,
+        profile.assistant_tone,
+        profile.custom_language_style,
+      ].join('\n'),
+    );
     const updated_at = new Date(this.now()).toISOString();
     const file = this.path(userId);
     await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
@@ -75,5 +82,6 @@ export function runPreferences(profile: StoredProfile | null): AskInput['prefere
     chatLanguage: profile.chat_language,
     interactionStyle: profile.interaction_style,
     languageStyle: profile.language_style,
+    ...(profile.custom_language_style ? { customLanguageStyle: profile.custom_language_style } : {}),
   };
 }

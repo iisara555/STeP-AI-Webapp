@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-22 · เพิ่มสำเนียงภาษากำหนดเอง (เช่น ภาษาใต้ / อีสาน) ใช้คู่กับทุกสไตล์ได้
+
+- **เพิ่มตัวเลือก `language_style: 'custom'` + ช่อง `custom_language_style` (สูงสุด 200 ตัวอักษร)** ครบทุกชั้น: `packages/harness-core/src/contracts.ts`, `assistant-profile.ts`, `server/src/gateway/profiles.ts` (ตรวจ `assertSafeText` แบบเดียวกับ `assistant_tone`), `http.ts` (`SaveProfile`), `server/src/workspace/contract.ts`, `persona.ts`, `runtime-main.ts` (`PREFERENCE_KEYS`), `web/src/ProfileSettings.tsx`, `SetupWizard.tsx` และ `Chat.tsx`
+- **แยกการทำงานจาก `interactionStyle`:** ใช้สำเนียงที่กำหนดเอง (เช่น ภาษาใต้) ร่วมกับสไตล์ **Witty (คมคาย) / Ob-Oon (ชวนคิด) / เพื่อนร่วมงาน / มืออาชีพ / กระชับ / กำหนดเอง** ได้โดยไม่ถูกตัดทิ้ง พร้อมกำกับให้เอกสารทางการ (TOR/บันทึกข้อความ/หนังสือราชการ) ยังคงใช้ภาษาไทยมาตรฐาน
+- **ทดสอบ:** เพิ่มเทสต์ใน `test/profile.test.ts` และ `server/test/persona-and-learning.test.ts` (ข้อมูลสังเคราะห์เท่านั้น)
+
 ## 2026-12-22 · แก้ความแม่นยำของตัวเลขการใช้งาน, Timezone ไทย, และสถิติรายวันแบบถาวร
 
 - **รวมผู้ใช้ในรายงาน AI Proxy ตามอีเมลตัวพิมพ์เล็ก (`server/src/ai-proxy/proxy.ts`, `web/src/CloudUsage.tsx`):** แก้บั๊กผู้ใช้ที่เคยมีหลาย `userId` โดน `Map` ในแท็บ "การใช้จ่ายและโควตา" ทับเหลือแถวท้ายสุดที่ยอดน้อยที่สุด ตอนนี้ `report()` รวมยอดคำขอ ค่าใช้จ่าย token และฟีเจอร์ตาม `email.toLowerCase()` ก่อนส่งออก และนับ `departments[].people` จากจำนวนคนที่ไม่ซ้ำ (ฝั่ง UI รวมซ้ำแบบป้องกันด้วย)
