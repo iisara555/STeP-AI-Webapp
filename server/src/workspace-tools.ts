@@ -23,6 +23,7 @@ import {
   searchThisChat,
 } from '../../harness/desktop/electron/session-history.ts';
 import { sheetWorker } from '../../harness/desktop/electron/sheets.ts';
+import { discoverSkillResources } from '../../harness/desktop/electron/skill-resources.ts';
 import {
   enrichDelimitedAttachmentText,
   formatWorkbookForAttachment,
@@ -184,7 +185,7 @@ export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
 Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 {"tool":"reference","input":"document-id"}
 \`\`\` then stop and wait for <tool_results>. NEVER wrap tool requests in XML tags like <tool_use> or <tool_call>.
-- skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md or examples/...md reads one scoped file of that Skill).
+- skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md|examples/...md|templates/...md reads one scoped Markdown resource, or args.resources=[up to 4 paths] reads several in one call. Always use skill (not files) to read a Skill's references, templates, or examples).
 - reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading or args.sections=[headings] for sections, args.query=keyword/name/acronym searches STeP staff, teams and registered documents — use args.query directly instead of reading large directory files page by page, args.action=catalog with empty input lists documents).
 - files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. Pictures (.jpg, .jpeg, .png, .webp, such as a receipt photo) are read by the organization's picture reader: the result is the text it saw, an AI reading still to be checked against the original by a person. The privacy check applies.
 - search_files(input=search text, args.path=optional subfolder, args.limit=max hits): searches filenames and text files inside this Workspace.
@@ -663,6 +664,9 @@ export function workspaceToolsHost(
         : rawInput;
       switch (request.tool) {
         case 'skill': {
+          if (a.action === 'catalog' && (a.resource !== undefined || a.resources !== undefined))
+            throw new Error('INVALID_INPUT');
+          if (a.resource !== undefined && a.resources !== undefined) throw new Error('INVALID_INPUT');
           const catalog = ((await harness.catalog?.()) || []).filter(
             (entry: any) => entry.status === 'routed',
           );
@@ -681,14 +685,55 @@ export function workspaceToolsHost(
           if (blocked(contract) || contract?.skill !== target) throw new Error('AUTHORITY_REVIEW_REQUIRED');
           const meta = await harness.skillMetadata(target);
           if (!meta?.path || meta.path !== entry.path) throw new Error('CONTEXT_UNAVAILABLE');
-          if (a.resource !== undefined) {
+          const readSkillResource = async (resPath: unknown) => {
+            // Resources remain scoped to the routed Skill, never arbitrary harness files or executable scripts.
             if (
-              typeof a.resource !== 'string' ||
-              !/^(references|examples)\/[A-Za-z0-9][A-Za-z0-9_/-]*\.md$/.test(a.resource)
+              typeof resPath !== 'string' ||
+              resPath.includes('..') ||
+              resPath.includes('\\') ||
+              !/^(references|examples|templates)\/[A-Za-z0-9][A-Za-z0-9_./-]*\.md$/.test(resPath) ||
+              resPath.split('/').some((seg) => seg === '.' || seg === '..')
             )
               throw new Error('INVALID_SKILL_RESOURCE');
-            const base = resolve(harness.root, dirname(meta.path));
-            return { id: target, resource: a.resource, text: await harnessFile(a.resource, base) };
+            const base = await realpath(resolve(harness.root, dirname(meta.path)));
+            const full = resolve(base, resPath);
+            const actual = await realpath(full).catch(() => {
+              throw new Error('INVALID_SKILL_RESOURCE');
+            });
+            const within = relative(base, actual);
+            if (isAbsolute(within) || within.startsWith('..')) throw new Error('INVALID_SKILL_RESOURCE');
+            return harnessFile(resPath, base).catch((err) => {
+              if (
+                err instanceof Error &&
+                (err.message === 'INVALID_PATH' || err.message === 'FILE_NOT_FOUND')
+              )
+                throw new Error('INVALID_SKILL_RESOURCE');
+              throw err;
+            });
+          };
+          if (a.resources !== undefined) {
+            if (!Array.isArray(a.resources) || a.resources.length < 1 || a.resources.length > 4)
+              throw new Error('INVALID_INPUT');
+            const items = await Promise.all(
+              a.resources.map(async (item) => ({
+                resource: String(item),
+                text: await readSkillResource(item),
+              })),
+            );
+            return {
+              id: target,
+              resources: items,
+              route: contract,
+              text: items.map((item) => `## ${item.resource}\n${item.text}`).join('\n\n'),
+            };
+          }
+          if (a.resource !== undefined) {
+            return {
+              id: target,
+              resource: a.resource,
+              route: contract,
+              text: await readSkillResource(a.resource),
+            };
           }
           const paths = [
             meta.path,
@@ -696,9 +741,20 @@ export function workspaceToolsHost(
               .map((ref: any) => (typeof ref === 'string' ? ref : ref.path))
               .filter(Boolean),
           ];
+          const resCatalog = await discoverSkillResources(harness.root, meta.path).catch(() => ({
+            templates: [],
+            examples: [],
+            references: [],
+          }));
           return {
             id: target,
-            text: (await Promise.all(paths.map((path: string) => harnessFile(path)))).join('\n\n'),
+            route: contract,
+            text: (await Promise.all(paths.map((path: string) => knowledgeFile(path)))).join('\n\n'),
+            availableResources: {
+              templates: resCatalog.templates.map((item) => item.path),
+              examples: resCatalog.examples.map((item) => item.path),
+              references: resCatalog.references.map((item) => item.path),
+            },
           };
         }
         case 'reference': {

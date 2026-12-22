@@ -296,6 +296,53 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     await assert.rejects(() => run('skill', 'no-such-skill'), /SKILL_NOT_ROUTED/);
     const skills: any = await run('skill', '', { action: 'catalog' });
     assert.ok(skills.entries.length > 0);
+    // Batch skill resource loading (args.resources) and templates/*.md match Desktop's skill-resource manifest.
+    const fullUnderdog: any = await run('skill', 'underdog-creative-ops');
+    assert.ok(fullUnderdog.availableResources?.references?.includes('references/underdog-brand-and-team.md'));
+    assert.ok(fullUnderdog.availableResources?.templates?.includes('templates/handoff-brief-template.md'));
+    const singleTemplate: any = await run('skill', 'underdog-creative-ops', {
+      resource: 'templates/handoff-brief-template.md',
+    });
+    assert.equal(singleTemplate.resource, 'templates/handoff-brief-template.md');
+    assert.ok(singleTemplate.text.length > 100);
+    const batch: any = await run('skill', 'underdog-creative-ops', {
+      resources: ['references/underdog-brand-and-team.md', 'templates/handoff-brief-template.md'],
+    });
+    assert.equal(batch.resources.length, 2);
+    assert.ok(batch.text.includes('## references/underdog-brand-and-team.md'));
+    assert.ok(batch.text.includes('## templates/handoff-brief-template.md'));
+    await assert.rejects(
+      () => run('skill', 'underdog-creative-ops', { resource: 'scripts/audit_output.py' }),
+      /INVALID_SKILL_RESOURCE/,
+    );
+    await assert.rejects(
+      () => run('skill', 'underdog-creative-ops', { resource: 'references/../SKILL.md' }),
+      /INVALID_SKILL_RESOURCE/,
+    );
+    await assert.rejects(
+      () => run('skill', 'underdog-creative-ops', { resource: 'references/./underdog-brand-and-team.md' }),
+      /INVALID_SKILL_RESOURCE/,
+    );
+    await assert.rejects(
+      () =>
+        run('skill', 'underdog-creative-ops', {
+          resource: 'templates/handoff-brief-template.md',
+          resources: ['references/underdog-brand-and-team.md'],
+        }),
+      /INVALID_INPUT/,
+    );
+    await assert.rejects(
+      () => run('skill', '', { action: 'catalog', resources: ['references/underdog-brand-and-team.md'] }),
+      /INVALID_INPUT/,
+    );
+    await assert.rejects(
+      () =>
+        run('skill', 'underdog-creative-ops', {
+          resources: ['a', 'b', 'c', 'd', 'e'],
+        }),
+      /INVALID_INPUT/,
+    );
+    await assert.rejects(() => run('skill', 'underdog-creative-ops', { resources: [] }), /INVALID_INPUT/);
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });

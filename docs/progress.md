@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · แก้ตัวโหลดไฟล์ประกอบ `skill` บน Webapp ให้รองรับ `args.resources` และ `templates/*.md` เหมือน Desktop
+
+- **แก้ `case 'skill'` และคำอธิบาย tool ใน `server/src/workspace-tools.ts`:** รองรับ `args.resources` (1–4 ไฟล์ต่อครั้ง) ตรงกับ `<skill_resource_manifest>`, เปิดให้อ่าน `templates/*.md` และชื่อไฟล์ที่มีจุด `.` (เช่น `v4.3.md`) พร้อมยังคงบล็อก `..`, `\`, symlink/hardlink และ `scripts/*` (โยน `INVALID_SKILL_RESOURCE`), ใช้ `knowledgeFile` สำหรับ mandatory references ใต้ `docs/knowledge/`, และคืน `availableResources` ตอนเรียก `skill(input="<id>")` แบบไม่ระบุไฟล์ย่อย แก้ปัญหาที่ 34/47 Skill บนเว็บ (รวม `underdog-creative-ops`) โหลดไฟล์ประกอบไม่ได้หรือได้ `SKILL.md` ซ้ำ
+- **ปรับข้อความใน `WORKSPACE_INSTRUCTIONS`:** แจ้งชัดให้ใช้ tool `skill` (ไม่ใช่ `files`) สำหรับไฟล์ใน `references/`, `templates/`, `examples/` และรองรับ `args.resources`
+- **ทดสอบ:** เพิ่ม unit tests ใน `server/test/workspace-tools.test.ts` ครอบคลุม `availableResources`, `args.resource` ของ `templates/*.md`, `args.resources` แบบ batch, การบล็อก `scripts/audit_output.py`, path traversal และ invalid input (ข้อมูลสังเคราะห์ ไม่เรียก AI จริง)
+- **ข้อจำกัดที่ยังคงอยู่ (ต้องแก้ใน Harness PR):** รายการ `BANNED_AI_PHRASES` สำหรับ Gate 5 ของ `underdog-creative-ops` ยังอ้าง `scripts/audit_output.py` และ `skillReview` บน `step-chat` (`compatible`) ยังปิดอยู่จนกว่าจะผ่าน `eval:review` ใน Harness
+
 ## 2026-12-22 · ปรับปรุงการอัดเสียง AI Note บนมือถือ (กันจอดับ, ย่อไปใช้แชต, กู้คืนเสียงอัตโนมัติ)
 
 - **Screen Wake Lock + Media Session + Wall-Clock Timer (`web/src/NoteRecorder.tsx`, `web/src/voice-draft-store.ts`):** ขอ `navigator.wakeLock.request('screen')` ขณะอัดเสียง (และขอใหม่เมื่อกลับเข้าหน้าจอ) พร้อมปล่อยเมื่อพัก/หยุด, ลงทะเบียน `MediaSession` metadata และปุ่มควบคุมพัก/เล่น/หยุดสำหรับ Android Chrome, และเปลี่ยนตัวจับเวลาจาก `setInterval` แบบบวกทีละ 1 เป็นการคำนวณจากเวลาจริง (`Date.now()`) ไม่คลาดเคลื่อนเมื่อสลับแอป
