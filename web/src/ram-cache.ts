@@ -102,3 +102,51 @@ export function createChatViewCache<TSessionRead = unknown>(): ChatViewCache<TSe
     },
   };
 }
+
+/** Pictures and PDFs this tab already holds (just sent, or opened before), least recently used dropped first. RAM only. */
+export class FileCache {
+  private readonly files = new Map<string, Blob>();
+  private bytes = 0;
+  private readonly maxBytes: number;
+
+  constructor(maxBytes = 48_000_000) {
+    this.maxBytes = maxBytes;
+  }
+
+  get(key: string): Blob | undefined {
+    const file = this.files.get(key);
+    if (!file) return undefined;
+    this.files.delete(key);
+    this.files.set(key, file);
+    return file;
+  }
+
+  set(key: string, file: Blob): void {
+    this.delete(key);
+    if (file.size > this.maxBytes) return;
+    this.files.set(key, file);
+    this.bytes += file.size;
+    for (const oldest of this.files.keys()) {
+      if (this.bytes <= this.maxBytes) break;
+      this.delete(oldest);
+    }
+  }
+
+  /** Forgets a file whose stored size has changed: another one now has its name. */
+  verify(key: string, bytes: number): void {
+    const file = this.files.get(key);
+    if (file && file.size !== bytes) this.delete(key);
+  }
+
+  delete(key: string): void {
+    const file = this.files.get(key);
+    if (!file) return;
+    this.files.delete(key);
+    this.bytes -= file.size;
+  }
+
+  clear(): void {
+    this.files.clear();
+    this.bytes = 0;
+  }
+}

@@ -449,6 +449,41 @@ test('Settings saves the person’s profile, which the chat then says it will us
   });
 });
 
+test('a picture or PDF already sent or opened is not fetched again, until it is deleted or the person signs out', async () => {
+  await withGateway(async ({ baseUrl }) => {
+    let downloads = 0;
+    const host = gatewayHost({
+      baseUrl,
+      clientId: 'synthetic',
+      credential: () => 'alice',
+      fetch: (input, init) => {
+        if ((init?.method ?? 'GET') === 'GET' && /\/files\/[^/]+$/.test(String(input))) downloads++;
+        return fetch(input, init);
+      },
+    });
+    const bytes = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
+    const picture = new File([bytes], 'งาน.png', { type: 'image/png' });
+    // Two files of a person's first message share one home Workspace.
+    const [saved, note] = await Promise.all([
+      uploadFile(host, CLOUD_TENANT, null, 'private', picture),
+      uploadFile(host, CLOUD_TENANT, null, 'private', new File(['ก'], 'งาน.md')),
+    ]);
+    assert.equal(saved.id.split('/')[0], note.id.split('/')[0]);
+    assert.deepEqual(new Uint8Array(await (await host.download(saved.object_path!)).arrayBuffer()), bytes);
+    assert.equal(downloads, 0, 'the copy just sent is used');
+    await host.download(note.object_path!);
+    await host.download(note.object_path!);
+    assert.equal(downloads, 2, 'a text file can be edited in place, so it is always read again');
+
+    await host.signOut();
+    await Promise.all([host.download(saved.object_path!), host.download(saved.object_path!)]);
+    await host.download(saved.object_path!);
+    assert.equal(downloads, 3, 'nothing is kept over a sign-out; then one read serves all');
+    await host.call('document.delete', { id: saved.id });
+    await assert.rejects(() => host.download(saved.object_path!), { code: 'FILE_NOT_FOUND' });
+  });
+});
+
 test('the Documents page keeps files in the home Workspace: upload, list, download and delete', async () => {
   await withGateway(async ({ host: make }) => {
     const host = make();

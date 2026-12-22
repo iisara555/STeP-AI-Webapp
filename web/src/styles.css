@@ -1980,6 +1980,16 @@ summary {
   object-fit: cover;
   flex-shrink: 0;
 }
+.composer-files .uploading progress {
+  width: 56px;
+  height: 4px;
+  accent-color: var(--accent);
+}
+.composer-files .uploading small {
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .user-message-images {
   display: flex;
   flex-wrap: wrap;
@@ -3351,15 +3361,10 @@ summary {
 }
 .workspace-image-card {
   margin: var(--space-3) 0;
-  padding: var(--space-2-5, 10px);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg, 12px);
-  background: var(--paper);
   max-width: min(460px, 100%);
 }
 .workspace-image-card.compact {
   margin: 0;
-  padding: var(--space-2);
   max-width: min(260px, 100%);
 }
 .workspace-image-trigger {
@@ -3368,7 +3373,7 @@ summary {
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: zoom-in;
   border-radius: var(--radius-md, 8px);
 }
 .workspace-image-trigger:hover img {
@@ -3386,22 +3391,10 @@ summary {
 }
 .workspace-image-loading {
   padding: var(--space-6);
+  border-radius: var(--radius-md, 8px);
+  background: var(--paper);
   display: flex;
   justify-content: center;
-}
-.workspace-image-card figcaption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-top: var(--space-2);
-}
-.workspace-image-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-wrap: wrap;
 }
 .image-lightbox-img {
   display: block;
