@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · ปรับปรุงการอัดเสียง AI Note บนมือถือ (กันจอดับ, ย่อไปใช้แชต, กู้คืนเสียงอัตโนมัติ)
+
+- **Screen Wake Lock + Media Session + Wall-Clock Timer (`web/src/NoteRecorder.tsx`, `web/src/voice-draft-store.ts`):** ขอ `navigator.wakeLock.request('screen')` ขณะอัดเสียง (และขอใหม่เมื่อกลับเข้าหน้าจอ) พร้อมปล่อยเมื่อพัก/หยุด, ลงทะเบียน `MediaSession` metadata และปุ่มควบคุมพัก/เล่น/หยุดสำหรับ Android Chrome, และเปลี่ยนตัวจับเวลาจาก `setInterval` แบบบวกทีละ 1 เป็นการคำนวณจากเวลาจริง (`Date.now()`) ไม่คลาดเคลื่อนเมื่อสลับแอป
+- **สำรองเสียงอัตโนมัติลง IndexedDB + ดักจับไมค์หลุด (`web/src/voice-draft-store.ts`, `web/src/NoteRecorder.tsx`):** สำรอง audio chunks เก็บไว้เฉพาะในเครื่องทุก 3 วินาที และเมื่อ `visibilitychange`/`pagehide` เพื่อไม่ให้เสียงหายหากระบบมือถือปิดแท็บในพื้นหลัง พร้อมการ์ด "พบเสียงที่อัดค้างไว้" ให้กดกู้คืนและถอดเสียงหรือทิ้งได้ และดัก `track.addEventListener('ended')` ให้เก็บเสียงส่วนที่อัดไว้ทันทีถ้าระบบมือถือตัดไมค์
+- **ย่อหน้า AI Note ไปใช้แชตต่อได้โดยไม่อัดเสียงขาด (`web/src/components.tsx`, `web/src/MobileNotes.tsx`, `web/src/Chat.tsx`, `web/src/mobile-notes.css`):** เพิ่ม prop `open` ใน `Modal` และปุ่ม "ย่อไปใช้แชตต่อ (อัดเสียงค้างไว้)" พร้อมแถบ `.note-mini-bar` แสดงสถานะและเวลารันสดเหนือแถบเมนูมือถือให้กดเปิดกลับได้ทันที และระบุคำแนะนำชัดเจนเรื่องข้อจำกัดของเบราว์เซอร์/OS เมื่อต้องล็อกจอนาน
+- **ทดสอบ:** เพิ่ม `test/voice-recorder.test.ts` และ `test/e2e/mobile-voice-note.spec.ts` (ข้อมูลสังเคราะห์ ไม่เรียก AI จริง)
+
 ## 2026-12-22 · ผู้ดูแลออก/อัปเดต Skill องค์กรเผยแพร่จากเว็บได้ทันที
 
 - **ระบบจัดเก็บรุ่น Skill แบบ overlay (`server/src/gateway/skill-publisher.ts`, `server/src/gateway/skills.ts`, `server/src/gateway/main.ts`):** เพิ่ม `SkillPublisher` เก็บเป็นรุ่นเลขถัดไปแบบแก้ทับไม่ได้ใต้ `<dataRoot>/skills-org/versions/<n>/` พร้อม `current.json` ที่รวมเข้ากับ `skillLibrary` แบบ hot reload ทันทีโดยไม่ต้อง deploy หรือรีสตาร์ตเซิร์ฟเวอร์ และไม่แตะต้อง submodule `harness`; กันการใช้ prefix `personal-`, รองรับสร้างใหม่ แก้ไขทับ Skill เดิม เลิกใช้ และย้อนรุ่น (rollback)
