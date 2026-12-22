@@ -335,9 +335,10 @@ test(
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
     await assistant.getByRole('button', { name: 'ตรวจตอนนี้เลย' }).click();
     await expect(assistant.getByText(/สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ/)).toBeHidden();
-    await expect(assistant.getByText('ดูร่างที่เตรียมไว้')).toBeHidden();
-    await assistant.locator('.assistant-follow > summary').click();
-    await expect(assistant.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
+    // Cards sit in one feed (no collapsed group): the invitation's prepared draft is one tap away.
+    const invite = assistant.locator('.assistant-card', { hasText: 'ประชุมสังเคราะห์' });
+    await expect(invite.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
+    await expect(invite.getByRole('button')).toHaveCount(2);
     const local = assistant.getByRole('region', { name: 'ต่อจากงานของคุณ' });
     await expect(local.getByRole('button', { name: 'เปิดงานเดิม' })).toHaveCount(0);
     await local.locator('.inbox-group > summary').click();
@@ -378,7 +379,8 @@ test(
     await plan.getByRole('button', { name: 'ปิดสรุปนัด' }).click();
     await expect(plan.getByText('นำผังห้องและรายชื่อทีมมาด้วย')).toHaveCount(0);
 
-    await assistant.getByRole('button', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
+    await invite.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }).click();
+    await assistant.getByRole('menuitem', { name: 'ร่างคำขอให้ช่วยต่อ' }).click();
     await expect(composer).toHaveValue(/^ร่างเดิม[\s\S]*ประชุมสังเคราะห์/);
     expect(modelRequests).toBe(0);
 
@@ -416,8 +418,8 @@ test(
     expect(putPayloads.some((p: any) => p.automations?.['gmail-triage'] === false)).toBe(true);
 
     await assistant.getByRole('button', { name: /กล่องงาน/ }).click();
-    await assistant.locator('.assistant-follow > summary').click();
-    await assistant.getByRole('button', { name: 'ซ่อน' }).click();
+    await invite.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }).click();
+    await assistant.getByRole('menuitem', { name: 'ซ่อน' }).click();
     await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
     await assistant.getByRole('button', { name: 'งานอัตโนมัติ' }).click();
     await assistant.getByRole('button', { name: 'พักการตรวจ' }).click();

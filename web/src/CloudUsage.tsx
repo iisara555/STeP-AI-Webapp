@@ -1101,6 +1101,58 @@ function UsageByFeature({
   );
 }
 
+type AssistantUsage = {
+  days: number;
+  people: number;
+  kinds: { kind: string; shown: number; acted: number; dismissed: number; snoozed: number; muted: number }[];
+};
+const ASSISTANT_KIND_NAMES: Record<string, string> = {
+  overlap: 'นัดซ้อนกัน',
+  invitation: 'คำเชิญรอตอบ',
+  'meeting-prep': 'เตรียมประชุม',
+  'email-reply': 'อีเมลรอตอบ',
+  'task-due': 'งานใกล้กำหนด',
+  'meeting-transcript': 'ถอดเสียงเสร็จ',
+  'receipt-review': 'ใบเสร็จต้องตรวจ',
+  'followup-due': 'ครบกำหนดติดตาม',
+};
+
+/** Which "ผู้ช่วยของฉัน" cards people use and which they hide: counts per kind, no one's cards. */
+function AssistantUsageStats({ host }: { host: Host }) {
+  const [usage, setUsage] = useState<AssistantUsage | null>();
+  useEffect(() => {
+    host
+      .call<AssistantUsage>('cloud.adminAssistantStats')
+      .then(setUsage)
+      .catch(() => setUsage(null));
+  }, [host]);
+  if (!usage || !usage.kinds.some((k) => k.shown > 0)) return null;
+  const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+  return (
+    <>
+      <h3>ผู้ช่วย: การ์ดที่ถูกใช้</h3>
+      <p className="muted small">
+        {usage.days} วันล่าสุด · {number(usage.people)} คน · นับเป็นจำนวนเท่านั้น ไม่เห็นเนื้อหาการ์ดของใคร
+      </p>
+      <ul className="usage-feature-list">
+        {usage.kinds
+          .filter((k) => k.shown > 0)
+          .map((k) => (
+            <li key={k.kind}>
+              <span className="usage-feature-name">{ASSISTANT_KIND_NAMES[k.kind] ?? k.kind}</span>
+              <Bar used={k.acted} limit={k.shown} />
+              <span className="usage-feature-figures">
+                เห็น {number(k.shown)} · กดใช้ {pct(k.acted, k.shown)}% · ซ่อน {pct(k.dismissed, k.shown)}% ·
+                เลื่อน {number(k.snoozed)}
+                {k.muted ? ` · งดเตือน ${number(k.muted)}` : ''}
+              </span>
+            </li>
+          ))}
+      </ul>
+    </>
+  );
+}
+
 type AdminPolicyState = {
   editable: boolean;
   tools: { webBrowser: boolean; googleWrite: boolean; receiptVision: boolean };
@@ -2163,7 +2215,12 @@ export function CloudAdmin({
           )}
         </>
       )}
-      {section === 'usage' && <AdminUsageAndQuotas host={host} onError={onError} />}
+      {section === 'usage' && (
+        <>
+          <AdminUsageAndQuotas host={host} onError={onError} />
+          <AssistantUsageStats host={host} />
+        </>
+      )}
       {section === 'ai' && (
         <>
           <OpenRouterSettings host={host} />

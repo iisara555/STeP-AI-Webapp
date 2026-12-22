@@ -19,6 +19,14 @@ import type { GoogleService } from './google.ts';
 import { codeOf, GatewayError } from './runs.ts';
 import { invitation } from './invitation.ts';
 import { UserJsonFile } from './user-json.ts';
+import {
+  AssistantStatsSchema,
+  bumpStat,
+  pruneStats,
+  summarizeStats,
+  unbumpStat,
+  type AssistantStatsSummary,
+} from './assistant-stats.ts';
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
@@ -167,6 +175,8 @@ export const MuteRuleInputSchema = z.strictObject({
   type: z.enum(['sender', 'topic']),
   value: z.string().min(2).max(160),
   label: z.string().min(1).max(160).optional(),
+  /** The kind of card the mute came from, for the anonymous usage counters only. */
+  kind: SuggestionKindEnum.optional(),
 });
 export const FollowUpInputSchema = z.strictObject({
   title: z.string().min(1).max(160),
@@ -208,6 +218,7 @@ const Settings = z.object({
   followUps: z.array(FollowUp).default([]),
   dismissed: z.record(z.string(), z.iso.datetime()).default({}),
   snoozed: z.record(z.string(), z.iso.datetime()).default({}),
+  stats: AssistantStatsSchema.default({}),
 });
 type Settings = z.infer<typeof Settings>;
 type Consent = NonNullable<Settings['consent']>;
@@ -379,6 +390,7 @@ function hasStaleSettings(settings: Settings, nowMs: number): boolean {
   if (pruneBrief(settings.brief, settings.meetingIds, nowMs).changed) return true;
   if (Object.values(settings.dismissed).some((until) => until <= nowIso)) return true;
   if (Object.values(settings.snoozed).some((until) => until <= nowIso)) return true;
+  if (pruneStats(structuredClone(settings.stats), nowMs)) return true;
   return false;
 }
 
@@ -432,8 +444,18 @@ function pruneSettings(settings: Settings, nowMs: number): boolean {
       changed = true;
     }
   }
+  if (pruneStats(settings.stats, nowMs)) changed = true;
 
   return changed;
+}
+
+/** The kind of a card the person acted on, wherever it is kept (Google, Workspace event or a due follow-up). */
+function kindOf(settings: Settings, id: string): StoredSuggestion['kind'] | undefined {
+  if (settings.followUps.some((item) => item.id === id)) return 'followup-due';
+  return (
+    settings.workspaceSuggestions.find((item) => item.id === id)?.kind ??
+    settings.suggestions.find((item) => item.id === id)?.kind
+  );
 }
 
 const stripInternal = ({ expiresAt: _expiresAt, ...rest }: StoredSuggestion): ActiveAssistantSuggestion =>
@@ -1035,6 +1057,8 @@ export class ActiveAssistant {
       const toggles = this.resolvedAutomations(settings);
       if (!toggles['workspace-events']) return;
       const next = buildWorkspaceSuggestion(event, now);
+      if (!settings.workspaceSuggestions.some((item) => item.id === next.id))
+        bumpStat(settings.stats, now, next.kind, 'shown');
       delete settings.dismissed[next.id];
       delete settings.snoozed[next.id];
       const kept = settings.workspaceSuggestions.filter(
@@ -1130,30 +1154,91 @@ export class ActiveAssistant {
   async dismiss(userId: string, email: string, id: string) {
     const info = await this.grantInfo(userId, email);
     const defaultUntil = new Date(this.now() + 2 * DAY).toISOString();
+    let dismissedKind: string | undefined;
     await this.file.change(userId, (settings) => {
-      const followUp = settings.followUps.find((item) => item.id === id);
-      if (followUp) {
-        settings.followUps = settings.followUps.filter((item) => item.id !== id);
-        delete settings.snoozed[id];
-        delete settings.dismissed[id];
-        return;
-      }
-      const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
-      if (wsSuggestion) {
-        settings.dismissed[id] = wsSuggestion.expiresAt ?? defaultUntil;
-        delete settings.snoozed[id];
-        return;
-      }
-      if (!info || settings.consent?.grant !== info.grant || settings.consent.email !== email) return;
-      const suggestion = settings.suggestions.find((item) => item.id === id);
-      if (suggestion) {
-        settings.dismissed[id] =
-          suggestion.expiresAt ??
-          (suggestion.events.length ? suggestion.events.map((event) => event.end).sort()[0] : defaultUntil);
-        delete settings.snoozed[id];
+      const kind = kindOf(settings, id);
+      if (this.dismissIn(settings, info, email, id, defaultUntil) && kind) {
+        bumpStat(settings.stats, this.now(), kind, 'dismissed');
+        dismissedKind = kind;
       }
     });
+    if (dismissedKind)
+      this.options.audit({ actor: userId, action: 'assistant.dismiss', outcome: dismissedKind });
     return this.state(userId, email);
+  }
+
+  /** Hides one card; true when something was hidden. A follow-up is finished instead (it has nothing to come back to). */
+  private dismissIn(
+    settings: Settings,
+    info: { grant: string } | undefined,
+    email: string,
+    id: string,
+    defaultUntil: string,
+  ): boolean {
+    const followUp = settings.followUps.find((item) => item.id === id);
+    if (followUp) {
+      settings.followUps = settings.followUps.filter((item) => item.id !== id);
+      delete settings.snoozed[id];
+      delete settings.dismissed[id];
+      return true;
+    }
+    const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
+    if (wsSuggestion) {
+      settings.dismissed[id] = wsSuggestion.expiresAt ?? defaultUntil;
+      delete settings.snoozed[id];
+      return true;
+    }
+    if (!info || settings.consent?.grant !== info.grant || settings.consent.email !== email) return false;
+    const suggestion = settings.suggestions.find((item) => item.id === id);
+    if (!suggestion) return false;
+    settings.dismissed[id] =
+      suggestion.expiresAt ??
+      (suggestion.events.length ? suggestion.events.map((event) => event.end).sort()[0] : defaultUntil);
+    delete settings.snoozed[id];
+    return true;
+  }
+
+  /** The person pressed a card's main button: counted for the usage numbers, nothing else changes. */
+  async act(userId: string, email: string, id: string) {
+    let kind: string | undefined;
+    await this.file.change(userId, (settings) => {
+      kind = kindOf(settings, id);
+      if (kind) bumpStat(settings.stats, this.now(), kind, 'acted');
+    });
+    if (kind) this.options.audit({ actor: userId, action: 'assistant.act', outcome: kind });
+    return this.state(userId, email);
+  }
+
+  /** Undo of a hide or a snooze from the card's short "ย้อนกลับ" notice. A finished follow-up stays finished. */
+  async restore(userId: string, email: string, id: string) {
+    let restored = false;
+    await this.file.change(userId, (settings) => {
+      const kind = kindOf(settings, id);
+      if (!kind) return;
+      if (settings.dismissed[id]) {
+        delete settings.dismissed[id];
+        unbumpStat(settings.stats, this.now(), kind, 'dismissed');
+        restored = true;
+      }
+      if (settings.snoozed[id]) {
+        delete settings.snoozed[id];
+        unbumpStat(settings.stats, this.now(), kind, 'snoozed');
+        restored = true;
+      }
+    });
+    if (restored) this.options.audit({ actor: userId, action: 'assistant.restore', outcome: 'restored' });
+    return this.state(userId, email);
+  }
+
+  /** Anonymous totals per card kind for the administrator page. Reads counters only, never cards. */
+  async usageStats(days = 7): Promise<AssistantStatsSummary> {
+    const users = await this.file.users();
+    const all = [];
+    for (const userId of users) {
+      const settings = await this.file.read(userId).catch(() => undefined);
+      if (settings) all.push(settings.stats);
+    }
+    return summarizeStats(all, this.now(), days);
   }
 
   async snooze(userId: string, email: string, id: string, preset: ActiveAssistantSnoozePreset = '15m') {
@@ -1162,24 +1247,25 @@ export class ActiveAssistant {
     const until = snoozeUntilIso(now, preset);
     let found = false;
     await this.file.change(userId, (settings) => {
-      const followUp = settings.followUps.find((item) => item.id === id);
-      if (followUp) {
+      const kind = kindOf(settings, id);
+      const hide = () => {
         settings.snoozed[id] = until;
         found = true;
+        if (kind) bumpStat(settings.stats, now, kind, 'snoozed');
+      };
+      const followUp = settings.followUps.find((item) => item.id === id);
+      if (followUp) {
+        hide();
         return;
       }
       const wsSuggestion = settings.workspaceSuggestions.find((item) => item.id === id);
       if (wsSuggestion) {
-        settings.snoozed[id] = until;
-        found = true;
+        hide();
         return;
       }
       if (!info || settings.consent?.grant !== info.grant || settings.consent.email !== email) return;
       const suggestion = settings.suggestions.find((item) => item.id === id);
-      if (suggestion) {
-        settings.snoozed[id] = until;
-        found = true;
-      }
+      if (suggestion) hide();
     });
     if (found) {
       this.options.audit({
@@ -1194,7 +1280,7 @@ export class ActiveAssistant {
   async addMuteRule(
     userId: string,
     email: string,
-    input: { type: 'sender' | 'topic'; value: string; label?: string },
+    input: { type: 'sender' | 'topic'; value: string; label?: string; kind?: ActiveAssistantSuggestionKind },
   ) {
     const normalized = normalizeMuteValue(input.type, input.value);
     if (normalized.length < 2) throw new GatewayError('INVALID_INPUT');
@@ -1207,6 +1293,7 @@ export class ActiveAssistant {
         0,
         MAX_MUTE_RULES,
       );
+      if (input.kind) bumpStat(settings.stats, this.now(), input.kind, 'muted');
     });
     this.options.audit({
       actor: userId,
@@ -1790,6 +1877,9 @@ export class ActiveAssistant {
             !previousIds.has(s.id) &&
             !(settings.dismissed[s.id] > timeMin),
         );
+        for (const s of boundedSuggestions) {
+          if (!previousIds.has(s.id) && !expired(s, timeMin)) bumpStat(settings.stats, now, s.kind, 'shown');
+        }
         settings.suggestions = boundedSuggestions;
         settings.brief = nextBrief;
         settings.meetingIds = nextBrief ? mergedMeetingIds : undefined;

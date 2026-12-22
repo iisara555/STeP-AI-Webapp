@@ -17,6 +17,7 @@ import {
   useActiveAssistant,
   useMascotActivityMood,
 } from './ActiveAssistant.tsx';
+import { needsYou } from './assistant-feed.ts';
 import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
 import { useStaffGuide } from './staff-guide.tsx';
 import { useRunElapsed } from './run-clock.ts';
@@ -714,13 +715,8 @@ export function App() {
     if (!signedIn || !data) return;
     return prefetchCommonPages();
   }, [signedIn, data]);
-  const assistantCount = assistant.state
-    ? assistant.state.inQuietHours
-      ? 0
-      : assistant.state.enabled
-        ? assistant.state.suggestions.length
-        : assistant.state.suggestions.filter((s) => s.source === 'workspace').length
-    : 0;
+  // Only what needs the person now (urgent or prepared for review), so the number means "open me".
+  const assistantCount = needsYou(assistant.state);
   const mascotActivity = useMascotActivityMood({
     assistantState: assistant.state,
     assistantBusy: assistant.busy,
@@ -1358,6 +1354,7 @@ export function App() {
             busy={assistant.busy}
             activity={mascotActivity}
             update={assistant.update}
+            act={assistant.act}
             onRun={(prompt, title) => {
               setAssistantOpen(false);
               changePage('chat');

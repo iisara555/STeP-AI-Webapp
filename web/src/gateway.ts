@@ -1213,6 +1213,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             const qs = params.toString();
             return request('GET', `/api/admin/usage${qs ? `?${qs}` : ''}`);
           }
+          case 'cloud.adminAssistantStats':
+            return request('GET', '/api/admin/assistant-stats');
           case 'cloud.adminPolicy':
             return request('GET', '/api/admin/policy');
           case 'cloud.adminPolicy.save':
@@ -1310,6 +1312,12 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.dismiss':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/dismiss`);
+          case 'assistant.act':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/act`);
+          case 'assistant.restore':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/restore`);
           case 'assistant.snooze':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/snooze`, {
@@ -1320,6 +1328,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               type: input.type === 'sender' ? 'sender' : 'topic',
               value: String(input.value ?? ''),
               ...(typeof input.label === 'string' && input.label ? { label: input.label } : {}),
+              ...(typeof input.kind === 'string' ? { kind: input.kind } : {}),
             });
           case 'assistant.unmute':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
