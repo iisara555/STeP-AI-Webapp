@@ -10,6 +10,14 @@
 - **ข้อจำกัดที่ยังอยู่:** Skill ใหม่ที่มีเฉพาะบนเว็บยังต้องให้คนเลือกเอง AI ไม่เลือกให้; หน้าร่างเอกสารและผู้ช่วยเบิกจ่ายที่ผูกกับ Skill ตายตัวยังทำงานต่อแม้ Skill นั้นถูกเลิกใช้; engine ไม่มีช่องรับข้อความ Skill จากภายนอก จึงครอบตัวอ่านไฟล์ของ `WorkService` ไว้ใน `server/src/engine.ts` ถ้า Harness เปลี่ยนชื่อ runtime จะไม่เริ่มและ `test:engine` จะแดง
 - **ทดสอบ:** เพิ่มเทสต์ใน `server/test/workspace-engine.test.ts`, `server/test/skill-publisher.test.ts`, `server/test/workspace-tools.test.ts`, `server/test/persona-and-learning.test.ts`, `test/voice-recorder.test.ts` และ `test/e2e/mobile-voice-note.spec.ts` (ข้อมูลสังเคราะห์ ไม่เรียก AI จริง)
 
+## 2026-12-22 · แนบ PDF และรูปในแชตให้เร็วขึ้น และรูปในแชตเหลือแค่รูป
+
+- **สาเหตุหลักอยู่ที่เส้นทางเน็ต:** วัดจากเครื่องในสำนักงาน 2026-12-22 ไป :10000 ผ่าน public address (Tailscale Funnel) ได้ 28–48 KB/s ขาลง ราว 26 KB/s ขาขึ้น และ TLS ราว 9 วินาที ส่วนผ่าน tailnet โดยตรงได้ 3–6 MB/s รูป 3 MB จึงใช้ราว 2 นาทีและชนเพดานเวลาเดิม 120 วินาที โค้ดรอบนี้ลดข้อมูลที่ต้องส่ง แต่ไม่ได้แก้เส้นทาง
+- **ส่งไฟล์ (`web/src/Chat.tsx`, `web/src/upload-request.ts`, `web/src/shrink-photo.ts`):** ไฟล์ขึ้นในช่องพิมพ์ทันทีพร้อม % และปุ่มยกเลิก ส่งพร้อมกันได้ 3 ไฟล์ รูป JPEG ที่เกิน 1 MB ย่อเหลือด้านยาว 2048 px ก่อนส่ง (เฉพาะในแชต ใบเสร็จและหน้า เอกสาร ยังเก็บต้นฉบับ) เลิกตัดที่ 120 วินาทีรวม เปลี่ยนเป็นหยุดเมื่อไม่ขยับ 60 วินาที และเตรียมภาพจาก PDF สแกนระหว่างอัปโหลด
+- **ไม่โหลดซ้ำ (`web/src/ram-cache.ts`, `web/src/gateway.ts`):** รูปและ PDF ที่เพิ่งส่งหรือเปิดแล้วเก็บใน RAM ของแท็บไม่เกิน 48 MB ล้างเมื่อออกจากระบบ, 401 หรือลบไฟล์ รูปในแชตยาวโหลดเมื่อเลื่อนมาใกล้
+- **รูปในแชต (`web/src/WorkspaceImageCard.tsx`):** ไม่มีปุ่มหรือชื่อไฟล์ กดที่รูปเพื่อขยาย ปุ่มดาวน์โหลดอยู่ในภาพขยาย
+- **ทดสอบ:** `test/ram-cache.test.ts`, `test/gateway-host.test.ts`, `test/e2e/chat-image-context.spec.ts`, `test/e2e/chat-document-images.spec.ts` (ข้อมูลสังเคราะห์) ยังไม่ได้ลองบน iPhone จริง และยังไม่ deploy
+
 ## 2026-12-22 · แก้ป้ายสถานะ `skill`/`reference` และกัน `scripts/*` ทำ batch `args.resources` พัง
 
 - **แก้ป้ายสถานะ `activity()` ใน `server/src/workspace-tools.ts`:** `tool-loop.ts` ส่ง `"skill <id>"` / `"reference <id>"` ทำให้เงื่อนไขเทียบตรงตัวเดิมพลาดและแสดง `กำลังอ่านไฟล์ใน Workspace` ตลอด เปลี่ยนเป็นเช็ก `tool === 'skill' || tool.startsWith('skill ')` และเช่นเดียวกันสำหรับ `reference` เพื่อแสดง `กำลังอ่านขั้นตอนของ Skill` / `กำลังอ่านเอกสาร STeP` ถูกต้อง

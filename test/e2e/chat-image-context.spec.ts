@@ -187,3 +187,78 @@ test('a historical masked attachment name resolves its stored image after reload
   await page.locator('.message.user .workspace-image-trigger').click();
   await expect(page.getByRole('dialog').locator('img')).toBeVisible();
 });
+
+test('attached files show at once with progress, can be cancelled, and are not fetched again after sending', async ({
+  page,
+}, info) => {
+  await signIn(page);
+  // A detailed 4032x3024 photo, as a phone takes.
+  const photo = Buffer.from(
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 4032;
+      canvas.height = 3024;
+      const ctx = canvas.getContext('2d')!;
+      for (let i = 0; i < 60000; i++) {
+        ctx.fillStyle = `hsl(${(i * 47) % 360} 60% ${30 + (i % 50)}%)`;
+        ctx.fillRect((i * 7919) % 4032, (i * 104729) % 3024, 24, 24);
+      }
+      return canvas.toDataURL('image/jpeg', 0.95).split(',')[1];
+    }),
+    'base64',
+  );
+  expect(photo.length).toBeGreaterThan(1_000_000);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const sizes: Record<string, number> = {};
+  await page.route('**/files?name=*', async (route) => {
+    const name = new URL(route.request().url()).searchParams.get('name')!;
+    sizes[name] = route.request().postDataBuffer()?.length ?? 0;
+    await held;
+    await route.continue().catch(() => {});
+  });
+  let downloads = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && /\/files\/[^/]+$/.test(new URL(r.url()).pathname)) downloads++;
+  });
+  const photoName = `photo-${info.project.name}.jpg`;
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'แนบไฟล์', exact: true }).click();
+  await (
+    await chooser
+  ).setFiles([
+    { name: photoName, mimeType: 'image/jpeg', buffer: photo },
+    { name: 'wrong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 synthetic') },
+  ]);
+  const files = page.locator('.composer-files');
+  await expect(files.getByRole('progressbar')).toHaveCount(2);
+  await expect(files.locator('img.composer-file-thumb')).toBeVisible();
+  if (process.env.STEP_AUDIT_SHOT_DIR)
+    await page.screenshot({ path: `${process.env.STEP_AUDIT_SHOT_DIR}/sending-${info.project.name}.png` });
+  await page.getByRole('button', { name: 'ยกเลิกการส่ง wrong.pdf' }).click();
+  await expect(files).not.toContainText('wrong.pdf');
+  await expect.poll(() => sizes[photoName] ?? 0).toBeGreaterThan(0);
+  expect(sizes[photoName]).toBeLessThan(photo.length * 0.8);
+  release();
+  await expect(files.getByRole('progressbar')).toHaveCount(0);
+  await expect(files.locator('img.composer-file-thumb')).toHaveCount(1);
+  let start!: () => void;
+  const starting = new Promise<void>((resolve) => (start = resolve));
+  await page.route('**/runs', async (route) => {
+    if (route.request().method() === 'POST') await starting;
+    await route.continue();
+  });
+  const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await composer.fill('ภาพใหญ่ ' + info.project.name);
+  const sending = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
+  await page.getByRole('button', { name: 'ส่งคำขอ', exact: true }).click();
+  await sending;
+  await expect(composer).toHaveValue('');
+  start();
+  const image = page.locator('.message.user .workspace-image-card img');
+  await expect(image).toBeVisible({ timeout: 15000 });
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(2048);
+  expect(downloads).toBe(0);
+  if (process.env.STEP_AUDIT_SHOT_DIR)
+    await page.screenshot({ path: `${process.env.STEP_AUDIT_SHOT_DIR}/sent-${info.project.name}.png` });
+});

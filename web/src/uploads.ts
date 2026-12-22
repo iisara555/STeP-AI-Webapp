@@ -2,6 +2,7 @@ import type { DocumentRecord, Visibility } from '../../packages/harness-core/src
 import type { Host } from './host.ts';
 import { extractText } from './extract.ts';
 import { cloudMode } from './gateway.ts';
+import type { UploadOptions } from './upload-request.ts';
 const mimeTypes: Record<string, string> = {
   pdf: 'application/pdf',
   png: 'image/png',
@@ -49,6 +50,7 @@ export async function uploadFile(
   visibility: Visibility,
   file: File,
   parent?: string,
+  options?: UploadOptions,
 ) {
   const normalized = normalizeFile(file);
   // Cloud Workspace reads the stored file itself; the browser extracts text only for the Supabase index.
@@ -64,7 +66,7 @@ export async function uploadFile(
   });
   if (!doc.object_path) throw new Error('UPLOAD_FAILED');
   try {
-    await host.upload(doc.object_path, normalized);
+    await host.upload(doc.object_path, normalized, options);
     return await host.call<DocumentRecord>('document.commit', { tenant, id: doc.id, text });
   } catch (error) {
     await host.call('document.delete', { tenant, id: doc.id }).catch(() => {});
