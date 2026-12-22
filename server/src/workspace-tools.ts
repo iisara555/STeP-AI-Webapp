@@ -66,6 +66,8 @@ export type WorkspaceToolsOptions = {
   /** This Workspace's own files folder; nothing outside it is listed, searched, or written. */
   filesDir: string;
   privacy: (text: string) => PrivacyResult;
+  /** A newer text of a Skill's SKILL.md that administrators published from the web, by its Harness path. */
+  skillText?: (path: string) => Promise<string | undefined>;
   /** Optional Workspace SQLite store enabling `session_search` across this Workspace's own tasks. */
   history?: Store;
   /** Whether public web tools (`web_search`, `web_fetch`, `browser`, `browser_control`, `web_extract`) may run. */
@@ -769,7 +771,11 @@ export function workspaceToolsHost(
           return {
             id: target,
             route: contract,
-            text: (await Promise.all(paths.map((path: string) => knowledgeFile(path)))).join('\n\n'),
+            text: (
+              await Promise.all(
+                paths.map(async (path: string) => (await options.skillText?.(path)) ?? knowledgeFile(path)),
+              )
+            ).join('\n\n'),
             availableResources: {
               templates: resCatalog.templates.map((item) => item.path),
               examples: resCatalog.examples.map((item) => item.path),

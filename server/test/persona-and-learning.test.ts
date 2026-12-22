@@ -152,6 +152,35 @@ test('LearningStore governs pending proposals, approvals, revisions, rollback, u
     assert.ok(midStyle);
     assert.equal(midStyle.kind, 'style');
 
+    // An everyday request that only contains a cue word is not a preference about the AI's answers
+    for (const request of [
+      'ขอให้สรุปรายงานฉบับนี้ไม่เกินหนึ่งหน้า',
+      'ขอให้ตอบเป็นภาษาอังกฤษในอีเมลฉบับนี้',
+      'ช่วยสรุปข้อมูล ต่อไปนี้ เป็นตารางให้หน่อย',
+      'ต่อไปนี้คือรายงานการประชุมครั้งที่ 3 ช่วยตรวจคำผิด',
+      'ช่วยร่างหนังสือเชิญวิทยากร ครั้งหน้าจัดวันที่ 15 มกราคม ที่อาคารบี',
+      'ร่างอีเมลแจ้งทีมว่า คราวหน้าให้ใช้แบบฟอร์มใหม่',
+      'ครั้งหน้าต้องเตรียมเอกสารอะไรบ้าง',
+      'สรุปนโยบาย เวลาเขียนหนังสือราชการต้องใช้ฟอนต์อะไร',
+      'ทำไมระบบแจ้งเตือน ทุกครั้งที่เปิดหน้าเบิกจ่าย',
+      'ช่วยเขียนโพสต์เชิญชวน อย่าใช้คำทางการมาก',
+      'ช่วยแปลประโยคนี้: Please remember to bring your ID card',
+      'What should I prepare for the next time we meet the committee?',
+    ])
+      assert.equal(extractLearningCandidate(request), null, request);
+    for (const preference of [
+      'คราวหน้าขอสั้นกว่านี้',
+      'ไม่เอาแบบเดิม คราวหน้าให้เรียงตามวันที่',
+      'คราวหน้าถ้าไม่แน่ใจให้ถามก่อน',
+      'ทุกครั้งที่สรุปประชุมให้แยกผู้รับผิดชอบด้วย',
+      'เวลาตอบให้ใช้ภาษากันเอง',
+      'อย่าตอบยาวเกินไป',
+      'ช่วยจำว่าฉันชอบคำตอบสั้น',
+      'ขอให้เรียกผมว่าพี่ต้น',
+      'next time please use bullet points',
+    ])
+      assert.ok(extractLearningCandidate(preference), preference);
+
     // Safety guards still block secrets/PII/policy bypass even when placed in the preamble before a cue
     assert.equal(
       extractLearningCandidate('sk-1234567890abcdef1234567890abcdef แต่คราวหน้าช่วยสรุปเป็นตารางนะ'),

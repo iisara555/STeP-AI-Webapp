@@ -26,12 +26,15 @@ export type RecorderStatus = { active: boolean; paused: boolean; seconds: number
 const CHECKPOINT_INTERVAL_MS = 3000;
 
 export default function NoteRecorder({
+  owner,
   onAudio,
   enabled,
   onActive,
   onStatus,
   onMinimize,
 }: {
+  /** The signed-in account; an unfinished recording is kept for this person only. */
+  owner: string;
   onAudio: (blob: Blob) => void;
   enabled: boolean;
   onActive: (active: boolean) => void;
@@ -103,7 +106,7 @@ export default function NoteRecorder({
   const persistCheckpoint = useCallback(async () => {
     if (!chunksRef.current.length) return;
     lastCheckpointRef.current = Date.now();
-    await saveVoiceDraft({
+    await saveVoiceDraft(owner, {
       mimeType: mimeRef.current || chunksRef.current[0].type || 'audio/webm',
       chunks: [...chunksRef.current],
       startedAt: startedAtRef.current,
@@ -114,7 +117,7 @@ export default function NoteRecorder({
       ),
       updatedAt: Date.now(),
     });
-  }, []);
+  }, [owner]);
 
   const clearMediaSession = useCallback(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
@@ -160,7 +163,7 @@ export default function NoteRecorder({
   // Load any leftover recording checkpoint from an unexpected reload or OS background kill.
   useEffect(() => {
     live.current = true;
-    void loadVoiceDraft().then((draft) => {
+    void loadVoiceDraft(owner).then((draft) => {
       if (live.current && draft && stateRef.current === 'idle') {
         setPendingDraft(draft);
       }
@@ -177,7 +180,7 @@ export default function NoteRecorder({
         r.stream.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [clearMediaSession, persistCheckpoint, releaseWakeLock]);
+  }, [clearMediaSession, owner, persistCheckpoint, releaseWakeLock]);
 
   // Keep parent mini-bar status synced.
   useEffect(() => {
@@ -288,6 +291,13 @@ export default function NoteRecorder({
   }, [state]);
 
   async function start() {
+    // Only one unfinished recording is kept; a new one replaces it, so ask first.
+    const leftover = pendingDraft ?? (await loadVoiceDraft(owner));
+    if (!live.current) return;
+    if (leftover && !window.confirm('เริ่มอัดใหม่จะทิ้งเสียงที่อัดค้างไว้ ต้องการอัดใหม่หรือไม่')) {
+      setPendingDraft(leftover);
+      return;
+    }
     set('asking');
     fail('');
     setNotice('');
@@ -311,7 +321,7 @@ export default function NoteRecorder({
       pausedTotalMsRef.current = 0;
       lastCheckpointRef.current = Date.now();
       setPendingDraft(null);
-      void clearVoiceDraft();
+      void clearVoiceDraft(owner);
 
       // If the mobile OS revokes the mic while backgrounded/locked, keep what was already captured.
       for (const track of stream.getAudioTracks()) {
@@ -355,10 +365,10 @@ export default function NoteRecorder({
             setNotice('ระบบมือถือหยุดไมโครโฟนระหว่างพักจอหรือสลับแอป — กำลังถอดเสียงส่วนที่อัดไว้แล้ว');
           }
           chunksRef.current = [];
-          void clearVoiceDraft();
+          void clearVoiceDraft(owner);
           onAudio(blob);
         } else {
-          void clearVoiceDraft();
+          void clearVoiceDraft(owner);
           fail('ไม่มีเสียงที่บันทึกได้ ลองอัดใหม่');
         }
       };
@@ -385,13 +395,13 @@ export default function NoteRecorder({
       type: pendingDraft.mimeType || pendingDraft.chunks[0]?.type || 'audio/webm',
     });
     setPendingDraft(null);
-    void clearVoiceDraft();
+    void clearVoiceDraft(owner);
     onAudio(blob);
   }
 
   function discardDraft() {
     setPendingDraft(null);
-    void clearVoiceDraft();
+    void clearVoiceDraft(owner);
   }
 
   const r = recording.current;

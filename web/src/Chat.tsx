@@ -80,7 +80,6 @@ import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
 import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { formatClock } from './voice-draft-store.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
@@ -156,7 +155,6 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
 import { DraftHintBar } from './DraftHintBar.tsx';
 import { BrowserPanel } from './BrowserPanel.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
-const MobileNotes = lazy(() => import('./MobileNotes.tsx'));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
@@ -282,6 +280,9 @@ export function Chat({
   clearSkill,
   onSkill,
   onOpenPage,
+  onOpenNotes,
+  notesOpen = false,
+  onMicBusy,
   onReport,
   newSession,
   prepared,
@@ -306,6 +307,11 @@ export function Chat({
   /** Picks a Skill for this task from the composer's / menu, keeping the open conversation. */
   onSkill: (skill: Skill) => void;
   onOpenPage: (page: Page) => void;
+  /** Opens AI Note, which the app keeps beside the pages (NoteSheet). */
+  onOpenNotes?: () => void;
+  notesOpen?: boolean;
+  /** Tells AI Note while the chat itself records a meeting or dictates. */
+  onMicBusy?: (busy: boolean) => void;
   /** Desktop's "แจ้งปัญหา / เสนอแนะ", when the Gateway has the administrators' intake. */
   onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
@@ -414,13 +420,7 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
-  const [mobilePanel, setMobilePanel] = useState<'options' | 'notes'>();
-  const [notesMinimized, setNotesMinimized] = useState(false);
-  const [noteRec, setNoteRec] = useState({ active: false, paused: false, seconds: 0 });
-  const handleNoteStatus = useCallback((status: { active: boolean; paused: boolean; seconds: number }) => {
-    setNoteRec(status);
-    if (!status.active) setNotesMinimized(false);
-  }, []);
+  const [mobilePanel, setMobilePanel] = useState<'options'>();
   const [planMode, setPlanMode] = useState(false);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
@@ -459,7 +459,8 @@ export function Chat({
       .call<{ available: boolean; minutesLeft: number }>('meeting.status')
       .then(setMeeting, () => setMeeting(null));
   }, [host]);
-  useEffect(refreshMeeting, [refreshMeeting]);
+  // AI Note uses the same daily minutes, so they are read again when it closes.
+  useEffect(refreshMeeting, [refreshMeeting, notesOpen]);
   const meetingApi = useMemo(() => meetingRecorderApi(host, () => meetingWorkspace.current), [host]);
   const recorder = useMeetingRecorder({
     api: cloud && meeting?.available ? meetingApi : undefined,
@@ -473,6 +474,10 @@ export function Chat({
   const [dictating, setDictating] = useState(false);
   const meetingBusy = recorder.state !== 'idle' || Boolean(transcribing);
   const recordingBusy = meetingBusy || dictating;
+  useEffect(() => {
+    onMicBusy?.(recordingBusy);
+    return () => onMicBusy?.(false);
+  }, [onMicBusy, recordingBusy]);
   useEffect(() => {
     const off = host.watchQuestions?.(setQuestions);
     return () => off?.();
@@ -1770,35 +1775,6 @@ export function Chat({
   return (
     <div className={compact ? 'chat-layout mobile-chat' : 'chat-layout'}>
       {guide.panel}
-      {mobilePanel === 'notes' && (
-        <Suspense fallback={<Busy />}>
-          <MobileNotes
-            key={JSON.stringify([tenant, data.user.id])}
-            host={host}
-            audioEnabled={!!meeting?.available && meeting.minutesLeft > 0 && !recordingBusy}
-            minimized={notesMinimized}
-            onMinimize={() => setNotesMinimized(true)}
-            onRecordingStatus={handleNoteStatus}
-            onClose={() => {
-              setMobilePanel(undefined);
-              setNotesMinimized(false);
-              setNoteRec({ active: false, paused: false, seconds: 0 });
-              refreshMeeting();
-            }}
-          />
-        </Suspense>
-      )}
-      {mobilePanel === 'notes' && notesMinimized && noteRec.active && (
-        <div className="note-mini-bar" role="status" aria-live="polite">
-          <span className={noteRec.paused ? 'note-mini-dot paused' : 'note-mini-dot'} aria-hidden="true" />
-          <span className="note-mini-label">
-            {noteRec.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} · {formatClock(noteRec.seconds)}
-          </span>
-          <button type="button" className="note-mini-open" onClick={() => setNotesMinimized(false)}>
-            เปิดกลับ
-          </button>
-        </div>
-      )}
       {mobilePanel === 'options' && (
         <Modal title="ตัวเลือกแชต" className="mobile-tools" onClose={() => setMobilePanel(undefined)}>
           <div className="mobile-tools-list">
@@ -2713,15 +2689,7 @@ export function Chat({
                     </span>
                     {planMode ? 'วางแผน' : 'แชต'}
                   </button>
-                  <button
-                    className="quiet"
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={() => {
-                      setMobilePanel('notes');
-                      setNotesMinimized(false);
-                    }}
-                  >
+                  <button className="quiet" type="button" aria-haspopup="dialog" onClick={onOpenNotes}>
                     <span className="mobile-tab-symbol">
                       <NotebookPen size={21} />
                     </span>

@@ -88,6 +88,7 @@ const date = new Intl.DateTimeFormat('th-TH', {
 });
 export default function MobileNotes({
   host,
+  owner,
   onClose,
   audioEnabled,
   minimized = false,
@@ -95,6 +96,8 @@ export default function MobileNotes({
   onRecordingStatus,
 }: {
   host: Host;
+  /** The signed-in account (NoteRecorder). */
+  owner: string;
   onClose: () => void;
   audioEnabled: boolean;
   minimized?: boolean;
@@ -674,6 +677,7 @@ export default function MobileNotes({
               </button>
             ) : (
               <NoteRecorder
+                owner={owner}
                 enabled={audioEnabled}
                 onActive={recording}
                 onAudio={audio}

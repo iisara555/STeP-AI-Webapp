@@ -564,6 +564,57 @@ test('rich drafts, images and versions are persisted and scoped to the owning ta
   });
 });
 
+test('a Skill edited or withdrawn on the web is what the AI chooses from and reads, from the next run on', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const ws = await manager.create('alice', { name: 'Workspace ของ Alice' });
+    const original = await readFile(join(HARNESS_ROOT, 'skills/pm/meeting-summary/SKILL.md'), 'utf8');
+    const originalLine = original
+      .split('\n')
+      .filter((line) => line.length > 60 && !line.startsWith('description:'))
+      .at(-1)!;
+    const ask = async (skill?: string) => {
+      const from = provider.requests.length;
+      const { status } = await manager.ask('alice', ws.id, {
+        text: 'ช่วยสรุปประชุมนี้ให้หน่อย',
+        ...(skill ? { skill } : {}),
+      });
+      assert.equal(status, 'review');
+      return provider.requests.slice(from).map((r) => `${r.system}\n${r.prompt}`);
+    };
+    // The AI picks the meeting Skill by itself whenever its catalog offers it.
+    provider.script((system) =>
+      system.includes('<skill_catalog>')
+        ? JSON.stringify({
+            skillId: system.includes('"meeting-summary"') ? 'meeting-summary' : null,
+            reason: 'synthetic',
+          })
+        : undefined,
+    );
+    const before = await ask();
+    assert.ok(before.at(-1)!.includes(originalLine));
+
+    const edited = {
+      key: 'meeting-summary',
+      title: 'สรุปประชุมแบบใหม่',
+      description: 'คำอธิบายใหม่ของ Skill (สังเคราะห์)',
+      instructions: 'กติกาใหม่สังเคราะห์ 4821: ขึ้นต้นด้วยมติ',
+    };
+    manager.orgSkills = async () => ({ withdrawn: [], edited: [edited] });
+    for (const requests of [await ask(), await ask('meeting-summary')]) {
+      assert.match(requests.at(-1)!, /# สรุปประชุมแบบใหม่\s+กติกาใหม่สังเคราะห์ 4821/);
+      assert.ok(!requests.at(-1)!.includes(originalLine));
+    }
+
+    manager.orgSkills = async () => ({ withdrawn: ['meeting-summary'], edited: [] });
+    const withdrawn = await ask();
+    assert.ok(withdrawn.every((request) => !request.includes(originalLine)));
+    assert.ok(withdrawn.every((request) => !request.includes('"meeting-summary"')));
+
+    manager.orgSkills = async () => undefined;
+    assert.ok((await ask()).at(-1)!.includes(originalLine));
+  });
+});
+
 test('memories the Gateway chose reach the AI for that run only, as untrusted context', async () => {
   await withWorkspaces(async (manager, provider) => {
     const w = await manager.create('alice', { name: 'A' });

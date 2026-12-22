@@ -23,6 +23,7 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type DraftState,
+  type OrgSkillChanges,
   type PlanView,
   SessionRef,
   type RuntimeDriver,
@@ -135,6 +136,8 @@ export class RuntimeManager {
   private readonly grant: NonNullable<RuntimeManagerOptions['grant']>;
   /** Answers runtimes' requests (HostCalls); set by the Gateway once its services exist. */
   host?: (ownerId: string, workspaceId: string, method: string, params: unknown) => Promise<unknown>;
+  /** The organization's Skills as administrators last left them; read for every run, so a change needs no restart. */
+  orgSkills?: () => Promise<OrgSkillChanges | undefined>;
 
   constructor({
     dataRoot,
@@ -331,7 +334,8 @@ export class RuntimeManager {
     input: AskInput,
     onDispatch?: () => void,
   ): Promise<AskResult> {
-    const request = parse(AskInput, input, 'INVALID_INPUT');
+    const orgSkills = await this.orgSkills?.();
+    const request = parse(AskInput, { ...input, orgSkills }, 'INVALID_INPUT');
     // onDispatch runs just before the request is sent; the channel keeps order, so a later cancel comes after it.
     return this.call(actor, workspaceId, (handle) => {
       onDispatch?.();

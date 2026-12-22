@@ -131,6 +131,62 @@ test('SkillPublisher publishes, hot-reloads into skillLibrary, withdraws, rolls 
       ).json()) as { skill_key: string }[];
       assert.ok(afterRestore.some((s) => s.skill_key === 'synthetic-event-pack'));
 
+      // A plan already holds its steps: "ทำต่อ" goes on with a web Skill still selected, without repeating its text.
+      const start = async (body: Record<string, unknown>) => {
+        const seen = runtime.asks.length;
+        const res = await fetch(`${base}/api/workspaces/${staffWs.id}/runs`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer staff', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(res.status, 202, await res.clone().text());
+        for (let i = 0; i < 40 && runtime.asks.length === seen; i++)
+          await new Promise((r) => setTimeout(r, 25));
+        const ask = runtime.asks.at(-1)!;
+        runtime.answer(String(ask.sessionId), 'เรียบร้อยครับ');
+        return ask;
+      };
+      const continued = await start({
+        text: 'ทำต่อ',
+        skill: 'synthetic-event-pack',
+        continuePlan: true,
+      });
+      assert.equal(continued.continuePlan, true);
+      assert.equal(continued.skill, undefined);
+      assert.equal(continued.personalSkill, undefined);
+
+      // A Harness Skill edited on the web still runs as that Skill; the runtime gets the new text beside it.
+      const edit = await fetch(`${base}/api/admin/skills/meeting-summary`, {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer admin', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          key: 'meeting-summary',
+          title: 'สรุปประชุมแบบใหม่',
+          instructions: 'กติกาใหม่สังเคราะห์',
+        }),
+      });
+      assert.equal(edit.status, 200);
+      for (const continuePlan of [false, true]) {
+        const ask = await start({
+          text: 'สรุปประชุม',
+          skill: 'meeting-summary',
+          ...(continuePlan ? { continuePlan } : {}),
+        });
+        assert.equal(ask.skill, 'meeting-summary');
+        assert.equal(ask.personalSkill, undefined);
+        const { edited } = ask.orgSkills as { edited: { key: string; instructions: string }[] };
+        assert.equal(edited.find((s) => s.key === 'meeting-summary')?.instructions, 'กติกาใหม่สังเคราะห์');
+      }
+
+      // Withdrawing it reaches the next run of everyone, whichever Skill was picked; the browser cannot say otherwise.
+      const gone = await fetch(`${base}/api/admin/skills/meeting-summary`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer admin' },
+      });
+      assert.equal(gone.status, 200);
+      const plain = await start({ text: 'สรุปประชุมให้หน่อย', orgSkills: { withdrawn: [], edited: [] } });
+      assert.deepEqual((plain.orgSkills as { withdrawn: string[] }).withdrawn, ['meeting-summary']);
+
       assert.ok(audit.some((e) => e.action === 'skills.publish' && e.outcome === 'v1'));
       assert.ok(audit.some((e) => e.action === 'skills.withdraw' && e.outcome === 'v2'));
       assert.ok(audit.some((e) => e.action === 'skills.restore' && e.outcome === 'v3'));

@@ -260,6 +260,8 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     engine.harness,
     {
       filesDir: files,
+      skillText: async (path) =>
+        path.endsWith('/meeting-summary/SKILL.md') ? 'ฉบับที่ผู้ดูแลแก้จากเว็บ' : undefined,
       privacy: (text) => ({
         action: text.includes('secret') ? 'block-external' : 'pass',
         redactedText: text,
@@ -296,6 +298,9 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     await assert.rejects(() => run('skill', 'no-such-skill'), /SKILL_NOT_ROUTED/);
     const skills: any = await run('skill', '', { action: 'catalog' });
     assert.ok(skills.entries.length > 0);
+    // A Skill that administrators edited from the web is read in its new text.
+    const republished: any = await run('skill', 'meeting-summary');
+    assert.match(republished.text, /^ฉบับที่ผู้ดูแลแก้จากเว็บ/);
     // Batch skill resource loading (args.resources) and templates/*.md match Desktop's skill-resource manifest.
     const fullUnderdog: any = await run('skill', 'underdog-creative-ops');
     assert.ok(fullUnderdog.availableResources?.references?.includes('references/underdog-brand-and-team.md'));
