@@ -5069,6 +5069,9 @@ summary {
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
+.admin-table select {
+  max-width: 220px;
+}
 .admin-table th,
 .admin-table td {
   text-align: left;

@@ -41,7 +41,7 @@ import { NoteTaskExports, noteTaskConfirmation } from './note-tasks.ts';
 import type { AiNotes } from './ai-notes.ts';
 import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/harness-core/src/ai-note.ts';
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
-import { runPreferences, type ProfileStore } from './profiles.ts';
+import { chosenTeams, runPreferences, type ChosenTeam, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
@@ -1422,7 +1422,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const month = monthParam || bangkokMonth(now());
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new GatewayError('INVALID_INPUT');
         const today = bangkokDay(now());
-        const accts = (accounts?.accounts(today, RECENT_DAYS) ?? []).map((a) => ({
+        const signedIn = accounts?.accounts(today, RECENT_DAYS) ?? [];
+        // One team per person: what they picked themselves counts here until an administrator sets another.
+        const chosen = profiles ? await chosenTeams(profiles, signedIn) : new Map<string, ChosenTeam>();
+        const accts = signedIn.map((a) => ({
           email: a.email,
           lastSeen: a.lastSeen,
           runsToday: a.runsToday,
@@ -1440,21 +1443,37 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             baseQuotas: quotas,
             userOverrides,
             accounts: accts,
+            chosenTeams: Object.fromEntries(chosen),
           };
         }
         const authorization =
           req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
         if (!authorization) throw new GatewayError('UNAUTHENTICATED');
-        const response = await fetch(
-          `${ai.baseUrl.replace(/\/+$/, '')}/admin/usage?month=${encodeURIComponent(month)}`,
-          {
-            headers: { authorization },
+        const usageUrl = `${ai.baseUrl.replace(/\/+$/, '')}/admin/usage`;
+        const ask = (url: string, init: RequestInit = {}) =>
+          fetch(url, {
+            ...init,
+            headers: { authorization, 'content-type': 'application/json' },
             redirect: 'error',
             signal: AbortSignal.timeout(8000),
-          },
-        ).catch(() => {
-          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+          }).catch(() => {
+            throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+          });
+        const byTeam = new Map<string, ChosenTeam & { members: string[] }>();
+        for (const [email, team] of chosen) {
+          const group = byTeam.get(team.id) ?? { ...team, members: [] };
+          group.members.push(email);
+          byTeam.set(team.id, group);
+        }
+        let response = await ask(usageUrl, {
+          method: 'POST',
+          body: JSON.stringify({ month, chosenTeams: [...byTeam.values()] }),
         });
+        // The AI gateway is deployed on its own; one from before this request still answers the plain report.
+        if (response.status === 404) {
+          await response.body?.cancel();
+          response = await ask(`${usageUrl}?month=${encodeURIComponent(month)}`);
+        }
         if (!response.ok) {
           await response.body?.cancel();
           if (response.status === 403) throw new GatewayError('FORBIDDEN');
@@ -1486,6 +1505,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           baseQuotas: quotas,
           userOverrides,
           accounts: accts,
+          chosenTeams: Object.fromEntries(chosen),
         };
       },
     ],

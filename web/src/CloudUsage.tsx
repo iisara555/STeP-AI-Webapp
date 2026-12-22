@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Host } from './host.ts';
 import { Avatar, Segmented, number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
+import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
@@ -1049,6 +1050,8 @@ type AdminUsageReport = {
   baseQuotas: { workspacesPerUser: number; activeRunsPerUser: number; runsPerUserPerDay: number };
   userOverrides: Record<string, { runsPerDay?: number; maxWorkspaces?: number }>;
   accounts: { email: string; lastSeen: string; runsToday: number; runsRecent: number }[];
+  /** By email: the team each person picked for themselves; it counts until an administrator sets another. */
+  chosenTeams?: Record<string, { id: string; name: string }>;
 };
 
 type UsageFeature = {
@@ -1199,6 +1202,8 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
   };
 
   const teams = data?.teams?.editable ? data.teams.list : null;
+  // The organization's teams people pick from, so an administrator chooses from the same list plus their own teams.
+  const standardTeams = TEAMS.filter((team) => !teams?.some((t) => t.id === team.id || t.name === team.name));
   const teamOfEmail = new Map(
     (data?.teams?.list ?? []).flatMap((t) => t.members.map((m) => [m, t.id] as const)),
   );
@@ -1217,10 +1222,12 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
       setBusy(false);
     }
   };
-  const moveToTeam = (email: string, teamId: string) =>
-    teams &&
-    saveTeams(
-      teams.map((t) => ({
+  const moveToTeam = (email: string, teamId: string) => {
+    if (!teams) return;
+    const standard = standardTeams.find((t) => t.id === teamId);
+    const list = standard ? [...teams, { id: standard.id, name: standard.name, members: [] }] : teams;
+    return saveTeams(
+      list.map((t) => ({
         ...t,
         members:
           t.id === teamId
@@ -1229,18 +1236,20 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
       })),
       'ย้ายทีมแล้ว',
     );
+  };
   const addTeam = async (e: FormEvent) => {
     e.preventDefault();
     const name = newTeam.trim();
     if (!teams || !name) return;
-    await saveTeams([...teams, { id: '', name, members: [] }], `เพิ่มทีม${name}แล้ว`);
+    const id = standardTeams.find((t) => t.name === name)?.id ?? '';
+    await saveTeams([...teams, { id, name, members: [] }], `เพิ่มทีม${name}แล้ว`);
     setNewTeam('');
   };
   const removeTeam = (id: string) =>
     teams &&
     saveTeams(
       teams.filter((t) => t.id !== id),
-      'ลบทีมแล้ว คนในทีมกลับไปเป็นไม่ระบุทีม',
+      'ลบทีมแล้ว คนในทีมกลับไปใช้ทีมที่เลือกเอง ถ้าไม่ได้เลือกไว้จะเป็นไม่ระบุทีม',
     );
 
   const accountMap = new Map((data?.accounts ?? []).map((a) => [a.email.toLowerCase(), a]));
@@ -1421,6 +1430,11 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
               </>
             )}
             <h4>รายบุคคลและโควตา</h4>
+            {teams && (
+              <p className="muted small">
+                ทีมมาจากที่แต่ละคนเลือกไว้ในโปรไฟล์ ถ้าเลือกทีมให้ที่นี่ จะใช้ทีมนี้แทน
+              </p>
+            )}
             {month !== bangkokMonthNow() && (
               <p className="muted small">
                 คอลัมน์ “คำขอ AI ย่อย/เดือน” และ “ค่าใช้จ่าย” แสดงของเดือน {month} · ส่วน “วันนี้ / โควตา” และ
@@ -1514,15 +1528,24 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                                 disabled={busy}
                                 onChange={(e) => void moveToTeam(email, e.currentTarget.value)}
                               >
-                                <option value="">ไม่ระบุทีม</option>
+                                <option value="">
+                                  {data.chosenTeams?.[email]
+                                    ? `${data.chosenTeams[email].name} (เลือกเอง)`
+                                    : 'ไม่ระบุทีม'}
+                                </option>
                                 {teams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                                {standardTeams.map((t) => (
                                   <option key={t.id} value={t.id}>
                                     {t.name}
                                   </option>
                                 ))}
                               </select>
                             ) : (
-                              (ai?.department ?? '-')
+                              (ai?.department ?? data.chosenTeams?.[email]?.name ?? '-')
                             )}
                             {ai?.topFeature && <small className="muted"> · {ai.topFeature}</small>}
                           </td>

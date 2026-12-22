@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { normalizeProfile } from '../../../packages/harness-core/src/assistant-profile.ts';
 import { assertSafeText, type MemberProfile } from '../../../packages/harness-core/src/index.ts';
+import { TEAMS } from '../../../packages/harness-core/vendor/desktop/teams.ts';
 import { isProfilePhoto } from '../../../packages/harness-core/src/profile-photo.ts';
 import { parse, UserId, type AskInput } from '../workspace/contract.ts';
 
@@ -68,6 +69,32 @@ export class ProfileStore {
     const owner = parse(UserId, userId, 'INVALID_ID');
     return join(resolve(this.dataRoot), 'users', owner, 'profile.json');
   }
+}
+
+export type ChosenTeam = { id: string; name: string };
+
+/**
+ * The main team each person picked (first-time setup or Settings), by email, for the administrator's usage page.
+ * Someone with two sign-ins under one email counts as they were last seen.
+ */
+export async function chosenTeams(
+  profiles: ProfileStore,
+  accounts: { userId: string; email: string; lastSeen: string }[],
+): Promise<Map<string, ChosenTeam>> {
+  const picked = await Promise.all(
+    accounts.map(async (account) => ({
+      account,
+      team: (await profiles.get(account.userId).catch(() => null))?.team,
+    })),
+  );
+  const teams = new Map<string, ChosenTeam>();
+  for (const { account, team: id } of picked.sort((a, b) =>
+    a.account.lastSeen.localeCompare(b.account.lastSeen),
+  )) {
+    const team = TEAMS.find((entry) => entry.id === id);
+    if (team) teams.set(account.email.toLowerCase(), { id: team.id, name: team.name });
+  }
+  return teams;
 }
 
 /** The preferences a run needs, in the names of Desktop's own settings (electron/service.ts `personal`). */

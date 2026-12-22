@@ -272,6 +272,7 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
               <p className="small muted">
                 ทีมช่วยให้ผู้ช่วยเลือกเทมเพลตและบริบทงานได้ตรงขึ้น
                 โดยไม่เปลี่ยนแปลงสิทธิ์การเข้าถึงเอกสารของคุณ
+                {cloud && ' ผู้ดูแลเห็นทีมนี้ในหน้าการใช้จ่าย'}
               </p>
             </div>
           )}
