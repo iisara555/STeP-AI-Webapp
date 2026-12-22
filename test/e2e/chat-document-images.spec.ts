@@ -54,7 +54,7 @@ test('Documents supports uploading and previewing images cleanly including fulls
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('Chat displays both sent user images and received AI images and previews them in Documents pane', async ({
+test('Chat shows sent and received images as plain pictures that open large when pressed', async ({
   page,
   isMobile,
 }) => {
@@ -105,11 +105,13 @@ test('Chat displays both sent user images and received AI images and previews th
     });
   }
 
-  // Clicking "ดูในเอกสาร" on an image card in chat opens the Documents preview pane with the image.
-  await page.getByRole('button', { name: 'ดูในเอกสาร generated-chat-demo.png', exact: true }).click();
-  const docPreviewImg = page.locator('.artifact-pane .artifact-documents img.file-preview-image');
-  await expect(docPreviewImg).toBeVisible({ timeout: 10_000 });
-  await expect
-    .poll(() => docPreviewImg.evaluate((el: HTMLImageElement) => el.naturalWidth))
-    .toBeGreaterThan(0);
+  // The picture itself is the only control; pressing it opens it large, where it can be saved.
+  await expect(page.locator('.workspace-image-card')).toHaveCount(2);
+  await expect(page.locator('.workspace-image-card button')).toHaveCount(2);
+  await expect(page.locator('.workspace-image-card')).toHaveText(['', '']);
+  await page.getByRole('button', { name: 'ขยายภาพ generated-chat-demo.png', exact: true }).click();
+  const large = page.getByRole('dialog').locator('img.image-lightbox-img');
+  await expect(large).toBeVisible();
+  await expect.poll(() => large.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'ดาวน์โหลดภาพ' })).toBeVisible();
 });

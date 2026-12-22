@@ -4,23 +4,21 @@ const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
 const SHOT_DIR = process.env.STEP_CAPTURE_DIR;
 
-function credential(subject = 'e2e-employee') {
+function credential(subject = 'e2e-employee', email = 'e2e@step.example') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${part({ alg: 'RS256' })}.${part({ sub: subject, email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+  return `${part({ alg: 'RS256' })}.${part({ sub: subject, email, exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
 }
 
-async function signInCloud(page: Page) {
+async function signInCloud(page: Page, subject?: string, email?: string) {
   const res = await page.request.post(`${GATEWAY}/api/auth/session`, {
     headers: { Origin: APP, 'X-Step-Request': '1' },
-    data: { credential: credential() },
+    data: { credential: credential(subject, email) },
   });
   expect(res.ok()).toBe(true);
 }
 
-test('mobile voice note shows wake lock status and minimizes into a live floating pill over Chat', async ({
-  page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'mobile', 'mobile-only recorder sheet');
+/** Opens the app as a phone with a synthetic microphone: MediaRecorder gives a small piece every second. */
+async function openWithMicrophone(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('step-theme', 'light');
     // Synthetic Wake Lock + MediaRecorder stub (no real mic hardware needed in CI).
@@ -56,10 +54,11 @@ test('mobile voice note shows wake lock status and minimizes into a live floatin
       onerror: (() => void) | null = null;
       start() {
         this.state = 'recording';
-        setTimeout(
-          () => this.ondataavailable?.({ data: new Blob(['synthetic'], { type: 'audio/webm' }) }),
-          200,
-        );
+        const timer = setInterval(() => {
+          if (this.state === 'inactive') clearInterval(timer);
+          else if (this.state === 'recording')
+            this.ondataavailable?.({ data: new Blob(['synthetic'], { type: 'audio/webm' }) });
+        }, 1000);
       }
       pause() {
         this.state = 'paused';
@@ -79,6 +78,18 @@ test('mobile voice note shows wake lock status and minimizes into a live floatin
   );
   await signInCloud(page);
   await page.goto(`${APP}/`, { waitUntil: 'networkidle' });
+}
+
+async function openRecorder(page: Page) {
+  await page.getByRole('button', { name: /AI Note/ }).click();
+  await page.getByRole('button', { name: /อัดเสียง/ }).click({ timeout: 10_000 });
+}
+
+test('mobile voice note shows wake lock status and minimizes into a live floating pill over Chat', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'mobile-only recorder sheet');
+  await openWithMicrophone(page);
 
   await page.getByRole('button', { name: /AI Note/ }).click();
   await expect(page.getByRole('button', { name: /อัดเสียง/ })).toBeVisible({ timeout: 10_000 });
@@ -105,4 +116,58 @@ test('mobile voice note shows wake lock status and minimizes into a live floatin
   // Reopen the full recorder sheet cleanly.
   await miniBar.getByRole('button', { name: 'เปิดกลับ' }).click();
   await expect(page.getByRole('button', { name: 'หยุดและถอดเสียง' })).toBeVisible();
+});
+
+test('a minimized recording goes on while another page is open', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'mobile-only recorder sheet');
+  await openWithMicrophone(page);
+  await openRecorder(page);
+  await page.getByRole('button', { name: 'เริ่มอัดเสียง' }).click();
+  await page.getByRole('button', { name: /ย่อไปใช้แชตต่อ/ }).click();
+  const miniBar = page.locator('.note-mini-bar');
+  await expect(miniBar).toBeVisible();
+
+  await page.getByRole('button', { name: 'ผู้ช่วยเบิกจ่าย' }).click();
+  await expect(page).toHaveURL(/\/receipt/);
+  const seconds = async () => Number((await miniBar.innerText()).match(/:(\d\d)/)?.[1]);
+  const before = await seconds();
+  await expect.poll(seconds, { timeout: 10_000 }).toBeGreaterThan(before + 1);
+  if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/mobile-voice-minibar-receipt.png` });
+
+  await miniBar.getByRole('button', { name: 'เปิดกลับ' }).click();
+  await expect(page.getByRole('button', { name: 'หยุดและถอดเสียง' })).toBeVisible();
+});
+
+test('an unfinished recording is offered only to the account that made it, and not replaced without asking', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'mobile-only recorder sheet');
+  await openWithMicrophone(page);
+  await openRecorder(page);
+  await page.getByRole('button', { name: 'เริ่มอัดเสียง' }).click();
+  await expect(page.getByText('กำลังบันทึกเสียง')).toBeVisible();
+  await page.waitForTimeout(4500); // One saved copy every 3 seconds.
+  page.on('dialog', (dialog) => void (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()));
+
+  const recovery = page.getByRole('region', { name: 'กู้คืนเสียงที่อัดค้างไว้' });
+  await page.context().clearCookies();
+  await signInCloud(page, 'e2e-admin', 'admin@step.example');
+  await page.goto(`${APP}/`, { waitUntil: 'networkidle' });
+  await openRecorder(page);
+  await expect(page.getByRole('button', { name: 'เริ่มอัดเสียง' })).toBeEnabled();
+  await page.waitForTimeout(500);
+  await expect(recovery).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await signInCloud(page);
+  await page.goto(`${APP}/`, { waitUntil: 'networkidle' });
+  await openRecorder(page);
+  await expect(recovery).toBeVisible();
+
+  // Refusing the question keeps the old recording and starts nothing.
+  const asked = page.waitForEvent('dialog');
+  await page.getByRole('button', { name: 'เริ่มอัดเสียง' }).click();
+  expect((await asked).message()).toContain('ทิ้งเสียงที่อัดค้างไว้');
+  await expect(recovery).toBeVisible();
+  await expect(page.getByText('กำลังบันทึกเสียง')).toHaveCount(0);
 });

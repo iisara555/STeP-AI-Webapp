@@ -598,7 +598,7 @@
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom) + 164px);
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
   z-index: 45;
   display: flex;
   align-items: center;
@@ -612,6 +612,9 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+.note-mini-bar.over-composer {
+  bottom: calc(env(safe-area-inset-bottom) + 164px);
 }
 .note-mini-dot {
   width: 9px;

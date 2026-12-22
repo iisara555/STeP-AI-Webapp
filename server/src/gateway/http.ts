@@ -255,6 +255,7 @@ const StartRun = AskInput.omit({
   scheduled: true,
   google: true,
   personalSkill: true,
+  orgSkills: true,
 }).extend({
   useMemory: z.boolean().default(false),
   /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
@@ -559,6 +560,8 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
     }
   };
+  // Every run gets the Skills as administrators last left them on the web (schedules included).
+  if (skills?.changes) manager.orgSkills = () => skills.changes!();
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
@@ -2316,11 +2319,18 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const orgSkill = input.skill && !personal ? await skills?.read(input.skill) : undefined;
         if (input.skill && !personal && (!orgSkill || orgSkill.metadata.webUnsupported))
           throw new GatewayError('SKILL_NOT_FOUND');
+        // A Harness Skill edited on the web still runs as that Skill, with its references and checks; the runtime reads
+        // the new text (RuntimeManager.orgSkills). One that exists only on the web goes along as this turn's workflow.
+        const base =
+          orgSkill?.metadata.managedOnWeb === true ? await skills?.base?.(orgSkill.skill_key) : undefined;
+        const webOnly =
+          orgSkill?.metadata.managedOnWeb === true && (!base || base.metadata.webUnsupported === true);
+        // An approved plan already holds its steps, and a workflow for one turn is not repeated on it.
         const webOrgSkill =
-          orgSkill?.metadata.managedOnWeb === true
+          orgSkill && webOnly && !input.continuePlan
             ? { title: orgSkill.title, instructions: orgSkill.instructions }
             : undefined;
-        if ((personal || webOrgSkill) && input.continuePlan) throw new GatewayError('INVALID_INPUT');
+        if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         if (input.workflow === 'plan' && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
@@ -2354,8 +2364,8 @@ export function createGateway(options: GatewayOptions): GatewayServer {
                 skill: undefined,
                 personalSkill: { title: personal.title, instructions: personal.instructions },
               }
-            : webOrgSkill
-              ? { skill: undefined, personalSkill: webOrgSkill }
+            : webOnly
+              ? { skill: undefined, ...(webOrgSkill ? { personalSkill: webOrgSkill } : {}) }
               : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
           ...(matchedLessons.length

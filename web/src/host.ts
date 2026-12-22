@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Snapshot } from '../../packages/harness-core/src/contracts.ts';
 import { returnPath, returnPathKey } from './routes.ts';
+import type { UploadOptions } from './upload-request.ts';
 export class ApiError extends Error {
   constructor(
     public code: string,
@@ -44,7 +45,8 @@ export interface Host {
   watchQuestions?(listener: (questions: HostQuestion[]) => void): () => void;
   /** Receives normalized workspace runtime events (delta, discard, activity, run, question). */
   watchEvents?(listener: (event: HostWorkspaceEvent) => void): () => void;
-  upload(path: string, file: File): Promise<void>;
+  /** Hosts that cannot report progress or stop midway ignore the options. */
+  upload(path: string, file: File, options?: UploadOptions): Promise<void>;
   download(path: string): Promise<Blob>;
   signIn(): Promise<void>;
   signOut(): Promise<void>;

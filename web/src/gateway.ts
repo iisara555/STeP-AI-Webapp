@@ -22,7 +22,8 @@ import {
   type ChatNotebook,
 } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
-import { InFlightMap, RamCache } from './ram-cache.ts';
+import { FileCache, InFlightMap, RamCache } from './ram-cache.ts';
+import { sendFile, type UploadOptions } from './upload-request.ts';
 import type { Page } from './routes.ts';
 
 export type GatewayConfig = { baseUrl: string; clientId: string };
@@ -338,6 +339,9 @@ const source = (label: string): SourceRef => ({
   kind: 'organization',
 });
 
+/** Kept in RAM once sent or opened. Text and Office files are not: the AI edits those in place. */
+const KEPT_FILE = /\.(?:png|jpe?g|webp|pdf)$/i;
+
 export function gatewayHost(options: GatewayHostOptions): Host {
   const http = options.fetch ?? fetch.bind(globalThis);
   const reconnectMs = options.reconnectMs ?? 2_000;
@@ -372,9 +376,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   /** Short-lived RAM-only read cache and in-flight request coalescing (never persisted; wiped on 401/signOut). */
   const readCache = new RamCache<unknown>({ maxEntries: 40, ttlMs: 30_000 });
   const inFlight = new InFlightMap();
+  /** Pictures and PDFs already sent or opened here, so a chat does not fetch the same file again. */
+  const fileCache = new FileCache();
+  let fileCacheEpoch = 0;
   const clearTransientCaches = () => {
     readCache.clear();
     inFlight.clear();
+    fileCache.clear();
+    fileCacheEpoch++;
   };
   /** The signed-in employee, as the Gateway sees them; reuses the fresh fetchGatewaySession result when available. */
   let identity: Promise<{ userId: string; email: string; admin: boolean }> | undefined;
@@ -401,7 +410,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   async function gatewayFetch(
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
-    body?: { json: unknown } | { file: Blob },
+    body?: { json: unknown } | { file: Blob; options?: UploadOptions },
     timeoutMs = 25_000,
   ): Promise<Response> {
     const token = options.credential ? options.credential() : null;
@@ -410,21 +419,26 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       !token && method === 'POST' && path === '/api/feedback' ? validRecentGoogleToken() : null;
     let response: Response;
     try {
-      response = await http(options.baseUrl + path, {
-        method,
-        credentials: 'include',
-        headers: {
-          ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          ...(googleIdToken ? { 'X-Step-Google-Id-Token': googleIdToken } : {}),
-          'X-Step-Request': '1',
-          ...(body && 'json' in body ? { 'Content-Type': 'application/json' } : {}),
-          ...(body && 'file' in body ? { 'Content-Type': 'application/octet-stream' } : {}),
-        },
-        body: !body ? undefined : 'json' in body ? JSON.stringify(body.json) : body.file,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const headers: Record<string, string> = {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(googleIdToken ? { 'X-Step-Google-Id-Token': googleIdToken } : {}),
+        'X-Step-Request': '1',
+        ...(body && 'json' in body ? { 'Content-Type': 'application/json' } : {}),
+        ...(body && 'file' in body ? { 'Content-Type': 'application/octet-stream' } : {}),
+      };
+      response =
+        body && 'file' in body && body.options && !options.fetch && typeof XMLHttpRequest !== 'undefined'
+          ? await sendFile(options.baseUrl + path, headers, body.file, body.options)
+          : await http(options.baseUrl + path, {
+              method,
+              credentials: 'include',
+              headers,
+              body: !body ? undefined : 'json' in body ? JSON.stringify(body.json) : body.file,
+              cache: 'no-store',
+              signal: AbortSignal.timeout(timeoutMs),
+            });
     } catch {
+      if (body && 'file' in body && body.options?.signal?.aborted) throw new ApiError('CANCELLED');
       throw new ApiError('NETWORK_ERROR');
     }
     if (response.status === 401) {
@@ -474,6 +488,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
     selectedWorkspaceId: string | null = null,
   ): DocumentRecord {
     const id = `${workspaceId}/${encodeURIComponent(file.name)}`;
+    fileCache.verify(id, file.bytes);
     return {
       id,
       tenant_id: CLOUD_TENANT,
@@ -792,10 +807,13 @@ export function gatewayHost(options: GatewayHostOptions): Host {
   }
 
   async function homeWorkspace() {
-    const list = await request<GatewayWorkspace[]>('GET', '/api/workspaces');
-    return (
-      list[0]?.id ?? (await request<GatewayWorkspace>('POST', '/api/workspaces', { name: HOME_NAME })).id
-    );
+    // Files sent together share one answer, so a new person never gets two home Workspaces.
+    return inFlight.dedupe('workspace.home', async () => {
+      const list = await request<GatewayWorkspace[]>('GET', '/api/workspaces');
+      return (
+        list[0]?.id ?? (await request<GatewayWorkspace>('POST', '/api/workspaces', { name: HOME_NAME })).id
+      );
+    });
   }
 
   return {
@@ -840,7 +858,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       clearTransientCaches();
       await clearGatewaySession(options.baseUrl, http);
     },
-    async upload(path: string, file: File) {
+    async upload(path: string, file: File, uploadOptions?: UploadOptions) {
       const original = pendingCopies.get(path);
       if (original) {
         pendingCopies.delete(path);
@@ -852,17 +870,31 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       const response = await gatewayFetch(
         'POST',
         `/api/workspaces/${pending.workspaceId}/files?name=${encodeURIComponent(pending.name)}`,
-        { file },
+        { file, options: uploadOptions },
         120_000,
       );
       const me = await whoAmI();
-      pending.saved = documentRecord(pending.workspaceId, me.userId, (await response.json()) as GatewayFile);
+      const saved = documentRecord(pending.workspaceId, me.userId, (await response.json()) as GatewayFile);
+      if (KEPT_FILE.test(saved.name)) fileCache.set(saved.id, file);
+      pending.saved = saved;
     },
     async download(path: string) {
       const { workspaceId, encoded } = splitDocument(path);
-      return (
-        await gatewayFetch('GET', `/api/workspaces/${workspaceId}/files/${encoded}`, undefined, 120_000)
-      ).blob();
+      const key = `${workspaceId}/${encoded}`;
+      const load = async () =>
+        (
+          await gatewayFetch('GET', `/api/workspaces/${workspaceId}/files/${encoded}`, undefined, 120_000)
+        ).blob();
+      if (!KEPT_FILE.test(key)) return load();
+      const held = fileCache.get(key);
+      if (held) return held;
+      return inFlight.dedupe(`file:${key}`, async () => {
+        const epoch = fileCacheEpoch;
+        const file = await load();
+        // Signed out (or refused) while it loaded: nothing of this person stays behind.
+        if (epoch === fileCacheEpoch) fileCache.set(key, file);
+        return file;
+      });
     },
     async call<T>(action: string, input: Record<string, unknown> = {}): Promise<T> {
       const result = await (async (): Promise<unknown> => {
@@ -1890,6 +1922,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             }
             const { workspaceId, encoded } = splitDocument(pending?.saved?.id ?? id);
             await request('DELETE', `/api/workspaces/${workspaceId}/files/${encoded}`);
+            fileCache.delete(`${workspaceId}/${encoded}`);
             return { ok: true };
           }
           case 'skill.read':

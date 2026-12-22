@@ -37,6 +37,7 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type DraftState,
+  type OrgSkillChanges,
   type PlanView,
   type RuntimeEvent,
 } from './contract.ts';
@@ -98,6 +99,8 @@ const questions = new Questions((event) => {
   reply({ type: 'event', event: event as RuntimeEvent });
 });
 let grant: ReturnType<typeof ProviderGrant.parse> | undefined;
+/** The same for the whole organization, so the latest run's copy also serves a run still going. */
+let orgSkills: OrgSkillChanges | undefined;
 
 const sendPlan = (sessionId: string, plan: PlanView | null) => {
   if (plan) reply({ type: 'event', event: { sessionId, type: 'plan', plan } });
@@ -119,6 +122,7 @@ const engine = await createEngine({
     ? {
         workspaceTools: {
           filesDir: join(dir, 'files'),
+          orgSkills: () => orgSkills,
           ...(browserUrl ? { browserUrl, browserToken: () => grant?.browserToken } : {}),
           // The task browser: on for this person when the Gateway says so; each action is the Gateway's to approve.
           browserActions: () =>
@@ -511,7 +515,9 @@ const methods: Record<string, (params: unknown) => unknown> = {
       continuePlan,
       workflow,
       allowWeb = true,
+      orgSkills: latestSkills,
     } = AskInput.parse(params);
+    orgSkills = latestSkills;
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
     if (images && scheduled) throw new Error('INVALID_INPUT');

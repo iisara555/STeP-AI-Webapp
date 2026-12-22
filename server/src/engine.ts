@@ -14,6 +14,7 @@ import { PUBLIC_WEB_INSTRUCTIONS, publicWebHost, type PublicWebOptions } from '.
 import { workspaceInstructions, workspaceToolsHost } from './workspace-tools.ts';
 import { parseOrgEmailDomains, wrapOrgEmailPrivacy } from './org-email-privacy.ts';
 import { inWebFirstRun } from './web-search/evidence.ts';
+import type { OrgSkillChanges } from './workspace/contract.ts';
 
 export const HARNESS_ROOT = resolve(import.meta.dirname, '../../harness');
 
@@ -79,12 +80,43 @@ export type EngineOptions = {
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
+    /** What administrators changed in the Skills from the web, as of the latest run. */
+    orgSkills?: () => OrgSkillChanges | undefined;
   };
   /** Directory holding administrator-refreshed Knowledge Pack overlays, if configured. */
   knowledgePackDir?: string;
   /** Ask the employee a structured question with options (ask_user card). */
   ask?: Harness['ask'];
 };
+
+type SkillEntry = { name: string; path?: string; owner?: string; title?: string; description?: string };
+
+/** The Harness catalog as administrators left it on the web: withdrawn Skills gone, edited ones described anew. */
+function withOrgSkills(entries: SkillEntry[], changes?: OrgSkillChanges): SkillEntry[] {
+  if (!changes) return entries;
+  const withdrawn = new Set(changes.withdrawn);
+  const edited = new Map(changes.edited.map((skill) => [skill.key, skill]));
+  return entries
+    .filter((entry) => !withdrawn.has(entry.name))
+    .map((entry) => {
+      const skill = edited.get(entry.name);
+      return skill
+        ? { ...entry, title: skill.title, description: skill.description || entry.description }
+        : entry;
+    });
+}
+
+/**
+ * WorkService reads a chosen Skill's SKILL.md from the Harness folder itself and has no hook for another text, so its
+ * reader is wrapped here. A Harness that renames it stops the runtime at start (and test:engine), instead of quietly
+ * answering from the old text.
+ */
+function readEditedSkills(work: WorkService, edited: (path: string) => Promise<string | undefined>) {
+  const engine = work as unknown as { contextFile?: (path: string) => Promise<string> };
+  const read = engine.contextFile;
+  if (typeof read !== 'function') throw new Error('ENGINE_SKILL_READER_MISSING');
+  engine.contextFile = async (path) => (await edited(path)) ?? read.call(work, path);
+}
 
 const load = (root: string, path: string) => import(pathToFileURL(join(root, path)).href);
 
@@ -119,6 +151,15 @@ export async function createEngine({
     (text: string, options?: any) => privacy.evaluatePrivacyGate(text, options),
     parseOrgEmailDomains(process.env.STEP_ORG_EMAIL_DOMAINS),
   );
+  const allSkills = skillCatalog.createSkillCatalog(root) as () => Promise<SkillEntry[]>;
+  const editedSkillText = async (path: string) => {
+    const edited = workspaceTools?.orgSkills?.()?.edited;
+    if (!edited?.length || !path.endsWith('/SKILL.md')) return undefined;
+    const name = (await allSkills()).find((entry) => entry.path === path)?.name;
+    const skill = edited.find((entry) => entry.key === name);
+    // The engine shows a Skill by its first heading.
+    return skill && (/^#\s+\S/m.test(skill.instructions) ? '' : `# ${skill.title}\n\n`) + skill.instructions;
+  };
   const harness: Harness = {
     permissionMode: () => 'ask',
     memoryDir: () => dataDir,
@@ -145,17 +186,16 @@ export async function createEngine({
     },
     catalog: workspaceTools
       ? (() => {
-          const base = skillCatalog.createSkillCatalog(root);
           const desktopOnly = new Set(['browser-form-assistant']);
           const hiddenOwners = new Set(['ai-admin', 'developer']);
           return async () =>
-            ((await base()) || []).filter(
-              (entry: any) =>
+            withOrgSkills(await allSkills(), workspaceTools.orgSkills?.()).filter(
+              (entry) =>
                 !desktopOnly.has(String(entry.name || '')) &&
                 !hiddenOwners.has(String(entry.owner || '').toLowerCase()),
             );
         })()
-      : skillCatalog.createSkillCatalog(root),
+      : allSkills,
     ...(knowledgePack ? { knowledgeRoot: () => knowledgePack.activeRoot() } : {}),
     ...(ask ? { ask } : {}),
     documentMetadata: knowledgePack
@@ -197,6 +237,7 @@ export async function createEngine({
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
                   ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
                   : {}),
+                skillText: editedSkillText,
                 ...(workspaceTools.readPicture && policy.features.vision
                   ? { readPicture: workspaceTools.readPicture }
                   : {}),
@@ -216,6 +257,7 @@ export async function createEngine({
     nextOutput: outputs.getNextOutputPath,
   };
   const work = new WorkService(store, harness, runtime, emit);
+  if (workspaceTools?.orgSkills) readEditedSkills(work, editedSkillText);
   return { store, work, harness, policy, close: () => store.close() };
 }
 

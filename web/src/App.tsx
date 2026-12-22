@@ -37,6 +37,7 @@ import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
 import { Chat, type ChatSessionRead, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
+import { NoteSheet, type NoteSheetView } from './NoteSheet.tsx';
 import { TitleBar, mod, type MenuGroup } from './TitleBar.tsx';
 import { ReportDialog, type ReportAsk } from './ReportDialog.tsx';
 import { Sidebar, SidebarRail, sidebarChoice, tools } from './Sidebar.tsx';
@@ -275,6 +276,10 @@ export function App() {
     };
   }, [isNarrow]);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
+  // AI Note stays open across pages, so a recording is not cut off by looking something up.
+  const [notes, setNotes] = useState<NoteSheetView | null>(null);
+  const [chatMicBusy, setChatMicBusy] = useState(false);
+  const openNotes = useCallback(() => setNotes('open'), []);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const [aiSource, setAiSource] = useState<AiSource>('organization');
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -372,6 +377,7 @@ export function App() {
       setError(null);
       setTour(false);
       setTourSeen(undefined);
+      setNotes(null);
       setSetupOpen(false);
       setSetupSeen(undefined);
     }
@@ -830,6 +836,7 @@ export function App() {
     setError(null);
     setPrepared(null);
     setPalette(false);
+    setNotes(null);
     if (gateway) signOutOfGoogle();
     await host.signOut().catch(() => {});
     setSignedIn(false);
@@ -1212,6 +1219,9 @@ export function App() {
                   viewCache={chatCache}
                   onSkill={setSkill}
                   onOpenPage={changePage}
+                  onOpenNotes={openNotes}
+                  notesOpen={notes !== null}
+                  onMicBusy={setChatMicBusy}
                   onReport={intake ? setReport : undefined}
                 />
               )}
@@ -1309,6 +1319,17 @@ export function App() {
         <div ref={setArtifactSlot} className="artifact-slot" />
       </div>
       {mobileGuide.panel}
+      {notes && (
+        <NoteSheet
+          key={JSON.stringify([tenant, data.user.id])}
+          host={host}
+          owner={data.user.id}
+          view={notes}
+          onView={setNotes}
+          micBusy={chatMicBusy}
+          overComposer={page === 'chat'}
+        />
+      )}
       {assistantOpen && assistant.state && (
         <Modal title="ผู้ช่วยของฉัน" className="assistant-modal" onClose={() => setAssistantOpen(false)}>
           <ActiveAssistantCard

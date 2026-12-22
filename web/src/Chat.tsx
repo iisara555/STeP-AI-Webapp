@@ -77,9 +77,9 @@ import { transferredFiles, uploadAccept, uploadFile } from './uploads.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
 import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from './meeting-audio.ts';
 import { DictationButton } from './DictationButton.tsx';
-import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
+import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
+import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { formatClock } from './voice-draft-store.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
@@ -122,6 +122,15 @@ import { MorningBriefCard } from './MorningBrief.tsx';
 const PLAN_STOP_CODES = new Set(['PLAN_INCOMPLETE', 'PLAN_BLOCKED', 'LONG_TASK_BUDGET']);
 
 const cloud = cloudMode();
+const UPLOADS_AT_ONCE = 3;
+type AttachedFile = {
+  id: string;
+  name: string;
+  file?: File;
+  audio?: boolean;
+  previewUrl?: string;
+  reference?: string;
+};
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 /** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
 const QUICK_STARTS = [
@@ -146,7 +155,6 @@ const reviseRequest = (note: string, answer: string, latest: boolean) => {
 import { DraftHintBar } from './DraftHintBar.tsx';
 import { BrowserPanel } from './BrowserPanel.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
-const MobileNotes = lazy(() => import('./MobileNotes.tsx'));
 const DraftHistory = lazy(() => import('./DraftHistory.tsx').then((m) => ({ default: m.DraftHistory })));
 const DraftPage = lazy(() => import('./DraftPage.tsx').then((m) => ({ default: m.DraftPage })));
 type Plan = {
@@ -272,6 +280,9 @@ export function Chat({
   clearSkill,
   onSkill,
   onOpenPage,
+  onOpenNotes,
+  notesOpen = false,
+  onMicBusy,
   onReport,
   newSession,
   prepared,
@@ -296,6 +307,11 @@ export function Chat({
   /** Picks a Skill for this task from the composer's / menu, keeping the open conversation. */
   onSkill: (skill: Skill) => void;
   onOpenPage: (page: Page) => void;
+  /** Opens AI Note, which the app keeps beside the pages (NoteSheet). */
+  onOpenNotes?: () => void;
+  notesOpen?: boolean;
+  /** Tells AI Note while the chat itself records a meeting or dictates. */
+  onMicBusy?: (busy: boolean) => void;
   /** Desktop's "แจ้งปัญหา / เสนอแนะ", when the Gateway has the administrators' intake. */
   onReport?: (ask: ReportAsk) => void;
   newSession: () => void;
@@ -404,21 +420,17 @@ export function Chat({
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
-  const [mobilePanel, setMobilePanel] = useState<'options' | 'notes'>();
-  const [notesMinimized, setNotesMinimized] = useState(false);
-  const [noteRec, setNoteRec] = useState({ active: false, paused: false, seconds: 0 });
-  const handleNoteStatus = useCallback((status: { active: boolean; paused: boolean; seconds: number }) => {
-    setNoteRec(status);
-    if (!status.active) setNotesMinimized(false);
-  }, []);
+  const [mobilePanel, setMobilePanel] = useState<'options'>();
   const [planMode, setPlanMode] = useState(false);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
     [slashAtCaret, setSlashAtCaret] = useState(false),
     // A photo or PDF keeps its File, so its pictures can go to the AI with the turn (vision-images.ts).
-    [attached, setAttached] = useState<
-      { id: string; name: string; file?: File; audio?: boolean; previewUrl?: string; reference?: string }[]
+    [attached, setAttached] = useState<AttachedFile[]>([]),
+    // Shown the moment a file is picked, with how much of it has been sent.
+    [uploads, setUploads] = useState<
+      { key: string; name: string; previewUrl?: string; percent: number; stop: () => void }[]
     >([]),
     [attaching, setAttaching] = useState(false),
     [draggingFiles, setDraggingFiles] = useState(false);
@@ -447,7 +459,8 @@ export function Chat({
       .call<{ available: boolean; minutesLeft: number }>('meeting.status')
       .then(setMeeting, () => setMeeting(null));
   }, [host]);
-  useEffect(refreshMeeting, [refreshMeeting]);
+  // AI Note uses the same daily minutes, so they are read again when it closes.
+  useEffect(refreshMeeting, [refreshMeeting, notesOpen]);
   const meetingApi = useMemo(() => meetingRecorderApi(host, () => meetingWorkspace.current), [host]);
   const recorder = useMeetingRecorder({
     api: cloud && meeting?.available ? meetingApi : undefined,
@@ -461,6 +474,10 @@ export function Chat({
   const [dictating, setDictating] = useState(false);
   const meetingBusy = recorder.state !== 'idle' || Boolean(transcribing);
   const recordingBusy = meetingBusy || dictating;
+  useEffect(() => {
+    onMicBusy?.(recordingBusy);
+    return () => onMicBusy?.(false);
+  }, [onMicBusy, recordingBusy]);
   useEffect(() => {
     const off = host.watchQuestions?.(setQuestions);
     return () => off?.();
@@ -789,6 +806,7 @@ export function Chat({
     for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
     attachedPreviewUrls.current.clear();
     setAttached(handoff?.attachments ?? []);
+    setUploads([]);
     setPreviewFileName(null);
     setAttaching(false);
     dragDepth.current = 0;
@@ -1090,58 +1108,120 @@ export function Chat({
     let uploadedAny = false;
     try {
       let error: unknown;
-      for (const file of files) {
-        if (!current()) break;
+      // A few files travel together; they stay in the order they were picked.
+      const batch: (AttachedFile | undefined)[] = [];
+      const place = (index: number, item: AttachedFile) => {
+        batch[index] = item;
+        setAttached((list) => {
+          const shown = batch.filter(
+            (f): f is AttachedFile => Boolean(f) && (f === item || list.some((x) => x.id === f!.id)),
+          );
+          return [...list.filter((x) => !shown.some((f) => f.id === x.id)), ...shown];
+        });
+      };
+      const waiting = files.map((file, index) => {
+        const stop = new AbortController();
+        const image = isImageFileName(file.name) || file.type.startsWith('image/');
+        const previewUrl = image ? URL.createObjectURL(file) : undefined;
+        if (previewUrl) attachedPreviewUrls.current.add(previewUrl);
+        return { file, index, stop, previewUrl, key: crypto.randomUUID() };
+      });
+      const isMeetingAudio = (file: File) => Boolean(meeting?.available && isAudioFile(file));
+      const drop = (previewUrl?: string) => {
+        if (!previewUrl) return;
+        URL.revokeObjectURL(previewUrl);
+        attachedPreviewUrls.current.delete(previewUrl);
+      };
+      setUploads(
+        waiting
+          .filter(({ file }) => !isMeetingAudio(file))
+          .map(({ key, file, previewUrl, stop }) => ({
+            key,
+            name: file.name || 'ไฟล์แนบ',
+            previewUrl,
+            percent: 0,
+            stop: () => {
+              stop.abort();
+              setUploads((list) => list.filter((u) => u.key !== key));
+            },
+          })),
+      );
+      const one = async ({
+        file: picked,
+        index,
+        stop: cancel,
+        previewUrl,
+        key,
+      }: (typeof waiting)[number]) => {
+        if (!current() || cancel.signal.aborted) return drop(previewUrl);
+        let kept = false;
         try {
-          if (meeting?.available && isAudioFile(file)) {
+          if (meeting?.available && isAudioFile(picked)) {
             // A meeting recording becomes its transcript; the audio itself is not kept (docs/meeting-audio.md).
             const stop = new AbortController();
             transcribeStop.current = stop;
-            setTranscribing({ name: file.name });
+            setTranscribing({ name: picked.name });
             try {
               const saved = await transcribeAudio(host, {
                 workspace: workspaceId,
-                file,
-                type: file.type,
-                name: file.name,
+                file: picked,
+                type: picked.type,
+                name: picked.name,
                 signal: stop.signal,
                 onUpdate: (job) =>
-                  setTranscribing({ name: file.name, percent: job.progress?.percent, ahead: job.ahead }),
+                  setTranscribing({ name: picked.name, percent: job.progress?.percent, ahead: job.ahead }),
               });
-              if (current()) setAttached((list) => [...list, { ...saved, audio: true }]);
+              if (current()) place(index, { ...saved, audio: true });
             } finally {
               transcribeStop.current = null;
               setTranscribing(null);
               refreshMeeting();
             }
-            continue;
+            return;
           }
-          const doc = await uploadFile(host, tenant, workspaceId, 'private', file);
+          const file = await shrinkPhoto(picked);
+          if (cancel.signal.aborted) return;
+          const carries = mayCarryPictures(file.name);
+          if (cloud && carries) void picturesOf(file).catch(() => {});
+          const doc = await uploadFile(host, tenant, workspaceId, 'private', file, undefined, {
+            signal: cancel.signal,
+            onProgress: (sent) => {
+              const percent = Math.min(99, Math.floor(sent * 100));
+              setUploads((list) =>
+                list.map((u) => (u.key === key && u.percent !== percent ? { ...u, percent } : u)),
+              );
+            },
+          });
+          if (cancel.signal.aborted) {
+            void host.call('document.delete', { tenant, id: doc.id }).catch(() => {});
+            return;
+          }
           uploadedAny = true;
           const fileName = doc.name || file.name;
-          const previewUrl =
-            isImageFileName(fileName) || file.type.startsWith('image/')
-              ? URL.createObjectURL(file)
-              : undefined;
           if (current()) {
-            if (previewUrl) attachedPreviewUrls.current.add(previewUrl);
-            setAttached((list) => [
-              ...list,
-              {
-                id: doc.id,
-                name: fileName,
-                ...(isImageFileName(fileName) && doc.file_reference ? { reference: doc.file_reference } : {}),
-                ...(mayCarryPictures(file.name) ? { file } : {}),
-                ...(previewUrl ? { previewUrl } : {}),
-              },
-            ]);
-          } else if (previewUrl) {
-            URL.revokeObjectURL(previewUrl);
+            kept = true;
+            place(index, {
+              id: doc.id,
+              name: fileName,
+              ...(isImageFileName(fileName) && doc.file_reference ? { reference: doc.file_reference } : {}),
+              ...(carries ? { file } : {}),
+              ...(previewUrl ? { previewUrl } : {}),
+            });
           }
         } catch (e) {
           if (!(e instanceof ApiError && e.code === 'CANCELLED')) error ??= e;
+        } finally {
+          if (!kept) drop(previewUrl);
+          if (current()) setUploads((list) => list.filter((u) => u.key !== key));
         }
-      }
+      };
+      // Recordings are transcribed one at a time, after the files.
+      const queue = waiting.filter(({ file }) => !isMeetingAudio(file));
+      const take = async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) await one(next);
+      };
+      await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, take));
+      for (const recording of waiting.filter(({ file }) => isMeetingAudio(file))) await one(recording);
       if (uploadedAny) void refresh();
       if (error && current()) fail(error);
     } finally {
@@ -1695,35 +1775,6 @@ export function Chat({
   return (
     <div className={compact ? 'chat-layout mobile-chat' : 'chat-layout'}>
       {guide.panel}
-      {mobilePanel === 'notes' && (
-        <Suspense fallback={<Busy />}>
-          <MobileNotes
-            key={JSON.stringify([tenant, data.user.id])}
-            host={host}
-            audioEnabled={!!meeting?.available && meeting.minutesLeft > 0 && !recordingBusy}
-            minimized={notesMinimized}
-            onMinimize={() => setNotesMinimized(true)}
-            onRecordingStatus={handleNoteStatus}
-            onClose={() => {
-              setMobilePanel(undefined);
-              setNotesMinimized(false);
-              setNoteRec({ active: false, paused: false, seconds: 0 });
-              refreshMeeting();
-            }}
-          />
-        </Suspense>
-      )}
-      {mobilePanel === 'notes' && notesMinimized && noteRec.active && (
-        <div className="note-mini-bar" role="status" aria-live="polite">
-          <span className={noteRec.paused ? 'note-mini-dot paused' : 'note-mini-dot'} aria-hidden="true" />
-          <span className="note-mini-label">
-            {noteRec.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} · {formatClock(noteRec.seconds)}
-          </span>
-          <button type="button" className="note-mini-open" onClick={() => setNotesMinimized(false)}>
-            เปิดกลับ
-          </button>
-        </div>
-      )}
       {mobilePanel === 'options' && (
         <Modal title="ตัวเลือกแชต" className="mobile-tools" onClose={() => setMobilePanel(undefined)}>
           <div className="mobile-tools-list">
@@ -2221,7 +2272,7 @@ export function Chat({
                   })}
                 </div>
               )}
-              {attached.length > 0 && (
+              {attached.length + uploads.length > 0 && (
                 <div className="composer-files" aria-label="ไฟล์ที่แนบกับคำขอนี้">
                   {attached.map((f) => (
                     <span key={f.id} className={f.previewUrl ? 'has-thumb' : undefined}>
@@ -2242,6 +2293,26 @@ export function Chat({
                           }
                           setAttached((list) => list.filter((x) => x.id !== f.id));
                         }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                  {uploads.map((f) => (
+                    <span key={f.key} className={f.previewUrl ? 'uploading has-thumb' : 'uploading'}>
+                      {f.previewUrl ? (
+                        <img className="composer-file-thumb" src={f.previewUrl} alt="" />
+                      ) : (
+                        <LoaderCircle size={12} className="spin" aria-hidden="true" />
+                      )}
+                      <span>{f.name}</span>
+                      <progress max={100} value={f.percent} aria-label={'กำลังส่ง ' + f.name} />
+                      <small aria-hidden="true">{f.percent}%</small>
+                      <button
+                        type="button"
+                        aria-label={'ยกเลิกการส่ง ' + f.name}
+                        title="ยกเลิกการส่ง"
+                        onClick={f.stop}
                       >
                         <X size={12} />
                       </button>
@@ -2398,7 +2469,8 @@ export function Chat({
                             ? 'ถาม STeP AI'
                             : example
                   }
-                  value={text}
+                  // A first message on its way already shows above, not again here with its file references.
+                  value={busy && pending ? '' : text}
                   maxLength={20000}
                   onChange={(e) => {
                     setSlashAtCaret(caretAtEnd(e.currentTarget));
@@ -2617,15 +2689,7 @@ export function Chat({
                     </span>
                     {planMode ? 'วางแผน' : 'แชต'}
                   </button>
-                  <button
-                    className="quiet"
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={() => {
-                      setMobilePanel('notes');
-                      setNotesMinimized(false);
-                    }}
-                  >
+                  <button className="quiet" type="button" aria-haspopup="dialog" onClick={onOpenNotes}>
                     <span className="mobile-tab-symbol">
                       <NotebookPen size={21} />
                     </span>

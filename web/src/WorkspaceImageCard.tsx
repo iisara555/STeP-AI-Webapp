@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { safeStepImageName, resolveWorkspaceImagePath, isWorkspaceImageReference } from './chat-images.ts';
 import { Busy, Modal } from './components.tsx';
-import { Download, Eye, Search } from './icons.tsx';
+import { Download } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 
 export { safeStepImageName };
 
+/** A picture in the chat: nothing but the picture, which opens large when pressed. */
 export function WorkspaceImageCard({
   host,
   workspaceId,
@@ -28,6 +29,18 @@ export function WorkspaceImageCard({
   const [blob, setBlob] = useState<Blob | null>(null);
   const [failed, setFailed] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  // A long chat fetches a picture only when it is about to be seen.
+  const card = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    if (near || !card.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => entries.some((entry) => entry.isIntersecting) && setNear(true),
+      { rootMargin: '600px' },
+    );
+    observer.observe(card.current);
+    return () => observer.disconnect();
+  }, [near]);
 
   const downloadPath = resolveWorkspaceImagePath(fileName, workspaceId, documents);
   const caption = isWorkspaceImageReference(fileName) ? 'ภาพที่แนบ' : fileName;
@@ -39,6 +52,7 @@ export function WorkspaceImageCard({
       setFailed(true);
       return;
     }
+    if (!near) return;
     let active = true;
     let objectUrl = '';
     setUrl('');
@@ -57,7 +71,7 @@ export function WorkspaceImageCard({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [host, downloadPath]);
+  }, [host, downloadPath, near]);
 
   if (failed) {
     return (
@@ -75,14 +89,13 @@ export function WorkspaceImageCard({
 
   return (
     <>
-      <figure className={`workspace-image-card${compact ? ' compact' : ''}`}>
+      <figure ref={card} className={`workspace-image-card${compact ? ' compact' : ''}`}>
         {url ? (
           <button
             type="button"
             className="workspace-image-trigger"
-            aria-label={!compact && onPreviewFile ? `ดูภาพ ${caption} ในเอกสาร` : `ขยายภาพ ${caption}`}
-            title={!compact && onPreviewFile ? 'คลิกเพื่อดูภาพในเอกสาร' : 'คลิกเพื่อขยายดู'}
-            onClick={() => (!compact && onPreviewFile ? onPreviewFile(previewName) : setLightboxOpen(true))}
+            aria-label={`ขยายภาพ ${caption}`}
+            onClick={() => setLightboxOpen(true)}
           >
             <img src={url} alt={imageAlt} />
           </button>
@@ -91,67 +104,16 @@ export function WorkspaceImageCard({
             <Busy label="กำลังโหลดภาพ" />
           </div>
         )}
-        <figcaption>
-          <span className="small muted" title={caption}>
-            {caption}
-          </span>
-          <span className="workspace-image-actions">
-            {onPreviewFile && (
-              <button
-                type="button"
-                className="quiet"
-                aria-label={`ดูในเอกสาร ${caption}`}
-                onClick={() => onPreviewFile(previewName)}
-              >
-                <Eye size={14} />
-                ดูในเอกสาร
-              </button>
-            )}
-            {url && (
-              <button
-                type="button"
-                className="quiet"
-                aria-label={`ขยายดู ${caption}`}
-                onClick={() => setLightboxOpen(true)}
-              >
-                <Search size={14} />
-                ขยายดู
-              </button>
-            )}
-            {blob && (
-              <button type="button" onClick={() => saveBlob(blob, previewName)}>
-                <Download size={14} />
-                {compact ? 'โหลด' : 'ดาวน์โหลดภาพ'}
-              </button>
-            )}
-          </span>
-        </figcaption>
       </figure>
-      {lightboxOpen && url && (
+      {lightboxOpen && blob && (
         <Modal className="wide" title={caption} onClose={() => setLightboxOpen(false)}>
           <img className="image-lightbox-img" src={url} alt={imageAlt} />
-          {(onPreviewFile || blob) && (
-            <footer>
-              {onPreviewFile && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLightboxOpen(false);
-                    onPreviewFile(previewName);
-                  }}
-                >
-                  <Eye size={15} />
-                  ดูในเอกสาร
-                </button>
-              )}
-              {blob && (
-                <button type="button" className="primary" onClick={() => saveBlob(blob, previewName)}>
-                  <Download size={15} />
-                  ดาวน์โหลดภาพ
-                </button>
-              )}
-            </footer>
-          )}
+          <footer>
+            <button type="button" className="primary" onClick={() => saveBlob(blob, previewName)}>
+              <Download size={15} />
+              ดาวน์โหลดภาพ
+            </button>
+          </footer>
         </Modal>
       )}
     </>
