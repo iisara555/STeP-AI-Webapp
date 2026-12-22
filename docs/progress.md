@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-22 · แก้ป้ายสถานะ `skill`/`reference` และกัน `scripts/*` ทำ batch `args.resources` พัง
+
+- **แก้ป้ายสถานะ `activity()` ใน `server/src/workspace-tools.ts`:** `tool-loop.ts` ส่ง `"skill <id>"` / `"reference <id>"` ทำให้เงื่อนไขเทียบตรงตัวเดิมพลาดและแสดง `กำลังอ่านไฟล์ใน Workspace` ตลอด เปลี่ยนเป็นเช็ก `tool === 'skill' || tool.startsWith('skill ')` และเช่นเดียวกันสำหรับ `reference` เพื่อแสดง `กำลังอ่านขั้นตอนของ Skill` / `กำลังอ่านเอกสาร STeP` ถูกต้อง
+- **กัน `scripts/*` ปนใน batch `args.resources` ทำให้ไฟล์ `.md` หลุดทั้งชุด:** เมื่อ AI ขอ `args.resources` ที่มี `.md` ถูกต้องปนกับ `scripts/*` (เช่น `scripts/audit_output.py` จาก `underdog-creative-ops`) ระบบจะโหลด `.md` ที่ถูกต้องทั้งหมดและข้ามสคริปต์พร้อมส่ง `skippedScripts` และคำเตือนชัดเจนโดยไม่อ่านไฟล์สคริปต์ ส่วนการขอ `scripts/*` เดี่ยวๆ หรือ path traversal ยังคงถูกปฏิเสธด้วย `INVALID_SKILL_RESOURCE`
+- **ปรับคำแนะนำใน `WORKSPACE_INSTRUCTIONS`:** ย้ำไม่ให้เรียก `scripts/*` (ใช้กฎใน `references/*.md` แทน) และย้ำให้รักษาโครงสร้าง `## Output`/Gate/`[รอยืนยัน]` ของ Skill คู่กับน้ำเสียงที่ผู้ใช้เลือก
+- **ทดสอบ:** เพิ่มเทสต์ใน `server/test/workspace-tools.test.ts` (mixed batch, script-only rejection, traversal rejection, และป้ายสถานะ `activity`)
+
 ## 2026-12-22 · แก้ตัวโหลดไฟล์ประกอบ `skill` บน Webapp ให้รองรับ `args.resources` และ `templates/*.md` เหมือน Desktop
 
 - **แก้ `case 'skill'` และคำอธิบาย tool ใน `server/src/workspace-tools.ts`:** รองรับ `args.resources` (1–4 ไฟล์ต่อครั้ง) ตรงกับ `<skill_resource_manifest>`, เปิดให้อ่าน `templates/*.md` และชื่อไฟล์ที่มีจุด `.` (เช่น `v4.3.md`) พร้อมยังคงบล็อก `..`, `\`, symlink/hardlink และ `scripts/*` (โยน `INVALID_SKILL_RESOURCE`), ใช้ `knowledgeFile` สำหรับ mandatory references ใต้ `docs/knowledge/`, และคืน `availableResources` ตอนเรียก `skill(input="<id>")` แบบไม่ระบุไฟล์ย่อย แก้ปัญหาที่ 34/47 Skill บนเว็บ (รวม `underdog-creative-ops`) โหลดไฟล์ประกอบไม่ได้หรือได้ `SKILL.md` ซ้ำ

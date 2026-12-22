@@ -343,6 +343,54 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
       /INVALID_INPUT/,
     );
     await assert.rejects(() => run('skill', 'underdog-creative-ops', { resources: [] }), /INVALID_INPUT/);
+    // Mixed batch with scripts/* skips the unreadable script instead of dropping valid Markdown resources.
+    const mixed: any = await run('skill', 'underdog-creative-ops', {
+      resources: [
+        'references/underdog-brand-and-team.md',
+        'templates/handoff-brief-template.md',
+        'scripts/audit_output.py',
+      ],
+    });
+    assert.equal(mixed.resources.length, 2);
+    assert.deepEqual(mixed.skippedScripts, ['scripts/audit_output.py']);
+    assert.ok(mixed.note?.includes('references/*.md'));
+    assert.ok(!mixed.text.includes('BANNED_AI_PHRASES: tuple'));
+    await assert.rejects(
+      () => run('skill', 'underdog-creative-ops', { resources: ['scripts/audit_output.py'] }),
+      /INVALID_SKILL_RESOURCE/,
+    );
+    await assert.rejects(
+      () =>
+        run('skill', 'underdog-creative-ops', {
+          resources: ['references/underdog-brand-and-team.md', 'references/../SKILL.md'],
+        }),
+      /INVALID_SKILL_RESOURCE/,
+    );
+    // Activity labels match tool-loop.ts format ("skill <id>" / "reference <id>").
+    const seenActivities: string[] = [];
+    const labelHost = workspaceToolsHost(
+      {
+        query: 'q',
+        sessionId: 's',
+        team: 'cc',
+        connection: {} as any,
+        contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+        signal: controller.signal,
+        cancel() {},
+        activity: (text) => seenActivities.push(text),
+        search: async () => '',
+      },
+      engine.harness,
+      { filesDir: files, privacy: (text) => ({ action: 'pass', redactedText: text }) },
+    );
+    labelHost.activity?.('skill underdog-creative-ops');
+    labelHost.activity?.('reference receipt-buyer-identity');
+    labelHost.activity?.('files');
+    assert.deepEqual(seenActivities, [
+      'กำลังอ่านขั้นตอนของ Skill',
+      'กำลังอ่านเอกสาร STeP',
+      'กำลังอ่านไฟล์ใน Workspace',
+    ]);
   } finally {
     engine.close();
     await rm(dir, { recursive: true, force: true });
