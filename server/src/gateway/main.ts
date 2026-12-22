@@ -31,6 +31,7 @@ import { ProfileStore, runPreferences } from './profiles.ts';
 import { PushService } from './push.ts';
 import { OnboardingStore } from './onboarding.ts';
 import { GreetingService } from './greetings.ts';
+import { AssistantPrep } from './assistant-prep.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -367,6 +368,17 @@ const assistant =
         audit,
         listWorkspaceFiles: listUserWorkspaceFiles,
         onNotify: (userId) => void push.notify(userId, 'proactive'),
+        // AI drafts for email cards and points for meeting cards: STEP_ASSISTANT_PREP=on, and each person's own switch.
+        ...(process.env.STEP_ASSISTANT_PREP === 'on'
+          ? {
+              prep: new AssistantPrep({
+                dataRoot,
+                ai: grant,
+                privacy: (text) => privacy.evaluatePrivacyGate(text),
+                audit,
+              }),
+            }
+          : {}),
       })
     : undefined;
 const desktopAssistantClient = process.env.STEP_ASSISTANT_DESKTOP_CLIENT_ID;

@@ -2671,6 +2671,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
                 'tasks-due': z.boolean().optional(),
                 'workspace-events': z.boolean().optional(),
                 'meeting-auto-prep': z.boolean().optional(),
+                'ai-prep': z.boolean().optional(),
               })
               .optional(),
             quietHours: QuietHoursSchema.optional(),

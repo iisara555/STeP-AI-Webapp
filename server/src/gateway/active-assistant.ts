@@ -19,6 +19,7 @@ import type { GoogleService } from './google.ts';
 import { codeOf, GatewayError } from './runs.ts';
 import { invitation } from './invitation.ts';
 import { UserJsonFile } from './user-json.ts';
+import type { AssistantPrep, PrepJob, Prepared } from './assistant-prep.ts';
 import {
   AssistantStatsSchema,
   bumpStat,
@@ -164,7 +165,10 @@ const AutomationToggles = z.object({
   'gmail-triage': z.boolean().default(true),
   'tasks-due': z.boolean().default(true),
   'workspace-events': z.boolean().default(true),
-  'meeting-auto-prep': z.boolean().default(false),
+  // On by default since the assistant plan of 2026-12-22: it reads only the meeting the person already shares.
+  'meeting-auto-prep': z.boolean().default(true),
+  // Sends a card's mail or meeting text to the organization's AI: off until the person turns it on.
+  'ai-prep': z.boolean().default(false),
 });
 export const QuietHoursSchema = z.strictObject({
   enabled: z.boolean(),
@@ -254,7 +258,8 @@ const DEFAULT_AUTOMATIONS: AutomationsMap = {
   'gmail-triage': true,
   'tasks-due': true,
   'workspace-events': true,
-  'meeting-auto-prep': false,
+  'meeting-auto-prep': true,
+  'ai-prep': false,
 };
 
 const DEFAULT_QUIET_HOURS: ActiveAssistantQuietHours = {
@@ -272,6 +277,7 @@ const AUTOMATION_DEFS: {
   { id: 'calendar-conflicts', requiredService: 'calendar', scheduleLabel: 'ทุก 30 นาทีในเวลางาน' },
   { id: 'meeting-auto-prep', requiredService: 'calendar', scheduleLabel: 'ล่วงหน้า 30–60 นาทีก่อนประชุม' },
   { id: 'gmail-triage', requiredService: 'gmail', scheduleLabel: 'ทุก 30 นาทีในเวลางาน' },
+  { id: 'ai-prep', requiredService: 'gmail', scheduleLabel: 'เมื่อมีการ์ดใหม่ · วันละไม่เกิน 10 เรื่อง' },
   { id: 'tasks-due', requiredService: 'tasks', scheduleLabel: 'ทุกวัน 08:30 น. และอัปเดตระหว่างวัน' },
   {
     id: 'workspace-events',
@@ -460,6 +466,37 @@ function kindOf(settings: Settings, id: string): StoredSuggestion['kind'] | unde
 
 const stripInternal = ({ expiresAt: _expiresAt, ...rest }: StoredSuggestion): ActiveAssistantSuggestion =>
   rest;
+
+/** A card with what the organization's AI prepared for it: a reply draft, or points to prepare for a meeting. */
+function withPrepared(item: ActiveAssistantSuggestion, prepared?: Prepared): ActiveAssistantSuggestion {
+  if (!prepared) return item;
+  if (prepared.kind === 'email-reply' && item.kind === 'email-reply') {
+    const to = item.meta?.from ?? '';
+    const prompt = [
+      'ช่วยสร้างฉบับร่างอีเมลตอบกลับใน Gmail จากร่างด้านล่าง (ร่างเท่านั้น ยังไม่ส่ง) ถามฉันก่อนสร้าง',
+      untrustedBlock('assistant-draft', [
+        `ถึง: ${to}`,
+        `หัวข้อ: Re: ${item.meta?.subject ?? item.title ?? ''}`,
+        ...(item.meta?.threadId ? [`threadId: ${item.meta.threadId}`] : []),
+        '',
+        prepared.draft,
+      ]),
+    ].join('\n');
+    return {
+      ...item,
+      status: 'needs_review',
+      aiPrepared: true,
+      preparedDraft: prepared.draft,
+      actions: [
+        { id: 'gmail-draft', label: 'ตรวจแล้วสร้างร่างใน Gmail', prompt, autoSubmit: false },
+        ...(item.actions ?? []).filter((a) => a.id === 'edit-prompt'),
+      ],
+    };
+  }
+  if (prepared.kind === 'meeting-prep' && item.preparedPack)
+    return { ...item, preparedPack: { ...item.preparedPack, aiPoints: prepared.points } };
+  return item;
+}
 
 const findingId = (...values: string[]) =>
   createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 32);
@@ -687,6 +724,7 @@ function buildWorkspaceSuggestion(event: WorkspaceAssistantEvent, now: number): 
       `ช่วยสรุปรายงานการประชุมจากไฟล์ถอดเสียง "${fileName}" ใน Workspace นี้`,
       '- แยกประเด็นหลัก มติที่ประชุม และตาราง Action Items (ผู้รับผิดชอบ + กำหนดส่ง)',
       '- ระบุจุดที่ยังคลุมเครือหรือควรติดตามต่อก่อนส่งให้ผู้เข้าร่วม',
+      '- จากนั้นเสนอสร้าง Action Items ที่เป็นงานของฉันใน Google Tasks ทีละรายการ โดยถามฉันก่อนสร้างทุกครั้ง',
     ].join('\n');
     return {
       id: findingId('meeting-transcript', event.workspaceId, fileName),
@@ -847,6 +885,8 @@ export class ActiveAssistant {
       audit: Audit;
       now?: () => number;
       onNotify?: (userId: string) => void;
+      /** AI that prepares drafts and meeting points (STEP_ASSISTANT_PREP=on); absent = cards keep fixed outlines. */
+      prep?: AssistantPrep;
       /** Metadata-only list of recent filenames owned by this user for Meeting Auto-Prep correlation. */
       listWorkspaceFiles?: (
         userId: string,
@@ -961,7 +1001,9 @@ export class ActiveAssistant {
       };
     }
 
-    const automations: ActiveAssistantAutomation[] = AUTOMATION_DEFS.map((def) => ({
+    const automations: ActiveAssistantAutomation[] = AUTOMATION_DEFS.filter(
+      (def) => def.id !== 'ai-prep' || this.options.prep,
+    ).map((def) => ({
       id: def.id,
       enabled: toggles[def.id],
       available: def.requiredService === 'workspace' ? true : info.sources.includes(def.requiredService),
@@ -978,6 +1020,10 @@ export class ActiveAssistant {
     );
     const visible = combinedActive.filter((item) => !this.isSnoozed(settings, item.id, nowIso));
     const snoozedCount = combinedActive.length - visible.length;
+    const prepared =
+      this.options.prep && toggles['ai-prep']
+        ? await this.options.prep.prepared(userId).catch(() => undefined)
+        : undefined;
 
     return {
       available: true,
@@ -991,7 +1037,7 @@ export class ActiveAssistant {
       followUps,
       lastCheck: settings.lastCheck ?? null,
       brief: settings.brief ?? null,
-      suggestions: visible.map(stripInternal),
+      suggestions: visible.map((item) => withPrepared(stripInternal(item), prepared?.get(item.id))),
     };
   }
 
@@ -1045,6 +1091,9 @@ export class ActiveAssistant {
           : 'assistant.opt-in',
       outcome: enabled ? 'enabled' : 'disabled',
     });
+    // Turning the AI help or the whole assistant off deletes what the AI prepared from this person's mail.
+    if (this.options.prep && (!enabled || automationsUpdate?.['ai-prep'] === false))
+      await this.options.prep.forget(userId);
     return this.state(userId, email);
   }
 
@@ -1495,6 +1544,9 @@ export class ActiveAssistant {
     let tasksFailed = false;
     const sourcesUsed: ActiveAssistantSource[] = [];
     const nextSuggestions: StoredSuggestion[] = [];
+    /** Mail bodies for the AI's reply drafts: kept in memory for this sweep only, never written to disk. */
+    const mailBodies = new Map<string, string>();
+    const prepOn = Boolean(this.options.prep && automations['ai-prep']);
     const meetingIds: Record<string, string> = {};
     const meetingsToday: ActiveAssistantBrief['meetingsToday'] = [];
     const unreadImportantEmails: ActiveAssistantBrief['unreadImportantEmails'] = [];
@@ -1634,6 +1686,7 @@ export class ActiveAssistant {
               'ช่วยสรุปอีเมลด้านล่างและร่างคำตอบภาษาไทยที่สุภาพชัดเจน (สร้างเป็นร่างให้ตรวจสอบก่อนส่งจริงเสมอ)',
               untrustedBlock('gmail', [`ผู้ส่ง: ${from}`, `หัวข้อ: ${subject}`]),
             ].join('\n');
+            if (prepOn) mailBodies.set(findingId('email-reply', messageId), cleanText(msg?.text, 1500));
             nextSuggestions.push({
               id: findingId('email-reply', messageId),
               kind: 'email-reply',
@@ -1887,6 +1940,43 @@ export class ActiveAssistant {
       pruneSettings(settings, now);
     });
     if (hasNewHighPriority) this.options.onNotify?.(userId);
+    if (prepOn && outcome !== 'failed') {
+      const latest = await this.file.read(userId);
+      const jobs: PrepJob[] = [];
+      for (const item of boundedSuggestions) {
+        if (expired(item, timeMin) || latest.dismissed[item.id] || isMutedSuggestion(item, latest.mutedRules))
+          continue;
+        const expiresAt = item.expiresAt ?? new Date(now + DAY).toISOString();
+        if (item.kind === 'email-reply' && mailBodies.has(item.id))
+          jobs.push({
+            kind: 'email-reply',
+            id: item.id,
+            expiresAt,
+            from: item.meta?.from ?? '',
+            subject: item.meta?.subject ?? item.title ?? '',
+            body: mailBodies.get(item.id) ?? '',
+          });
+        else if (item.preparedPack)
+          jobs.push({
+            kind: 'meeting-prep',
+            id: item.id,
+            expiresAt,
+            title: item.title ?? '',
+            topic: item.preparedPack.topic,
+            decision: item.preparedPack.decision,
+            preparation: item.preparedPack.preparation,
+            related: [
+              ...(item.preparedPack.relatedEmails ?? []).map((m) => 'อีเมล: ' + m.subject),
+              ...(item.preparedPack.relatedTasks ?? []).map((t) => 'งาน: ' + t.title),
+              ...(item.preparedPack.relatedFiles ?? []).map((f) => 'เอกสาร: ' + f.name),
+            ],
+          });
+      }
+      // Urgent cards first, so the daily cap is spent where it helps most.
+      const urgent = new Set(boundedSuggestions.filter((s) => s.priority === 'high').map((s) => s.id));
+      jobs.sort((a, b) => Number(urgent.has(b.id)) - Number(urgent.has(a.id)));
+      this.options.prep!.queue(userId, jobs);
+    }
   }
 
   private async prepareMeetingPacks(input: {

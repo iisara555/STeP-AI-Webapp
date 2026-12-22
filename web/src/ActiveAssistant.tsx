@@ -66,6 +66,12 @@ const AUTOMATION_COPY: Record<
     detail: 'เตรียมรายการรอตรวจทันทีเมื่อถอดเสียงประชุมเสร็จ หรือเมื่อใบเสร็จมีจุดที่ควรตรวจซ้ำ',
     serviceLabel: 'Workspace',
   },
+  'ai-prep': {
+    title: 'ให้ AI ร่างไว้ก่อน',
+    detail:
+      'ส่งอีเมลที่ควรตอบและข้อมูลประชุมให้ AI ขององค์กรร่างคำตอบและประเด็นเตรียมประชุมไว้ให้ตรวจ ผ่านตัวกรองข้อมูลส่วนบุคคลก่อนส่ง ไม่ส่งอีเมลหรือสร้างงานเอง ปิดแล้วลบร่างทั้งหมด',
+    serviceLabel: 'Gmail',
+  },
 };
 
 const label = (item: ActiveAssistantState['suggestions'][number]) => KIND_LABELS[item.kind];
@@ -767,6 +773,8 @@ export function ActiveAssistantCard({
                         <small className="muted">
                           {available ? auto.scheduleLabel : 'ต้องเชื่อมต่อ ' + copy.serviceLabel}
                         </small>
+                        {/* This one sends mail text to the AI: say so where the switch is, not only on hover. */}
+                        {auto.id === 'ai-prep' && <small className="muted">{copy.detail}</small>}
                       </div>
                       {available ? (
                         <input
