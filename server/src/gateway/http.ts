@@ -46,6 +46,7 @@ import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import type { SkillLibrary } from './skills.ts';
+import { SKILL_LIMITS, type SkillPublisher } from './skill-publisher.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
@@ -89,6 +90,7 @@ export type GatewayOptions = {
   now?: () => number;
   /** The organization's Skills; without it the Skills routes answer an empty list and runs cannot name one. */
   skills?: SkillLibrary;
+  skillPublisher?: SkillPublisher;
   personalSkills?: PersonalSkillStore;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
@@ -194,6 +196,19 @@ const SaveKnowledge = z
   })
   .strict();
 const RestoreKnowledge = z.object({ version: z.number().int().min(1).max(1_000_000) }).strict();
+const SaveAdminSkill = z
+  .object({
+    key: z.string().min(1).max(SKILL_LIMITS.keyChars),
+    title: z.string().min(1).max(SKILL_LIMITS.titleChars),
+    description: z.string().max(SKILL_LIMITS.descriptionChars).default(''),
+    instructions: z.string().min(1).max(SKILL_LIMITS.instructionsChars),
+    owner: z.string().max(31).optional(),
+    teams: z.array(z.string().max(SKILL_LIMITS.teamChars)).max(SKILL_LIMITS.teams).default([]),
+    triggers: z.array(z.string().max(SKILL_LIMITS.triggerChars)).max(SKILL_LIMITS.triggers).default([]),
+    note: z.string().max(SKILL_LIMITS.noteChars).optional(),
+    privacyConfirmed: z.boolean().optional(),
+  })
+  .strict();
 const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
@@ -429,6 +444,8 @@ const STATUS: Record<string, number> = {
   LEARNING_POLICY_BLOCKED: 400,
   LEARNING_NOT_FOUND: 404,
   LEARNING_LIMIT: 409,
+  SKILL_INVALID: 400,
+  SKILL_VERSION_NOT_FOUND: 404,
   IMAGES_DISABLED: 403,
   IMAGE_QUOTA_EXCEEDED: 429,
   MODEL_NOT_ALLOWED: 400,
@@ -454,6 +471,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     audit,
     origin,
     skills,
+    skillPublisher,
     files,
     memories,
     learning,
@@ -1009,6 +1027,32 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       action: id ? 'knowledge.edit' : 'knowledge.add',
       outcome: `v${result.version}`,
       ...(findings.length ? { code: 'PRIVACY_CONFIRMED' } : {}),
+    });
+    return { saved: true, ...result };
+  };
+
+  const publisherService = () => {
+    if (!skillPublisher) throw new GatewayError('NOT_FOUND');
+    return skillPublisher;
+  };
+
+  /** Publishes a new or updated org Skill after the privacy gate; flagged text waits for confirmation. */
+  const saveAdminSkill = async (who: Identity, fixedKey: string | undefined, raw: unknown) => {
+    adminOnly(who);
+    const body = parseBody(SaveAdminSkill, raw);
+    const key = fixedKey ?? body.key;
+    const publisher = publisherService();
+    if (knowledge) {
+      const findings = await knowledge.privacyFindings(
+        `${body.title}\n${body.description}\n${body.instructions}`,
+      );
+      if (findings.length && !body.privacyConfirmed) return { saved: false, privacy: findings };
+    }
+    const result = await publisher.save({ ...body, key }, who.email, Boolean(fixedKey));
+    audit({
+      actor: who.userId,
+      action: fixedKey ? 'skills.edit' : 'skills.publish',
+      outcome: `v${result.version}`,
     });
     return { saved: true, ...result };
   };
@@ -2249,9 +2293,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const personal = input.skill?.startsWith(PERSONAL_SKILL_PREFIX)
           ? await options.personalSkills?.get(who.userId, input.skill)
           : undefined;
-        if (input.skill && !personal && !(await skills?.usable(input.skill)))
+        const orgSkill = input.skill && !personal ? await skills?.read(input.skill) : undefined;
+        if (input.skill && !personal && (!orgSkill || orgSkill.metadata.webUnsupported))
           throw new GatewayError('SKILL_NOT_FOUND');
-        if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
+        const webOrgSkill =
+          orgSkill?.metadata.managedOnWeb === true
+            ? { title: orgSkill.title, instructions: orgSkill.instructions }
+            : undefined;
+        if ((personal || webOrgSkill) && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         if (input.workflow === 'plan' && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
@@ -2285,7 +2334,9 @@ export function createGateway(options: GatewayOptions): GatewayServer {
                 skill: undefined,
                 personalSkill: { title: personal.title, instructions: personal.instructions },
               }
-            : {}),
+            : webOrgSkill
+              ? { skill: undefined, personalSkill: webOrgSkill }
+              : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
           ...(matchedLessons.length
             ? {
@@ -3020,6 +3071,93 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const { version } = parseBody(RestoreKnowledge, await readJson(req));
         const result = await knowledgeService().editor.restore(version, who.email);
         audit({ actor: who.userId, action: 'knowledge.restore', outcome: `v${result.version}` });
+        return result;
+      },
+    ],
+    // Administrators publish and update organization Skills from the web without redeploying (skill-publisher.ts).
+    [
+      'GET',
+      /^\/api\/admin\/skills$/,
+      async ({ who }) => {
+        adminOnly(who);
+        const list = skills?.adminList ? await skills.adminList() : { currentVersion: undefined, skills: [] };
+        return { ...list, canManage: Boolean(skillPublisher) };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/skills\/history$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return publisherService().history();
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/skills\/([a-z0-9][a-z0-9-]{0,79})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const key = params[0];
+        const overrides = await publisherService().overrides();
+        const override = overrides.get(key);
+        const base = await skills?.base?.(key);
+        if (override?.action === 'upsert') {
+          return {
+            key: override.key,
+            title: override.title,
+            description: override.description,
+            instructions: override.instructions,
+            owner: override.owner,
+            teams: override.teams,
+            triggers: override.triggers,
+            managedOnWeb: true,
+            withdrawn: false,
+          };
+        }
+        if (base) {
+          return {
+            key: base.skill_key,
+            title: base.title,
+            description: base.description,
+            instructions: base.instructions,
+            owner: String(base.metadata.owner ?? 'common'),
+            teams: Array.isArray(base.metadata.teams) ? base.metadata.teams : [],
+            triggers: Array.isArray(base.metadata.triggers) ? base.metadata.triggers : [],
+            managedOnWeb: false,
+            withdrawn: override?.action === 'withdraw',
+          };
+        }
+        throw new GatewayError('SKILL_NOT_FOUND');
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/skills$/,
+      async ({ req, who }) => saveAdminSkill(who, undefined, await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/skills\/([a-z0-9][a-z0-9-]{0,79})$/,
+      async ({ req, who, params }) => saveAdminSkill(who, params[0], await readJson(req, DRAFT_BODY_LIMIT)),
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/skills\/([a-z0-9][a-z0-9-]{0,79})$/,
+      async ({ who, params }) => {
+        adminOnly(who);
+        const result = await publisherService().withdraw(params[0], who.email);
+        audit({ actor: who.userId, action: 'skills.withdraw', outcome: `v${result.version}` });
+        return result;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/skills\/restore$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const { version } = parseBody(RestoreKnowledge, await readJson(req));
+        const result = await publisherService().restore(version, who.email);
+        audit({ actor: who.userId, action: 'skills.restore', outcome: `v${result.version}` });
         return result;
       },
     ],
