@@ -270,6 +270,57 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
   throw new Error('timed out');
 }
 
+test('a model set to nativeTools is listed for native tool calls, and several calls in one reply reach the app', async () => {
+  const settings = {
+    ...SETTINGS,
+    models: SETTINGS.models.map((m) => (m.id === 'step-chat' ? { ...m, nativeTools: true } : m)),
+  };
+  const call = (index: number, tool: string, input: string) => ({
+    index,
+    id: `call-${index}`,
+    type: 'function',
+    function: { name: 'step_tool', arguments: JSON.stringify({ tool, input }) },
+  });
+  const parallel = (seen: Seen, res: import('node:http').ServerResponse) => {
+    if (seen.path.startsWith('/generation')) return streamReply()(seen, res);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(
+      `data: ${JSON.stringify({ id: 'gen-p', choices: [{ delta: { tool_calls: [call(0, 'reference', 'hr-welfare'), call(1, 'skill', 'step-tor')] } }] })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({ id: 'gen-p', choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 } })}\n\n`,
+    );
+    res.end('data: [DONE]\n\n');
+  };
+  const t = await setup(parallel, { settings });
+  try {
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    assert.deepEqual(
+      listed.map((m: any) => [m.id, m.native_tool_calls, m.supports_tools]),
+      [
+        ['step-chat', true, true],
+        ['step-long', undefined, undefined],
+      ],
+    );
+    const tools = [{ type: 'function', function: { name: 'step_tool', parameters: { type: 'object' } } }];
+    const answer = await (
+      await t.call('/v1/chat/completions', 'staff', ask('step-chat', { tools, parallel_tool_calls: true }))
+    ).text();
+    const sent = t.upstream.seen.find((s) => s.path.endsWith('/chat/completions'))!.body;
+    assert.deepEqual(sent.tools, tools);
+    assert.equal(sent.parallel_tool_calls, true);
+    // Both calls of the one reply reach the app unchanged; a reply of only tool calls is not an empty answer.
+    assert.match(answer, /"index":0[\s\S]*"index":1/);
+    assert.equal(t.upstream.seen.filter((s) => s.path.endsWith('/chat/completions')).length, 1);
+    assert.ok(
+      !AiGatewayConfig.safeParse({ ...SETTINGS, models: [{ ...SETTINGS.models[0], nativeTools: 'yes' }] })
+        .success,
+    );
+  } finally {
+    await t.close();
+  }
+});
+
 test('staff see the organization models by their STeP names, default first, never the upstream ids', async () => {
   const t = await setup();
   try {

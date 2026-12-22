@@ -83,6 +83,12 @@ const Model = z
      * default model is routed). Desktop sees it as the model's input_modalities.
      */
     vision: z.boolean().optional(),
+    /**
+     * Whether staff apps offer this model native tool calls (the OpenAI `tools` field), so it can ask for several host
+     * tools in one reply (parallel tool calls, e.g. DeepSeek V4.1 Flash 1214) instead of one per turn. Desktop and the
+     * web see it as the model's native_tool_calls; unset = tool requests stay text (step-tool fences).
+     */
+    nativeTools: z.boolean().optional(),
   })
   .strict();
 

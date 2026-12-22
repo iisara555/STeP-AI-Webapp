@@ -24,6 +24,14 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ว่าโมเดลไหนรับภาพได้ Desktop จึงขึ้นว่า "ให้ AI อ่านภาพ" ใช้ได้ แทน "ยังไม่ยืนยัน"
   `fallback` ส่งต่อให้โมเดลสำรอง 1 ครั้งเมื่อผู้ให้บริการของตัวหลักล่ม หนาแน่น หรือไม่มีเจ้าที่ผ่านเงื่อนไข ZDR
   (ไม่ส่งต่อเมื่อเครดิตหรือโควตาหมด) ตัวอย่างใน `deploy/ai-gateway/ai-gateway.trial-routing.example.json`
+- **เรียกเครื่องมือหลายตัวในคำตอบเดียว (parallel tool calls)**: ตั้ง `"nativeTools": true` ที่โมเดลที่รองรับ (เช่น DeepSeek
+  V4.1 Flash 1214) `/v1/models` จะบอก Desktop และเว็บ (`native_tool_calls: true`, `supports_tools: true`) ให้ส่งคำขอเครื่องมือ
+  เป็น native function call (`step_tool`) แทนข้อความ step-tool โมเดลจึงขอเปิดเอกสารหรือค้นหลายอย่างในรอบเดียวได้ gateway
+  ส่ง `tools`, `tool_choice`, `parallel_tool_calls` และ `tool_calls` ใน stream ต่อให้ตรง ๆ คำตอบที่มีแต่ tool call ไม่นับเป็น
+  คำตอบว่าง ถ้าผู้ให้บริการที่อนุญาต (`providers`) ไม่รับ `tools` (OpenRouter ตอบ 4xx) แอปถามซ้ำแบบข้อความให้เอง ไม่ตั้งหรือ
+  ลบออก = ข้อความ step-tool เหมือนเดิม Desktop เห็นค่าที่เปลี่ยนภายใน 1 วัน (หรือเมื่อกดโหลดรายชื่อโมเดล) เว็บ :10000 ต้องตั้ง
+  `STEP_AI_NATIVE_TOOLS=step-chat` (รายชื่อโมเดลคั่นด้วย `,`) ใน gateway.env ให้ตรงกันแล้ว recreate gateway ทั้งสองทางต้องใช้
+  harness ที่รู้จัก `native_tool_calls` (Desktop รุ่นที่มี STeP-AI-Harness #541 และ harness pin ของเว็บรุ่นเดียวกัน)
 - **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
   เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
   reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น

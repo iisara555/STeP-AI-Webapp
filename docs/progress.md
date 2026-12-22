@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-22 · รองรับ parallel tool calling ของ DeepSeek V4.1 Flash 1214
+
+- **AI gateway (`server/src/ai-proxy/config.ts`, `proxy.ts`):** โมเดลตั้ง `nativeTools: true` ได้ `/v1/models` บอก `native_tool_calls` และ `supports_tools` ให้ Desktop และเว็บส่งคำขอเครื่องมือเป็น native function call ที่ขอได้หลายตัวในคำตอบเดียว (gateway ส่ง `tools`/`tool_calls` ต่ออยู่แล้ว)
+- **เว็บ (`server/src/gateway/main.ts`, `server/src/workspace/contract.ts`, `runtime-main.ts`):** ตั้ง `STEP_AI_NATIVE_TOOLS=step-chat` (คั่นด้วย `,`) ใน gateway.env ให้ตรงกับโมเดลที่ตั้ง `nativeTools` grant ส่ง `nativeToolModels` ให้ runtime ซึ่งลงรายชื่อโมเดลแบบที่ Desktop เห็น engine จึงเสนอ `step_tool` ให้ (รวมชุดเครื่องมือของ Workspace) มีผลเมื่อ harness pin ย้ายไปรุ่นที่มี STeP-AI-Harness #541
+- **ทดสอบ:** `server/test/ai-proxy.test.ts` (รายชื่อโมเดล + 2 tool call ในคำตอบเดียวผ่าน gateway) ข้อมูลสังเคราะห์ ลองในเครื่องกับ harness branch ของ #541: runtime ที่ได้ `nativeToolModels` ส่ง `step_tool` และคำตอบที่มี 2 tool call รันทั้งสองในรอบเดียว (เทสต์นี้เพิ่มตอนย้าย pin) ยังไม่ได้ลองกับ DeepSeek จริง ยังไม่ deploy
+
 ## 2026-12-22 · ทีมในหน้าการใช้จ่ายใช้ทีมที่พนักงานเลือกเอง
 
 - **อาการ:** หน้า “การใช้จ่ายและปริมาณ AI รายเดือน” ขึ้น “ไม่ระบุทีม” แม้เจ้าตัวเลือก “ทีมหลัก” ไว้ตอนตั้งค่าครั้งแรกแล้ว เพราะหน้านี้อ่านเฉพาะทีมที่ผู้ดูแลจัดใน `ai-teams.json`

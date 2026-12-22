@@ -489,6 +489,16 @@ const methods: Record<string, (params: unknown) => unknown> = {
         model: endpoint.model,
         ...(endpoint.maxOutputTokens ? { maxOutputTokens: endpoint.maxOutputTokens } : {}),
         ...(endpoint.contextWindow ? { contextWindow: endpoint.contextWindow } : {}),
+        // Listed as Desktop's model list would list them, so the engine offers native (parallel) tool calls there.
+        ...(id === 'central' && grant.nativeToolModels?.length
+          ? {
+              models: grant.nativeToolModels.map((model) => ({
+                id: model,
+                label: model,
+                nativeToolCalls: true,
+              })),
+            }
+          : {}),
         ready: true,
       });
     }
