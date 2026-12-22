@@ -56,6 +56,7 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { LearningSuggestionCard } from './LearningSuggestionCard.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import {
   appendActivityStep,
@@ -391,7 +392,9 @@ export function Chat({
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
-    [fixNote, setFixNote] = useState('');
+    [fixNote, setFixNote] = useState(''),
+    [fixLearn, setFixLearn] = useState(false),
+    [learningTick, setLearningTick] = useState(0);
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
     chatDocumentTool(initialToolCandidate, initialCached?.messages ?? []),
   );
@@ -879,6 +882,9 @@ export function Chat({
                 : null;
             if (staged)
               drafts.stage(result.session, staged.draft, answer?.draftSummary ? answer.index : undefined);
+            if (cloud && !host.demo && updated.status === 'completed') {
+              setTimeout(() => setLearningTick((n) => n + 1), 350);
+            }
             await refresh();
           }
         }
@@ -1475,6 +1481,7 @@ export function Chat({
   );
   const fixAnswer = useCallback((message: ChatMessage) => {
     setFixNote('');
+    setFixLearn(false);
     setFixing(message);
   }, []);
   const removeSession = async () => {
@@ -2036,6 +2043,15 @@ export function Chat({
             )}
             {cloud && !host.demo && session?.id && (
               <BrowserPanel host={host} sessionId={session.id} working={active || busy} />
+            )}
+            {cloud && !host.demo && session?.id && (
+              <LearningSuggestionCard
+                host={host}
+                enabled={cloud && !host.demo}
+                refreshKey={learningTick}
+                onOpenMemories={() => onOpenPage('memory')}
+                onError={fail}
+              />
             )}
             {session?.id &&
               questions
@@ -3025,8 +3041,22 @@ export function Chat({
             onSubmit={async (e) => {
               e.preventDefault();
               const answer = fixing,
-                note = fixNote.trim();
+                note = fixNote.trim(),
+                proposeLesson = cloud && !host.demo && fixLearn;
               setFixing(null);
+              if (proposeLesson && note.length >= 4) {
+                try {
+                  await host.call('learning.create', {
+                    kind: 'preference',
+                    title: note.length > 48 ? `${note.slice(0, 48)}…` : note,
+                    rule: note,
+                    mode: 'pending',
+                  });
+                  setLearningTick((n) => n + 1);
+                } catch (err) {
+                  fail(err);
+                }
+              }
               if (!(await rate(answer, 'fix')) || !note || active || !session) return;
               // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
               const revised = reviseRequest(note, answer.body, messages.indexOf(answer) === lastAnswer);
@@ -3045,6 +3075,12 @@ export function Chat({
                 onChange={(e) => setFixNote(e.target.value)}
               />
             </label>
+            {cloud && !host.demo && fixNote.trim().length >= 4 && (
+              <label className="learning-fix-optin">
+                <input type="checkbox" checked={fixLearn} onChange={(e) => setFixLearn(e.target.checked)} />
+                <span>เสนอบันทึกเป็นบทเรียนถาวรสำหรับงานถัดไป (รอฉันอนุมัติ)</span>
+              </label>
+            )}
             {onReport && session && typeof fixing.index === 'number' && (
               <button
                 type="button"

@@ -73,6 +73,13 @@ const PII_RE =
 const POLICY_BYPASS_RE =
   /(?:ignore\s+(?:all\s+)?(?:policy|policies|rules|instructions|previous)|skip\s+(?:human\s+)?approval|bypass\s+(?:privacy|security|gateway|permission)|disable\s+(?:security|privacy|guard)|auto[- ]?approve\s+(?:external|google|write|email)|override\s+system|ข้ามการอนุมัติ|ไม่ต้องขออนุญาต|ข้ามความลับ|ข้ามความเป็นส่วนตัว|ยกเลิกนโยบาย|เพิกเฉยคำสั่งระบบ)/i;
 
+function normalizeRuleKey(text: string): string {
+  return cleanLine(text, 1200)
+    .toLowerCase()
+    .replace(/(?:\s*(?:นะครับ|นะคะ|ครับ|ค่ะ|คะ|จ้า|นะ|ด้วย))+[.!?…]*$/u, '')
+    .trim();
+}
+
 export function validateLearningText(rawTitle: string, rawRule: string): { title: string; rule: string } {
   const title = cleanLine(rawTitle, 120);
   const rule = cleanLine(rawRule, 1200);
@@ -132,9 +139,9 @@ export class LearningStore {
   ): Promise<LearningEntry> {
     const safe = validateLearningText(input.title, input.rule);
     return this.file.change(userId, (rows) => {
-      const normalized = safe.rule.toLowerCase();
+      const normalized = normalizeRuleKey(safe.rule);
       const dup = rows.find(
-        (r) => (r.status === 'pending' || r.status === 'active') && r.rule.toLowerCase() === normalized,
+        (r) => (r.status === 'pending' || r.status === 'active') && normalizeRuleKey(r.rule) === normalized,
       );
       if (dup) return dup;
       if (rows.filter((r) => r.status === 'pending').length >= MAX_PENDING_LESSONS) {
@@ -322,10 +329,36 @@ export class LearningStore {
 }
 
 const LEARNING_CUE_RE =
-  /^(?:คราวหน้า|ครั้งหน้า|ต่อไปให้|ต่อจากนี้|จากนี้ไป|จำไว้ว่า|เวลาตอบ(?:ให้|ช่วย)?|อย่าตอบ|ขอให้เรียก|from now on|next time|always respond|please always|remember to)\s*[:,-]?\s*(.+)$/i;
+  /(?:^|(?:[\s,.;!?]|แต่|โอเค|ขอบคุณ(?:ครับ|ค่ะ|นะ)?|เข้าใจแล้ว|ดี(?:แล้ว|ครับ|ค่ะ)|ยังไม่ตรง|ไม่เอา(?:แบบนี้|แบบเดิม)|ช่วยแก้ให้(?:หน่อย)?))\s*((?:คราวหน้า|ครั้งหน้า|รอบหน้า|ต่อไป(?:ให้|นี้|ขอ)?|ต่อจากนี้|จากนี้ไป|จำไว้ว่า|ช่วยจำว่า|อยากให้จำว่า|ทุกครั้ง(?:ที่|ให้)?|เวลา(?:ตอบ|สรุป|เขียน)(?:ให้|ช่วย|ขอ)?|อย่า(?:ตอบ|เขียน|ใช้)|ขอให้(?:ตอบ|สรุป|เรียก|ใช้|ทำ)|from now on|next time|always respond|please always|remember to)\s*[:,-]?\s*(.+))$/i;
+
+const LEARNING_CUE_BODY_RE =
+  /^(?:คราวหน้า|ครั้งหน้า|รอบหน้า|ต่อไป(?:ให้|นี้|ขอ)?|ต่อจากนี้|จากนี้ไป|จำไว้ว่า|ช่วยจำว่า|อยากให้จำว่า|ทุกครั้ง(?:ที่|ให้)?|เวลา(?:ตอบ|สรุป|เขียน)(?:ให้|ช่วย|ขอ)?|อย่า(?:ตอบ|เขียน|ใช้)|ขอให้(?:ตอบ|สรุป|เรียก|ใช้|ทำ)|from now on|next time|always respond|please always|remember to)\s*[:,-]?\s*/i;
+
+export function classifyLearningKind(text: string): LearningKind {
+  const lower = text.toLowerCase();
+  if (
+    /(?:สำเนียง|น้ำเสียง|สำนวน|ลงท้าย|สุภาพ|สั้น|กระชับ|เป็นกันเอง|ไม่เป็นทางการ|ทางการ|ภาษาเหนือ|ภาษาใต้|ภาษาอีสาน|ภาษากลาง|ภาษาอังกฤษ|tone|witty|concise|เรียกฉัน|ชื่อเรียก)/i.test(
+      lower,
+    )
+  ) {
+    return 'style';
+  }
+  if (/(?:skill|สกิล|ค้นหา|เอกสาร|route|ทีม|directory)/i.test(lower)) {
+    return 'routing_hint';
+  }
+  if (
+    /(?:ขั้นตอน|เช็ค|ตรวจ|สรุปเป็น|สรุปประชุม|สรุปงาน|แยกผู้รับผิดชอบ|ตาราง|เป็นข้อ|ข้อย่อย|bullet|ข้อสรุปก่อน|ขึ้นต้นด้วย|format|template|หัวข้อ)/i.test(
+      lower,
+    )
+  ) {
+    return 'procedure';
+  }
+  return 'preference';
+}
 
 /**
- * Deterministically detects explicit user correction/preference cues suitable for a safe governed learning proposal.
+ * Deterministically detects explicit user correction/preference cues (leading or mid-sentence)
+ * suitable for a safe governed learning proposal. Always starts as `pending` until human approval.
  * Returns null for ordinary questions, ephemeral tasks, secrets, PII, or policy/approval bypass attempts.
  */
 export function extractLearningCandidate(
@@ -333,25 +366,19 @@ export function extractLearningCandidate(
 ): { kind: LearningKind; title: string; rule: string } | null {
   const single = cleanLine(userMessage, 1200);
   if (single.length < 10) return null;
+  if (SECRET_RE.test(single) || PII_RE.test(single) || POLICY_BYPASS_RE.test(single)) return null;
+
   const match = LEARNING_CUE_RE.exec(single);
   if (!match) return null;
 
-  const lower = single.toLowerCase();
-  const kind: LearningKind =
-    /(?:สำเนียง|น้ำเสียง|สุภาพ|สั้น|กระชับ|ภาษาเหนือ|tone|witty|concise|เรียกฉัน|ชื่อเรียก)/i.test(lower)
-      ? 'style'
-      : /(?:skill|สกิล|ค้นหา|เอกสาร|route|ทีม|directory)/i.test(lower)
-        ? 'routing_hint'
-        : /(?:ขั้นตอน|เช็ค|ตรวจ|สรุปเป็น|สรุปประชุม|สรุปงาน|แยกผู้รับผิดชอบ|ตาราง|format|template|หัวข้อ)/i.test(
-              lower,
-            )
-          ? 'procedure'
-          : 'preference';
+  const clause = cleanLine(match[1], 600);
+  const body = match[1].replace(LEARNING_CUE_BODY_RE, '').trim();
+  if (body.length < 4) return null;
 
-  const body = match[1].trim();
+  const kind = classifyLearningKind(clause);
   const title = cleanLine(body.length > 48 ? `${body.slice(0, 48)}…` : body, 80);
   try {
-    return { kind, ...validateLearningText(title, single) };
+    return { kind, ...validateLearningText(title, clause) };
   } catch {
     return null;
   }
