@@ -61,7 +61,7 @@ async function photo(file: File, longest: number): Promise<VisionImage> {
 }
 
 /** The pages of a PDF that have no text layer, drawn as pictures; none for a PDF made from text. */
-async function scannedPages(file: File, room: number): Promise<VisionImage[]> {
+async function scannedPages(file: File): Promise<VisionImage[]> {
   const pdf = await import('pdfjs-dist');
   pdf.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
   const task = pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
@@ -77,7 +77,6 @@ async function scannedPages(file: File, room: number): Promise<VisionImage[]> {
       );
       if (chars < TEXT_PAGE_MIN) blank.push(n);
     }
-    if (blank.length > room) throw new ApiError('ATTACH_IMAGES_LIMIT');
     const longest = blank.length > 20 ? LONGEST_SIDE_MANY : LONGEST_SIDE;
     const pages: VisionImage[] = [];
     for (const n of blank) {
@@ -104,15 +103,32 @@ async function scannedPages(file: File, room: number): Promise<VisionImage[]> {
   }
 }
 
+const prepared = new WeakMap<File, Promise<VisionImage[]>>();
+
+/**
+ * One attachment's pictures, made once. The chat calls this while the file uploads, so sending does not wait for the
+ * PDF reader to load and draw; a failure is forgotten, and sending tries again and reports it.
+ */
+export function picturesOf(file: File): Promise<VisionImage[]> {
+  let pictures = prepared.get(file);
+  if (!pictures) {
+    pictures = PICTURE.test(file.name)
+      ? photo(file, LONGEST_SIDE).then((image) => [image])
+      : PDF.test(file.name)
+        ? scannedPages(file)
+        : Promise.resolve([]);
+    prepared.set(file, pictures);
+    pictures.catch(() => prepared.delete(file));
+  }
+  return pictures;
+}
+
 /** Every picture the AI should see for these attachments, in order; throws when they do not fit in one request. */
 export async function visionImages(files: File[]): Promise<VisionImage[]> {
   const images: VisionImage[] = [];
   for (const file of files) {
-    if (PICTURE.test(file.name)) {
-      if (images.length >= VISION_IMAGES_MAX) throw new ApiError('ATTACH_IMAGES_LIMIT');
-      images.push(await photo(file, LONGEST_SIDE));
-    } else if (PDF.test(file.name))
-      images.push(...(await scannedPages(file, VISION_IMAGES_MAX - images.length)));
+    images.push(...(await picturesOf(file)));
+    if (images.length > VISION_IMAGES_MAX) throw new ApiError('ATTACH_IMAGES_LIMIT');
   }
   const bytes = images.reduce((n, i) => n + Math.floor((i.data.length * 3) / 4), 0);
   if (bytes > VISION_BYTES_MAX) throw new ApiError('ATTACH_IMAGES_LIMIT');

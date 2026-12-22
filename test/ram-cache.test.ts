@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InFlightMap, RamCache } from '../web/src/ram-cache.ts';
+import { InFlightMap, RamCache, FileCache } from '../web/src/ram-cache.ts';
 
 test('RamCache enforces maxEntries LRU eviction and TTL freshness', async () => {
   const cache = new RamCache<string>({ maxEntries: 2, ttlMs: 50 });
@@ -61,4 +61,24 @@ test('InFlightMap deduplicates concurrent calls and cleans up on reject', async 
     /boom/,
   );
   assert.equal(inflight.size, 0);
+});
+
+test('FileCache drops the least recently used file past its size and forgets a replaced one', () => {
+  const file = (size: number) => new Blob([new Uint8Array(size)]);
+  const cache = new FileCache(100);
+  cache.set('a', file(40));
+  cache.set('b', file(40));
+  assert.equal(cache.get('a')?.size, 40);
+  cache.set('c', file(40));
+  assert.equal(cache.get('b'), undefined, 'b was used longest ago');
+  assert.ok(cache.get('a') && cache.get('c'));
+  cache.set('huge', file(101));
+  assert.equal(cache.get('huge'), undefined);
+  assert.ok(cache.get('a') && cache.get('c'), 'a file too big to keep pushes nothing out');
+  cache.verify('a', 40);
+  assert.ok(cache.get('a'));
+  cache.verify('a', 41);
+  assert.equal(cache.get('a'), undefined);
+  cache.clear();
+  assert.equal(cache.get('c'), undefined);
 });
