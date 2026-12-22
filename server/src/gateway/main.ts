@@ -132,10 +132,18 @@ const aiContextWindow = process.env.STEP_AI_CONTEXT_WINDOW
   : tokens
     ? 128_000
     : undefined;
+// The organization models set to nativeTools in the AI gateway's settings (e.g. STEP_AI_NATIVE_TOOLS=step-chat): runs on
+// them ask for several tools in one reply. Unset = tool requests stay step-tool text.
+const nativeToolModels = (process.env.STEP_AI_NATIVE_TOOLS ?? '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter((id) => /^[a-z0-9][a-z0-9._-]{0,62}$/.test(id))
+  .slice(0, 8);
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
   ...(documentModel ? { documentModel } : {}),
+  ...(nativeToolModels.length ? { nativeToolModels } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
   ...(browserToken ? { browserToken } : {}),

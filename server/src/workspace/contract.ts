@@ -83,6 +83,11 @@ export const AiSource = z.enum(['organization', 'local']);
 export const ProviderGrant = EndpointGrant.extend({
   /** The organization's document model (step-long), used for official-document work as on Desktop. */
   documentModel: z.string().trim().min(1).max(160).optional(),
+  /**
+   * The organization models that take native tool calls (several host tools in one reply), as `nativeTools` marks them in
+   * the AI gateway's settings. The engine then offers the step_tool function to runs on them; others keep step-tool text.
+   */
+  nativeToolModels: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
   local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),
