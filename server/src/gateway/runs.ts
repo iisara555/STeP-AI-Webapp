@@ -5,8 +5,9 @@ import { randomUUID } from 'node:crypto';
 import type { AskInput, AskResult, QuestionPrompt, RuntimeEvent } from '../workspace/contract.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
-import type { QuotaStore } from './quota-store.ts';
+import type { DailyFeatureCounts, DailyFeatureKey, QuotaStore } from './quota-store.ts';
 import type { RunStore } from './run-store.ts';
+import { bangkokDay } from './thai-time.ts';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -81,6 +82,7 @@ export type RunStats = {
   active: number;
   today: { started: number; done: number; failed: number; cancelled: number };
   failuresByCode: Record<string, number>;
+  featuresToday?: DailyFeatureCounts;
 };
 
 const DEFAULT_HOST_APPROVAL_TTL_MS = 5 * 60_000;
@@ -110,6 +112,8 @@ export class RunService {
   private onNotify?: (userId: string, kind: 'run-complete' | 'approval-needed') => void;
   private draining = false;
   private readonly idleWaiters = new Set<() => void>();
+  private readonly featureCounts = new Map<string, DailyFeatureCounts>();
+  private readonly featureActors = new Map<string, Set<string>>();
   private today = {
     day: '',
     started: 0,
@@ -129,7 +133,12 @@ export class RunService {
     private readonly quotasFor?: (actor: string, email?: string) => Quotas,
     /** Persists run metadata across restarts so interrupted/past runs remain visible (PERF-001). */
     private readonly runStore?: RunStore,
-  ) {}
+  ) {
+    if (this.quotaStore && this.runStore) {
+      const today = bangkokDay(this.now());
+      this.quotaStore.seedRunStatsIfEmpty(today, this.runStore.dailyStats(today));
+    }
+  }
 
   setNotifier(listener: (userId: string, kind: 'run-complete' | 'approval-needed') => void) {
     this.onNotify = listener;
@@ -515,13 +524,65 @@ export class RunService {
     };
   }
 
+  /** Records one non-chat AI feature action (receipt, image, note, meeting) for daily overview counts. */
+  recordFeatureUsage(feature: DailyFeatureKey, actor?: string): void {
+    const day = this.day();
+    if (this.quotaStore) {
+      this.quotaStore.recordFeature(day, feature, actor);
+      return;
+    }
+    const counts = this.featureCounts.get(day) ?? { receipt: 0, image: 0, note: 0, meeting: 0 };
+    counts[feature] += 1;
+    this.featureCounts.set(day, counts);
+    if (actor) {
+      const actors = this.featureActors.get(day) ?? new Set<string>();
+      actors.add(actor);
+      this.featureActors.set(day, actors);
+    }
+  }
+
+  /** Daily counts of non-chat AI features for today (Bangkok time). */
+  featuresToday(): DailyFeatureCounts {
+    const day = this.day();
+    if (this.quotaStore) return this.quotaStore.featuresToday(day);
+    return { ...(this.featureCounts.get(day) ?? { receipt: 0, image: 0, note: 0, meeting: 0 }) };
+  }
+
+  /** Number of distinct users who ran AI chat or AI features today (Bangkok time). */
+  aiActiveToday(): number {
+    const day = this.day();
+    if (this.quotaStore) return this.quotaStore.activeUsersOnDay(day);
+    const actors = new Set<string>(this.featureActors.get(day) ?? []);
+    const suffix = `:${day}`;
+    for (const [key, count] of this.daily) {
+      if (key.endsWith(suffix) && count > 0) actors.add(key.slice(0, -suffix.length));
+    }
+    return actors.size;
+  }
+
   stats(): RunStats {
-    this.day();
+    const day = this.day();
+    const active = [...this.runs.values()].filter((run) => run.status === 'running').length;
+    if (this.quotaStore) {
+      const durable = this.quotaStore.runStats(day);
+      return {
+        active,
+        today: {
+          started: durable.started,
+          done: durable.done,
+          failed: durable.failed,
+          cancelled: durable.cancelled,
+        },
+        failuresByCode: durable.codes,
+        featuresToday: this.quotaStore.featuresToday(day),
+      };
+    }
     const { started, done, failed, cancelled, codes } = this.today;
     return {
-      active: [...this.runs.values()].filter((run) => run.status === 'running').length,
+      active,
       today: { started, done, failed, cancelled },
       failuresByCode: { ...codes },
+      featuresToday: this.featuresToday(),
     };
   }
 
@@ -646,17 +707,24 @@ export class RunService {
   }
 
   private count(status: 'started' | RunStatus, code?: string) {
-    this.day();
-    if (status !== 'running') this.today[status]++;
+    const day = this.day();
+    if (status === 'running') return;
+    if (this.quotaStore) {
+      this.quotaStore.recordRunStat(day, status, code);
+      return;
+    }
+    this.today[status]++;
     if (code) this.today.codes[code] = (this.today.codes[code] ?? 0) + 1;
   }
 
-  /** The UTC day; counters and daily quotas start again at its change. */
+  /** The Bangkok (UTC+7) day; counters and daily quotas reset at 00:00 ICT. */
   private day() {
-    const day = new Date(this.now()).toISOString().slice(0, 10);
+    const day = bangkokDay(this.now());
     if (this.today.day !== day) {
       this.today = { day, started: 0, done: 0, failed: 0, cancelled: 0, codes: {} };
       for (const key of this.daily.keys()) if (!key.endsWith(`:${day}`)) this.daily.delete(key);
+      for (const key of this.featureCounts.keys()) if (key !== day) this.featureCounts.delete(key);
+      for (const key of this.featureActors.keys()) if (key !== day) this.featureActors.delete(key);
     }
     return day;
   }

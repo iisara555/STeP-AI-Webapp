@@ -29,6 +29,7 @@ type Member = Partial<Usage> &
     lastSeen?: string;
     runsRecent?: number;
     tokens?: number;
+    cachedTokens?: number;
     spentUsd?: number;
   };
 type Members = { recentDays: number; editable: boolean; members: Member[]; billingMonth?: string | null };
@@ -143,7 +144,7 @@ export function CloudUsage({ host, onError }: { host: Host; onError: (error: unk
           {number(usage.runs.today)} / {number(usage.runs.perDay)} ครั้ง
         </strong>
         <Bar used={usage.runs.today} limit={usage.runs.perDay} />
-        <small>ทำพร้อมกันได้ {number(usage.runs.activeLimit)} งาน · เริ่มนับใหม่ 07:00 น.</small>
+        <small>ทำพร้อมกันได้ {number(usage.runs.activeLimit)} งาน · เริ่มนับใหม่ 00:00 น.</small>
       </div>
       <div className="metric">
         <span>พื้นที่ทำงาน</span>
@@ -303,7 +304,11 @@ export function CloudMembers({
               )}
               {m.tokens !== undefined && m.spentUsd !== undefined && (
                 <p>
-                  Token {number(m.tokens)} · {usd.format(m.spentUsd)}
+                  Token {number(m.tokens)}
+                  {m.cachedTokens !== undefined && m.cachedTokens > 0 && m.tokens > 0 && (
+                    <> (cache {number(Math.round((m.cachedTokens / m.tokens) * 100))}%)</>
+                  )}{' '}
+                  · {usd.format(m.spentUsd)}
                 </p>
               )}
             </div>
@@ -364,8 +369,9 @@ type Health = {
     active: number;
     today: { started: number; done: number; failed: number; cancelled: number };
     failuresByCode: Record<string, number>;
+    featuresToday?: { receipt: number; image: number; note: number; meeting: number };
   };
-  people?: { invited: number | null; signedIn: number; activeToday: number };
+  people?: { invited: number | null; signedIn: number; activeToday: number; aiActiveToday?: number };
   system?: {
     disk: { freeBytes: number; totalBytes: number } | null;
     ai: Check & { model: string };
@@ -1009,6 +1015,7 @@ type AdminUsageReport = {
   configured: boolean;
   month: string;
   org: { spentUsd: number; capUsd: number; spentThb?: number; requests: number } | null;
+  eval?: { requests: number; spentUsd: number; spentThb?: number } | null;
   departments: {
     id: string;
     name: string;
@@ -1021,7 +1028,10 @@ type AdminUsageReport = {
   }[];
   features?: UsageFeature[];
   tools?: { name: string; calls: number }[];
-  sources?: Record<'desktop' | 'web', { requests: number; spentUsd: number; spentThb?: number }> | null;
+  sources?: Record<
+    'desktop' | 'web' | 'unknown',
+    { requests: number; spentUsd: number; spentThb?: number }
+  > | null;
   users: {
     email: string;
     department: string;
@@ -1029,6 +1039,9 @@ type AdminUsageReport = {
     spentThb?: number;
     capUsd: number;
     requests: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    cachedTokens?: number;
     images?: number;
     topFeature?: string;
   }[];
@@ -1119,8 +1132,10 @@ type AuditRecord = {
 const thbFormat = (n?: number) =>
   typeof n === 'number' ? ` (≈ ${new Intl.NumberFormat('th-TH').format(n)} บาท)` : '';
 
+const bangkokMonthNow = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7);
+
 function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(bangkokMonthNow);
   const [data, setData] = useState<AdminUsageReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [editEmail, setEditEmail] = useState('');
@@ -1229,7 +1244,33 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
     );
 
   const accountMap = new Map((data?.accounts ?? []).map((a) => [a.email.toLowerCase(), a]));
-  const aiUserMap = new Map((data?.users ?? []).map((u) => [u.email.toLowerCase(), u]));
+  const aiUserMap = new Map<string, AdminUsageReport['users'][number]>();
+  for (const u of data?.users ?? []) {
+    const key = u.email.toLowerCase();
+    const prev = aiUserMap.get(key);
+    if (!prev) {
+      aiUserMap.set(key, { ...u, email: key });
+    } else {
+      aiUserMap.set(key, {
+        ...prev,
+        requests: prev.requests + u.requests,
+        spentUsd: prev.spentUsd + u.spentUsd,
+        spentThb:
+          prev.spentThb !== undefined || u.spentThb !== undefined
+            ? (prev.spentThb ?? 0) + (u.spentThb ?? 0)
+            : undefined,
+        images: (prev.images ?? 0) + (u.images ?? 0),
+        inputTokens: (prev.inputTokens ?? 0) + (u.inputTokens ?? 0),
+        outputTokens: (prev.outputTokens ?? 0) + (u.outputTokens ?? 0),
+        cachedTokens: (prev.cachedTokens ?? 0) + (u.cachedTokens ?? 0),
+        capUsd: Math.max(prev.capUsd, u.capUsd),
+        topFeature: prev.requests >= u.requests ? prev.topFeature : u.topFeature,
+      });
+    }
+  }
+  const sourceTotal = data?.sources
+    ? data.sources.desktop.requests + data.sources.web.requests + (data.sources.unknown?.requests ?? 0)
+    : 0;
   const allEmails = [
     ...new Set([...accountMap.keys(), ...aiUserMap.keys(), ...Object.keys(data?.userOverrides ?? {})]),
   ].sort();
@@ -1272,10 +1313,17 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     {thbFormat(data.org.spentThb)}
                   </strong>
                   <small>
-                    จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ
+                    จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ AI
+                    {data.eval && data.eval.requests > 0 && (
+                      <>
+                        {' '}
+                        · ใช้งานจริง {number(Math.max(0, data.org.requests - data.eval.requests))} / ทดสอบ{' '}
+                        {number(data.eval.requests)} ({dollars.format(data.eval.spentUsd)})
+                      </>
+                    )}
                   </small>
                 </div>
-                {data.sources && data.sources.desktop.requests + data.sources.web.requests > 0 && (
+                {data.sources && sourceTotal > 0 && (
                   <div className="metric">
                     <span>ใช้จากที่ไหน</span>
                     <strong>
@@ -1285,6 +1333,13 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     <small>
                       {dollars.format(data.sources.desktop.spentUsd)} ·{' '}
                       {dollars.format(data.sources.web.spentUsd)}
+                      {data.sources.unknown && data.sources.unknown.requests > 0 && (
+                        <>
+                          {' '}
+                          · ก่อนแยกประเภท {number(data.sources.unknown.requests)} (
+                          {dollars.format(data.sources.unknown.spentUsd)})
+                        </>
+                      )}
                     </small>
                   </div>
                 )}
@@ -1366,6 +1421,12 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
               </>
             )}
             <h4>รายบุคคลและโควตา</h4>
+            {month !== bangkokMonthNow() && (
+              <p className="muted small">
+                คอลัมน์ “คำขอ AI ย่อย/เดือน” และ “ค่าใช้จ่าย” แสดงของเดือน {month} · ส่วน “วันนี้ / โควตา” และ
+                “30 วัน (งาน)” เป็นยอด ณ ปัจจุบัน
+              </p>
+            )}
             {editEmail && (
               <form className="admin-confirm" onSubmit={saveQuota}>
                 <strong>ตั้งโควตาพิเศษ: {editEmail}</strong>
@@ -1420,8 +1481,8 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     <th>อีเมล</th>
                     <th>ทีม</th>
                     <th>วันนี้ / โควตา</th>
-                    <th>30 วัน</th>
-                    <th>คำขอ/เดือน</th>
+                    <th>30 วัน (งาน)</th>
+                    <th>คำขอ AI ย่อย/เดือน</th>
                     <th>ค่าใช้จ่าย</th>
                     <th>จัดการ</th>
                   </tr>
@@ -1967,8 +2028,11 @@ export function CloudAdmin({
                     <strong>{number(people.length)} คน</strong>
                   </div>
                   <small>
-                    เข้าใช้วันนี้ {number(health.people?.activeToday ?? 0)}
+                    เข้าเปิดระบบวันนี้ {number(health.people?.activeToday ?? 0)}
                     {health.people?.invited != null && <> / {number(health.people.invited)}</>} คน
+                    {health.people?.aiActiveToday !== undefined && (
+                      <> · สั่งงาน AI จริง {number(health.people.aiActiveToday)} คน</>
+                    )}
                   </small>
                 </div>
                 <div className="metric">
@@ -1977,6 +2041,17 @@ export function CloudAdmin({
                   <small>
                     สำเร็จ {number(today?.done ?? 0)} · ไม่สำเร็จ {number(today?.failed ?? 0)}
                     {health.runs.active > 0 && <> · กำลังทำ {number(health.runs.active)}</>}
+                    {health.runs.featuresToday &&
+                      (() => {
+                        const f = health.runs.featuresToday;
+                        const parts = [
+                          f.receipt > 0 ? `ใบเสร็จ ${number(f.receipt)}` : '',
+                          f.image > 0 ? `สร้างรูป ${number(f.image)}` : '',
+                          f.note > 0 ? `โน้ต ${number(f.note)}` : '',
+                          f.meeting > 0 ? `ถอดเสียง ${number(f.meeting)}` : '',
+                        ].filter(Boolean);
+                        return parts.length > 0 ? <> · {parts.join(' · ')}</> : null;
+                      })()}
                   </small>
                 </div>
                 <div className="metric">

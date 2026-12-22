@@ -910,13 +910,65 @@ export function createAiProxy(options: AiProxyOptions) {
           spentThb: thb(t.usd),
           toolSteps: t.toolSteps,
         }));
+    // Merge multiple userIds that share the same lowercase email so reports never split or overwrite a person.
+    type MergedUser = {
+      email: string;
+      usd: number;
+      requests: number;
+      inputTokens: number;
+      outputTokens: number;
+      cachedTokens: number;
+      images: number;
+      features: Map<string, FeatureTally>;
+    };
+    const mergedUsers = new Map<string, MergedUser>();
+    for (const u of totals.users.values()) {
+      const email = u.email.trim().toLowerCase();
+      const merged = mergedUsers.get(email) ?? {
+        email,
+        usd: 0,
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        images: 0,
+        features: new Map<string, FeatureTally>(),
+      };
+      merged.usd += u.usd;
+      merged.requests += u.requests;
+      merged.inputTokens += u.inputTokens;
+      merged.outputTokens += u.outputTokens;
+      merged.cachedTokens += u.cachedTokens;
+      merged.images += u.images;
+      for (const [feature, f] of u.features) {
+        const sum = merged.features.get(feature) ?? {
+          ...f,
+          usd: 0,
+          requests: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          images: 0,
+          toolSteps: 0,
+        };
+        sum.usd += f.usd;
+        sum.requests += f.requests;
+        sum.inputTokens += f.inputTokens;
+        sum.outputTokens += f.outputTokens;
+        sum.cachedTokens += f.cachedTokens;
+        sum.images += f.images;
+        sum.toolSteps += f.toolSteps;
+        merged.features.set(feature, sum);
+      }
+      mergedUsers.set(email, merged);
+    }
     // Teams follow who is in which team now, so a team made mid-month also shows what its people used before.
     const teamOf = (email: string) => departmentOf(config, email)?.id ?? UNASSIGNED.id;
     type TeamTally = { usd: number; requests: number; people: number; features: Map<string, FeatureTally> };
     const teams = new Map<string, TeamTally>(
       config.departments.map((d) => [d.id, { usd: 0, requests: 0, people: 0, features: new Map() }]),
     );
-    for (const u of totals.users.values()) {
+    for (const u of mergedUsers.values()) {
       const id = teamOf(u.email);
       const team = teams.get(id) ?? { usd: 0, requests: 0, people: 0, features: new Map() };
       team.usd += u.usd;
@@ -929,6 +981,7 @@ export function createAiProxy(options: AiProxyOptions) {
           requests: 0,
           inputTokens: 0,
           outputTokens: 0,
+          cachedTokens: 0,
           images: 0,
           toolSteps: 0,
         };
@@ -936,13 +989,14 @@ export function createAiProxy(options: AiProxyOptions) {
         sum.requests += f.requests;
         sum.inputTokens += f.inputTokens;
         sum.outputTokens += f.outputTokens;
+        sum.cachedTokens += f.cachedTokens;
         sum.images += f.images;
         sum.toolSteps += f.toolSteps;
         team.features.set(feature, sum);
       }
       teams.set(id, team);
     }
-    const source = (id: 'desktop' | 'web') => {
+    const source = (id: 'desktop' | 'web' | 'unknown') => {
       const t = totals.sources.get(id);
       return { requests: t?.requests ?? 0, spentUsd: usd(t?.usd ?? 0), spentThb: thb(t?.usd ?? 0) };
     };
@@ -954,6 +1008,11 @@ export function createAiProxy(options: AiProxyOptions) {
         capUsd: config.budget.orgMonthlyUsd,
         spentThb: thb(totals.org.usd),
         requests: totals.org.requests,
+      },
+      eval: {
+        requests: totals.eval.requests,
+        spentUsd: usd(totals.eval.usd),
+        spentThb: thb(totals.eval.usd),
       },
       departments: [...teams]
         .sort((a, b) => b[1].usd - a[1].usd || b[1].requests - a[1].requests)
@@ -972,8 +1031,8 @@ export function createAiProxy(options: AiProxyOptions) {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 10)
         .map(([name, calls]) => ({ name, calls })),
-      sources: { desktop: source('desktop'), web: source('web') },
-      users: [...totals.users.values()]
+      sources: { desktop: source('desktop'), web: source('web'), unknown: source('unknown') },
+      users: [...mergedUsers.values()]
         .sort((a, b) => b.usd - a.usd)
         .map((u) => ({
           email: u.email,
@@ -984,6 +1043,7 @@ export function createAiProxy(options: AiProxyOptions) {
           requests: u.requests,
           inputTokens: u.inputTokens,
           outputTokens: u.outputTokens,
+          ...(u.cachedTokens > 0 ? { cachedTokens: u.cachedTokens } : {}),
           images: u.images,
           ...(u.features.size ? { topFeature: featureRows(u.features)[0].name } : {}),
         })),

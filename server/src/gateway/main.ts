@@ -44,6 +44,7 @@ import { domainJoin, parseJoinDomains } from './domain-join.ts';
 import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
+import { bangkokDay } from './thai-time.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -377,7 +378,7 @@ const search = new SearchService({
   skills,
   files,
   directoryMembers: async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokDay();
     const activeAccounts = quotaStore.accounts(today, 90);
     const members: { id: string; name: string; team?: string }[] = [];
     for (const acc of activeAccounts) {
