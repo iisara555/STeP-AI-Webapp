@@ -83,3 +83,8 @@ test('headline names the first thing and how many more', () => {
     'เริ่มที่ นัดซ้อน 14:00 · อีก 1 เรื่อง',
   );
 });
+
+test('a long first title is cut so the headline fits beside the mascot', () => {
+  const long = 'เตรียมประชุม: พิจารณาร่าง TOR อาคารนวัตกรรมและแผนงบประมาณปี 2570';
+  assert.equal(headline([card('a', { title: long })], now), 'เริ่มที่ เตรียมประชุม: พิจารณาร่าง TOR…');
+});
