@@ -104,7 +104,10 @@ exit 0
 `,
     0o755,
   );
-  write(join(root, 'gateway-host.env'), 'STEP_GOOGLE_CLIENT_ID=test-client-id.apps.example\nOTHER=x\n');
+  write(
+    join(root, 'gateway-host.env'),
+    'STEP_GOOGLE_CLIENT_ID=test-client-id.apps.example\nSTEP_ALLOWED_DOMAINS=example.test\nOTHER=x\n',
+  );
   mkdirSync(join(root, 'data'), { recursive: true });
   const env = {
     ...process.env,
@@ -148,6 +151,11 @@ test('deploys both trees, publishes the new web app in place and keeps old hashe
     assert.match(calls, /systemctl --user restart step-gateway/);
     assert.ok(!/npm ci/.test(calls), 'no npm ci when the lockfile did not change');
     assert.ok(calls.indexOf('npm run build') < calls.indexOf('systemctl'), 'built before the restart');
+    assert.match(
+      calls,
+      /-e VITE_GOOGLE_HD=example\.test /,
+      "Google's button lists only the organization's accounts",
+    );
   } finally {
     rmSync(t.root, { recursive: true, force: true });
   }
