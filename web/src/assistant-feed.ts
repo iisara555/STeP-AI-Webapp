@@ -119,12 +119,27 @@ export function whenText(item: Item, now: number): string {
   return shortDay.format(at);
 }
 
+const words = new Intl.Segmenter('th', { granularity: 'word' });
+
+/** Cuts at a word (Thai has no spaces), never inside one or between a letter and its marks. */
+function shorten(text: string, max: number) {
+  if (text.length <= max) return text;
+  let out = '';
+  for (const { segment } of words.segment(text)) {
+    if ((out + segment).length > max - 1) break;
+    out += segment;
+  }
+  return (out.trimEnd() || text.slice(0, max - 1)) + '…';
+}
+
 /** The one sentence under the mascot: what to start with, or that nothing is waiting. */
 export function headline(items: Item[], now: number): string {
   const ordered = feedOrder(items, now);
   const first = ordered[0];
   if (!first) return 'ไม่มีเรื่องค้าง';
-  const title = first.title || KIND_LABELS[first.kind];
+  // Short enough for one line beside the mascot on a phone; the card itself has the full title.
+  const full = first.title || KIND_LABELS[first.kind];
+  const title = shorten(full, 32);
   const rest = ordered.length - 1;
   return `เริ่มที่ ${title}${rest > 0 ? ` · อีก ${rest} เรื่อง` : ''}`;
 }

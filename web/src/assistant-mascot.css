@@ -969,3 +969,9 @@
   gap: 3px;
   font-size: var(--text-sm);
 }
+.assistant-headline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
