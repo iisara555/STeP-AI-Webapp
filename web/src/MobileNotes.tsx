@@ -35,7 +35,7 @@ import { Modal } from './components.tsx';
 import { ApiError, type Host } from './host.ts';
 import { transcribeNote } from './meeting-audio.ts';
 import NoteTaskPicker from './NoteTaskPicker.tsx';
-import NoteRecorder from './NoteRecorder.tsx';
+import NoteRecorder, { type RecorderStatus } from './NoteRecorder.tsx';
 
 type View = 'import' | 'library' | 'editor' | 'record' | 'link';
 type Task = NoteBody['tasks'][number];
@@ -90,10 +90,16 @@ export default function MobileNotes({
   host,
   onClose,
   audioEnabled,
+  minimized = false,
+  onMinimize,
+  onRecordingStatus,
 }: {
   host: Host;
   onClose: () => void;
   audioEnabled: boolean;
+  minimized?: boolean;
+  onMinimize?: () => void;
+  onRecordingStatus?: (status: RecorderStatus) => void;
 }) {
   const [view, show] = useState<View>('library');
   const [note, set] = useState<NoteBody>(empty);
@@ -205,6 +211,10 @@ export default function MobileNotes({
       return;
     }
     if (view === 'editor') return leave(true);
+    if (active && onMinimize) {
+      onMinimize();
+      return;
+    }
     if ((dirty || clip || active) && !window.confirm('ปิดและทิ้งสิ่งที่ยังไม่ได้บันทึกหรือไม่')) return;
     onClose();
   };
@@ -490,7 +500,7 @@ export default function MobileNotes({
           view
         ];
   return (
-    <Modal className={'notes-sheet notes-' + view} title={title} onClose={close}>
+    <Modal className={'notes-sheet notes-' + view} title={title} onClose={close} open={!minimized}>
       <div ref={root} className="notes-inner">
         {view !== 'library' && !active && !busy && (
           <div className="note-row">
@@ -663,7 +673,13 @@ export default function MobileNotes({
                 ลองถอดเสียงอีกครั้ง
               </button>
             ) : (
-              <NoteRecorder enabled={audioEnabled} onActive={recording} onAudio={audio} />
+              <NoteRecorder
+                enabled={audioEnabled}
+                onActive={recording}
+                onAudio={audio}
+                onStatus={onRecordingStatus}
+                onMinimize={onMinimize}
+              />
             ))}
           {view === 'link' && (
             <>

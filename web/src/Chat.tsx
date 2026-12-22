@@ -79,6 +79,7 @@ import { audioAccept, isAudioFile, meetingRecorderApi, transcribeAudio } from '.
 import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, visionImages, type VisionImage } from './vision-images.ts';
 import { runClock } from './run-clock.ts';
+import { formatClock } from './voice-draft-store.ts';
 import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
@@ -404,6 +405,12 @@ export function Chat({
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'options' | 'notes'>();
+  const [notesMinimized, setNotesMinimized] = useState(false);
+  const [noteRec, setNoteRec] = useState({ active: false, paused: false, seconds: 0 });
+  const handleNoteStatus = useCallback((status: { active: boolean; paused: boolean; seconds: number }) => {
+    setNoteRec(status);
+    if (!status.active) setNotesMinimized(false);
+  }, []);
   const [planMode, setPlanMode] = useState(false);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
@@ -1694,12 +1701,28 @@ export function Chat({
             key={JSON.stringify([tenant, data.user.id])}
             host={host}
             audioEnabled={!!meeting?.available && meeting.minutesLeft > 0 && !recordingBusy}
+            minimized={notesMinimized}
+            onMinimize={() => setNotesMinimized(true)}
+            onRecordingStatus={handleNoteStatus}
             onClose={() => {
               setMobilePanel(undefined);
+              setNotesMinimized(false);
+              setNoteRec({ active: false, paused: false, seconds: 0 });
               refreshMeeting();
             }}
           />
         </Suspense>
+      )}
+      {mobilePanel === 'notes' && notesMinimized && noteRec.active && (
+        <div className="note-mini-bar" role="status" aria-live="polite">
+          <span className={noteRec.paused ? 'note-mini-dot paused' : 'note-mini-dot'} aria-hidden="true" />
+          <span className="note-mini-label">
+            {noteRec.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} · {formatClock(noteRec.seconds)}
+          </span>
+          <button type="button" className="note-mini-open" onClick={() => setNotesMinimized(false)}>
+            เปิดกลับ
+          </button>
+        </div>
       )}
       {mobilePanel === 'options' && (
         <Modal title="ตัวเลือกแชต" className="mobile-tools" onClose={() => setMobilePanel(undefined)}>
@@ -2598,7 +2621,10 @@ export function Chat({
                     className="quiet"
                     type="button"
                     aria-haspopup="dialog"
-                    onClick={() => setMobilePanel('notes')}
+                    onClick={() => {
+                      setMobilePanel('notes');
+                      setNotesMinimized(false);
+                    }}
                   >
                     <span className="mobile-tab-symbol">
                       <NotebookPen size={21} />

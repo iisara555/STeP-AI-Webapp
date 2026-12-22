@@ -93,19 +93,32 @@ export function Modal({
   children,
   onClose,
   className,
+  open = true,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   /** Extra class on the dialog, e.g. `wide` for an editor. */
   className?: string;
+  /** Keep mounted without blocking the page (e.g. minimized voice note recorder). */
+  open?: boolean;
 }) {
   const id = useId(),
     ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (!dialog) return;
+    if (open) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+  useEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
   }, []);
   return (
     <dialog
