@@ -222,8 +222,11 @@ test(
     await shortcut.click();
 
     const dialog = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
-    const preparedRegion = dialog.getByRole('region', { name: 'เตรียมไว้พร้อมตรวจ' });
+    const preparedRegion = dialog.getByRole('region', { name: 'เรื่องที่ต้องทำ' });
     await expect(preparedRegion).toBeVisible();
+    // One headline says where to start; the soonest meeting comes first with its brief open.
+    await expect(dialog.locator('.assistant-headline')).toContainText('เริ่มที่ เตรียมประชุม');
+    await expect(preparedRegion.getByRole('region', { name: 'บรีฟที่เตรียมไว้ล่วงหน้า' })).toBeVisible();
     await expect(preparedRegion.getByText('พิจารณาร่าง TOR อาคารนวัตกรรม')).toBeVisible();
     await expect(preparedRegion.getByText('ตรวจร่าง TOR อาคารนวัตกรรมฉบับแก้ไข')).toBeVisible();
     await expect(preparedRegion.getByText('เอกสาร Workspace: ร่าง-TOR-อาคารนวัตกรรม-v2.docx')).toBeVisible();
@@ -238,10 +241,14 @@ test(
       await page.screenshot({ path: join(captureDir, `proactive-inbox-${viewportTag}.png`) });
     }
 
-    // Snooze first item (15m) -> disappears immediately & status shows "เลื่อนไว้ 1 รายการ"
-    await preparedRegion.getByRole('button', { name: 'เลื่อน 15 นาที' }).first().click();
+    // Each card has one main button; the rest is in its ⋯ menu.
+    await expect(preparedRegion.locator('.assistant-card').first().getByRole('button')).toHaveCount(2);
+    // Snooze first item (15m) -> disappears immediately, an undo notice shows, footer says "เลื่อนไว้ 1 รายการ"
+    await preparedRegion.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }).first().click();
+    await dialog.getByRole('menuitem', { name: 'เลื่อน 15 นาที' }).click();
     expect(snoozePayloads).toEqual([{ preset: '15m' }]);
     await expect(dialog.getByText('เลื่อนไว้ 1 รายการ')).toBeVisible();
+    await expect(dialog.getByRole('status').getByRole('button', { name: 'ย้อนกลับ' })).toBeVisible();
     await expect(preparedRegion.getByText('พิจารณาร่าง TOR อาคารนวัตกรรม')).toHaveCount(0);
 
     // Open Controls tab -> verify Quiet Hours + new toggles
@@ -487,7 +494,9 @@ test(
       .getByRole('button', { name: /ผู้ช่วยของฉัน/ })
       .click();
     const dialog = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
-    await expect(dialog.getByText('ครบกำหนดติดตาม: รอผลอนุมัติ TOR อาคารนวัตกรรม')).toBeVisible();
+    await expect(
+      dialog.locator('.assistant-card-title', { hasText: 'ครบกำหนดติดตาม: รอผลอนุมัติ TOR อาคารนวัตกรรม' }),
+    ).toBeVisible();
 
     // Expand Follow-up tracker and add a new tracked item
     await dialog.locator('.assistant-followup-box > summary').click();
@@ -496,9 +505,14 @@ test(
     await dialog.getByRole('button', { name: 'บันทึกติดตาม' }).click();
     await expect(dialog.getByText('รอลงนามบันทึกข้อความจัดซื้อ')).toBeVisible();
 
-    // Expand follow suggestions and mute email sender
-    await dialog.locator('.assistant-follow > summary').click();
-    await dialog.getByRole('button', { name: 'งดเตือนผู้ส่งนี้' }).click();
+    // Mute the email sender from that card's ⋯ menu
+    const showMore = dialog.getByRole('button', { name: /^อีก \d+ เรื่อง$/ });
+    if (await showMore.isVisible()) await showMore.click();
+    await dialog
+      .locator('.assistant-card', { hasText: 'อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์' })
+      .getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' })
+      .click();
+    await dialog.getByRole('menuitem', { name: 'งดเตือนผู้ส่งนี้' }).click();
     await expect(dialog.getByText('อัปเดตข่าวประชาสัมพันธ์ประจำสัปดาห์')).toHaveCount(0);
 
     // Open Controls tab -> verify Mute Rules list & screenshot

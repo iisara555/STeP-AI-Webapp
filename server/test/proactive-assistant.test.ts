@@ -310,6 +310,24 @@ test('Phase 1: internal STeP Workspace events (Meeting ASR + Receipt review) sur
     // Dismiss permanently hides until expiry.
     const afterDismiss = await assistant.dismiss('alice', 'alice@step.example', meetingItem.id);
     assert.ok(!afterDismiss.suggestions.some((s) => s.id === meetingItem.id));
+
+    // "ย้อนกลับ" right after a hide brings the card back; the press of a main button is counted.
+    const restored = await assistant.restore('alice', 'alice@step.example', meetingItem.id);
+    assert.ok(restored.suggestions.some((s) => s.id === meetingItem.id));
+    await assistant.act('alice', 'alice@step.example', receiptItem.id);
+    assert.ok(audit.some((e) => e.action === 'assistant.dismiss' && e.outcome === 'meeting-transcript'));
+    assert.ok(audit.some((e) => e.action === 'assistant.restore'));
+    assert.ok(audit.some((e) => e.action === 'assistant.act' && e.outcome === 'receipt-review'));
+
+    // Usage numbers: per kind only, and the undone hide is not counted.
+    const usage = await assistant.usageStats(7);
+    assert.equal(usage.people, 1);
+    const asr = usage.kinds.find((k) => k.kind === 'meeting-transcript')!;
+    assert.equal(asr.shown, 1);
+    assert.equal(asr.dismissed, 0);
+    const receipt = usage.kinds.find((k) => k.kind === 'receipt-review')!;
+    assert.deepEqual([receipt.snoozed, receipt.acted], [1, 1]);
+    assert.doesNotMatch(JSON.stringify(usage), /alice|ประชุมแผนงบ69/);
   } finally {
     await manager.shutdown();
     await rm(dataRoot, { recursive: true, force: true });

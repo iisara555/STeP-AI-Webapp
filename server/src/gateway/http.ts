@@ -1295,6 +1295,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         }
       },
     ],
+    [
+      'GET',
+      /^\/api\/admin\/assistant-stats$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return assistantService().usageStats(7);
+      },
+    ],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     [
@@ -2685,6 +2693,16 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     ],
     [
       'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/act$/,
+      async ({ who, params: [id] }) => assistantService().act(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/restore$/,
+      async ({ who, params: [id] }) => assistantService().restore(who.userId, who.email, id),
+    ],
+    [
+      'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/snooze$/,
       async ({ req, who, params: [id] }) => {
         const { preset } = parseBody(
@@ -3502,7 +3520,9 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             url.pathname === '/api/assistant/followups' ||
             /^\/api\/assistant\/followups\/[a-f0-9]{32}\/resolve$/.test(url.pathname) ||
             /^\/api\/assistant\/meetings\/[a-f0-9]{32}$/.test(url.pathname) ||
-            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/(dismiss|snooze)$/.test(url.pathname)));
+            /^\/api\/assistant\/suggestions\/[a-f0-9]{32}\/(dismiss|snooze|act|restore)$/.test(
+              url.pathname,
+            )));
       if (!who && assistantRequest && !requestOrigin && options.authenticateAssistantDesktop)
         who = await options.authenticateAssistantDesktop(req.headers.authorization);
       if (!who) who = await authenticate(req.headers.authorization);

@@ -757,3 +757,149 @@
   line-height: 1.6;
   padding-block: 7px;
 }
+
+/* One feed: each card has one main button and a ⋯ menu. */
+.assistant-feed {
+  display: grid;
+  gap: 6px;
+}
+.assistant-card-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.assistant-card {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  transform: translateX(var(--swipe-x, 0));
+  transition: transform 160ms ease;
+  touch-action: pan-y;
+}
+.assistant-card.is-urgent {
+  border-left: 3px solid var(--accent);
+}
+.assistant-card.is-swiping {
+  transition: none;
+}
+.assistant-card.swipe-hide {
+  opacity: 0.85;
+}
+.assistant-card[data-swipe]::after {
+  content: attr(data-swipe);
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.assistant-card.swipe-hide[data-swipe]::after {
+  right: 12px;
+}
+.assistant-card.swipe-later[data-swipe]::after {
+  left: 12px;
+}
+.assistant-card-meta {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.assistant-card-title {
+  margin: 0;
+  font-size: var(--text-md, 15px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.assistant-card-why {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.assistant-card-more > summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--accent-ink);
+}
+.assistant-card-more[open] > summary {
+  margin-bottom: 6px;
+}
+.assistant-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.assistant-card-menu {
+  position: relative;
+  margin-left: auto;
+}
+.assistant-card-menu-list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 5;
+  min-width: 190px;
+  display: grid;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  box-shadow: 0 6px 18px var(--shadow-popover);
+}
+.assistant-card-menu-list button {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.assistant-card-menu-list button:hover,
+.assistant-card-menu-list button:focus-visible {
+  background: var(--hover);
+}
+.assistant-feed-more {
+  justify-self: start;
+}
+.assistant-snoozed-note {
+  margin: 8px 0 0;
+}
+.assistant-undo {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--paper);
+  font-size: var(--text-sm);
+}
+.assistant-undo button {
+  color: inherit;
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-card {
+    transition: none;
+  }
+}
+.assistant-headline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

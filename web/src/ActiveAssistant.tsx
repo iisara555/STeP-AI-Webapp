@@ -5,12 +5,12 @@ import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
 import type { HomeAssistant } from './home-intro.tsx';
 import { priorities } from './assistant-priorities.ts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
+import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline } from './assistant-feed.ts';
 import type {
   ActiveAssistantAutomationId,
-  ActiveAssistantSnoozePreset,
   ActiveAssistantSource,
   ActiveAssistantState,
-  ActiveAssistantSuggestion,
 } from '@step/harness-core/contracts';
 import { onForeground } from './foreground.ts';
 import type { Host } from './host.ts';
@@ -30,16 +30,6 @@ const SOURCE_LABELS: Record<ActiveAssistantSource, string> = {
   gmail: 'Gmail',
   tasks: 'Tasks',
   workspace: 'Workspace',
-};
-const KIND_LABELS: Record<ActiveAssistantState['suggestions'][number]['kind'], string> = {
-  overlap: 'นัดซ้อนกัน',
-  invitation: 'คำเชิญที่ยังไม่ได้ตอบ',
-  'meeting-prep': 'เตรียมประชุม',
-  'email-reply': 'อีเมลรอตอบ',
-  'task-due': 'งานใกล้กำหนด',
-  'meeting-transcript': 'ถอดเสียงประชุมเสร็จ',
-  'receipt-review': 'ใบเสร็จมีจุดต้องตรวจ',
-  'followup-due': 'ครบกำหนดติดตาม',
 };
 const AUTOMATION_COPY: Record<
   ActiveAssistantAutomationId,
@@ -153,7 +143,9 @@ export function useActiveAssistant(
     }
   }
 
-  return { state: account && owner === account ? state : undefined, busy, update };
+  /** Counts a press of a card's main button. Best effort: the work itself never waits for it. */
+  const act = (id: string) => void host.call('assistant.act', { id }).catch(() => undefined);
+  return { state: account && owner === account ? state : undefined, busy, update, act };
 }
 
 function readableBrief(state: ActiveAssistantState) {
@@ -355,6 +347,7 @@ export function ActiveAssistantCard({
   busy,
   activity = 'idle',
   update,
+  act,
   onDraft,
   onRun,
   onHelp,
@@ -365,12 +358,16 @@ export function ActiveAssistantCard({
   busy: boolean;
   activity?: MascotActivity;
   update: ReturnType<typeof useActiveAssistant>['update'];
+  act?: (id: string) => void;
   onDraft: (text: string) => void;
   onRun?: (prompt: string, title?: string) => void;
   /** Phones: the how-to guide sits with the other header icons instead of floating over the inbox. */
   onHelp?: () => void;
 }) {
   const [tab, setTab] = useState<'inbox' | 'automations'>('inbox');
+  const [showAll, setShowAll] = useState(false);
+  const [undo, setUndo] = useState<{ id: string; text: string }>();
+  const undoTimer = useRef<number>(undefined);
   const [followTitle, setFollowTitle] = useState('');
   const [followWaitingOn, setFollowWaitingOn] = useState('');
   const [followHours, setFollowHours] = useState(24);
@@ -393,14 +390,8 @@ export function ActiveAssistantCard({
     state.enabled || Boolean(state.automations?.length) || Boolean(state.mutedRules?.length);
   const settings = hasSettings && tab === 'automations';
   const switchLabel = settings ? 'กล่องงาน' : 'งานอัตโนมัติ';
-  const preparedItems = state.suggestions.filter(
-    (item) => Boolean(item.preparedPack) || item.source === 'workspace',
-  );
-  const followItems = state.suggestions.filter((item) => !item.preparedPack && item.source !== 'workspace');
   const trackedFollowUps = state.followUps ?? [];
   const mutedRules = state.mutedRules ?? [];
-  const snoozeItem = (id: string, preset: ActiveAssistantSnoozePreset) =>
-    void update('assistant.snooze', { id, preset });
   const submitFollowUp = () => {
     const trimmed = followTitle.trim();
     if (!trimmed) return;
@@ -419,190 +410,74 @@ export function ActiveAssistantCard({
       quietHours: { ...quietHours, ...patch },
     });
 
-  const renderSuggestionCard = (item: ActiveAssistantSuggestion) => {
-    const primary = item.actions?.find((a) => a.autoSubmit);
-    const primaryDraftAction = item.actions?.[0];
-    const draftText = fallbackDraftText(item);
-    const pack = item.preparedPack;
-    return (
-      <li key={item.id} className={`assistant-suggestion-card${pack ? ' has-pack' : ''}`}>
-        <div className="assistant-suggestion-head">
-          <div className="assistant-suggestion-tags">
-            {item.source && <span className="badge muted-chip">{SOURCE_LABELS[item.source]}</span>}
-            <span className="badge">{label(item)}</span>
-            {item.status === 'needs_review' && <span className="badge ready">พร้อมตรวจ</span>}
-            {item.priority === 'high' && <span className="badge warn">ด่วน</span>}
-          </div>
-        </div>
-        <div className="morning-brief-what">
-          <strong>{item.title || label(item)}</strong>
-          {item.summary && <small>{item.summary}</small>}
-          {!item.summary && item.events.map((event, index) => <small key={index}>{eventText(event)}</small>)}
-        </div>
-        {pack && (
-          <div className="assistant-prepared-pack" role="region" aria-label="บรีฟที่เตรียมไว้ล่วงหน้า">
-            <dl className="assistant-pack-dl">
-              {pack.topic && (
-                <div>
-                  <dt>วาระ</dt>
-                  <dd>{pack.topic}</dd>
-                </div>
-              )}
-              {pack.decision && (
-                <div>
-                  <dt>ต้องตัดสินใจ</dt>
-                  <dd>{pack.decision}</dd>
-                </div>
-              )}
-              {pack.preparation && (
-                <div>
-                  <dt>สิ่งที่ต้องเตรียม</dt>
-                  <dd>{pack.preparation}</dd>
-                </div>
-              )}
-              {pack.location && (
-                <div>
-                  <dt>สถานที่</dt>
-                  <dd>{pack.location}</dd>
-                </div>
-              )}
-            </dl>
-            {pack.relatedEmails?.length || pack.relatedTasks?.length || pack.relatedFiles?.length ? (
-              <div className="assistant-pack-links">
-                <small>ข้อมูลที่เชื่อมโยงกัน</small>
-                <ul>
-                  {pack.relatedEmails?.map((m, idx) => (
-                    <li key={`m-${idx}`}>
-                      อีเมล: {m.subject} ({m.from})
-                    </li>
-                  ))}
-                  {pack.relatedTasks?.map((t, idx) => (
-                    <li key={`t-${idx}`}>
-                      งาน: {t.title}
-                      {t.overdue ? ' (เลยกำหนด)' : ''}
-                    </li>
-                  ))}
-                  {pack.relatedFiles?.map((f, idx) => (
-                    <li key={`f-${idx}`}>เอกสาร Workspace: {f.name}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            {pack.checklist.length > 0 && (
-              <ul className="assistant-pack-checklist">
-                {pack.checklist.map((step, idx) => (
-                  <li key={idx}>{step}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {!pack && item.preparedDraft && (
-          <details className="assistant-prepared-draft">
-            <summary>ดูร่างที่เตรียมไว้</summary>
-            <pre>{item.preparedDraft}</pre>
-          </details>
-        )}
-        <div className="assistant-suggestion-actions">
-          {primary && (
-            <button
-              type="button"
-              className="primary small"
-              onClick={() => runOrDraft(primary.prompt, item.title || label(item))}
-            >
-              {primary.label}
-            </button>
-          )}
-          {!primary && (pack || item.source === 'workspace') ? (
-            <button
-              type="button"
-              className="primary small"
-              onClick={() => onDraft(primaryDraftAction?.prompt ?? draftText)}
-            >
-              {primaryDraftAction?.label ?? 'ร่างคำขอให้ช่วยต่อ'}
-            </button>
-          ) : (
-            <button type="button" className="quiet small" onClick={() => onDraft(draftText)}>
-              ร่างคำขอให้ช่วยต่อ
-            </button>
-          )}
-          <button
-            type="button"
-            className="quiet small"
-            disabled={busy}
-            title="เลื่อนเตือน 15 นาที"
-            onClick={() => snoozeItem(item.id, '15m')}
-          >
-            เลื่อน 15 นาที
-          </button>
-          <button
-            type="button"
-            className="quiet small"
-            disabled={busy}
-            title="เลื่อนเตือน 1 ชั่วโมง"
-            onClick={() => snoozeItem(item.id, '1h')}
-          >
-            1 ชม.
-          </button>
-          {item.kind === 'followup-due' ? (
-            <button
-              type="button"
-              className="quiet small"
-              disabled={busy}
-              onClick={() =>
-                void update('assistant.resolveFollowUp', { id: item.meta?.followUpId ?? item.id })
-              }
-            >
-              ปิดงานติดตามแล้ว
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="quiet small"
-              disabled={busy}
-              title="บันทึกไว้ติดตามผลอีกครั้งใน 24 ชั่วโมง"
-              onClick={() =>
-                void update('assistant.addFollowUp', {
-                  title: item.title || label(item),
-                  waitingOn: item.meta?.from,
-                  afterHours: 24,
-                  sourceKind: item.kind,
-                  workspaceId: item.meta?.workspaceId,
-                })
-              }
-            >
-              ติดตามต่อ 24 ชม.
-            </button>
-          )}
-          {item.kind === 'email-reply' && item.meta?.from && (
-            <button
-              type="button"
-              className="quiet small"
-              disabled={busy}
-              title={`งดเตือนอีเมลจาก ${item.meta.from}`}
-              onClick={() =>
-                void update('assistant.mute', {
-                  type: 'sender',
-                  value: item.meta!.from,
-                  label: item.meta!.from,
-                })
-              }
-            >
-              งดเตือนผู้ส่งนี้
-            </button>
-          )}
-          <button
-            type="button"
-            className="quiet small"
-            disabled={busy}
-            onClick={() => void update('assistant.dismiss', { id: item.id })}
-          >
-            ซ่อน
-          </button>
-        </div>
-      </li>
-    );
+  const ordered = feedOrder(
+    state.enabled ? state.suggestions : state.suggestions.filter((item) => item.source === 'workspace'),
+    now,
+  );
+  const shown = showAll ? ordered : ordered.slice(0, FEED_VISIBLE);
+  const later = ordered.length - shown.length;
+  const remember = (id: string, text: string) => {
+    window.clearTimeout(undoTimer.current);
+    setUndo({ id, text });
+    undoTimer.current = window.setTimeout(() => setUndo(undefined), 6000);
   };
+  useEffect(() => () => window.clearTimeout(undoTimer.current), []);
+  const on: FeedCardHandlers = {
+    primary: (item, action) => {
+      act?.(item.id);
+      if (action.run) runOrDraft(action.prompt, item.title || KIND_LABELS[item.kind]);
+      else onDraft(action.prompt);
+    },
+    snooze: (item, preset) => {
+      void update('assistant.snooze', { id: item.id, preset });
+      remember(
+        item.id,
+        preset === '15m' ? 'เลื่อนไป 15 นาที' : preset === '1h' ? 'เลื่อนไป 1 ชม.' : 'เลื่อนไปพรุ่งนี้',
+      );
+    },
+    dismiss: (item) => {
+      void update('assistant.dismiss', { id: item.id });
+      remember(item.id, 'ซ่อนแล้ว');
+    },
+    follow: (item) =>
+      void update('assistant.addFollowUp', {
+        title: item.title || KIND_LABELS[item.kind],
+        waitingOn: item.meta?.from,
+        afterHours: 24,
+        sourceKind: item.kind,
+        workspaceId: item.meta?.workspaceId,
+      }),
+    resolve: (item) => void update('assistant.resolveFollowUp', { id: item.meta?.followUpId ?? item.id }),
+    mute: (item) =>
+      void update('assistant.mute', {
+        type: 'sender',
+        value: item.meta!.from,
+        label: item.meta!.from,
+        kind: item.kind,
+      }),
+  };
+  const feed = ordered.length > 0 && (
+    <section className="assistant-feed" aria-label="เรื่องที่ต้องทำ">
+      <ul className="assistant-card-list">
+        {shown.map((item, index) => (
+          <AssistantFeedCard
+            key={item.id}
+            item={item}
+            now={now}
+            busy={busy}
+            open={index === 0}
+            fallback={fallbackDraftText(item)}
+            on={on}
+          />
+        ))}
+      </ul>
+      {later > 0 && (
+        <button type="button" className="quiet small assistant-feed-more" onClick={() => setShowAll(true)}>
+          {'อีก ' + later + ' เรื่อง'}
+        </button>
+      )}
+    </section>
+  );
 
   return (
     <section className="active-assistant" aria-labelledby={headingId}>
@@ -614,21 +489,16 @@ export function ActiveAssistantCard({
               {'สถานะผู้ช่วย'}
             </strong>
             <div className="assistant-inbox-status-row" role="status">
-              <strong className={state.enabled ? 'assistant-on' : ''}>
+              <strong className={'assistant-headline' + (state.enabled ? ' assistant-on' : '')}>
                 {settings
                   ? 'งานอัตโนมัติ'
-                  : !state.enabled
+                  : !state.enabled && !ordered.length
                     ? 'พักอยู่'
-                    : checkedAt
-                      ? 'ตรวจล่าสุด ' + checkedAt
-                      : 'เปิดแล้ว'}
+                    : headline(ordered, now)}
               </strong>
               {state.inQuietHours && <b>{'ช่วงงดรบกวน'}</b>}
               {state.enabled && state.lastCheck?.outcome === 'partial' && <b>{'อ่านได้บางส่วน'}</b>}
               {state.enabled && state.lastCheck?.outcome === 'failed' && <b>{'อ่านข้อมูลไม่สำเร็จ'}</b>}
-              {(state.snoozedCount ?? 0) > 0 && !settings && (
-                <small className="muted">{'เลื่อนไว้ ' + state.snoozedCount + ' รายการ'}</small>
-              )}
             </div>
             {!state.enabled && (
               <p className="muted small">{'อ่านเฉพาะข้อมูลที่อนุญาตเพื่อช่วยเตรียมนัด อีเมล และงานค้าง'}</p>
@@ -641,7 +511,7 @@ export function ActiveAssistantCard({
               type="button"
               className="quiet inbox-icon"
               disabled={busy}
-              title={'ตรวจตอนนี้เลย'}
+              title={checkedAt ? 'ตรวจล่าสุด ' + checkedAt + ' · ตรวจตอนนี้เลย' : 'ตรวจตอนนี้เลย'}
               aria-label={busy ? 'กำลังตรวจ…' : 'ตรวจตอนนี้เลย'}
               onClick={() => void update('assistant.run')}
             >
@@ -697,24 +567,14 @@ export function ActiveAssistantCard({
         </p>
       )}
 
-      {!state.enabled && preparedItems.length > 0 && !settings && (
-        <section className="assistant-prepared-inbox" aria-label="เตรียมไว้พร้อมตรวจ">
-          <h3 className="assistant-section-title">เตรียมไว้พร้อมตรวจ ({preparedItems.length})</h3>
-          <ul className="assistant-suggestion-list">{preparedItems.map(renderSuggestionCard)}</ul>
-        </section>
-      )}
+      {!state.enabled && !settings && feed}
 
       {!state.enabled && !settings && <LocalWork key={work.scope} work={work} now={now} />}
       {(state.enabled || settings) && (
         <>
           {tab === 'inbox' ? (
             <div className="assistant-tab-body">
-              {preparedItems.length > 0 && (
-                <section className="assistant-prepared-inbox" aria-label="เตรียมไว้พร้อมตรวจ">
-                  <h3 className="assistant-section-title">เตรียมไว้พร้อมตรวจ ({preparedItems.length})</h3>
-                  <ul className="assistant-suggestion-list">{preparedItems.map(renderSuggestionCard)}</ul>
-                </section>
-              )}
+              {feed}
               {brief && (
                 <AssistantPlan
                   now={now}
@@ -725,27 +585,12 @@ export function ActiveAssistantCard({
                 />
               )}
               <WorkAdvice key={work.scope} work={work} brief={brief} now={now} />
-              {followItems.length > 0 ? (
-                <details className="inbox-group assistant-follow">
-                  <summary>
-                    {followItems.length === 1
-                      ? label(followItems[0])
-                      : 'ข้อเสนอให้ทำต่อ (' + followItems.length + ')'}
-                    {followItems.some((item) => item.priority === 'high') && (
-                      <small className="badge warn">{'ด่วน'}</small>
-                    )}
-                  </summary>
-                  <ul className="assistant-suggestion-list">{followItems.map(renderSuggestionCard)}</ul>
-                </details>
-              ) : (
-                !brief &&
-                !preparedItems.length && <p className="muted assistant-empty-note">ไม่มีข้อเสนอที่รอติดตาม</p>
-              )}
+              {!brief && !ordered.length && <p className="muted assistant-empty-note">ไม่มีเรื่องค้าง</p>}
               <details className="inbox-group assistant-followup-box">
                 <summary>
                   {trackedFollowUps.length > 0
-                    ? `เรื่องที่รอติดตาม (${trackedFollowUps.length})`
-                    : 'ติดตามเรื่องรอคำตอบ'}
+                    ? `เรื่องที่รอคำตอบ (${trackedFollowUps.length})`
+                    : 'เพิ่มเรื่องที่รอคำตอบ'}
                 </summary>
                 <div className="assistant-followup-panel">
                   {trackedFollowUps.length > 0 && (
@@ -813,9 +658,6 @@ export function ActiveAssistantCard({
             </div>
           ) : (
             <div className="assistant-tab-body">
-              <p className="muted small">
-                ตรวจอัตโนมัติตั้งแต่ 08:30 น. และอัปเดตระหว่างวันทุก 30 นาทีนอกช่วงเวลางดรบกวน
-              </p>
               <div className="inbox-sources">
                 <span>{state.connectedSources?.map((src) => SOURCE_LABELS[src]).join(' · ')}</span>
                 {state.enabled && state.available && (
@@ -840,10 +682,8 @@ export function ActiveAssistantCard({
               <div className="assistant-quiet-hours" role="group" aria-label="ช่วงเวลางดรบกวน">
                 <div className="assistant-automation-row">
                   <div className="assistant-automation-copy">
-                    <strong>ช่วงเวลางดรบกวน (Quiet Hours)</strong>
-                    <small className="muted">
-                      งดตรวจอัตโนมัติและงดกระตุ้นเตือนนอกเวลางาน (เวลาประเทศไทย)
-                    </small>
+                    <strong>ช่วงเวลางดรบกวน</strong>
+                    <small className="muted">ไม่ตรวจและไม่เตือนนอกเวลางาน</small>
                   </div>
                   <input
                     type="checkbox"
@@ -887,10 +727,7 @@ export function ActiveAssistantCard({
               </div>
               <div className="assistant-mute-rules" role="region" aria-label="กฎการงดเตือน">
                 <div className="assistant-automation-copy">
-                  <strong>กฎการงดเตือน ({mutedRules.length})</strong>
-                  <small className="muted">
-                    ผู้ช่วยจำผู้ส่งหรือหัวข้อที่คุณเลือกงดเตือน และสามารถยกเลิกได้ทุกเมื่อ
-                  </small>
+                  <strong>งดเตือน ({mutedRules.length})</strong>
                 </div>
                 {mutedRules.length > 0 ? (
                   <ul className="assistant-mute-list">
@@ -926,11 +763,9 @@ export function ActiveAssistantCard({
                   return (
                     <li key={auto.id} className="assistant-automation-row">
                       <div className="assistant-automation-copy">
-                        <strong>{copy.title}</strong>
-                        <small className="muted">{copy.detail}</small>
+                        <strong title={copy.detail}>{copy.title}</strong>
                         <small className="muted">
-                          กำหนดการ: {auto.scheduleLabel} · แหล่งข้อมูล: {daily || copy.serviceLabel}
-                          {!available ? ' (ยังไม่เชื่อมต่อสิทธิ์นี้)' : ''}
+                          {available ? auto.scheduleLabel : 'ต้องเชื่อมต่อ ' + copy.serviceLabel}
                         </small>
                       </div>
                       {available ? (
@@ -959,6 +794,25 @@ export function ActiveAssistantCard({
             </div>
           )}
         </>
+      )}
+      {!settings && (state.snoozedCount ?? 0) > 0 && (
+        <p className="muted small assistant-snoozed-note">{'เลื่อนไว้ ' + state.snoozedCount + ' รายการ'}</p>
+      )}
+      {undo && (
+        <div className="assistant-undo" role="status">
+          <span>{undo.text}</span>
+          <button
+            type="button"
+            className="quiet small"
+            onClick={() => {
+              window.clearTimeout(undoTimer.current);
+              setUndo(undefined);
+              void update('assistant.restore', { id: undo.id });
+            }}
+          >
+            ย้อนกลับ
+          </button>
+        </div>
       )}
     </section>
   );

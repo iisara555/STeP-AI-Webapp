@@ -1738,7 +1738,10 @@ export function Chat({
       />
       <details className="welcome-tools" open={compact || undefined}>
         <summary>{compact ? 'ตัวอย่างงาน' : 'ตัวช่วยเริ่มงาน'}</summary>
-        {cloud && <MorningBriefCard host={host} onError={fail} onAsk={chooseStarter} />}
+        {/* With the assistant's own daily brief on, today's plan is already on the start page: one brief, not two. */}
+        {cloud && !homeAssistant?.fullBrief && (
+          <MorningBriefCard host={host} onError={fail} onAsk={chooseStarter} />
+        )}
         <div className="suggestions-label">
           <span>
             {starterTeam ? 'ลองงานแรกของทีม ' + teamLabel(starterTeam) : 'ลองงานแรกที่คนส่วนใหญ่ใช้บ่อย'}
