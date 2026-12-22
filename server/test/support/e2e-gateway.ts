@@ -413,6 +413,39 @@ function scriptedDriver(): RuntimeDriver {
               emit({ sessionId: params.sessionId, type: 'delta', text: answer });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
             }
+            if (String(params.text || '').includes('__E2E_ACTIVITY_TIMELINE__')) {
+              const steps = [
+                'กำลังค้นหาเอกสารที่เกี่ยวข้อง',
+                'กำลังเทียบข้อมูลกับระเบียบล่าสุด',
+                'กำลังร่างคำตอบสรุป',
+              ];
+              return new Promise<AskResult>((done) => {
+                let index = 0;
+                emit({ sessionId: params.sessionId, type: 'activity', text: steps[index++] });
+                const timer = setInterval(() => {
+                  if (index < steps.length) {
+                    emit({ sessionId: params.sessionId, type: 'activity', text: steps[index++] });
+                    return;
+                  }
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  const answer = 'สรุปขั้นตอนเสร็จเรียบร้อยแล้วครับ (คำตอบสังเคราะห์)';
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: answer,
+                    at: new Date().toISOString(),
+                    ms: Date.now() - started,
+                  });
+                  conversation.updatedAt = new Date().toISOString();
+                  done({ sessionId: params.sessionId, status: 'review', answer, sources: [] });
+                }, 2200);
+                running.set(params.sessionId, () => {
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  done({ sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] });
+                });
+              });
+            }
             if (String(params.text || '').includes('__E2E_LONG_STREAM__')) {
               const pieces = longAnswerPieces();
               return new Promise<AskResult>((done) => {

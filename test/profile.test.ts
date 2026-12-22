@@ -72,3 +72,29 @@ test('a standard profile adds no speaking style and a custom tone stays one line
   assert.match(custom, /Conversation tone: ตอบเป็นข้อ สรุปท้าย/);
   assert.equal(profileRules({ personality: 'custom' }).includes('เป็นกันเอง'), true);
 });
+
+test('custom speaking language style is bounded, works independently, and protects formal documents', () => {
+  const norm = normalizeProfile({
+    language_style: 'custom',
+    custom_language_style: 'ภาษาใต้ เป็นกันเอง\nแทรกคำเช่น หรอย นิ ' + 'ก'.repeat(220),
+  });
+  assert.equal(norm.language_style, 'custom');
+  assert.equal(norm.custom_language_style.length, 200);
+  assert.equal(norm.custom_language_style.includes('\n'), false);
+
+  const rules = profileRules({
+    interaction_style: 'witty',
+    language_style: 'custom',
+    custom_language_style: 'ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย หลาด นิ',
+  });
+  assert.ok(rules.includes(INTERACTION_STYLES.witty.fragment));
+  assert.match(rules, /Custom speaking language \/ dialect/);
+  assert.match(rules, /ภาษาใต้ เป็นกันเอง แทรกคำเช่น หรอย หลาด นิ/);
+  assert.match(rules, /keep Standard Thai unless explicitly requested otherwise/);
+
+  // Empty custom text emits no custom dialect instruction.
+  assert.doesNotMatch(
+    profileRules({ language_style: 'custom', custom_language_style: '   ' }),
+    /Custom speaking language/,
+  );
+});

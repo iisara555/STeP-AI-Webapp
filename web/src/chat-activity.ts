@@ -1,0 +1,76 @@
+import { extractUserMessageImages } from './chat-images.ts';
+import { formatElapsed } from './run-clock.ts';
+
+export type ActivityStep = { label: string; at: number };
+
+export const MAX_ACTIVITY_STEPS = 24;
+
+export const SETTLED_RUN_STATUSES = new Set(['completed', 'failed', 'interrupted', 'cancelled']);
+
+/**
+ * Append a live status step to the run timeline, skipping blank or consecutive duplicate labels
+ * and bounding memory to the newest `max` steps.
+ */
+export function appendActivityStep(
+  steps: readonly ActivityStep[],
+  label: string,
+  at = Date.now(),
+  max = MAX_ACTIVITY_STEPS,
+): ActivityStep[] {
+  const clean = label.trim().slice(0, 200);
+  if (!clean) return steps as ActivityStep[];
+  if (steps.at(-1)?.label === clean) return steps as ActivityStep[];
+  const next = [...steps, { label: clean, at }];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
+/** Format a step or timeline duration concisely in Thai (`<1 วิ`, `12 วิ`, `1:05`). */
+export function formatStepDuration(ms: number): string {
+  const safe = Math.max(0, ms);
+  if (safe < 1000) return '<1 วิ';
+  if (safe < 60_000) return `${Math.floor(safe / 1000)} วิ`;
+  return formatElapsed(safe);
+}
+
+/**
+ * Return clean prompt text for copying or reusing a user message in the composer.
+ * Strips internal `![alt](step-file://...)` references when the message also has text
+ * or attached workspace images; falls back to the raw body when empty.
+ */
+export function userMessageCopyText(body: string): string {
+  if (!body) return '';
+  if (!body.includes('step-file://') && !body.includes('ไฟล์แนบ:')) return body;
+  const parsed = extractUserMessageImages(body);
+  return parsed.images.length > 0 && parsed.text ? parsed.text : body;
+}
+
+export type PendingFollowUpDecision = { kind: 'interrupt' | 'queued'; text: string } | null;
+
+/**
+ * Decide whether a pending interrupt or queued follow-up should fire automatically once the
+ * current run settles. Queued messages only auto-send after a clean `completed` run so they
+ * are never silently lost or re-fired after an error or manual stop.
+ */
+export function resolvePendingFollowUp(input: {
+  runStatus: string;
+  interruptText?: string | null;
+  queuedText?: string | null;
+}): PendingFollowUpDecision {
+  const interruptText = input.interruptText?.trim();
+  if (interruptText && SETTLED_RUN_STATUSES.has(input.runStatus)) {
+    return { kind: 'interrupt', text: interruptText };
+  }
+  const queuedText = input.queuedText?.trim();
+  if (queuedText && input.runStatus === 'completed') {
+    return { kind: 'queued', text: queuedText };
+  }
+  return null;
+}
+
+/** Compute per-step durations from chronological timestamps up to `endAt`. */
+export function stepDurations(steps: readonly ActivityStep[], endAt: number): number[] {
+  return steps.map((step, index) => {
+    const nextAt = index < steps.length - 1 ? steps[index + 1].at : endAt;
+    return Math.max(0, nextAt - step.at);
+  });
+}

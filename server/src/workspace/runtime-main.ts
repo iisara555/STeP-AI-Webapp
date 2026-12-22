@@ -237,6 +237,7 @@ const PREFERENCE_KEYS = [
   'chatLanguage',
   'interactionStyle',
   'languageStyle',
+  'customLanguageStyle',
 ] as const;
 
 /** The memories the Gateway chose for the run of each conversation; they last for that run only. */

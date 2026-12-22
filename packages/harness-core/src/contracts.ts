@@ -70,7 +70,8 @@ export interface MemberProfile {
   personality: 'coworker' | 'professional' | 'concise' | 'custom';
   assistant_tone: string;
   interaction_style: 'standard' | 'witty' | 'ob-oon';
-  language_style: 'standard' | 'northern-thai';
+  language_style: 'standard' | 'northern-thai' | 'custom';
+  custom_language_style?: string;
   updated_at?: string;
 }
 export interface DocumentRecord {

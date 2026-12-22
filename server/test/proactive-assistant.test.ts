@@ -711,3 +711,113 @@ test('Phase 2: meeting-auto-prep preserves this binding on GoogleService.readMee
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('auto-expiry prunes past meetings, stale briefs, deleted events, and abandoned follow-ups from state and disk', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-proactive-expiry-'));
+  const now = { value: Date.parse('2026-11-30T09:00:00+07:00') };
+  const email = 'alice@step.example';
+  let calendarEvents: unknown[] = [
+    {
+      id: 'ev-past',
+      summary: 'ประชุมเช้าที่กำลังจะจบ',
+      start: { dateTime: '2026-11-30T09:30:00+07:00' },
+      end: { dateTime: '2026-11-30T10:30:00+07:00' },
+    },
+    {
+      id: 'ev-later',
+      summary: 'ประชุมบ่ายที่ยังอยู่',
+      start: { dateTime: '2026-11-30T14:00:00+07:00' },
+      end: { dateTime: '2026-11-30T15:00:00+07:00' },
+    },
+  ];
+  let failCalendar = false;
+  const google = {
+    async connection(userId: string) {
+      if (userId !== 'alice') return null;
+      return {
+        email,
+        services: ['calendar-read', 'gmail-read'] as ('calendar-read' | 'gmail-read')[],
+        connectedAt: '2026-11-30T00:00:00.000Z',
+        activeReadGeneration: 'grant-expiry',
+      };
+    },
+    async read(_userId: string, req: { operation: string }) {
+      if (req.operation === 'calendar.events') {
+        if (failCalendar) throw new Error('CALENDAR_TEMP_DOWN');
+        return { items: calendarEvents };
+      }
+      if (req.operation === 'gmail.list') return { messages: [] };
+      return {};
+    },
+  };
+  const active = new ActiveAssistant({
+    dataRoot,
+    google,
+    invited: async () => true,
+    audit: () => {},
+    now: () => now.value,
+  });
+  const readStored = async () =>
+    JSON.parse(await readFile(join(dataRoot, 'users', 'alice', 'active-assistant.json'), 'utf8'));
+
+  try {
+    await active.setEnabled('alice', email, true);
+    await active.sweep();
+
+    const initial = await active.state('alice', email);
+    assert.equal(initial.brief?.meetingsToday.length, 2);
+    assert.equal(initial.suggestions.length, 2);
+    assert.match(initial.brief?.headline ?? '', /ประชุมวันนี้ 2 รายการ/);
+
+    // 1. After the morning meeting ends, state() and quiet-hours sweep both prune it from disk and update headline.
+    now.value = Date.parse('2026-11-30T10:31:00+07:00');
+    const mid = await active.state('alice', email);
+    assert.equal(mid.brief?.meetingsToday.length, 1);
+    assert.equal(mid.brief?.meetingsToday[0].title, 'ประชุมบ่ายที่ยังอยู่');
+    assert.match(mid.brief?.headline ?? '', /ประชุมวันนี้ 1 รายการ/);
+    assert.equal(mid.suggestions.length, 1);
+    const storedMid = await readStored();
+    assert.equal(storedMid.suggestions.length, 1);
+    assert.equal(storedMid.brief.meetingsToday.length, 1);
+    assert.equal(Object.keys(storedMid.meetingIds ?? {}).length, 1);
+
+    // 2. Transient Calendar failure during partial sweep keeps the still-valid future event intact.
+    now.value = Date.parse('2026-11-30T11:05:00+07:00');
+    failCalendar = true;
+    await active.sweep();
+    const afterPartial = await active.state('alice', email);
+    assert.equal(afterPartial.suggestions.length, 1);
+    assert.equal(afterPartial.brief?.meetingsToday.length, 1);
+
+    // 3. When Calendar succeeds again after the event was deleted, it disappears immediately.
+    failCalendar = false;
+    calendarEvents = [];
+    now.value = Date.parse('2026-11-30T11:40:00+07:00');
+    await active.sweep();
+    const afterDelete = await active.state('alice', email);
+    assert.equal(afterDelete.suggestions.length, 0);
+    assert.equal(afterDelete.brief?.meetingsToday.length, 0);
+    assert.equal(afterDelete.brief?.headline, 'วันนี้ไม่มีประชุมค้างหรือรายการเร่งด่วน');
+
+    // 4. Next Thai day before 08:30 (quiet hours): yesterday's brief is dropped from state and disk.
+    await active.addFollowUp('alice', email, { title: 'ติดตามใบเสนอราคาเก่า', afterHours: 24 });
+    now.value = Date.parse('2026-12-01T07:00:00+07:00');
+    await active.sweep();
+    const nextMorning = await active.state('alice', email);
+    assert.equal(nextMorning.brief, null);
+    assert.equal(nextMorning.followUps?.length, 1);
+    const storedNextMorning = await readStored();
+    assert.equal(storedNextMorning.brief, null);
+    assert.equal(storedNextMorning.meetingIds, undefined);
+
+    // 5. Follow-up overdue by >14 days is automatically pruned from state and disk even without a sweep.
+    now.value = Date.parse('2026-12-17T07:00:00+07:00');
+    const afterExpiry = await active.state('alice', email);
+    assert.equal(afterExpiry.followUps?.length ?? 0, 0);
+    assert.equal(afterExpiry.suggestions.length, 0);
+    const storedExpired = await readStored();
+    assert.equal(storedExpired.followUps.length, 0);
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

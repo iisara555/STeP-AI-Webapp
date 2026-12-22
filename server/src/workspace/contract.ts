@@ -178,7 +178,8 @@ export const AskInput = z.object({
       assistantTone: z.string().max(300),
       chatLanguage: z.enum(['auto', 'th', 'en']),
       interactionStyle: z.enum(['standard', 'witty', 'ob-oon']),
-      languageStyle: z.enum(['standard', 'northern-thai']),
+      languageStyle: z.enum(['standard', 'northern-thai', 'custom']),
+      customLanguageStyle: z.string().max(200).optional(),
     })
     .optional(),
   /** Approved self-improvement lessons selected by the Gateway for this turn. */
