@@ -98,3 +98,8 @@ test('an all-day STeP date says วันนี้, not a clock time', () => {
   });
   assert.equal(whenText(day, now), 'วันนี้');
 });
+
+test('a long first title is cut so the headline fits beside the mascot', () => {
+  const long = 'เตรียมประชุม: พิจารณาร่าง TOR อาคารนวัตกรรมและแผนงบประมาณปี 2570';
+  assert.equal(headline([card('a', { title: long })], now), 'เริ่มที่ เตรียมประชุม: พิจารณาร่าง TOR…');
+});
