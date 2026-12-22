@@ -6,6 +6,14 @@
 - **เว็บ (`server/src/gateway/main.ts`, `server/src/workspace/contract.ts`, `runtime-main.ts`):** ตั้ง `STEP_AI_NATIVE_TOOLS=step-chat` (คั่นด้วย `,`) ใน gateway.env ให้ตรงกับโมเดลที่ตั้ง `nativeTools` grant ส่ง `nativeToolModels` ให้ runtime ซึ่งลงรายชื่อโมเดลแบบที่ Desktop เห็น engine จึงเสนอ `step_tool` ให้ (รวมชุดเครื่องมือของ Workspace) มีผลเมื่อ harness pin ย้ายไปรุ่นที่มี STeP-AI-Harness #541
 - **ทดสอบ:** `server/test/ai-proxy.test.ts` (รายชื่อโมเดล + 2 tool call ในคำตอบเดียวผ่าน gateway) ข้อมูลสังเคราะห์ ลองในเครื่องกับ harness branch ของ #541: runtime ที่ได้ `nativeToolModels` ส่ง `step_tool` และคำตอบที่มี 2 tool call รันทั้งสองในรอบเดียว (เทสต์นี้เพิ่มตอนย้าย pin) ยังไม่ได้ลองกับ DeepSeek จริง ยังไม่ deploy
 
+## 2026-12-22 · มือถือที่มีแต่ Gmail ส่วนตัวเข้าเว็บได้ง่ายขึ้น
+
+- **อาการ:** พนักงานที่มือถือหรือเบราว์เซอร์มีแต่ Gmail ส่วนตัวเข้า :10000 ไม่ได้ หน้าเว็บขึ้นแค่ “ลงชื่อเข้าใช้ Google ไม่สำเร็จ” ไม่บอกว่าใช้บัญชีไหนอยู่ และ One Tap เลือกบัญชีเดิมให้เองซ้ำทุกครั้งที่เปิด; ลิงก์ที่เปิดในแชต LINE ลงชื่อเข้าใช้ไม่ได้เลยเพราะ Google ไม่รับเบราว์เซอร์ในแอป
+- **แก้ (`web/src/GoogleSignIn.tsx`, `web/src/sign-in-account.ts`, `web/src/gateway.ts`):** ส่ง `hd` ของโดเมนองค์กรให้ปุ่ม Google จึงแสดงเฉพาะบัญชีองค์กร; ถ้า Google ยังส่งบัญชีนอกโดเมนมา หน้าเว็บบอกอีเมลนั้นและให้กด “ใช้บัญชีอื่น” โดยไม่ส่งไป Gateway และปิดการเลือกบัญชีอัตโนมัติ (รวมถึงตอน Gateway ปฏิเสธ); ใน LINE หน้าเว็บเปิดตัวเองใหม่ด้วย `openExternalBrowser=1` ส่วนแอปอื่นที่ Google ไม่รับ (Facebook, Instagram, WeChat, Android WebView) ได้ปุ่มคัดลอกลิงก์แทนปุ่ม Google; เว็บที่ติดตั้งไว้บนหน้าจอโฮมไม่ถูกนับเป็นแอป
+- **Deploy (`deploy/gateway-host/deploy.sh`):** ใส่ `VITE_GOOGLE_HD` ให้เองจาก `STEP_ALLOWED_DOMAINS` เมื่อมีโดเมนเดียว ไม่ต้องแก้ env บน ik-node-01; Gateway ยังตรวจโดเมนและรายชื่อเชิญเหมือนเดิม
+- **ยังไม่ได้ลองกับมือถือจริง:** การกรองบัญชีด้วย `hd` และการเปิดออกจาก LINE เป็นพฤติกรรมของ Google/LINE ที่ทดสอบในเครื่องไม่ได้ ควรลองกับ Android และ iPhone หนึ่งเครื่องหลัง deploy
+- **ทดสอบ:** `test/sign-in-account.test.ts`, `test/deploy-script.test.ts`, `test/e2e/sign-in-account.spec.ts` (ข้อมูลสังเคราะห์)
+
 ## 2026-12-22 · ทีมในหน้าการใช้จ่ายใช้ทีมที่พนักงานเลือกเอง
 
 - **อาการ:** หน้า “การใช้จ่ายและปริมาณ AI รายเดือน” ขึ้น “ไม่ระบุทีม” แม้เจ้าตัวเลือก “ทีมหลัก” ไว้ตอนตั้งค่าครั้งแรกแล้ว เพราะหน้านี้อ่านเฉพาะทีมที่ผู้ดูแลจัดใน `ai-teams.json`

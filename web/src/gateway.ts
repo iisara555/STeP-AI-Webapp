@@ -23,17 +23,26 @@ import {
 } from './host.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { FileCache, InFlightMap, RamCache } from './ram-cache.ts';
+import { organizationDomain } from './sign-in-account.ts';
 import { sendFile, type UploadOptions } from './upload-request.ts';
 import type { Page } from './routes.ts';
 
-export type GatewayConfig = { baseUrl: string; clientId: string };
+export type GatewayConfig = {
+  baseUrl: string;
+  clientId: string;
+  /** The organization's one Google Workspace domain (VITE_GOOGLE_HD): Google then lists only its accounts. */
+  domain?: string;
+};
 
 /** Cloud Workspace mode is chosen at build time; without both values the app stays on Supabase. */
 export function gatewayConfig(): GatewayConfig | null {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
   const baseUrl = env.VITE_GATEWAY_URL;
   const clientId = env.VITE_GOOGLE_CLIENT_ID;
-  return baseUrl && clientId ? { baseUrl: baseUrl.replace(/\/$/, ''), clientId } : null;
+  const domain = organizationDomain(env.VITE_GOOGLE_HD);
+  return baseUrl && clientId
+    ? { baseUrl: baseUrl.replace(/\/$/, ''), clientId, ...(domain ? { domain } : {}) }
+    : null;
 }
 
 /**

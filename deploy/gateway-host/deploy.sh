@@ -89,6 +89,9 @@ fi
 
 client_id="$(env_value STEP_GOOGLE_CLIENT_ID)"
 [ -n "$client_id" ] || die "ไม่มี STEP_GOOGLE_CLIENT_ID ใน env ของ Gateway จะ build เว็บไม่ได้"
+# One organization domain → Google's button lists only its accounts (a personal Gmail on a phone stays hidden).
+google_hd="$(env_value STEP_ALLOWED_DOMAINS | tr ',' ' ' | xargs)"
+case "$google_hd" in *" "*) google_hd="" ;; esac
 lock_changed=0
 git -C "$HOST_TREE" diff --quiet "$current" "$sha" -- package-lock.json || lock_changed=1
 asr_changed=0
@@ -134,7 +137,7 @@ if [ "$rollback" = 1 ] && [ -d "$saved" ]; then
   run cp -a "$saved" "$next"
 else
   run docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -e VITE_GATEWAY_URL=/gateway -e VITE_GOOGLE_CLIENT_ID="$client_id" \
+    -e VITE_GATEWAY_URL=/gateway -e VITE_GOOGLE_CLIENT_ID="$client_id" -e VITE_GOOGLE_HD="$google_hd" \
     -e VITE_SUPABASE_URL= -e VITE_SUPABASE_PUBLISHABLE_KEY= \
     -v "$WEB_TREE:$WEB_TREE" -w "$WEB_TREE/web" "$BUILD_IMAGE" npm run build -- --outDir dist-next --emptyOutDir ||
     die "build เว็บไม่สำเร็จ"
