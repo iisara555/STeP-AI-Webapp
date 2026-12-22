@@ -132,6 +132,7 @@ export const ChatTranscript = memo(function ChatTranscript({
         : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
+    const showActivity = index === latest && !m.thinking && latestActivity;
     return (
       <article
         key={m.id}
@@ -189,17 +190,11 @@ export const ChatTranscript = memo(function ChatTranscript({
           </>
         ) : m.role === 'assistant' ? (
           <>
+            {showActivity && <ChatActivityTimeline {...showActivity} active={false} />}
             {Boolean(m.thinking) && (
               <Suspense fallback={null}>
                 <SavedThinking value={m.thinking} />
               </Suspense>
-            )}
-            {index === latest && !m.thinking && latestActivity && (
-              <ChatActivityTimeline
-                steps={latestActivity.steps}
-                endedAt={latestActivity.endedAt}
-                active={false}
-              />
             )}
             <ChatAnswer
               text={m.body}
