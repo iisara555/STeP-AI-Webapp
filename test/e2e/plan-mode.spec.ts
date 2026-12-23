@@ -2,9 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
-const ARTIFACT_DIR =
-  process.env.STEP_AUDIT_SHOT_DIR ||
-  'C:/Users/Itsara/.gemini/antigravity/brain/cd2f8387-88b7-43c1-9c7d-ca4629253a69';
+const ARTIFACT_DIR = process.env.STEP_AUDIT_SHOT_DIR || 'test-results/audit-shots';
 
 function credential(subject = 'e2e-employee') {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
