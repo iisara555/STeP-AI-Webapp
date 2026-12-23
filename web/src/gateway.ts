@@ -1911,6 +1911,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                   : {}),
                 useMemory: input.useMemory === true,
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
+                ...(input.effort === 'low' || input.effort === 'high' ? { effort: input.effort } : {}),
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),

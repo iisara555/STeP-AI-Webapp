@@ -45,6 +45,7 @@ import {
 } from './icons.tsx';
 import type {
   AiSource,
+  RunEffort,
   ChatMessage,
   Conversation,
   Run,
@@ -288,6 +289,8 @@ export function Chat({
   prepared,
   aiSource,
   onAiSourceChange,
+  effort,
+  onEffortChange,
   consumePrepared,
   assistantDraft,
   consumeAssistantDraft,
@@ -318,6 +321,9 @@ export function Chat({
   prepared: PreparedText | null;
   aiSource: AiSource;
   onAiSourceChange: (source: AiSource) => void;
+  /** How hard the organization's AI thinks; unset = the model's own default. */
+  effort?: RunEffort;
+  onEffortChange: (effort: RunEffort | undefined) => void;
   consumePrepared: () => void;
   assistantDraft?: string;
   consumeAssistantDraft: () => void;
@@ -1462,6 +1468,7 @@ export function Chat({
         consent: true,
         providerConsent,
         ...(cloud ? { aiSource: source } : { googleConsent }),
+        ...(cloud && source === 'organization' && effort ? { effort } : {}),
         ...(cloud && images?.length ? { images } : {}),
         ...(cloud && continuePlan ? { continuePlan: true } : {}),
         ...(cloud && !continuePlan && workflow ? { workflow } : {}),
@@ -1693,6 +1700,23 @@ export function Chat({
         </option>
       </select>
       {compact && <ChevronDown size={15} aria-hidden="true" />}
+      {aiSource === 'organization' && (
+        <select
+          className="composer-ai-source"
+          aria-label="ระดับการคิดของ AI"
+          title="คิดละเอียดเหมาะกับงานยากหรือเอกสารสำคัญ ใช้เวลาและโควตา AI มากกว่า"
+          value={effort ?? ''}
+          disabled={active || busy}
+          onChange={(event) => {
+            const level = event.currentTarget.value;
+            onEffortChange(level === 'low' || level === 'high' ? level : undefined);
+          }}
+        >
+          <option value="low">คิดเร็ว</option>
+          <option value="">คิดปกติ</option>
+          <option value="high">คิดละเอียด (ใช้โควตามากกว่า)</option>
+        </select>
+      )}
       {session?.id && notebook && (
         <ChatNotes
           notebook={notebook}
@@ -2152,6 +2176,7 @@ export function Chat({
               <WorkPlanChecklist
                 plan={workPlan}
                 running={active || busy}
+                careful={effort === 'high' && aiSource === 'organization'}
                 onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
                 onApproveAndExecute={
                   cloud

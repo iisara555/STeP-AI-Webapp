@@ -1954,6 +1954,8 @@ summary {
   font-size: var(--text-sm);
   text-overflow: ellipsis;
   cursor: pointer;
+  /* As wide as the choice shown, not the longest one, where the browser can. */
+  field-sizing: content;
 }
 .composer-ai-source:hover:not(:disabled) {
   background: var(--hover);

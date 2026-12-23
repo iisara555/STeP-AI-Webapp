@@ -143,9 +143,14 @@ export const OrgSkillChanges = z.object({
   ),
 });
 export type OrgSkillChanges = z.infer<typeof OrgSkillChanges>;
+/** How hard the AI thinks, as the employee picks it; unset = the model's own default. */
+export const RunEffort = z.enum(['low', 'high']);
+export type RunEffort = z.infer<typeof RunEffort>;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
   aiSource: AiSource.optional(),
+  /** For this turn only, on the organization's AI; the Local LLM keeps its own way. */
+  effort: RunEffort.optional(),
   /** Continue this conversation of the Workspace; a new one is created when absent. */
   sessionId: z.string().min(1).max(200).optional(),
   /** When set, binds this conversation to one Claim Package case (ผู้ช่วยเบิกจ่าย). */
