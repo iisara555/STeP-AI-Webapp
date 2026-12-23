@@ -121,6 +121,7 @@ async function setup(
     key: options.key ?? KEY,
     freeTrialKey: options.freeTrialKey,
     cloudModelFile: join(dir, 'cloud-model'),
+    routingFile: join(dir, 'ai-routing.json'),
     teamsFile: join(dir, 'ai-teams.json'),
     managementKey: async () => 'synthetic-billing',
     authenticate,
@@ -1130,6 +1131,66 @@ test('the admin catalog exposes live text models and sets one for Workspace only
     await writeFile(t.settingsPath, JSON.stringify(fallback));
     assert.equal((await t.call(askPath, runtime, message)).status, 429);
     assert.equal((await choose(null)).status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a catalog model standing in for a staff model answers up to that model's limit, not a fixed 8,192", async () => {
+  const row = (id: string, max: number | null) => ({
+    id,
+    name: id,
+    architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+    pricing: { prompt: '0.000004', completion: '0.00002' },
+    top_provider: { max_completion_tokens: max },
+  });
+  const [chat, long] = [SETTINGS.models[1], SETTINGS.models[0]];
+  const settings = { ...SETTINGS, models: [long, { ...chat, maxOutputTokens: 20_000 }] };
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models')
+        return res.end(
+          JSON.stringify({
+            data: [
+              row('synthetic/big', 128_000),
+              row('synthetic/small', 4096),
+              row('synthetic/unknown', null),
+            ],
+          }),
+        );
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret', settings },
+  );
+  const runtime = t.internal!.sign(STAFF);
+  const sent = async (model: string, extra: Record<string, unknown> = {}) => {
+    const response = await t.call('/v1/chat/completions', runtime, ask(model, extra));
+    assert.equal(response.status, 200);
+    await response.text();
+    const { model: upstream, max_tokens } = t.upstream.seen
+      .filter((s) => s.path === '/chat/completions')
+      .at(-1)!.body;
+    return [upstream, max_tokens];
+  };
+  const route = (id: string) =>
+    writeFile(
+      join(t.dir, 'ai-routing.json'),
+      JSON.stringify({ chatModel: id, documentModel: id, visionModel: null }),
+    );
+  try {
+    await route('synthetic/big');
+    assert.deepEqual(await sent('step-chat', { max_tokens: 32_000 }), ['synthetic/big', 20_000]);
+    assert.deepEqual(await sent('step-long', { max_tokens: 32_000 }), ['synthetic/big', 32_000]);
+    // A smaller ask is still honored, and so is the picked model's own smaller limit.
+    assert.deepEqual(await sent('step-long', { max_tokens: 500 }), ['synthetic/big', 500]);
+    await route('synthetic/small');
+    assert.deepEqual(await sent('step-long', { max_tokens: 32_000 }), ['synthetic/small', 4096]);
+    // OpenRouter gives no limit: stay at the careful default.
+    await route('synthetic/unknown');
+    assert.deepEqual(await sent('step-long', { max_tokens: 32_000 }), ['synthetic/unknown', 8192]);
+    // A model from the settings file keeps its own limit wherever it is used.
+    await route('step-long');
+    assert.deepEqual(await sent('step-chat', { max_tokens: 32_000 }), [long.upstream, 32_000]);
   } finally {
     await t.close();
   }

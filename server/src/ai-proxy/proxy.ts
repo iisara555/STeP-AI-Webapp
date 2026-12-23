@@ -282,6 +282,15 @@ export function createAiProxy(options: AiProxyOptions) {
     return cloudModel(config, id, key);
   }
 
+  /**
+   * A catalog model an administrator picked in place of `asked` answers up to the limit staff apps were told for `asked`
+   * (or its own, when smaller), so a long document is not cut. A model from the settings file keeps its own limit.
+   */
+  function standIn(config: AiGatewayConfig, picked: AiModel, asked: AiModel): AiModel {
+    if (config.models.includes(picked)) return picked;
+    return { ...picked, maxOutputTokens: Math.min(picked.maxOutputTokens, asked.maxOutputTokens) };
+  }
+
   async function providerData(path: 'key' | 'credits' | 'models', key: string | undefined) {
     if (!key) return undefined;
     try {
@@ -328,7 +337,8 @@ export function createAiProxy(options: AiProxyOptions) {
               ...(pricing.input_cache_read !== undefined ? { cachedInput: pricing.input_cache_read } : {}),
               ...(pricing.input_cache_write !== undefined ? { cacheWrite: pricing.input_cache_write } : {}),
             },
-            maxOutputTokens: Math.min(8192, top_provider?.max_completion_tokens ?? 8192),
+            // The model's own limit; standIn() then holds it to the limit of the model it stands in for.
+            maxOutputTokens: Math.min(128_000, top_provider?.max_completion_tokens ?? 8192),
           });
         }
         if (!models.size) return null;
@@ -591,14 +601,14 @@ export function createAiProxy(options: AiProxyOptions) {
     let imageModel: AiModel | undefined;
     if (hasAttachment && routing.visionModel) {
       const picked = await resolveRoutingModel(config, routing.visionModel, key);
-      if (picked && openTo(picked, who.email)) imageModel = picked;
+      if (picked && openTo(picked, who.email)) imageModel = standIn(config, picked, asked);
     }
     if (!imageModel && hasAttachment) imageModel = readerFor(config, asked);
     const attachmentRoute = Boolean(imageModel);
     let documentOverride: AiModel | undefined;
     if (!attachmentRoute && asked.id === 'step-long' && routing.documentModel) {
       const picked = await resolveRoutingModel(config, routing.documentModel, key);
-      if (picked && openTo(picked, who.email)) documentOverride = picked;
+      if (picked && openTo(picked, who.email)) documentOverride = standIn(config, picked, asked);
     }
     // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
     // model for official documents) is kept.
@@ -606,7 +616,8 @@ export function createAiProxy(options: AiProxyOptions) {
       who.cloud && !attachmentRoute && asked === defaultModel(config) ? routing.chatModel : null;
     const pickedForChat = selected ? await resolveRoutingModel(config, selected, key) : undefined;
     // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
-    const modelForChat = pickedForChat && openTo(pickedForChat, who.email) ? pickedForChat : undefined;
+    const modelForChat =
+      pickedForChat && openTo(pickedForChat, who.email) ? standIn(config, pickedForChat, asked) : undefined;
     if (selected?.includes('/') && !pickedForChat)
       throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
     const first = imageModel ?? documentOverride ?? modelForChat ?? asked;
