@@ -1199,6 +1199,7 @@ export function App() {
                         ? assistant.state.brief
                         : null,
                     inQuietHours: assistant.state?.inQuietHours,
+                    cards: assistant.state?.suggestions,
                     read: (id) => host.call('assistant.meeting', { id }),
                   }}
                   tasks={sessions}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ActiveAssistantBrief } from '@step/harness-core/contracts';
+import type { ActiveAssistantBrief, ActiveAssistantSuggestion } from '@step/harness-core/contracts';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot.tsx';
 import { BrandSymbol } from './components.tsx';
 import { CalendarClock } from './icons.tsx';
@@ -26,6 +26,8 @@ export type HomeAssistant = {
   brief?: { generatedAt: string; meetingsToday: Slot[] } | null;
   fullBrief?: ActiveAssistantBrief | null;
   inQuietHours?: boolean;
+  /** The assistant's cards, for STeP's own dates in the start headline. */
+  cards?: ActiveAssistantSuggestion[];
   read: (id: string) => Promise<Invitation>;
 };
 
