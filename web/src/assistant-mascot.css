@@ -88,6 +88,28 @@
   overflow: visible;
   user-select: none;
 }
+/* The body is the brand yellow from the theme, not a near-miss copy of it. */
+.assistant-mascot-rig .mascot-body {
+  fill: var(--accent);
+}
+.assistant-mascot-rig .mascot-ink {
+  fill: var(--on-accent);
+}
+/* Icon size: no floor shadow, and a hairline edge so yellow on white paper still reads as a shape. */
+.assistant-mascot-stage[data-size='compact'] [data-part='shadow'] {
+  display: none;
+}
+.assistant-mascot-stage[data-size='compact'] .mascot-body {
+  filter: drop-shadow(0 0 0.6px color-mix(in srgb, var(--on-accent) 70%, transparent));
+}
+:root[data-theme='dark'] .assistant-mascot-stage[data-size='compact'] .mascot-body {
+  filter: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .assistant-mascot-stage[data-size='compact'] .mascot-body {
+    filter: none;
+  }
+}
 
 .active-assistant {
   container: assistant / inline-size;
