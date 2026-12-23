@@ -618,6 +618,54 @@
 }
 .assistant-automation-list > .assistant-automation-row {
   padding-block: var(--space-3);
+<<<<<<< HEAD
+=======
+}
+/* A real switch: ink when on, so the yellow stays for the page's one main action. */
+.active-assistant input[role='switch'] {
+  flex: none;
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background var(--motion) var(--ease-out);
+}
+.active-assistant input[role='switch']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px var(--shadow-card);
+  transition: transform var(--motion) var(--ease-out);
+}
+.active-assistant input[role='switch']:checked {
+  background: var(--text);
+}
+.active-assistant input[role='switch']:checked::before {
+  transform: translateX(16px);
+}
+.active-assistant input[role='switch']:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.active-assistant input[role='switch']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  /* A 44px target without making the switch itself bigger. */
+  .active-assistant input[role='switch'] {
+    margin-block: 12px;
+  }
+>>>>>>> origin/main
 }
 /* A real switch: ink when on, so the yellow stays for the page's one main action. */
 @container assistant (max-width: 510px) {
