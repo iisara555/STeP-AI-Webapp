@@ -87,3 +87,62 @@ test('user prompt copy/reuse, collapsible activity timeline, queue and interrupt
   await reuseButton.click();
   await expect(textbox).toHaveValue('คำสั่งแทรกทันที');
 });
+
+test('a late status read of the stopped run does not hide the answer sent with interrupt-and-send', async ({
+  page,
+}) => {
+  await page.route('https://accounts.google.com/gsi/client', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
+  await signInCloud(page);
+
+  // Hold the status read of the stopped run until the start of the next one has been read by the app, so both land
+  // before React has switched to the new run.
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window);
+    let starts = 0;
+    let cancelled = false;
+    let held = false;
+    let readArrived!: () => void;
+    let startRead!: () => void;
+    const oldRead = new Promise<void>((done) => (readArrived = done));
+    const newStart = new Promise<void>((done) => (startRead = done));
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      const response = await realFetch(input, init);
+      if (/\/runs\/[^/]+\/cancel$/.test(url)) cancelled = true;
+      else if (/\/runs$/.test(url) && method === 'POST' && ++starts === 2) {
+        await oldRead;
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const body = await json();
+          startRead();
+          return body;
+        };
+      } else if (cancelled && !held && /\/runs\/run_[^/]+$/.test(url)) {
+        held = true;
+        document.documentElement.dataset.heldRead = 'true';
+        const body = await response.json();
+        response.json = async () => body;
+        readArrived();
+        await newStart;
+      }
+      return response;
+    };
+  });
+
+  await page.goto(`${APP}/`);
+  const textbox = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(textbox).toBeVisible({ timeout: 20_000 });
+  await textbox.fill('__E2E_ACTIVITY_TIMELINE__ ช่วยตรวจสรุประเบียบการลา');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await expect(page.locator('.activity-timeline summary')).toBeVisible({ timeout: 15_000 });
+  await textbox.fill('คำสั่งแทรกทันที');
+  await page.locator('button.send.steer').click();
+  await expect(page.locator('.message.user', { hasText: 'คำสั่งแทรกทันที' })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText('ติดต่อฝ่ายบุคคล')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('html')).toHaveAttribute('data-held-read', 'true');
+});

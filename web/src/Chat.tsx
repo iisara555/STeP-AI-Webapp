@@ -867,7 +867,9 @@ export function Chat({
         const updated = await host.call<Run>('run.read', { tenant, id: run.id });
         if (stopped) return;
         transientErrors = 0;
-        setRun(updated);
+        // A status read of the stopped run can land just after "interrupt and send" started the next one: it must
+        // not put the old run back, or the new answer is never shown.
+        setRun((current) => (current && current.id !== updated.id ? current : updated));
         if (['queued', 'running', 'waiting_approval'].includes(updated.status)) {
           timer = setTimeout(poll, document.hidden ? 5000 : 1500);
           return;
