@@ -1,7 +1,8 @@
 // Cloud Workspace: each person's own usage against their limits, and the administrator's page (who is online now,
 // today's overview, the machine's checks, the member list with invites). Counts and sizes only; the Gateway never sends file, Workspace
 // or conversation names here.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
 import type { Host } from './host.ts';
 import { Avatar, Segmented, number } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
@@ -696,6 +697,236 @@ function AsrModelSettings({ host }: { host: Host }) {
         </>
       )}
       <p role="status">{status}</p>
+    </section>
+  );
+}
+
+type AnnouncementAdmin = {
+  editable: boolean;
+  today: string;
+  announcement: {
+    id: string;
+    headline: string;
+    text: string;
+    image: string | null;
+    from: string;
+    until: string;
+  } | null;
+};
+const thaiDay = (day: string) =>
+  new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+    new Date(`${day}T00:00:00Z`),
+  );
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** A card every staff member sees on the start page between two days (Bangkok time), until they close it. */
+function AnnouncementEditor({ host }: { host: Host }) {
+  const [state, setState] = useState<AnnouncementAdmin | null>(null);
+  const [headline, setHeadline] = useState('');
+  const [text, setText] = useState('');
+  const [image, setImage] = useState<string | null>(null);
+  /** A picture picked here and already uploaded, shown from the local copy. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const [from, setFrom] = useState('');
+  const [until, setUntil] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  const saved = state?.announcement ?? null;
+  const savedPicture = useAnnouncementPicture(host, saved?.image);
+  const apply = (next: AnnouncementAdmin) => {
+    setState(next);
+    setHeadline(next.announcement?.headline ?? '');
+    setText(next.announcement?.text ?? '');
+    setImage(next.announcement?.image ?? null);
+    setPicked(null);
+    setFrom(next.announcement?.from ?? next.today);
+    setUntil(next.announcement?.until ?? addDays(next.today, 6));
+  };
+  useEffect(() => {
+    host
+      .call<AnnouncementAdmin>('cloud.adminAnnouncement')
+      .then(apply)
+      .catch(() => setState(null));
+  }, [host]);
+  useEffect(() => () => void (picked && URL.revokeObjectURL(picked)), [picked]);
+  if (!state) return null;
+  const edit =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setStatus('');
+    };
+  const changed =
+    !saved ||
+    saved.headline !== tidy(headline) ||
+    saved.text !== tidy(text) ||
+    saved.image !== image ||
+    saved.from !== from ||
+    saved.until !== until;
+  const valid = Boolean(tidy(headline)) && Boolean(from) && Boolean(until) && from <= until;
+  const showing = saved && saved.from <= state.today && state.today <= saved.until;
+  const picture = picked ?? (image && image === saved?.image ? (savedPicture ?? null) : null);
+  const run = async (work: () => Promise<AnnouncementAdmin>, done: string) => {
+    setBusy(true);
+    setStatus('');
+    try {
+      apply(await work());
+      setStatus(done);
+    } catch {
+      setStatus('บันทึกไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = async (chosen: File | undefined) => {
+    if (!chosen) return;
+    setBusy(true);
+    setStatus('');
+    try {
+      const jpeg = await toAnnouncementPicture(chosen);
+      const { image: id } = await host.call<{ image: string }>('cloud.adminAnnouncement.image', {
+        file: jpeg,
+      });
+      setImage(id);
+      setPicked(URL.createObjectURL(jpeg));
+    } catch {
+      setStatus('ใช้รูปนี้ไม่ได้ ลองไฟล์ JPG หรือ PNG อื่น');
+    } finally {
+      setBusy(false);
+      if (file.current) file.current.value = '';
+    }
+  };
+  return (
+    <section className="settings-card announcement-editor">
+      <div className="section-heading">
+        <h3>ประกาศถึงพนักงาน</h3>
+        {saved && (
+          <span className={'announcement-state' + (showing ? ' is-live' : '')}>
+            {showing
+              ? `แสดงอยู่ ถึง ${thaiDay(saved.until)}`
+              : saved.from > state.today
+                ? `เริ่มแสดง ${thaiDay(saved.from)}`
+                : 'หมดเวลาแล้ว'}
+          </span>
+        )}
+      </div>
+      <div className="announcement-editor-grid">
+        <div className="announcement-fields">
+          <input
+            aria-label="หัวข้อประกาศ"
+            maxLength={80}
+            value={headline}
+            placeholder="หัวข้อ เช่น สัปดาห์นี้ลองโมเดลใหม่ได้เต็มที่"
+            disabled={!state.editable}
+            onChange={(e) => edit(setHeadline)(e.target.value)}
+          />
+          <textarea
+            aria-label="ข้อความสั้น"
+            rows={2}
+            maxLength={160}
+            value={text}
+            placeholder="ข้อความสั้น ๆ ใต้หัวข้อ (เว้นไว้ได้)"
+            disabled={!state.editable}
+            onChange={(e) => edit(setText)(e.target.value)}
+          />
+          <div className="announcement-dates">
+            <label>
+              <span>ตั้งแต่</span>
+              <input
+                type="date"
+                value={from}
+                disabled={!state.editable}
+                onChange={(e) => edit(setFrom)(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>ถึง</span>
+              <input
+                type="date"
+                value={until}
+                min={from || undefined}
+                disabled={!state.editable}
+                onChange={(e) => edit(setUntil)(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="announcement-actions">
+            <input
+              ref={file}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              hidden
+              onChange={(e) => void pick(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy || !state.editable}
+              onClick={() => file.current?.click()}
+            >
+              {image ? 'เปลี่ยนรูป' : 'ใส่รูป 16:9'}
+            </button>
+            {image && (
+              <button
+                type="button"
+                className="quiet"
+                disabled={busy || !state.editable}
+                onClick={() => {
+                  setImage(null);
+                  setPicked(null);
+                  setStatus('');
+                }}
+              >
+                เอารูปออก
+              </button>
+            )}
+          </div>
+          <div className="announcement-actions">
+            <button
+              type="button"
+              disabled={busy || !state.editable || !valid || !changed}
+              onClick={() =>
+                void run(
+                  () =>
+                    host.call<AnnouncementAdmin>('cloud.adminAnnouncement.save', {
+                      headline,
+                      text,
+                      image,
+                      from,
+                      until,
+                    }),
+                  'บันทึกแล้ว',
+                )
+              }
+            >
+              บันทึก
+            </button>
+            {saved && (
+              <button
+                type="button"
+                className="quiet"
+                disabled={busy || !state.editable}
+                onClick={() =>
+                  void run(() => host.call<AnnouncementAdmin>('cloud.adminAnnouncement.remove'), 'เอาออกแล้ว')
+                }
+              >
+                เอาประกาศออก
+              </button>
+            )}
+            {status && (
+              <span className="muted small" role="status">
+                {status}
+              </span>
+            )}
+          </div>
+        </div>
+        {tidy(headline) && (
+          <AnnouncementCardView headline={tidy(headline)} text={tidy(text)} picture={picture} />
+        )}
+      </div>
     </section>
   );
 }
@@ -2300,6 +2531,7 @@ export function CloudAdmin({
       {section === 'feedback' && <CloudFeedback host={host} />}
       {section === 'members' && (
         <>
+          <AnnouncementEditor host={host} />
           <h3>สมาชิก</h3>
           <CloudMembers host={host} onError={onError} online={onlineIds} />
         </>

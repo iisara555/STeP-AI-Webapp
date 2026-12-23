@@ -8,11 +8,15 @@ const Stored = z.object({
   tour: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
   /** The newest first-time setup wizard version the person completed or skipped, and when. */
   setup: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
+  /** The staff announcement the person closed, and when. Only the newest one is kept. */
+  announcement: z.object({ id: z.string(), at: z.string() }).optional(),
 });
 type Stored = z.infer<typeof Stored>;
 
 /** Body of PUT /api/onboarding: the tour version the person has now seen. */
 export const SeenTour = z.object({ tour: z.number().int().min(1).max(1000) }).strict();
+/** Body of POST /api/announcement/dismiss: the announcement the person closed. */
+export const DismissAnnouncement = z.object({ id: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 /** Body of PUT /api/onboarding/setup: the setup wizard version the person has finished or skipped. */
 export const SeenSetup = z.object({ setup: z.number().int().min(1).max(1000) }).strict();
 
@@ -60,5 +64,16 @@ export class OnboardingStore {
         stored.setup = { version, at: new Date(this.now()).toISOString() };
     });
     return this.setupState(userId);
+  }
+
+  /** The id of the announcement the person closed last, if any. */
+  async dismissedAnnouncement(userId: string): Promise<string | undefined> {
+    return (await this.file.read(userId)).announcement?.id;
+  }
+
+  async dismissAnnouncement(userId: string, id: string): Promise<void> {
+    await this.file.change(userId, (stored) => {
+      stored.announcement = { id, at: new Date(this.now()).toISOString() };
+    });
   }
 }

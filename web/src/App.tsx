@@ -75,6 +75,7 @@ import { createChatViewCache } from './ram-cache.ts';
 import { computeKeyboardViewport } from './keyboard-viewport.ts';
 import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
+import { AnnouncementPopup } from './announcement-card.tsx';
 import { SetupWizard, SETUP_VERSION } from './SetupWizard.tsx';
 // Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
 const Documents = lazy(pageLoaders.documents);
@@ -1482,6 +1483,19 @@ export function App() {
           refresh={refresh}
           fail={fail}
           onComplete={completeSetupWizard}
+        />
+      )}
+      {gateway && !demo && data && (
+        <AnnouncementPopup
+          host={host}
+          held={
+            setupOpen ||
+            tour ||
+            setupSeen === undefined ||
+            tourSeen === undefined ||
+            (typeof setupSeen === 'number' && setupSeen < SETUP_VERSION) ||
+            (typeof tourSeen === 'number' && tourSeen < TOUR_VERSION)
+          }
         />
       )}
       {tour && (
