@@ -45,6 +45,7 @@ import {
 } from './icons.tsx';
 import type {
   AiSource,
+  RunEffort,
   ChatMessage,
   Conversation,
   Run,
@@ -178,6 +179,13 @@ export type PreparedAttachment = {
   audio?: boolean;
   reference?: string;
 };
+const EFFORT_LABEL: Record<RunEffort, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra',
+  max: 'Max',
+};
 /** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
@@ -288,6 +296,8 @@ export function Chat({
   prepared,
   aiSource,
   onAiSourceChange,
+  effort,
+  onEffortChange,
   consumePrepared,
   assistantDraft,
   consumeAssistantDraft,
@@ -318,6 +328,9 @@ export function Chat({
   prepared: PreparedText | null;
   aiSource: AiSource;
   onAiSourceChange: (source: AiSource) => void;
+  /** How hard the organization's AI thinks; unset = the model's own default. */
+  effort?: RunEffort;
+  onEffortChange: (effort: RunEffort | undefined) => void;
   consumePrepared: () => void;
   assistantDraft?: string;
   consumeAssistantDraft: () => void;
@@ -380,6 +393,24 @@ export function Chat({
   } | null>(null);
   const dispatchedFollowUpRef = useRef('');
   const [localModel, setLocalModel] = useState<string | null>(null);
+  // The levels the organization's chat model takes now; empty = no choice shown.
+  const [levels, setLevels] = useState<{ efforts: RunEffort[]; default: RunEffort | null }>({
+    efforts: [],
+    default: null,
+  });
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    void host.call<{ efforts: RunEffort[]; default: RunEffort | null }>('cloud.aiEfforts').then(
+      ({ efforts, default: own }) => {
+        if (active) setLevels({ efforts, default: own && efforts.includes(own) ? own : null });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [host]);
   useEffect(preloadChatAnswer, []);
   useEffect(() => {
     if (!cloud) return;
@@ -1462,6 +1493,7 @@ export function Chat({
         consent: true,
         providerConsent,
         ...(cloud ? { aiSource: source } : { googleConsent }),
+        ...(cloud && source === 'organization' && effort ? { effort } : {}),
         ...(cloud && images?.length ? { images } : {}),
         ...(cloud && continuePlan ? { continuePlan: true } : {}),
         ...(cloud && !continuePlan && workflow ? { workflow } : {}),
@@ -1693,6 +1725,27 @@ export function Chat({
         </option>
       </select>
       {compact && <ChevronDown size={15} aria-hidden="true" />}
+      {aiSource === 'organization' && levels.efforts.length > 0 && (
+        <select
+          className="composer-ai-source"
+          aria-label="ระดับการคิดของ AI (Effort)"
+          title="ระดับการคิดของ AI ยิ่งสูงยิ่งละเอียด แต่ใช้เวลาและโควตามากขึ้น"
+          value={effort && levels.efforts.includes(effort) ? effort : (levels.default ?? '')}
+          disabled={active || busy}
+          onChange={(event) => {
+            const level = levels.efforts.find((item) => item === event.currentTarget.value);
+            // The model's own level is sent as no choice, so it follows the model when an administrator changes it.
+            onEffortChange(level === levels.default ? undefined : level);
+          }}
+        >
+          {!levels.default && <option value="">Effort: Default</option>}
+          {levels.efforts.map((level) => (
+            <option key={level} value={level}>
+              Effort: {EFFORT_LABEL[level]}
+            </option>
+          ))}
+        </select>
+      )}
       {session?.id && notebook && (
         <ChatNotes
           notebook={notebook}
@@ -2162,6 +2215,9 @@ export function Chat({
               <WorkPlanChecklist
                 plan={workPlan}
                 running={active || busy}
+                careful={
+                  aiSource === 'organization' && (effort === 'high' || effort === 'xhigh' || effort === 'max')
+                }
                 onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
                 onApproveAndExecute={
                   cloud

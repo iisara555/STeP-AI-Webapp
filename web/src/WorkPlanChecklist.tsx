@@ -20,6 +20,7 @@ const RUN_STATUS: Record<NonNullable<WorkPlanView['run']>['status'], string> = {
 export function WorkPlanChecklist({
   plan,
   running,
+  careful = false,
   onContinue,
   onApproveAndExecute,
   onComment,
@@ -27,6 +28,8 @@ export function WorkPlanChecklist({
 }: {
   plan: WorkPlanView;
   running: boolean;
+  /** Effort is High or above: the plan may go on longer by itself (continuationProfile deep). */
+  careful?: boolean;
   onContinue: () => void;
   onApproveAndExecute?: () => Promise<void> | void;
   onComment?: (taskIndex: number, comment: string) => Promise<void> | void;
@@ -201,7 +204,7 @@ export function WorkPlanChecklist({
         continuable && (
           <p className="work-plan-hint small muted">
             {open
-              ? 'ทำต่อได้ครั้งละไม่เกิน 3 รอบ / 10 นาที'
+              ? `ทำต่อได้ครั้งละไม่เกิน ${careful ? '8 รอบ / 30 นาที' : '3 รอบ / 10 นาที'}`
               : 'ข้อที่ติดรอคุณ: ตอบในแชตหรือทำส่วนของคุณก่อน แล้วกดทำต่อ'}
           </p>
         )

@@ -195,6 +195,7 @@ export class RunService {
       | 'scheduled'
       | 'google'
       | 'aiSource'
+      | 'effort'
       | 'images'
       | 'continuePlan'
       | 'workflow'
@@ -268,6 +269,7 @@ export class RunService {
           scheduled: input.scheduled,
           google: input.google,
           aiSource: input.aiSource,
+          ...(input.effort ? { effort: input.effort } : {}),
           ...(input.images ? { images: input.images } : {}),
           ...(input.continuePlan ? { continuePlan: true } : {}),
           ...(input.workflow ? { workflow: input.workflow } : {}),

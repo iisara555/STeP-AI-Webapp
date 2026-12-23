@@ -130,6 +130,31 @@ async function withImageGateway(
   }
 }
 
+test('GET /api/ai-efforts gives the thinking levels of the chat model, and none when they are not known', async () => {
+  const catalog = () =>
+    Response.json({
+      data: [
+        {
+          id: 'deepseek/deepseek-v4.1-flash-1017',
+          name: 'Synthetic',
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+          pricing: { prompt: '0.0000001', completion: '0.0000003' },
+          reasoning: { supported_efforts: ['max', 'high', 'low'], default_effort: 'high' },
+        },
+      ],
+    });
+  const read = async (call: (who: string, path: string) => Promise<Response>) =>
+    (await call('alice', '/api/ai-efforts')).json();
+  await withImageGateway(catalog, async ({ call }) => {
+    assert.equal((await call('', '/api/ai-efforts')).status, 401);
+    assert.deepEqual(await read(call), { efforts: ['low', 'high', 'max'], default: 'high' });
+  });
+  await withImageGateway(
+    () => new Response('{}', { status: 503 }),
+    async ({ call }) => assert.deepEqual(await read(call), { efforts: [], default: null }),
+  );
+});
+
 test('GET /api/images/models and POST /api/images/generate enforce auth, privacy, workspace isolation, and quota', async () => {
   let mode: 'ok' | 'bad-bytes' = 'ok';
   await withImageGateway(

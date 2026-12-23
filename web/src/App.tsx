@@ -24,6 +24,7 @@ import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
 import type {
   AiSource,
+  RunEffort,
   PresenceMember,
   Snapshot,
   Workspace,
@@ -284,6 +285,8 @@ export function App() {
   const openNotes = useCallback(() => setNotes('open'), []);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const [aiSource, setAiSource] = useState<AiSource>('organization');
+  // Kept while the app is open, not between visits: more thinking costs more, so each visit starts at the model's default.
+  const [effort, setEffort] = useState<RunEffort | undefined>();
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState<{ text: string; scope: DraftBook } | null>(null);
   const consumeAssistantDraft = useCallback(() => setAssistantDraft(null), []);
@@ -373,6 +376,7 @@ export function App() {
       setOnlinePeople(undefined);
       setSession(null);
       setAiSource('organization');
+      setEffort(undefined);
       setTenant('');
       setWorkspaceId('');
       setDialog(null);
@@ -830,6 +834,7 @@ export function App() {
     setData(null);
     setSession(null);
     setAiSource('organization');
+    setEffort(undefined);
     setError(null);
     setPrepared(null);
     setPalette(false);
@@ -1179,6 +1184,8 @@ export function App() {
                   prepared={prepared}
                   aiSource={aiSource}
                   onAiSourceChange={setAiSource}
+                  effort={effort}
+                  onEffortChange={setEffort}
                   consumePrepared={consumePrepared}
                   assistantDraft={assistantDraft?.scope === drafts ? assistantDraft.text : undefined}
                   consumeAssistantDraft={consumeAssistantDraft}

@@ -21,11 +21,14 @@ import {
   type WorkPlanView,
   type ChatNotebook,
 } from './host.ts';
+import { RUN_EFFORTS, type RunEffort } from '../../packages/harness-core/src/contracts.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { FileCache, InFlightMap, RamCache } from './ram-cache.ts';
 import { organizationDomain } from './sign-in-account.ts';
 import { sendFile, type UploadOptions } from './upload-request.ts';
 import type { Page } from './routes.ts';
+
+const isRunEffort = (value: unknown): value is RunEffort => RUN_EFFORTS.some((effort) => effort === value);
 
 export type GatewayConfig = {
   baseUrl: string;
@@ -1170,6 +1173,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return res;
             });
           }
+          case 'cloud.aiEfforts': {
+            const hit = readCache.peekFresh('cloud.aiEfforts');
+            if (hit !== undefined) return hit;
+            return inFlight.dedupe('cloud.aiEfforts', async () => {
+              const res = await request('GET', '/api/ai-efforts');
+              readCache.set('cloud.aiEfforts', res, 30_000);
+              return res;
+            });
+          }
           case 'cloud.usage':
             return request('GET', '/api/usage');
           case 'cloud.members':
@@ -1911,6 +1923,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                   : {}),
                 useMemory: input.useMemory === true,
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
+                ...(isRunEffort(input.effort) ? { effort: input.effort } : {}),
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),

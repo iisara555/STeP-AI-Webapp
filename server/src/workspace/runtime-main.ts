@@ -47,6 +47,7 @@ import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
+import { effortFetch, engineEffort, runWithEffort } from './run-effort.ts';
 import { buildRuntimePersonaSection } from './persona.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
@@ -198,12 +199,12 @@ const engine = await createEngine({
           local
             ? localAdapter
             : webSearchUrl
-              ? searchingAdapter(new CompatibleAdapter(), {
+              ? searchingAdapter(new CompatibleAdapter(effortFetch()), {
                   url: webSearchUrl,
                   authToken: grant?.webSearchToken,
                   proxyUrl: engine.policy.network?.proxyUrl,
                 })
-              : new CompatibleAdapter(),
+              : new CompatibleAdapter(effortFetch()),
         ),
       ),
       context: { cwd: join(dir, 'files'), env: {}, key: local ? grant?.local?.token : grant?.token },
@@ -521,6 +522,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       scheduled,
       google,
       aiSource = 'organization',
+      effort,
       images,
       continuePlan,
       workflow,
@@ -586,6 +588,15 @@ const methods: Record<string, (params: unknown) => unknown> = {
       session.model = runModel;
       engine.store.put('session', id, session);
     }
+    // The level the employee picked for this turn; the engine reads it from the conversation.
+    const runEffort = connectionId === 'central' && !scheduled ? effort : undefined;
+    const sessionEffort = runEffort && engineEffort(runEffort);
+    if (engine.store.session(id).effort !== sessionEffort) {
+      const session = engine.store.session(id);
+      if (sessionEffort) session.effort = sessionEffort;
+      else delete session.effort;
+      engine.store.put('session', id, session);
+    }
     if (memories?.length) runMemories.set(id, memories);
     if (personalSkill) runPersonalSkills.set(id, personalSkill);
     if (preferences) runPreferences.set(id, preferences);
@@ -612,6 +623,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
             workflow: 'execute',
             autoContinue: true,
             internalContinuation: true,
+            // High and above may go on longer by itself: 8 rounds and 30 minutes, with the same token limit.
+            ...(sessionEffort === 'high' ? { continuationProfile: 'deep' as const } : {}),
           },
         );
       };
@@ -679,25 +692,27 @@ const methods: Record<string, (params: unknown) => unknown> = {
         !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
-      await runAllowWeb.run(allowWeb, async () => {
-        if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
-        else if (google)
-          await withGoogle(
-            google,
-            {
-              read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-              ...(scheduled || continuePlan || workflow === 'plan'
-                ? {}
-                : {
-                    gatewayConfirmed: true,
-                    write: (operation, params, body) =>
-                      hostCall('googleWrite', { sessionId: id, operation, params, body }),
-                  }),
-            },
-            () => runSource.run(aiSource, answerThenPlan),
-          );
-        else await runSource.run(aiSource, answerThenPlan);
-      });
+      await runWithEffort(runEffort, () =>
+        runAllowWeb.run(allowWeb, async () => {
+          if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
+          else if (google)
+            await withGoogle(
+              google,
+              {
+                read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+                ...(scheduled || continuePlan || workflow === 'plan'
+                  ? {}
+                  : {
+                      gatewayConfirmed: true,
+                      write: (operation, params, body) =>
+                        hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                    }),
+              },
+              () => runSource.run(aiSource, answerThenPlan),
+            );
+          else await runSource.run(aiSource, answerThenPlan);
+        }),
+      );
     } finally {
       runMemories.delete(id);
       runPersonalSkills.delete(id);

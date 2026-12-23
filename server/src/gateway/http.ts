@@ -16,6 +16,7 @@ import { evaluatePrivacyGate } from '../../../harness/src/modules/privacy/index.
 import { decodeBase64Image } from '../image-magic.ts';
 import {
   AskInput,
+  RunEffort,
   VISION_BYTES_MAX,
   DOC_IMAGE_MAX,
   DraftEdit,
@@ -263,6 +264,17 @@ const StartRun = AskInput.omit({
   useMemory: z.boolean().default(false),
   /** Older clients send an explicit checkbox choice; new clients use the saved connection. */
   useGoogle: z.boolean().optional(),
+});
+/** The part of the AI gateway's model list that says how hard each model can be asked to think. */
+const AiModelEfforts = z.object({
+  data: z.array(
+    z.object({
+      id: z.string(),
+      reasoning: z
+        .object({ supported_efforts: z.array(z.string()), default_effort: z.string().optional() })
+        .optional(),
+    }),
+  ),
 });
 const RelevantQuery = z.object({ text: z.string().max(20_000) });
 /** A receipt result is small; this leaves room for Thai text in every field. */
@@ -1158,6 +1170,33 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       },
     ],
     ['GET', /^\/api\/ai-sources$/, async () => ({ localModel: options.localAi?.model ?? null })],
+    [
+      'GET',
+      /^\/api\/ai-efforts$/,
+      // The thinking levels of the model behind the chat now; empty (no choice shown) when it has none or none is known.
+      async ({ who }) => {
+        const none = { efforts: [] as RunEffort[], default: null as RunEffort | null };
+        const ai = options.organizationAi;
+        const token = ai?.userToken?.(who);
+        if (!ai || !token) return none;
+        const response = await fetch(`${ai.baseUrl.replace(/\/+$/, '')}/models`, {
+          headers: { authorization: `Bearer ${token}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => null);
+        if (!response?.ok) {
+          await response?.body?.cancel();
+          return none;
+        }
+        const list = AiModelEfforts.safeParse(await response.json().catch(() => null));
+        const reasoning = list.data?.data.find((model) => model.id === ai.model)?.reasoning;
+        const known = (value: unknown) => RunEffort.safeParse(value).data;
+        return {
+          efforts: RunEffort.options.filter((effort) => reasoning?.supported_efforts.includes(effort)),
+          default: known(reasoning?.default_effort) ?? null,
+        };
+      },
+    ],
     [
       'GET',
       /^\/api\/images\/models$/,
