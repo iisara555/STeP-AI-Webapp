@@ -1247,7 +1247,20 @@ function CloudFeedback({ host }: { host: Host }) {
 type AdminUsageReport = {
   configured: boolean;
   month: string;
-  org: { spentUsd: number; capUsd: number; spentThb?: number; requests: number } | null;
+  org: {
+    spentUsd: number;
+    capUsd: number;
+    spentThb?: number;
+    requests: number;
+    /** Prompt cache this month (AI gateways from before it was counted send none). */
+    cache?: {
+      inputTokens: number;
+      cachedTokens: number;
+      cacheWriteTokens: number;
+      savedUsd: number;
+      savedThb?: number;
+    };
+  } | null;
   eval?: { requests: number; spentUsd: number; spentThb?: number } | null;
   departments: {
     id: string;
@@ -1679,6 +1692,23 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     )}
                   </small>
                 </div>
+                {data.org.cache && data.org.cache.inputTokens > 0 && (
+                  <div className="metric">
+                    <span>Cache</span>
+                    <strong>
+                      ใช้ซ้ำ{' '}
+                      {number(Math.round((data.org.cache.cachedTokens / data.org.cache.inputTokens) * 100))}%
+                    </strong>
+                    <small>
+                      {data.org.cache.savedUsd >= 0 ? 'ประหยัดราว ' : 'จ่ายเพิ่มราว '}
+                      {dollars.format(Math.abs(data.org.cache.savedUsd))}
+                      {data.org.cache.savedThb !== undefined && thbFormat(Math.abs(data.org.cache.savedThb))}
+                      {data.org.cache.cacheWriteTokens > 0 && (
+                        <> · เขียนลง cache {number(data.org.cache.cacheWriteTokens)} token</>
+                      )}
+                    </small>
+                  </div>
+                )}
                 {data.sources && sourceTotal > 0 && (
                   <div className="metric">
                     <span>ใช้จากที่ไหน</span>
