@@ -53,8 +53,20 @@ const Model = z
     endpoint: Endpoint.optional(),
     /** Only these people see and may use the model (e.g. a trial); unset = everyone invited. */
     allowUsers: z.array(Email).min(1).max(500).optional(),
-    /** USD per million tokens; used only when OpenRouter reports no cost for a request. */
-    price: z.object({ input: Usd, output: Usd, cachedInput: Usd.optional() }).strict(),
+    /**
+     * USD per million tokens. input/output price a request only when OpenRouter reports no cost for it. cachedInput
+     * (a cache read) and cacheWrite also estimate what the prompt cache saved; unset = OpenRouter's catalog price.
+     */
+    price: z
+      .object({ input: Usd, output: Usd, cachedInput: Usd.optional(), cacheWrite: Usd.optional() })
+      .strict(),
+    /**
+     * Prompt cache, on for every model by default. auto: a session id keeps a chat on the provider holding its cache;
+     * models that cache by themselves (DeepSeek, Gemini, OpenAI) need nothing more; one that caches only when asked
+     * (Claude, Qwen) gets cache_control on a request that continues a conversation or tool loop, so a one-off request
+     * (reading one picture) pays no cache write it never reads. always = cache_control on every request; off = none.
+     */
+    promptCache: z.enum(['auto', 'always', 'off']).optional(),
     maxOutputTokens: z.number().int().min(256).max(128_000).default(8192),
     /**
      * The context window staff apps may fill, in tokens (at most the upstream model's own). Listed to Desktop as

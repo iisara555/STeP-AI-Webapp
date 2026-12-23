@@ -81,3 +81,19 @@ test('PERF-007: ai-proxy costOf applies optional cachedInput discount in fallbac
   );
   assert.equal(standard.costUsd, 0.28);
 });
+
+test('PERF-008: costOf prices cache writes and estimates the saving only with a cache read price', () => {
+  const usage = {
+    prompt_tokens: 100_000,
+    completion_tokens: 0,
+    prompt_tokens_details: { cached_tokens: 60_000, cache_write_tokens: 30_000 },
+  };
+  const claude = costOf({ price: { input: 1, output: 5, cachedInput: 0.1, cacheWrite: 1.25 } }, usage);
+  // 10k plain × $1 + 60k read × $0.1 + 30k write × $1.25 = $0.0535; saved 60k × 0.9 − 30k × 0.25 = $0.0465.
+  assert.equal(claude.costUsd, 0.0535);
+  assert.equal(claude.cacheWriteTokens, 30_000);
+  assert.equal(claude.cacheSavedUsd, 0.0465);
+  const unknown = costOf({ price: { input: 1, output: 5 } }, usage);
+  assert.equal(unknown.cacheSavedUsd, undefined, 'no cache price, no guess');
+  assert.equal(unknown.costUsd, 0.1);
+});

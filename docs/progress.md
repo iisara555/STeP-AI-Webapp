@@ -8,6 +8,13 @@
 - **ทดสอบ:** `test/headline-rules.test.ts`, `test/e2e/start-headline.spec.ts` (ข้อมูลสังเคราะห์)
 - **สถานะ:** ยังไม่ deploy
 
+## 2026-12-23 · Prompt cache เป็นค่ามาตรฐานของ AI gateway ทุกโมเดล
+
+- **ที่มา:** วัดจากสมุดค่าใช้จ่ายเดือนธันวาคม (2,054 คำขอ) DeepSeek อ่านจาก cache 66–75% ของ token ขาเข้า แต่ Claude Haiku 5.5 ได้ 0% เพราะ gateway ไม่ส่ง `cache_control` และไม่ได้บันทึก cache write กับยอดที่ประหยัด เจ้าของขอให้ cache read/write เป็นมาตรฐานของทุกโมเดล
+- **ได้อะไร:** gateway ส่ง `session_id` ต่อบทสนทนาให้แชตเดิมอยู่กับผู้ให้บริการรายเดิม ใส่ `cache_control` ให้โมเดลที่ cache เมื่อสั่ง (Claude, Qwen) เฉพาะคำขอที่ต่อจากรอบก่อน บันทึก `cacheWriteTokens` และ `cacheSavedUsd` (ราคาจากไฟล์ตั้งค่าหรือ catalog) หน้าผู้ดูแลมีการ์ด Cache และรายงาน CLI มีบรรทัด Cache ปิดต่อโมเดลได้ด้วย `"promptCache": "off"` รายละเอียดใน [ai-gateway.md](ai-gateway.md)
+- **ทดสอบ:** `server/test/ai-proxy.test.ts` (OpenRouter สังเคราะห์) และ `test/perf-p1-memory-prompt-cost.test.ts` ยังไม่ได้วัดกับ AI จริง หลัง deploy ให้ดูสัดส่วน cache ของ step-chat เทียบกับ 65.9% ของเดือนนี้
+- **สถานะ:** ยังไม่ deploy (deploy เฉพาะ step-ai-gateway; การ์ดในหน้าผู้ดูแลต้อง deploy เว็บด้วย)
+
 ## 2026-12-23 · ย้าย engine ไป desktop-v0.6.71
 
 - **ได้อะไร:** Harness #550 คำถามสั้นเรื่อง STeP ที่ต้องดูหลายข้อ (เช่น สิทธิลาพักผ่อนกับลาป่วย) อ่านระเบียบได้ 8 ครั้งต่อคำถามจากเดิม 4 และถ้าครบแล้ว AI จะไม่บอก staff ว่าเอกสาร “ถูกระงับ” เจอจากเว็บจริงหลัง deploy รอบก่อน: ใช้ครบ 4 ครั้งที่สารบัญ 2 ครั้ง ข้อ 4.1 และ 4.2 จึงเปิดข้อ 4.4 ไม่ได้
