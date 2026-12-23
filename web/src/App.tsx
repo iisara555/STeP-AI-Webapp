@@ -33,6 +33,7 @@ import type {
 import { ApiError, configured, loadSnapshot, supabase, webHost, type Host } from './host.ts';
 import { onForeground } from './foreground.ts';
 import { demoHost } from './demo.ts';
+import { AnnouncementBar } from './Announcement.tsx';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
 import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
@@ -1120,6 +1121,7 @@ export function App() {
         // A Cloud Workspace is private in this release (ADR 0001 §1.2); sharing comes later by explicit ACL.
         onShare={!gateway && workspace?.created_by === data.user.id ? () => setDialog('share') : undefined}
       />
+      {gateway && !demo && <AnnouncementBar host={host} />}
       <div className="app">
         {mobile && (
           <button

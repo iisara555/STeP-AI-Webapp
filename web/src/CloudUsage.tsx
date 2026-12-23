@@ -8,6 +8,7 @@ import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
 import { ORG_KIND_WORDS, parseOrgDates, type OrgDateRow } from './org-calendar-lines.ts';
+import { AnnouncementEditor } from './Announcement.tsx';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
 const bytes = (n: number) => {
@@ -2140,6 +2141,7 @@ export function CloudAdmin({
       />
       {section === 'overview' && (
         <>
+          <AnnouncementEditor host={host} />
           <div className="section-heading">
             <h3>วันนี้</h3>
             <button className="quiet" disabled={checking} onClick={() => void load()}>

@@ -29,6 +29,7 @@ import { FeedbackStore } from '../../src/gateway/feedback-store.ts';
 import { ReceiptService } from '../../src/gateway/receipts.ts';
 import { MeetingAudioService } from '../../src/gateway/meeting-audio.ts';
 import { AdminPolicyStore } from '../../src/gateway/admin-policy.ts';
+import { AnnouncementStore } from '../../src/gateway/announcement.ts';
 import { ScheduleService } from '../../src/gateway/schedules.ts';
 import { KnowledgeService } from '../../src/gateway/knowledge.ts';
 import { ReceiptPacketService } from '../../src/gateway/receipt-packets.ts';
@@ -744,6 +745,7 @@ createGateway({
   files,
   onboarding,
   adminPolicy: e2ePolicy,
+  announcement: new AnnouncementStore(dataRoot),
   meetingAudio: new MeetingAudioService({
     dataRoot,
     files,

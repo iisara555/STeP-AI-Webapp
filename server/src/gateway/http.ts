@@ -46,6 +46,7 @@ import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
 import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import { OrgCalendarInput, type OrgCalendar } from './org-calendar.ts';
+import { AnnouncementInput, type AnnouncementStore } from './announcement.ts';
 import type { SkillLibrary } from './skills.ts';
 import { SKILL_LIMITS, type SkillPublisher } from './skill-publisher.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
@@ -122,6 +123,8 @@ export type GatewayOptions = {
   assistant?: ActiveAssistant;
   /** STeP's own dates for the assistant, edited on the admin page. */
   orgCalendar?: OrgCalendar;
+  /** The organization's announcement bar for every employee, edited on the admin page. */
+  announcement?: AnnouncementStore;
   authenticateAssistantDesktop?: Authenticator;
   /** Who has signed in and their run counts, for the administrator's member page; without it the page is empty. */
   accounts?: {
@@ -1079,6 +1082,12 @@ export function createGateway(options: GatewayOptions): GatewayServer {
 
   const routes: Route[] = [
     ['GET', /^\/api\/me$/, async ({ who }) => who],
+    // The organization's announcement while it runs; any signed-in employee may read it.
+    [
+      'GET',
+      /^\/api\/announcement$/,
+      async () => ({ announcement: (await options.announcement?.active()) ?? null }),
+    ],
     // The person's own Vault (Settings): no secret ever leaves through these routes, only labels and sites.
     [
       'GET',
@@ -1324,6 +1333,38 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const saved = await options.orgCalendar.save(parseBody(OrgCalendarInput, await readJson(req)));
         audit({ actor: who.userId, action: 'admin.org-calendar', outcome: String(saved.dates.length) });
         return saved;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/announcement$/,
+      async ({ who }) => {
+        adminOnly(who);
+        if (!options.announcement) throw new GatewayError('NOT_FOUND');
+        return { announcement: await options.announcement.get() };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/announcement$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!options.announcement) throw new GatewayError('NOT_FOUND');
+        const input = parseBody(AnnouncementInput, await readJson(req));
+        const saved = await options.announcement.save(input, who.email);
+        audit({ actor: who.userId, action: 'admin.announcement', outcome: 'saved' });
+        return { announcement: saved };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/announcement$/,
+      async ({ who }) => {
+        adminOnly(who);
+        if (!options.announcement) throw new GatewayError('NOT_FOUND');
+        await options.announcement.clear();
+        audit({ actor: who.userId, action: 'admin.announcement', outcome: 'cleared' });
+        return { announcement: null };
       },
     ],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],

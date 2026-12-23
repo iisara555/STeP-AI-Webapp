@@ -1219,6 +1219,19 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/org-calendar');
           case 'cloud.adminSaveOrgCalendar':
             return request('PUT', '/api/admin/org-calendar', { dates: input.dates });
+          case 'cloud.announcement':
+            return request('GET', '/api/announcement');
+          case 'cloud.adminAnnouncement':
+            return request('GET', '/api/admin/announcement');
+          case 'cloud.adminAnnouncement.save':
+            return request('PUT', '/api/admin/announcement', {
+              title: input.title,
+              message: input.message ?? '',
+              startsOn: input.startsOn,
+              endsOn: input.endsOn,
+            });
+          case 'cloud.adminAnnouncement.clear':
+            return request('DELETE', '/api/admin/announcement');
           case 'cloud.adminPolicy':
             return request('GET', '/api/admin/policy');
           case 'cloud.adminPolicy.save':

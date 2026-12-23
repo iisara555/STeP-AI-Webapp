@@ -33,6 +33,7 @@ import { OnboardingStore } from './onboarding.ts';
 import { GreetingService } from './greetings.ts';
 import { AssistantPrep } from './assistant-prep.ts';
 import { OrgCalendar } from './org-calendar.ts';
+import { AnnouncementStore } from './announcement.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
@@ -503,6 +504,7 @@ const server = createGateway({
   feedbackStore,
   ...(google ? { google, morningBrief: new MorningBriefService({ dataRoot, google, audit }) } : {}),
   ...(assistant ? { assistant, orgCalendar } : {}),
+  announcement: new AnnouncementStore(dataRoot),
   ...(assistant && desktopAssistantClient
     ? {
         authenticateAssistantDesktop: googleIdTokenAuth({
