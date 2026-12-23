@@ -13,7 +13,12 @@ export type UsageEntry = {
   upstream: string;
   inputTokens: number;
   outputTokens: number;
+  /** Input tokens read from the prompt cache (billed at the cache read price). */
   cachedTokens: number;
+  /** Input tokens written to the prompt cache (Claude bills these above normal input); absent = none or unknown. */
+  cacheWriteTokens?: number;
+  /** Estimated USD the cache saved against the same tokens uncached (< 0 when a write cost more); absent = unknown. */
+  cacheSavedUsd?: number;
   costUsd: number;
   /** provider = OpenRouter's own figure; price = estimated from the configured price list. */
   costSource: 'provider' | 'price';
@@ -36,6 +41,8 @@ export type Tally = {
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
+  cacheWriteTokens: number;
+  cacheSavedUsd: number;
   images: number;
 };
 export type FeatureTally = Tally & { toolSteps: number };
@@ -63,6 +70,8 @@ const emptyTally = (): Tally => ({
   inputTokens: 0,
   outputTokens: 0,
   cachedTokens: 0,
+  cacheWriteTokens: 0,
+  cacheSavedUsd: 0,
   images: 0,
 });
 const emptyFeature = (): FeatureTally => ({ ...emptyTally(), toolSteps: 0 });
@@ -83,6 +92,10 @@ function add(tally: Tally, entry: UsageEntry) {
   tally.outputTokens += entry.outputTokens;
   tally.cachedTokens +=
     typeof entry.cachedTokens === 'number' && entry.cachedTokens > 0 ? entry.cachedTokens : 0;
+  tally.cacheWriteTokens +=
+    typeof entry.cacheWriteTokens === 'number' && entry.cacheWriteTokens > 0 ? entry.cacheWriteTokens : 0;
+  tally.cacheSavedUsd +=
+    typeof entry.cacheSavedUsd === 'number' && Number.isFinite(entry.cacheSavedUsd) ? entry.cacheSavedUsd : 0;
   tally.images += typeof entry.images === 'number' && entry.images > 0 ? entry.images : 0;
 }
 
