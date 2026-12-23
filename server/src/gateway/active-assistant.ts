@@ -126,6 +126,7 @@ const Suggestion = z.object({
       followUpId: z.string().optional(),
       waitingOn: z.string().optional(),
       sessionId: z.string().optional(),
+      orgDate: z.enum(['holiday', 'deadline', 'event']).optional(),
     })
     .optional(),
   actions: z.array(Action).optional(),
@@ -510,6 +511,7 @@ function buildOrgDateSuggestion(d: OrgDate & { daysAway: number }, now: number):
     title,
     summary: [when, d.note].filter(Boolean).join(' · '),
     events: [{ title: d.title, start, end, allDay: true }],
+    meta: { orgDate: d.kind },
     actions: [
       {
         id: 'org-date-plan',

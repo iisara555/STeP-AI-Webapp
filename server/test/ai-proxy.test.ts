@@ -1625,3 +1625,134 @@ test('tool names come from step-tool fences and native step_tool calls, never an
   assert.equal(continuesTool([{ role: 'tool', content: '' }]), true);
   assert.equal(continuesTool([{ role: 'user', content: 'สวัสดี' }]), false);
 });
+
+test('prompt cache is the standard: a session id per conversation, and Claude caches only a continued conversation', async () => {
+  const settings = {
+    ...SETTINGS,
+    models: [
+      ...SETTINGS.models,
+      {
+        id: 'step-open',
+        label: 'โมเดลเปิด',
+        upstream: 'deepseek/deepseek-v4.1-flash-1214',
+        price: { input: 0.1, output: 0.3 },
+      },
+      {
+        id: 'step-explicit',
+        label: 'cache เมื่อสั่ง',
+        upstream: 'example/explicit-cache-model',
+        price: { input: 0.4, output: 1.2, cachedInput: 0.04, cacheWrite: 0.5 },
+      },
+      {
+        id: 'step-plain',
+        label: 'ไม่ใช้ cache',
+        upstream: 'anthropic/claude-haiku-5.5',
+        price: { input: 0.1, output: 0.5 },
+        promptCache: 'off',
+      },
+    ],
+  };
+  const t = await setup(streamReply(), { settings });
+  try {
+    const later = [
+      { role: 'system', content: 'ตอบเป็นภาษาไทย' },
+      { role: 'user', content: 'สวัสดี' },
+      { role: 'assistant', content: 'สวัสดีครับ' },
+      { role: 'user', content: 'ต่อเลย' },
+    ];
+    for (const body of [
+      ask('step-chat'),
+      ask('step-chat', { messages: later }),
+      ask('step-open', { messages: later }),
+      ask('step-plain', { messages: later }),
+      ask('step-explicit', { messages: later }),
+      ask('step-chat', {
+        messages: [
+          {
+            role: 'system',
+            content: [{ type: 'text', text: 'ตอบเป็นภาษาไทย', cache_control: { type: 'ephemeral' } }],
+          },
+          ...later.slice(1),
+        ],
+      }),
+    ])
+      assert.equal((await t.call('/v1/chat/completions', 'staff', body)).status, 200);
+    const [first, next, open, plain, explicit, marked] = t.upstream.seen
+      .filter((s) => s.path === '/chat/completions')
+      .map((s) => s.body);
+    assert.match(first.session_id, /^[0-9a-f]{32}$/);
+    assert.equal(next.session_id, first.session_id, 'the same chat keeps its id as it grows');
+    assert.equal(first.cache_control, undefined, 'a one-off Claude request pays no cache write');
+    assert.deepEqual(next.cache_control, { type: 'ephemeral' });
+    assert.match(open.session_id, /^[0-9a-f]{32}$/);
+    assert.notEqual(open.session_id, next.session_id, 'another model is another session');
+    assert.equal(open.cache_control, undefined, 'DeepSeek caches by itself');
+    assert.equal(plain.session_id, undefined);
+    assert.equal(plain.cache_control, undefined);
+    assert.deepEqual(
+      explicit.cache_control,
+      { type: 'ephemeral' },
+      'a cache write above input = cache on request',
+    );
+    assert.equal(marked.cache_control, undefined, 'a client that marked its own breakpoints keeps them');
+    assert.doesNotMatch(JSON.stringify(first), /staff@|g1001/);
+
+    // Another person asking the same thing gets another session.
+    assert.equal((await t.call('/v1/chat/completions', 'other', ask('step-chat'))).status, 200);
+    assert.notEqual(t.upstream.seen.at(-1)?.body.session_id, first.session_id);
+  } finally {
+    await t.close();
+  }
+});
+
+test('cache reads, writes and the estimated saving are kept in the ledger and the admin report', async () => {
+  const cached = (_seen: Seen, res: import('node:http').ServerResponse) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(
+      JSON.stringify({
+        id: 'gen-c',
+        choices: [{ message: { role: 'assistant', content: 'สวัสดี' } }],
+        usage: {
+          prompt_tokens: 10_000,
+          completion_tokens: 100,
+          cost: 0.0004,
+          prompt_tokens_details: { cached_tokens: 8_000, cache_write_tokens: 1_000 },
+        },
+      }),
+    );
+  };
+  const settings = {
+    ...SETTINGS,
+    models: SETTINGS.models.map((m) =>
+      m.id === 'step-chat'
+        ? { ...m, price: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: 0.125 } }
+        : m,
+    ),
+  };
+  const t = await setup(cached, { settings });
+  try {
+    assert.equal(
+      (await t.call('/v1/chat/completions', 'staff', ask('step-chat', { stream: false }))).status,
+      200,
+    );
+    const totals = await until(
+      () => t.ledger.totals(monthOf(NOW)),
+      (v) => v.org.requests === 1,
+    );
+    assert.equal(totals.org.cachedTokens, 8_000);
+    assert.equal(totals.org.cacheWriteTokens, 1_000);
+    // 8,000 × (0.1 − 0.01) − 1,000 × (0.125 − 0.1), per million tokens.
+    assert.equal(totals.org.cacheSavedUsd, 0.000695);
+    assert.equal(totals.org.usd, 0.0004, "OpenRouter's own cost stays the bill");
+    const report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    assert.deepEqual(report.org.cache, {
+      inputTokens: 10_000,
+      cachedTokens: 8_000,
+      cacheWriteTokens: 1_000,
+      savedUsd: 0.000695,
+      savedThb: 0,
+    });
+  } finally {
+    await t.close();
+  }
+});

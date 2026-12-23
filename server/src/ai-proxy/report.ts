@@ -36,6 +36,12 @@ console.log(`การใช้ AI ขององค์กร เดือน $
 console.log(
   `ทั้งองค์กร ${money(totals.org.usd)} จากงบ ${money(config.budget.orgMonthlyUsd)} · ${totals.org.requests} คำขอ`,
 );
+if (totals.org.inputTokens > 0)
+  console.log(
+    `Cache: ใช้ซ้ำ ${Math.round((totals.org.cachedTokens / totals.org.inputTokens) * 100)}% ของ token ขาเข้า` +
+      ` · เขียนลง cache ${totals.org.cacheWriteTokens.toLocaleString('th-TH')} token` +
+      ` · ประหยัดราว ${money(totals.org.cacheSavedUsd)}`,
+  );
 console.log('\nใช้ทำอะไร');
 for (const [id, t] of [...totals.features].sort((a, b) => b[1].requests - a[1].requests))
   console.log(
