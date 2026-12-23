@@ -94,6 +94,49 @@ small,
 .muted {
   color: var(--muted);
 }
+/* Checkboxes tick in ink, the same in every form; yellow stays for each view's one main button. */
+input[type='checkbox'] {
+  accent-color: var(--text);
+}
+/* On/off settings are switches everywhere; a checkbox is for confirming or picking several. */
+input[type='checkbox'][role='switch'] {
+  flex: none;
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background var(--motion) var(--ease-out);
+}
+input[type='checkbox'][role='switch']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px var(--shadow-card);
+  transition: transform var(--motion) var(--ease-out);
+}
+input[type='checkbox'][role='switch']:checked {
+  background: var(--text);
+}
+input[type='checkbox'][role='switch']:checked::before {
+  transform: translateX(16px);
+}
+input[type='checkbox'][role='switch']:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+input[type='checkbox'][role='switch']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 kbd {
   font-family: inherit;
   font-size: var(--text-xs);
@@ -600,8 +643,8 @@ summary {
   color: var(--muted);
 }
 .titlebar-chip[aria-checked='true'] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
   color: var(--text);
 }
 
@@ -3054,9 +3097,11 @@ summary {
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
 }
+/* A chosen option is ringed in ink, like a ticked box; yellow stays for the main button and where you are. */
 .theme-choice button[aria-checked='true'] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+  font-weight: 600;
 }
 .service-status {
   display: flex;
@@ -4183,7 +4228,8 @@ summary {
   background: transparent;
 }
 .avatar-option[aria-checked='true'] {
-  border-color: var(--accent);
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
 }
 .style-grid {
   display: grid;
@@ -4203,9 +4249,8 @@ summary {
   color: var(--muted);
 }
 .style-card[aria-checked='true'] {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
 }
 .style-example {
   padding: var(--space-3-5) var(--space-4);

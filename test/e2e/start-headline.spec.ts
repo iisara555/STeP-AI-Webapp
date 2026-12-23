@@ -93,7 +93,7 @@ test('after the OK the headline changes with each visit, and Settings can turn i
   // Settings › ความเป็นส่วนตัว holds the same answer.
   await page.goto(APP + '/settings');
   await page.getByRole('tab', { name: 'ความเป็นส่วนตัว' }).click();
-  const toggle = page.getByRole('checkbox', { name: 'ใช้เปลี่ยนหัวข้อหน้าเริ่มงานทุกวัน' });
+  const toggle = page.getByRole('switch', { name: 'ใช้เปลี่ยนหัวข้อหน้าเริ่มงานทุกวัน' });
   await expect(toggle).toBeChecked();
   await shot(page, `${isMobile ? 'mobile' : 'desktop'}-3-settings`);
   await toggle.uncheck();

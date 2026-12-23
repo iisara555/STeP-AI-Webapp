@@ -1798,6 +1798,7 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
           <label className="admin-toggle-row">
             <input
               type="checkbox"
+              role="switch"
               checked={draftTools.webBrowser}
               onChange={(e) => setDraftTools((t) => ({ ...t, webBrowser: e.currentTarget.checked }))}
             />
@@ -1809,6 +1810,7 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
           <label className="admin-toggle-row">
             <input
               type="checkbox"
+              role="switch"
               checked={draftTools.googleWrite}
               onChange={(e) => setDraftTools((t) => ({ ...t, googleWrite: e.currentTarget.checked }))}
             />
@@ -1820,6 +1822,7 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
           <label className="admin-toggle-row">
             <input
               type="checkbox"
+              role="switch"
               checked={draftTools.receiptVision}
               onChange={(e) => setDraftTools((t) => ({ ...t, receiptVision: e.currentTarget.checked }))}
             />
