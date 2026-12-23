@@ -298,6 +298,8 @@ export type ActiveAssistantSuggestion = {
     followUpId?: string;
     waitingOn?: string;
     sessionId?: string;
+    /** What one of STeP's own dates is, on an org-date card. */
+    orgDate?: 'holiday' | 'deadline' | 'event';
   };
   actions?: ActiveAssistantAction[];
 };

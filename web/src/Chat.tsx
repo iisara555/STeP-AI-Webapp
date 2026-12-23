@@ -2169,7 +2169,17 @@ export function Chat({
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
                   {personaCue && <p className="small muted">{personaCue}</p>}
-                  <StartHeadline host={host} enabled={cloud && !host.demo} typing={Boolean(text.trim())} />
+                  <StartHeadline
+                    host={host}
+                    enabled={cloud && !host.demo}
+                    typing={Boolean(text.trim())}
+                    context={{
+                      brief: homeAssistant?.fullBrief,
+                      cards: homeAssistant?.cards,
+                      quiet: homeAssistant?.inQuietHours,
+                      tasks,
+                    }}
+                  />
                 </div>
               </HomeIntro>
             )}

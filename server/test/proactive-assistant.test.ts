@@ -951,6 +951,8 @@ test('STeP dates show from three days before for everyone, hide like any card, a
     const org = first.suggestions.filter((s) => s.kind === 'org-date');
     assert.deepEqual(org.map((s) => s.title).sort(), ['ปิดรับเบิกค่าใช้จ่ายปีงบ', 'วันหยุด: วันสิ้นปี']);
     const deadline = org.find((s) => s.title === 'ปิดรับเบิกค่าใช้จ่ายปีงบ')!;
+    // The start headline tells a day off from a deadline by this field.
+    assert.deepEqual(org.map((s) => s.meta?.orgDate).sort(), ['deadline', 'holiday']);
     assert.equal(deadline.priority, 'normal');
     assert.match(deadline.summary ?? '', /อีก 2 วัน · ส่งที่ฝ่ายการเงิน/);
 

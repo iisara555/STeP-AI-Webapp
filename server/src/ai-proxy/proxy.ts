@@ -26,6 +26,7 @@ import {
 } from './config.ts';
 import type { InternalIdentity } from './internal-token.ts';
 import { CatalogReasoning, modelReasoning, reasoningFor, type ModelReasoning } from './reasoning.ts';
+import { applyPromptCache } from './prompt-cache.ts';
 import { monthOf, type FeatureTally, type UsageEntry, type UsageLedger } from './ledger.ts';
 import {
   nextTeams,
@@ -57,7 +58,12 @@ const CatalogModel = z.object({
   id: OpenRouterModelId,
   name: z.string().trim().min(1).max(200),
   architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
-  pricing: z.object({ prompt: pricePerMillion, completion: pricePerMillion }),
+  pricing: z.object({
+    prompt: pricePerMillion,
+    completion: pricePerMillion,
+    input_cache_read: pricePerMillion.optional().catch(undefined),
+    input_cache_write: pricePerMillion.optional().catch(undefined),
+  }),
   top_provider: z.object({ max_completion_tokens: z.number().int().positive().nullish() }).nullish(),
   reasoning: CatalogReasoning,
 });
@@ -331,7 +337,12 @@ export function createAiProxy(options: AiProxyOptions) {
             id,
             label: name,
             upstream: id,
-            price: { input: pricing.prompt, output: pricing.completion },
+            price: {
+              input: pricing.prompt,
+              output: pricing.completion,
+              ...(pricing.input_cache_read !== undefined ? { cachedInput: pricing.input_cache_read } : {}),
+              ...(pricing.input_cache_write !== undefined ? { cacheWrite: pricing.input_cache_write } : {}),
+            },
             // The model's own limit; standIn() then holds it to the limit of the model it stands in for.
             maxOutputTokens: Math.min(128_000, top_provider?.max_completion_tokens ?? 8192),
           });
@@ -346,6 +357,27 @@ export function createAiProxy(options: AiProxyOptions) {
       });
     catalogRequest = { key, load };
     return load;
+  }
+
+  /**
+   * The model with cache read/write prices filled in from the last OpenRouter catalog where the settings file sets
+   * none, so a request's cache saving can be estimated. Never waits for the catalog.
+   */
+  function priced(model: AiModel): AiModel {
+    const { cachedInput, cacheWrite } = model.price;
+    if (model.endpoint || (cachedInput !== undefined && cacheWrite !== undefined)) return model;
+    const live = catalog?.models.get(model.upstream)?.price;
+    if (!live || (live.cachedInput === undefined && live.cacheWrite === undefined)) return model;
+    return {
+      ...model,
+      price: {
+        ...model.price,
+        ...(cachedInput === undefined && live.cachedInput !== undefined
+          ? { cachedInput: live.cachedInput }
+          : {}),
+        ...(cacheWrite === undefined && live.cacheWrite !== undefined ? { cacheWrite: live.cacheWrite } : {}),
+      },
+    };
   }
 
   async function cloudModel(config: AiGatewayConfig, id: string, key: string | undefined) {
@@ -472,6 +504,8 @@ export function createAiProxy(options: AiProxyOptions) {
     };
     // A stable pseudonym lets OpenRouter tell people apart for abuse limits without learning who they are.
     body.user = createHash('sha256').update(`step:${who.userId}`).digest('hex').slice(0, 32);
+    // Cache prices from the catalog tell which models cache only when asked.
+    applyPromptCache(body, input, priced(model), who.userId);
     return body;
   }
 
@@ -494,14 +528,20 @@ export function createAiProxy(options: AiProxyOptions) {
             continue;
           }
           const data = ((await response.json()) as any)?.data;
-          if (typeof data?.total_cost === 'number')
+          if (typeof data?.total_cost === 'number') {
+            const cachedTokens = Number(data.native_tokens_cached) || 0;
+            const saved = data.cache_discount;
             return {
               inputTokens: Number(data.tokens_prompt) || 0,
               outputTokens: Number(data.tokens_completion) || 0,
-              cachedTokens: 0,
+              cachedTokens: cachedTokens > 0 ? cachedTokens : 0,
               costUsd: usd(data.total_cost),
               costSource: 'provider' as const,
+              ...(typeof saved === 'number' && Number.isFinite(saved) && saved !== 0
+                ? { cacheSavedUsd: usd(saved) }
+                : {}),
             };
+          }
         } catch {
           // try again after the next delay
         }
@@ -627,10 +667,11 @@ export function createAiProxy(options: AiProxyOptions) {
         const response = await callUpstream(input, model, config, who, abort.signal);
         if (!response) return;
         const record = recorder(who, department, model, kind);
+        const billed = priced(model);
         if (!response.ok) {
           const reason = await upstreamError(response);
           console.error('ai upstream', response.status, reason.code, model.id);
-          await record('error', costOf(model, {}));
+          await record('error', costOf(billed, {}));
           const fallback = config.models.find((m) => m.id === model.fallback && openTo(m, who.email));
           // Providers down, overloaded or none left under our data rules: try the stand-in once.
           if (fallback && attempt === 0 && retryable(response.status) && !abort.signal.aborted) {
@@ -647,7 +688,7 @@ export function createAiProxy(options: AiProxyOptions) {
             response,
             res,
             abort.signal,
-            model,
+            billed,
             record,
             estimateTokens,
             settle,
@@ -680,7 +721,7 @@ export function createAiProxy(options: AiProxyOptions) {
               again,
               res,
               abort.signal,
-              next.model,
+              priced(next.model),
               recordAgain,
               estimateAgain,
               settle,
@@ -700,7 +741,7 @@ export function createAiProxy(options: AiProxyOptions) {
           }
           const tools = new ToolNames();
           tools.addMessage(data?.choices?.[0]?.message);
-          await record('ok', costOf(model, data?.usage), { tools: tools.names() });
+          await record('ok', costOf(billed, data?.usage), { tools: tools.names() });
           send(res, 200, data);
         }
         return;
@@ -838,8 +879,14 @@ export function createAiProxy(options: AiProxyOptions) {
       source: who.cloud ? ('web' as const) : ('desktop' as const),
       ...(kind.toolStep ? { toolStep: true } : {}),
     };
-    return (outcome: UsageEntry['outcome'], cost: Cost, extra: { tools?: string[] } = {}) =>
-      options.ledger
+    return (outcome: UsageEntry['outcome'], cost: Cost, extra: { tools?: string[] } = {}) => {
+      // The cache saving needs a cache read price; when the settings file has none, load OpenRouter's catalog in the
+      // background so the next requests can be estimated (priced() reads it, never waiting).
+      if ((cost.cachedTokens > 0 || (cost.cacheWriteTokens ?? 0) > 0) && cost.cacheSavedUsd === undefined)
+        void openRouterKey()
+          .then(openRouterCatalog)
+          .catch(() => null);
+      return options.ledger
         .record({
           at: new Date(now()).toISOString(),
           ...base,
@@ -848,6 +895,7 @@ export function createAiProxy(options: AiProxyOptions) {
           ...(extra.tools?.length ? { tools: extra.tools } : {}),
         })
         .catch(() => {});
+    };
   }
 
   /** Undefined when the employee went away before OpenRouter answered. */
@@ -1059,6 +1107,14 @@ export function createAiProxy(options: AiProxyOptions) {
         capUsd: config.budget.orgMonthlyUsd,
         spentThb: thb(totals.org.usd),
         requests: totals.org.requests,
+        // Prompt cache this month: input tokens read from / written to the cache and the estimated saving.
+        cache: {
+          inputTokens: totals.org.inputTokens,
+          cachedTokens: totals.org.cachedTokens,
+          cacheWriteTokens: totals.org.cacheWriteTokens,
+          savedUsd: usd(totals.org.cacheSavedUsd),
+          savedThb: thb(totals.org.cacheSavedUsd),
+        },
       },
       eval: {
         requests: totals.eval.requests,
@@ -1516,7 +1572,8 @@ function streamErrorPlan(
 type Cost = Pick<
   UsageEntry,
   'inputTokens' | 'outputTokens' | 'cachedTokens' | 'costUsd' | 'costSource' | 'images'
->;
+> &
+  Partial<Pick<UsageEntry, 'cacheWriteTokens' | 'cacheSavedUsd'>>;
 const NO_COST: Cost = {
   inputTokens: 0,
   outputTokens: 0,
@@ -1530,16 +1587,30 @@ export function costOf(model: Pick<AiModel, 'price'>, usage: any): Cost {
   const inputTokens = n(usage?.prompt_tokens);
   const outputTokens = n(usage?.completion_tokens);
   const cachedTokens = n(usage?.prompt_tokens_details?.cached_tokens);
+  const cacheWriteTokens = n(usage?.prompt_tokens_details?.cache_write_tokens);
   const provider = typeof usage?.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0;
   const cached = Math.min(cachedTokens, inputTokens);
-  const uncached = Math.max(0, inputTokens - cached);
-  const cachedPrice = model.price.cachedInput ?? model.price.input;
+  const written = Math.min(cacheWriteTokens, inputTokens - cached);
+  const plain = Math.max(0, inputTokens - cached - written);
+  const { input, output, cachedInput, cacheWrite } = model.price;
   const fallbackUsd =
-    (uncached * model.price.input + cached * cachedPrice + outputTokens * model.price.output) / 1e6;
+    (plain * input +
+      cached * (cachedInput ?? input) +
+      written * (cacheWrite ?? input) +
+      outputTokens * output) /
+    1e6;
+  // What the cache saved against sending the same tokens uncached; a Claude cache write costs more, so it can be < 0.
+  // Known only with a cache read price (settings file or OpenRouter catalog).
+  const savedUsd =
+    cachedInput !== undefined && (cached > 0 || written > 0)
+      ? (cached * (input - cachedInput) - written * ((cacheWrite ?? input) - input)) / 1e6
+      : undefined;
   return {
     inputTokens,
     outputTokens,
     cachedTokens,
+    ...(written > 0 ? { cacheWriteTokens: written } : {}),
+    ...(savedUsd !== undefined && savedUsd !== 0 ? { cacheSavedUsd: usd(savedUsd) } : {}),
     costUsd: usd(provider ? usage.cost : fallbackUsd),
     costSource: provider ? 'provider' : 'price',
   } satisfies Cost;

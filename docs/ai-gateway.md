@@ -48,6 +48,18 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   (Desktop แสดงว่าโควตาหมด ไม่ใช่ให้ลงชื่อใหม่) ค่าใช้จ่ายใช้ตัวเลข `usage.cost` ที่ OpenRouter รายงาน ถ้าไม่มีใช้ราคาในไฟล์ตั้งค่า
   stream ที่ขาดกลางทางถามค่าใช้จ่ายจริงจาก OpenRouter ภายหลัง คำขอสุดท้ายก่อนถึงเพดานอาจเกินได้เล็กน้อย
   (จำกัดด้วย `maxOutputTokens` และงานพร้อมกันต่อคน) เพดานจริงที่กันเงินหมดคือวงเงินของ key ใน OpenRouter
+- **Prompt cache (ค่ามาตรฐานทุกโมเดล)**: ส่วนต้นของคำขอที่ส่งซ้ำ (system prompt, ประวัติแชต, ผลเครื่องมือรอบก่อน) อ่านจาก cache
+  ของผู้ให้บริการได้ในราคาราว 0.1 เท่าของ input (Gemini 0.25 เท่า) gateway ทำให้ทุกโมเดลของ OpenRouter ทั้งในไฟล์ตั้งค่าและที่ผู้ดูแลเลือกจาก
+  catalog: (1) ส่ง `session_id` ต่อบทสนทนา (แฮชของคน + โมเดล + system message แรก + ข้อความแรก) ให้ OpenRouter ส่งแชตเดิมไป
+  ผู้ให้บริการรายเดิมตั้งแต่คำตอบแรก cache จึงไม่หายเมื่อมีหลายราย (step-chat มี 4 ราย) (2) โมเดลที่ cache เอง (DeepSeek, Gemini,
+  OpenAI, Grok, Kimi) ไม่ต้องเพิ่มอะไร (3) โมเดลที่ cache เมื่อสั่งเท่านั้น (Claude, Qwen หรือโมเดลที่ราคาเขียน cache แพงกว่า input)
+  ได้ `cache_control` เฉพาะคำขอที่ต่อจากรอบก่อน (มีคำตอบหรือผลเครื่องมือเดิมในคำขอ) เพราะการเขียน cache ของ Claude แพงกว่า input
+  1.25 เท่า คำขอรอบเดียว เช่น อ่านรูปหนึ่งรูป จึงไม่ถูกคิดค่าเขียน ถ้า client ใส่ `cache_control` ในข้อความเองจะไม่เพิ่มซ้ำ
+  ปรับต่อโมเดลด้วย `"promptCache": "always"` (ทุกคำขอ) หรือ `"off"` (ไม่ส่งทั้ง session_id และ cache_control) สมุดค่าใช้จ่ายบันทึก
+  `cachedTokens` (อ่าน), `cacheWriteTokens` (เขียน) และ `cacheSavedUsd` (ประมาณเงินที่ประหยัดเทียบกับไม่มี cache ติดลบได้เมื่อ
+  เขียนแล้วยังไม่ได้อ่าน) ราคาอ่าน/เขียน cache ใช้ `price.cachedInput` / `price.cacheWrite` ในไฟล์ตั้งค่า ไม่ตั้ง = ราคาจาก catalog
+  ของ OpenRouter ยอดเงินที่คิดจริงยังเป็น `usage.cost` ของ OpenRouter หน้าผู้ดูแล › การใช้จ่ายและโควตา แสดงการ์ด Cache
+  (สัดส่วนใช้ซ้ำ ยอดที่ประหยัด และ token ที่เขียน) และ `npm run ai-gateway:report` พิมพ์บรรทัด Cache
 - **สร้างรูป**: `imageModels` ในไฟล์ตั้งค่าคือโมเดลภาพที่องค์กรเปิด (ว่าง = ปิดการสร้างรูป) Desktop เรียก `POST /v1/images`
   แล้ว gateway ส่งต่อไป Images API ของ OpenRouter (`POST /images`) ครั้งละ 1 รูป บังคับ `provider: { zdr: true }`
   นับทั้งเงิน (`usage.cost` หรือ `pricePerImageUsd`) และจำนวนรูปต่อคนต่อเดือน (`budget.userMonthlyImages` ค่าเริ่มต้น 20)
