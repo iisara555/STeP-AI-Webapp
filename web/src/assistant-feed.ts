@@ -119,27 +119,44 @@ export function whenText(item: Item, now: number): string {
   return shortDay.format(at);
 }
 
-const words = new Intl.Segmenter('th', { granularity: 'word' });
-
-/** Cuts at a word (Thai has no spaces), never inside one or between a letter and its marks. */
-function shorten(text: string, max: number) {
-  if (text.length <= max) return text;
-  let out = '';
-  for (const { segment } of words.segment(text)) {
-    if ((out + segment).length > max - 1) break;
-    out += segment;
-  }
-  return (out.trimEnd() || text.slice(0, max - 1)) + '…';
+/** The card's time column: the clock time big, and "อีก 25 นาที" under it when the meeting is close. */
+export function whenParts(item: Item, now: number): { main: string; sub?: string } {
+  const text = whenText(item, now);
+  const at = actBy(item);
+  if (at !== undefined && text.startsWith('อีก ')) return { main: clock.format(at), sub: text };
+  return { main: text };
 }
 
-/** The one sentence under the mascot: what to start with, or that nothing is waiting. */
-export function headline(items: Item[], now: number): string {
-  const ordered = feedOrder(items, now);
-  const first = ordered[0];
-  if (!first) return 'ไม่มีเรื่องค้าง';
-  // Short enough for one line beside the mascot on a phone; the card itself has the full title.
-  const full = first.title || KIND_LABELS[first.kind];
-  const title = shorten(full, 32);
-  const rest = ordered.length - 1;
-  return `เริ่มที่ ${title}${rest > 0 ? ` · อีก ${rest} เรื่อง` : ''}`;
+/** Summary parts the time column already says, so the card does not say them twice. */
+const SAYS_WHEN = /^(อีก \d+ นาที|กำลังประชุม)/;
+
+/** The one quiet line under a card's title. A meeting brief shows only where; time lives in the time column. */
+export function cardWhy(item: Item): string {
+  const pack = item.preparedPack;
+  if (pack) return pack.location ?? '';
+  const summary = (item.summary ?? '')
+    .split(' · ')
+    .filter((part) => part && !SAYS_WHEN.test(part))
+    .join(' · ');
+  return (
+    summary ||
+    item.events.map((event) => event.title).join(' · ') ||
+    (item.meta?.from ? `จาก ${item.meta.from}` : '')
+  );
+}
+
+/** Checklist steps that only repeat the brief's decision or preparation line are left out. */
+export function briefChecklist(pack: NonNullable<Item['preparedPack']>): string[] {
+  const repeats = [pack.decision, pack.preparation].filter((text): text is string => Boolean(text));
+  return pack.checklist.filter((step) => !repeats.some((text) => step.includes(text)));
+}
+
+/** The status beside the mascot: how many things wait, nothing more. The first card already names what. */
+export function headline(items: Item[]): string {
+  return items.length ? `${items.length} เรื่องรอคุณ` : 'ไม่มีเรื่องค้าง';
+}
+
+/** Urgent cards, shown as a red count beside the headline. */
+export function urgentCount(items: Item[]): number {
+  return items.filter((item) => item.priority === 'high').length;
 }

@@ -6,7 +6,7 @@ import type { HomeAssistant } from './home-intro.tsx';
 import { priorities } from './assistant-priorities.ts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
-import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline } from './assistant-feed.ts';
+import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline, urgentCount } from './assistant-feed.ts';
 import { parseAssistantCommand } from './assistant-command.ts';
 import type {
   ActiveAssistantAutomationId,
@@ -423,6 +423,7 @@ export function ActiveAssistantCard({
     state.enabled ? state.suggestions : state.suggestions.filter((item) => item.source === 'workspace'),
     now,
   );
+  const urgent = urgentCount(ordered);
   const shown = showAll ? ordered : ordered.slice(0, FEED_VISIBLE);
   const later = ordered.length - shown.length;
   const remember = (id: string, text: string) => {
@@ -586,8 +587,9 @@ export function ActiveAssistantCard({
                   ? 'งานอัตโนมัติ'
                   : !state.enabled && !ordered.length
                     ? 'พักอยู่'
-                    : headline(ordered, now)}
+                    : headline(ordered)}
               </strong>
+              {!settings && urgent > 0 && <b className="assistant-urgent-count">{'ด่วน ' + urgent}</b>}
               {state.inQuietHours && <b>{'ช่วงงดรบกวน'}</b>}
               {state.enabled && state.lastCheck?.outcome === 'partial' && <b>{'อ่านได้บางส่วน'}</b>}
               {state.enabled && state.lastCheck?.outcome === 'failed' && <b>{'อ่านข้อมูลไม่สำเร็จ'}</b>}
@@ -666,7 +668,6 @@ export function ActiveAssistantCard({
         <>
           {tab === 'inbox' ? (
             <div className="assistant-tab-body">
-              {commandBox}
               {feed}
               {brief && (
                 <AssistantPlan
@@ -678,12 +679,11 @@ export function ActiveAssistantCard({
                 />
               )}
               <WorkAdvice key={work.scope} work={work} brief={brief} now={now} />
-              {!brief && !ordered.length && <p className="muted assistant-empty-note">ไม่มีเรื่องค้าง</p>}
               <details className="inbox-group assistant-followup-box">
                 <summary>
                   {trackedFollowUps.length > 0
-                    ? `เรื่องที่รอคำตอบ (${trackedFollowUps.length})`
-                    : 'เพิ่มเรื่องที่รอคำตอบ'}
+                    ? `เรื่องที่รอคนอื่นตอบ (${trackedFollowUps.length})`
+                    : 'เรื่องที่รอคนอื่นตอบ'}
                 </summary>
                 <div className="assistant-followup-panel">
                   {trackedFollowUps.length > 0 && (
@@ -748,11 +748,12 @@ export function ActiveAssistantCard({
                   </div>
                 </div>
               </details>
+              {commandBox}
             </div>
           ) : (
             <div className="assistant-tab-body">
               <div className="inbox-sources">
-                <span>{state.connectedSources?.map((src) => SOURCE_LABELS[src]).join(' · ')}</span>
+                <span>{readsFrom(state.connectedSources?.map((src) => SOURCE_LABELS[src]) ?? [])}</span>
                 {state.enabled && state.available && (
                   <button
                     type="button"
@@ -953,6 +954,13 @@ export function ActiveAssistantCard({
       )}
     </section>
   );
+}
+
+/** "อ่านจาก ปฏิทิน, Gmail และ Tasks" — a plain Thai list, not names joined by dots. */
+function readsFrom(names: string[]) {
+  if (!names.length) return '';
+  const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' และ ' + names.at(-1) : names[0];
+  return 'อ่านจาก ' + list;
 }
 
 function LocalWork({ work, now }: { work: WorkContext; now: number }) {

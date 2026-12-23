@@ -393,11 +393,9 @@
 }
 .assistant-prepared-pack {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--paper);
-  border: 1px solid var(--line);
+  gap: var(--space-2-5);
+  padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
+  border-left: 2px solid var(--line);
   font-size: var(--text-sm);
 }
 .assistant-pack-dl {
@@ -412,9 +410,8 @@
 }
 .assistant-pack-dl dt {
   flex: none;
-  min-width: 78px;
+  min-width: 92px;
   color: var(--muted);
-  font-size: var(--text-xs);
 }
 .assistant-pack-dl dd {
   margin: 0;
@@ -424,8 +421,6 @@
 .assistant-pack-links {
   display: grid;
   gap: 3px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
 }
 .assistant-pack-links ul,
 .assistant-pack-checklist {
@@ -435,17 +430,14 @@
   gap: 2px;
 }
 .assistant-pack-checklist {
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
   color: var(--text);
 }
-.assistant-quiet-hours {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--line);
+.assistant-quiet-hours,
+.assistant-mute-rules {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--line);
 }
 .assistant-quiet-hours .assistant-automation-row {
   padding: 0;
@@ -464,7 +456,7 @@
   color: var(--muted);
 }
 .assistant-quiet-times input[type='time'] {
-  width: 112px;
+  width: 128px;
   padding: 4px 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -490,11 +482,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--paper);
-  border: 1px solid var(--line);
+  gap: var(--space-2);
+  padding-block: var(--space-1);
 }
 .assistant-followup-copy {
   display: grid;
@@ -528,14 +517,6 @@
 .assistant-followup-form-row input[type='text'] {
   flex: 1 1 130px;
   min-width: 0;
-}
-.assistant-mute-rules {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  display: grid;
-  gap: 8px;
 }
 .draft-hint-bar {
   display: flex;
@@ -613,8 +594,53 @@
   gap: 3px;
   min-width: 0;
 }
-.assistant-automation-row input[role='switch'] {
+.assistant-automation-list > .assistant-automation-row {
+  padding-block: var(--space-3);
+}
+/* A real switch: ink when on, so the yellow stays for the page's one main action. */
+.active-assistant input[role='switch'] {
   flex: none;
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background var(--motion) var(--ease-out);
+}
+.active-assistant input[role='switch']::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px var(--shadow-card);
+  transition: transform var(--motion) var(--ease-out);
+}
+.active-assistant input[role='switch']:checked {
+  background: var(--text);
+}
+.active-assistant input[role='switch']:checked::before {
+  transform: translateX(16px);
+}
+.active-assistant input[role='switch']:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.active-assistant input[role='switch']:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  /* A 44px target without making the switch itself bigger. */
+  .active-assistant input[role='switch'] {
+    margin-block: 12px;
+  }
 }
 @container assistant (max-width: 510px) {
   .assistant-inbox-controls:not(:has(.inbox-icon)) {
@@ -758,32 +784,34 @@
   padding-block: 7px;
 }
 
-/* One feed: each card has one main button and a ⋯ menu. */
+/* One feed, like notes left on a desk: rows split by hairlines, the time in its own column, no card boxes or shadows.
+   Only the first row's button is yellow; urgency is a red dot beside the time. */
 .assistant-feed {
   display: grid;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .assistant-card-list {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 8px;
 }
 .assistant-card {
   position: relative;
   display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  grid-template-columns: 76px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-3) var(--space-1);
   background: var(--paper);
   transform: translateX(var(--swipe-x, 0));
-  transition: transform 160ms ease;
+  transition: transform var(--motion) var(--ease-out);
   touch-action: pan-y;
 }
-.assistant-card.is-urgent {
-  border-left: 3px solid var(--accent);
+.assistant-card + .assistant-card {
+  border-top: 1px solid var(--line);
+}
+.assistant-card.is-lead {
+  padding-block: var(--space-2) var(--space-4);
 }
 .assistant-card.is-swiping {
   transition: none;
@@ -796,7 +824,7 @@
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .assistant-card.swipe-hide[data-swipe]::after {
@@ -805,18 +833,54 @@
 .assistant-card.swipe-later[data-swipe]::after {
   left: 12px;
 }
-.assistant-card-meta {
-  display: flex;
-  gap: 8px;
-  justify-content: space-between;
-  font-size: var(--text-xs);
+.assistant-card-body {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.assistant-card-when {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  margin: 0;
+  padding-top: 1px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.assistant-card-when time {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.assistant-card-when small {
+  font-size: var(--text-sm);
   color: var(--muted);
+}
+.assistant-card-when > [aria-hidden='true'] {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  overflow-wrap: normal;
+}
+.assistant-card.is-urgent .assistant-card-when > :is(time, [aria-hidden='true'])::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 6px 1px 0;
+  border-radius: 50%;
+  background: var(--alert-needs-you);
+  vertical-align: middle;
 }
 .assistant-card-title {
   margin: 0;
-  font-size: var(--text-md, 15px);
+  font-size: var(--text-base);
   font-weight: 600;
+  line-height: 1.5;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.assistant-card.is-lead .assistant-card-title {
+  font-size: var(--text-md);
 }
 .assistant-card-why {
   margin: 0;
@@ -825,16 +889,18 @@
 }
 .assistant-card-more > summary {
   cursor: pointer;
+  width: fit-content;
   font-size: var(--text-sm);
   color: var(--accent-ink);
 }
 .assistant-card-more[open] > summary {
-  margin-bottom: 6px;
+  margin-bottom: var(--space-1-5);
 }
 .assistant-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1-5);
 }
 .assistant-card-menu {
   position: relative;
@@ -858,7 +924,7 @@
   text-align: left;
   padding: 8px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text);
   font: inherit;
@@ -892,16 +958,38 @@
   color: inherit;
   text-decoration: underline;
 }
-@media (prefers-reduced-motion: reduce) {
+@container assistant (max-width: 420px) {
   .assistant-card {
+    grid-template-columns: 62px minmax(0, 1fr);
+    column-gap: var(--space-2-5);
+  }
+  /* Too narrow for a word like "Workspace": keep only the urgent dot. */
+  .assistant-card-when > [aria-hidden='true'] {
+    font-size: 0;
+  }
+}
+.assistant-undo {
+  animation: assistant-undo-in var(--motion-slow) var(--ease-out);
+}
+@keyframes assistant-undo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-card,
+  .active-assistant input[role='switch'],
+  .active-assistant input[role='switch']::before {
     transition: none;
+  }
+  .assistant-undo {
+    animation: none;
   }
 }
 .assistant-pack-ai {
   display: grid;
   gap: 3px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
 }
 .assistant-pack-ai ul {
   margin: 0;
@@ -927,7 +1015,7 @@
 .assistant-command {
   display: grid;
   gap: 4px;
-  margin-bottom: 8px;
+  margin-top: var(--space-3);
 }
 .assistant-command input {
   width: 100%;
@@ -968,6 +1056,20 @@
   display: grid;
   gap: 3px;
   font-size: var(--text-sm);
+}
+.assistant-inbox-meta .assistant-urgent-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--alert-needs-you);
+}
+.assistant-inbox-meta .assistant-urgent-count::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .assistant-headline {
   display: -webkit-box;
