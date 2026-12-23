@@ -1334,6 +1334,9 @@ summary {
   margin: 0;
   text-wrap: balance;
 }
+.welcome h1 span {
+  display: inline-block;
+}
 .announcement-editor-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

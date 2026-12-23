@@ -1,22 +1,85 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Host } from './host.ts';
-
-/** Desktop's fixed headline, shown whenever there is no personal one. */
-export const START_HEADLINE = 'เริ่มจากเรื่องไหนดี';
+import {
+  headlinePeriod,
+  markSeen,
+  pickHeadline,
+  START_HEADLINE,
+  type HeadlineContext,
+  type HeadlineSeen,
+} from './headline-rules.ts';
 
 type GreetingState = { headline: string | null; ask: boolean; on: boolean | null };
 
+const SEEN_KEY = 'step.start-headline';
+/** The start page settles within this time: a slower brief or AI line waits for the next visit. */
+const SETTLE_MS = 3000;
+
+function readSeen(): HeadlineSeen {
+  try {
+    const value = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '') as Partial<HeadlineSeen>;
+    if (typeof value.period === 'string' && Array.isArray(value.ids) && Number.isInteger(value.turn))
+      return value as HeadlineSeen;
+  } catch {
+    // Nothing remembered on this device yet, or storage is off.
+  }
+  return { period: '', ids: [], turn: 0 };
+}
+const newVisit = () => ({ now: Date.now(), seen: readSeen() });
+
 /**
- * The start page headline that changes with use, as Desktop's (desktop/src/welcome-greeting.tsx). The Gateway writes
- * it from the person's own memories once a day, only after they say yes to the one-line question below it. A headline
- * on screen never changes: one that arrives after the person started typing is left for the next visit.
+ * The start page headline. It follows the person's waiting work, the day and the hour (headline-rules.ts), and for
+ * people who said yes to the one-line question below it, a line AI wrote from their own memories takes the general
+ * lines' place, as Desktop's (desktop/src/welcome-greeting.tsx). What the page still loads may change the line in the
+ * first moments; after that, or once the person types, it stays. Coming back to an open page in another part of the
+ * day counts as a new visit, so a page left open does not say "this morning" in the evening.
  */
-export function StartHeadline({ host, enabled, typing }: { host: Host; enabled: boolean; typing: boolean }) {
-  const [headline, setHeadline] = useState(START_HEADLINE);
+export function StartHeadline({
+  host,
+  enabled,
+  typing,
+  context,
+}: {
+  host: Host;
+  enabled: boolean;
+  typing: boolean;
+  context: Omit<HeadlineContext, 'now' | 'personal'>;
+}) {
+  const [visit, setVisit] = useState(newVisit);
+  const [personal, setPersonal] = useState<string | null>(null);
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const next = pickHeadline({ ...context, personal, now: visit.now }, visit.seen);
+  const [line, setLine] = useState(next);
+  const settled = useRef(false);
   const typed = useRef(typing);
   typed.current = typing;
+  if (typing) settled.current = true;
+  useEffect(() => {
+    if (!settled.current) setLine({ id: next.id, text: next.text });
+  }, [visit, next.id, next.text]);
+  useEffect(() => {
+    if (!enabled) return;
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify(markSeen(visit.seen, line, visit.now)));
+    } catch {
+      // Without storage the lines still follow the day; they only repeat sooner.
+    }
+  }, [enabled, visit, line]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => (settled.current = true), SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [visit]);
+  useEffect(() => {
+    const back = () => {
+      if (document.hidden || typed.current || headlinePeriod(Date.now()) === headlinePeriod(visit.now))
+        return;
+      settled.current = false;
+      setVisit(newVisit());
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [visit]);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
@@ -24,8 +87,7 @@ export function StartHeadline({ host, enabled, typing }: { host: Host; enabled: 
       .call<GreetingState>('greeting.state', {})
       .then((state) => {
         if (!alive) return;
-        if (typeof state?.headline === 'string' && state.headline && !typed.current)
-          setHeadline(state.headline);
+        if (typeof state?.headline === 'string' && state.headline) setPersonal(state.headline);
         setAsk(state?.ask === true);
       })
       .catch(() => undefined);
@@ -46,7 +108,15 @@ export function StartHeadline({ host, enabled, typing }: { host: Host; enabled: 
   };
   return (
     <>
-      <h1>{headline}</h1>
+      <h1>
+        {/* Thai has no spaces between words, so a space here ends a phrase: a narrow screen breaks there first. */}
+        {(enabled ? line.text : START_HEADLINE).split(' ').map((phrase, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' '}
+            <span>{phrase}</span>
+          </Fragment>
+        ))}
+      </h1>
       {ask && (
         <p className="start-headline-ask">
           <span>ให้ AI อ่านความจำของคุณเพื่อเปลี่ยนหัวข้อนี้ทุกวันไหม</span>
