@@ -47,7 +47,7 @@ import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
-import { effortFetch, runWithEffort } from './run-effort.ts';
+import { effortFetch, engineEffort, runWithEffort } from './run-effort.ts';
 import { buildRuntimePersonaSection } from './persona.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
@@ -590,9 +590,10 @@ const methods: Record<string, (params: unknown) => unknown> = {
     }
     // The level the employee picked for this turn; the engine reads it from the conversation.
     const runEffort = connectionId === 'central' && !scheduled ? effort : undefined;
-    if (engine.store.session(id).effort !== runEffort) {
+    const sessionEffort = runEffort && engineEffort(runEffort);
+    if (engine.store.session(id).effort !== sessionEffort) {
       const session = engine.store.session(id);
-      if (runEffort) session.effort = runEffort;
+      if (sessionEffort) session.effort = sessionEffort;
       else delete session.effort;
       engine.store.put('session', id, session);
     }
@@ -622,8 +623,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
             workflow: 'execute',
             autoContinue: true,
             internalContinuation: true,
-            // Careful work may go on longer by itself: 8 rounds and 30 minutes, with the same token limit.
-            ...(runEffort === 'high' ? { continuationProfile: 'deep' as const } : {}),
+            // High and above may go on longer by itself: 8 rounds and 30 minutes, with the same token limit.
+            ...(sessionEffort === 'high' ? { continuationProfile: 'deep' as const } : {}),
           },
         );
       };

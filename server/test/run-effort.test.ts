@@ -22,13 +22,16 @@ test('only the level the employee picked is sent, in the field the AI gateway pa
   // The engine's own light level (shortening a long conversation) is left as it was during a careful run.
   await runWithEffort('high', () => post({ model: 'm', reasoning_effort: 'low' }));
   await runWithEffort('high', () => post({ model: 'm' }));
+  // The engine knows three levels; the two above reach it as high and leave as picked.
+  await runWithEffort('max', () => post({ model: 'm', reasoning_effort: 'high' }));
   assert.deepEqual(sent, [
     { model: 'm', reasoning_effort: 'low' },
     { model: 'm', reasoning: { effort: 'high' } },
     { model: 'm', reasoning_effort: 'low' },
     { model: 'm' },
+    { model: 'm', reasoning: { effort: 'max' } },
   ]);
-  assert.equal(AskInput.safeParse({ text: 'x', effort: 'max' }).success, false);
+  assert.equal(AskInput.safeParse({ text: 'x', effort: 'none' }).success, false);
 });
 
 test('the Gateway hands the picked level to the Workspace runtime, and none when none was picked', async () => {
@@ -85,7 +88,7 @@ test('a real runtime sends the picked level for that turn only', async () => {
       assert.equal(result.status, 'review');
       return [...new Set(seen.map((body) => JSON.stringify(body.reasoning ?? null)))];
     };
-    assert.ok((await ask({ effort: 'high' })).includes('{"effort":"high"}'));
+    assert.ok((await ask({ effort: 'max' })).includes('{"effort":"max"}'));
     assert.deepEqual(await ask({}), ['null'], 'the next turn is back at the default');
     assert.ok((await ask({ effort: 'low' })).includes('{"effort":"low"}'));
     assert.deepEqual(

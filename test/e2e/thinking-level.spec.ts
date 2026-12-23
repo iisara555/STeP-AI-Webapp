@@ -38,12 +38,18 @@ test(
         },
       });
     });
+    let offer: { efforts: string[]; default: string | null } = {
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      default: 'medium',
+    };
+    await page.route('**/api/ai-efforts', (route) => route.fulfill({ json: offer }));
     await page.goto(APP);
     const text = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
     await expect(text).toBeVisible({ timeout: 20_000 });
-    const level = page.getByRole('combobox', { name: 'ระดับการคิดของ AI' });
+    const level = page.getByRole('combobox', { name: /^ระดับการคิดของ AI/ });
     // On a phone the choices sit in the chat options sheet.
     const withOptions = async (act: () => Promise<void>) => {
+      await expect(text).toBeVisible({ timeout: 20_000 });
       const open = page.getByRole('button', { name: 'ตัวเลือกแชต' });
       const phone = await open.isVisible();
       if (phone) await open.click();
@@ -55,26 +61,45 @@ test(
           .click();
     };
     await withOptions(async () => {
-      await expect(level).toHaveValue('');
-      await level.selectOption('high');
+      await expect(level).toHaveValue('medium');
+      await expect(level.locator('option')).toHaveText([
+        'Effort: Low',
+        'Effort: Medium',
+        'Effort: High',
+        'Effort: Extra',
+        'Effort: Max',
+      ]);
+      await level.selectOption({ label: 'Effort: Extra' });
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}.png` });
     });
     await text.fill('ช่วยวิเคราะห์ข้อเสนอโครงการนี้');
     await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
-    await expect.poll(() => sent.slice()).toEqual([['ช่วยวิเคราะห์ข้อเสนอโครงการนี้', 'high']]);
+    await expect.poll(() => sent.slice()).toEqual([['ช่วยวิเคราะห์ข้อเสนอโครงการนี้', 'xhigh']]);
     await expect(text).toHaveValue('');
     await withOptions(async () => {
-      await expect(level).toHaveValue('high');
-      await level.selectOption('');
+      await expect(level).toHaveValue('xhigh');
+      await level.selectOption('medium');
     });
     await text.fill('ขอบคุณ ช่วยสรุปอีกครั้ง');
     await text.press('Enter');
     await expect.poll(() => sent.at(-1)).toEqual(['ขอบคุณ ช่วยสรุปอีกครั้ง', undefined]);
     // The Local LLM has no such choice.
+    const source = page.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
     await withOptions(async () => {
-      const source = page.getByRole('combobox', { name: 'แหล่ง AI สำหรับแชต' });
-      if (await source.locator('option[value="local"]').isDisabled()) return;
       await source.selectOption('local');
+      await expect(level).toHaveCount(0);
+    });
+    // Only what the model takes is offered, and nothing for a model without levels.
+    offer = { efforts: ['low', 'high'], default: null };
+    await page.reload();
+    await withOptions(async () => {
+      await expect(level.locator('option')).toHaveText(['Effort: Default', 'Effort: Low', 'Effort: High']);
+      await expect(level).toHaveValue('');
+    });
+    offer = { efforts: [], default: null };
+    await page.reload();
+    await withOptions(async () => {
+      await expect(source).toBeVisible();
       await expect(level).toHaveCount(0);
     });
   },

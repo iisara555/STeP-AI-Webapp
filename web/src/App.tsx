@@ -285,7 +285,7 @@ export function App() {
   const openNotes = useCallback(() => setNotes('open'), []);
   const [prepared, setPrepared] = useState<PreparedText | null>(null);
   const [aiSource, setAiSource] = useState<AiSource>('organization');
-  // Kept while the app is open, not between visits: careful thinking costs more, so each visit starts at the default.
+  // Kept while the app is open, not between visits: more thinking costs more, so each visit starts at the model's default.
   const [effort, setEffort] = useState<RunEffort | undefined>();
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantDraft, setAssistantDraft] = useState<{ text: string; scope: DraftBook } | null>(null);

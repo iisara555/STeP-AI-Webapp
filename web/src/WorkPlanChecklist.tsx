@@ -28,7 +28,7 @@ export function WorkPlanChecklist({
 }: {
   plan: WorkPlanView;
   running: boolean;
-  /** "คิดละเอียด" is on: the plan may go on longer by itself (continuationProfile deep). */
+  /** Effort is High or above: the plan may go on longer by itself (continuationProfile deep). */
   careful?: boolean;
   onContinue: () => void;
   onApproveAndExecute?: () => Promise<void> | void;

@@ -143,7 +143,8 @@ export interface ChatMessage {
 /** The inference source for a Cloud Workspace chat request. */
 export type AiSource = 'organization' | 'local';
 /** How hard the AI thinks for a turn, when the employee picks it; unset = the model's own default. */
-export type RunEffort = 'low' | 'high';
+export const RUN_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type RunEffort = (typeof RUN_EFFORTS)[number];
 
 export interface Run {
   id: string;

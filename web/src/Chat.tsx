@@ -179,6 +179,13 @@ export type PreparedAttachment = {
   audio?: boolean;
   reference?: string;
 };
+const EFFORT_LABEL: Record<RunEffort, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra',
+  max: 'Max',
+};
 /** A request prepared on the home screen and handed to a newly created conversation. */
 export type PreparedText = {
   sessionId: string;
@@ -386,6 +393,24 @@ export function Chat({
   } | null>(null);
   const dispatchedFollowUpRef = useRef('');
   const [localModel, setLocalModel] = useState<string | null>(null);
+  // The levels the organization's chat model takes now; empty = no choice shown.
+  const [levels, setLevels] = useState<{ efforts: RunEffort[]; default: RunEffort | null }>({
+    efforts: [],
+    default: null,
+  });
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    void host.call<{ efforts: RunEffort[]; default: RunEffort | null }>('cloud.aiEfforts').then(
+      ({ efforts, default: own }) => {
+        if (active) setLevels({ efforts, default: own && efforts.includes(own) ? own : null });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [host]);
   useEffect(preloadChatAnswer, []);
   useEffect(() => {
     if (!cloud) return;
@@ -1700,21 +1725,25 @@ export function Chat({
         </option>
       </select>
       {compact && <ChevronDown size={15} aria-hidden="true" />}
-      {aiSource === 'organization' && (
+      {aiSource === 'organization' && levels.efforts.length > 0 && (
         <select
           className="composer-ai-source"
-          aria-label="ระดับการคิดของ AI"
-          title="คิดละเอียดเหมาะกับงานยากหรือเอกสารสำคัญ ใช้เวลาและโควตา AI มากกว่า"
-          value={effort ?? ''}
+          aria-label="ระดับการคิดของ AI (Effort)"
+          title="ระดับการคิดของ AI ยิ่งสูงยิ่งละเอียด แต่ใช้เวลาและโควตามากขึ้น"
+          value={effort && levels.efforts.includes(effort) ? effort : (levels.default ?? '')}
           disabled={active || busy}
           onChange={(event) => {
-            const level = event.currentTarget.value;
-            onEffortChange(level === 'low' || level === 'high' ? level : undefined);
+            const level = levels.efforts.find((item) => item === event.currentTarget.value);
+            // The model's own level is sent as no choice, so it follows the model when an administrator changes it.
+            onEffortChange(level === levels.default ? undefined : level);
           }}
         >
-          <option value="low">คิดเร็ว</option>
-          <option value="">คิดปกติ</option>
-          <option value="high">คิดละเอียด (ใช้โควตามากกว่า)</option>
+          {!levels.default && <option value="">Effort: Default</option>}
+          {levels.efforts.map((level) => (
+            <option key={level} value={level}>
+              Effort: {EFFORT_LABEL[level]}
+            </option>
+          ))}
         </select>
       )}
       {session?.id && notebook && (
@@ -2176,7 +2205,9 @@ export function Chat({
               <WorkPlanChecklist
                 plan={workPlan}
                 running={active || busy}
-                careful={effort === 'high' && aiSource === 'organization'}
+                careful={
+                  aiSource === 'organization' && (effort === 'high' || effort === 'xhigh' || effort === 'max')
+                }
                 onContinue={() => void submit('ทำต่อตามแผน', { continuePlan: true })}
                 onApproveAndExecute={
                   cloud

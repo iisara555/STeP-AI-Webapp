@@ -25,6 +25,7 @@ import {
   type AiModel,
 } from './config.ts';
 import type { InternalIdentity } from './internal-token.ts';
+import { CatalogReasoning, modelReasoning, reasoningFor, type ModelReasoning } from './reasoning.ts';
 import { monthOf, type FeatureTally, type UsageEntry, type UsageLedger } from './ledger.ts';
 import {
   nextTeams,
@@ -58,6 +59,7 @@ const CatalogModel = z.object({
   architecture: z.object({ input_modalities: z.array(z.string()), output_modalities: z.array(z.string()) }),
   pricing: z.object({ prompt: pricePerMillion, completion: pricePerMillion }),
   top_provider: z.object({ max_completion_tokens: z.number().int().positive().nullish() }).nullish(),
+  reasoning: CatalogReasoning,
 });
 const TrialRequest = z.object({ consent: z.literal(true) }).strict();
 const TrialCatalogModel = CatalogModel.extend({
@@ -303,6 +305,8 @@ export function createAiProxy(options: AiProxyOptions) {
   }
 
   let catalog: { key: string; expires: number; models: Map<string, AiModel> } | undefined;
+  /** Thinking levels by OpenRouter model id, from the last catalog read; kept past its expiry, as they rarely change. */
+  let reasoningOf = new Map<string, ModelReasoning>();
   let catalogRequest: { key: string; load: Promise<Map<string, AiModel> | null> } | undefined;
   function openRouterCatalog(key: string | undefined) {
     if (!key) return Promise.resolve(null);
@@ -312,6 +316,7 @@ export function createAiProxy(options: AiProxyOptions) {
       .then((data: unknown) => {
         if (!Array.isArray(data)) return null;
         const models = new Map<string, AiModel>();
+        const reasoning = new Map<string, ModelReasoning>();
         for (const row of data) {
           const parsed = CatalogModel.safeParse(row);
           if (!parsed.success) continue;
@@ -321,6 +326,7 @@ export function createAiProxy(options: AiProxyOptions) {
             !architecture.output_modalities.includes('text')
           )
             continue;
+          reasoning.set(id, modelReasoning(parsed.data.reasoning));
           models.set(id, {
             id,
             label: name,
@@ -331,6 +337,7 @@ export function createAiProxy(options: AiProxyOptions) {
           });
         }
         if (!models.size) return null;
+        reasoningOf = reasoning;
         if (catalogRequest?.load === load) catalog = { key, expires: now() + CATALOG_TTL_MS, models };
         return models;
       })
@@ -348,6 +355,38 @@ export function createAiProxy(options: AiProxyOptions) {
     const live = await openRouterCatalog(key);
     if (!live) throw new ProxyError(503, 'catalog_unavailable', 'โหลดรายการโมเดลจาก OpenRouter ไม่สำเร็จ');
     return live.get(id);
+  }
+
+  /**
+   * The model that answers a request without pictures: the administrator's routing over the asked model. The Workspace
+   * model replaces the default chat model only; a model asked for on purpose (the document model for official
+   * documents) is kept.
+   */
+  async function textModel(config: AiGatewayConfig, asked: AiModel, who: Who, key: string | undefined) {
+    const routing = await readRouting();
+    if (asked.id === 'step-long' && routing.documentModel) {
+      const picked = await resolveRoutingModel(config, routing.documentModel, key);
+      if (picked && openTo(picked, who.email)) return standIn(config, picked, asked);
+    }
+    const selected = who.cloud && asked === defaultModel(config) ? routing.chatModel : null;
+    if (!selected) return asked;
+    const picked = await resolveRoutingModel(config, selected, key);
+    if (selected.includes('/') && !picked)
+      throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
+    // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
+    return picked && openTo(picked, who.email) ? standIn(config, picked, asked) : asked;
+  }
+
+  /** The thinking levels a Workspace may offer for this model now; none when unknown, so the web shows no choice. */
+  async function thinkingLevels(config: AiGatewayConfig, asked: AiModel, who: Who) {
+    const key = await keyOf().catch(() => undefined);
+    const model = await textModel(config, asked, who, key).catch(() => undefined);
+    if (!model || model.endpoint) return undefined;
+    await openRouterCatalog(key);
+    const levels = reasoningOf.get(model.upstream);
+    return levels?.efforts.length
+      ? { supported_efforts: levels.efforts, ...(levels.default ? { default_effort: levels.default } : {}) }
+      : undefined;
   }
 
   async function cloudSettings(config: AiGatewayConfig) {
@@ -415,6 +454,12 @@ export function createAiProxy(options: AiProxyOptions) {
       delete body.reasoning;
       if (model.endpoint.reasoningEffort) body.reasoning_effort = model.endpoint.reasoningEffort;
       return body;
+    }
+    const levels = reasoningOf.get(model.upstream);
+    if (levels && body.reasoning !== undefined) {
+      const reasoning = reasoningFor(body.reasoning, levels);
+      if (reasoning === undefined) delete body.reasoning;
+      else body.reasoning = reasoning;
     }
     body.usage = { include: true };
     // Zero Data Retention and no training on our prompts, on every request, whatever the account settings are.
@@ -564,23 +609,9 @@ export function createAiProxy(options: AiProxyOptions) {
       if (picked && openTo(picked, who.email)) imageModel = standIn(config, picked, asked);
     }
     if (!imageModel && hasAttachment) imageModel = readerFor(config, asked);
-    const attachmentRoute = Boolean(imageModel);
-    let documentOverride: AiModel | undefined;
-    if (!attachmentRoute && asked.id === 'step-long' && routing.documentModel) {
-      const picked = await resolveRoutingModel(config, routing.documentModel, key);
-      if (picked && openTo(picked, who.email)) documentOverride = standIn(config, picked, asked);
-    }
-    // The admin's Workspace model replaces the default chat model only; a model asked for on purpose (the document
-    // model for official documents) is kept.
-    const selected =
-      who.cloud && !attachmentRoute && asked === defaultModel(config) ? routing.chatModel : null;
-    const pickedForChat = selected ? await resolveRoutingModel(config, selected, key) : undefined;
-    // A trial model an administrator picked for the Workspace still reaches only the people it is open to.
-    const modelForChat =
-      pickedForChat && openTo(pickedForChat, who.email) ? standIn(config, pickedForChat, asked) : undefined;
-    if (selected?.includes('/') && !pickedForChat)
-      throw new ProxyError(400, 'model_not_allowed', 'โมเดล Cloud Workspace นี้ไม่มีใน OpenRouter แล้ว');
-    const first = imageModel ?? documentOverride ?? modelForChat ?? asked;
+    // The levels each model takes are needed only when one was asked for, and one read of them is enough.
+    if (input.reasoning !== undefined && !reasoningOf.size) await openRouterCatalog(key);
+    const first = imageModel ?? (await textModel(config, asked, who, key));
     const kind = { feature: chatFeature(asked.id, hasAttachment), toolStep: continuesTool(input.messages) };
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
@@ -1094,6 +1125,14 @@ export function createAiProxy(options: AiProxyOptions) {
         const config = await settings();
         const first = defaultModel(config);
         const models = [first, ...config.models.filter((m) => m !== first && openTo(m, who.email))];
+        // For the web's thinking-level choice. Desktop is not sent it: its own list has no such choice for these models.
+        const levels = who.cloud
+          ? new Map(
+              await Promise.all(
+                models.map(async (m) => [m.id, await thinkingLevels(config, m, who)] as const),
+              ),
+            )
+          : undefined;
         return send(res, 200, {
           object: 'list',
           // The answer limit, in OpenRouter's shape, so Desktop asks for it instead of its 8,192-token default.
@@ -1115,6 +1154,7 @@ export function createAiProxy(options: AiProxyOptions) {
               ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
               // Desktop and the web then send tool requests as native calls, several in one reply.
               ...(m.nativeTools ? { supports_tools: true, native_tool_calls: true } : {}),
+              ...(levels?.get(m.id) ? { reasoning: levels.get(m.id) } : {}),
             };
           }),
         });

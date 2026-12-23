@@ -79,7 +79,7 @@ const streamReply =
         JSON.stringify({ data: { total_cost: 0.0042, tokens_prompt: 900, tokens_completion: 12 } }),
       );
     }
-    if (!seen.body.stream) {
+    if (!seen.body?.stream) {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(
         JSON.stringify({
@@ -1191,6 +1191,81 @@ test("a catalog model standing in for a staff model answers up to that model's l
     // A model from the settings file keeps its own limit wherever it is used.
     await route('step-long');
     assert.deepEqual(await sent('step-chat', { max_tokens: 32_000 }), [long.upstream, 32_000]);
+  } finally {
+    await t.close();
+  }
+});
+
+test('the web is told the thinking levels of the model behind a STeP name, and a request keeps to them', async () => {
+  const row = (id: string, reasoning?: unknown) => ({
+    id,
+    name: id,
+    architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+    pricing: { prompt: '0.000001', completion: '0.000002' },
+    ...(reasoning === undefined ? {} : { reasoning }),
+  });
+  const [long, chat] = SETTINGS.models;
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models')
+        return res.end(
+          JSON.stringify({
+            data: [
+              row(chat.upstream, {
+                supported_efforts: ['high', 'medium', 'low', 'minimal'],
+                default_effort: 'medium',
+              }),
+              row(long.upstream),
+              row('synthetic/all', { supported_efforts: null, default_effort: 'high', mandatory: true }),
+              row('synthetic/two', { supported_efforts: ['max', 'high'] }),
+              row('synthetic/odd', { supported_efforts: 'high' }),
+            ],
+          }),
+        );
+      return streamReply()(seen, res);
+    },
+    { internalSecret: 'synthetic-cloud-runtime-token-secret' },
+  );
+  const runtime = t.internal!.sign(STAFF);
+  const levels = async (who: string) =>
+    Object.fromEntries(
+      (await (await t.call('/v1/models', who)).json()).data.map((m: any) => [m.id, m.reasoning]),
+    );
+  const sent = async (reasoning: unknown, model = 'step-chat') => {
+    const response = await t.call('/v1/chat/completions', runtime, ask(model, { reasoning }));
+    assert.equal(response.status, 200);
+    await response.text();
+    return t.upstream.seen.filter((s) => s.path === '/chat/completions').at(-1)!.body.reasoning;
+  };
+  const route = (chatModel: string) =>
+    writeFile(join(t.dir, 'ai-routing.json'), JSON.stringify({ chatModel }));
+  try {
+    // A request that arrives before anyone opened the choice still knows the levels.
+    assert.deepEqual(await sent({ effort: 'max' }), { effort: 'high' });
+    assert.deepEqual(await levels(runtime), {
+      'step-chat': { supported_efforts: ['low', 'medium', 'high'], default_effort: 'medium' },
+      'step-long': undefined,
+    });
+    assert.deepEqual(await levels('staff'), { 'step-chat': undefined, 'step-long': undefined }, 'Desktop');
+    assert.deepEqual(await sent({ effort: 'low' }), { effort: 'low' });
+    assert.equal(
+      await sent({ effort: 'high' }, 'step-long'),
+      undefined,
+      'a model without levels is not asked',
+    );
+    await route('synthetic/all');
+    assert.deepEqual((await levels(runtime))['step-chat'], {
+      supported_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      default_effort: 'high',
+    });
+    assert.deepEqual(await sent({ effort: 'max' }), { effort: 'max' });
+    assert.deepEqual(await sent({ enabled: false }), { effort: 'low' }, 'it refuses to stop thinking');
+    await route('synthetic/two');
+    assert.deepEqual(await sent({ effort: 'xhigh' }), { effort: 'high' });
+    assert.deepEqual(await sent({ effort: 'low' }), { effort: 'high' });
+    assert.deepEqual(await sent({ enabled: false }), { enabled: false });
+    await route('synthetic/odd');
+    assert.equal((await levels(runtime))['step-chat'], undefined);
   } finally {
     await t.close();
   }

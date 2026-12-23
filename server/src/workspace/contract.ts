@@ -143,8 +143,8 @@ export const OrgSkillChanges = z.object({
   ),
 });
 export type OrgSkillChanges = z.infer<typeof OrgSkillChanges>;
-/** How hard the AI thinks, as the employee picks it; unset = the model's own default. */
-export const RunEffort = z.enum(['low', 'high']);
+/** How hard the AI thinks, as the employee picks it from the levels the model takes; unset = the model's default. */
+export const RunEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type RunEffort = z.infer<typeof RunEffort>;
 export const AskInput = z.object({
   text: z.string().trim().min(1).max(20_000),
