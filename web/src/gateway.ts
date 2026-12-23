@@ -1227,6 +1227,28 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/asr');
           case 'cloud.adminAsr.save':
             return request('PUT', '/api/admin/asr', { model: input.model ?? null });
+          case 'cloud.adminAnnouncement':
+            return request('GET', '/api/admin/announcement');
+          case 'cloud.adminAnnouncement.save':
+            return request('PUT', '/api/admin/announcement', {
+              headline: String(input.headline ?? ''),
+              text: String(input.text ?? ''),
+              image: typeof input.image === 'string' && input.image ? input.image : null,
+              from: String(input.from ?? ''),
+              until: String(input.until ?? ''),
+            });
+          case 'cloud.adminAnnouncement.image': {
+            if (!(input.file instanceof Blob)) throw new ApiError('INVALID_INPUT');
+            const response = await gatewayFetch(
+              'PUT',
+              '/api/admin/announcement/image',
+              { file: input.file },
+              60_000,
+            );
+            return response.json();
+          }
+          case 'cloud.adminAnnouncement.remove':
+            return request('DELETE', '/api/admin/announcement');
           case 'cloud.adminQuota.set':
             return request('PUT', '/api/admin/quotas', {
               email: input.email,
@@ -1361,6 +1383,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/onboarding/setup');
           case 'onboarding.setup.seen':
             return request('PUT', '/api/onboarding/setup', { setup: input.setup });
+          case 'announcement.state':
+            return request('GET', '/api/announcement');
+          case 'announcement.dismiss':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', '/api/announcement/dismiss', { id: input.id });
+          case 'announcement.image': {
+            if (!/^[a-f0-9]{32}$/.test(String(input.image))) throw new ApiError('NOT_FOUND');
+            return (await gatewayFetch('GET', `/api/announcement/image/${input.image}`)).blob();
+          }
           case 'greeting.state':
             return request('GET', '/api/greeting');
           case 'greeting.consent':

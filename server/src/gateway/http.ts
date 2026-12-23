@@ -28,7 +28,7 @@ import {
 import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '../google-reads.ts';
 import { formatGoogleWriteConfirmation } from '../google-tool.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
-import type { AdminPolicyStore } from './admin-policy.ts';
+import { ANNOUNCEMENT_IMAGE_MAX, AnnouncementInput, type AdminPolicyStore } from './admin-policy.ts';
 import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
@@ -43,7 +43,7 @@ import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/ha
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
 import { chosenTeams, runPreferences, type ChosenTeam, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
-import { SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
+import { DismissAnnouncement, SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import { OrgCalendarInput, type OrgCalendar } from './org-calendar.ts';
 import type { SkillLibrary } from './skills.ts';
@@ -966,6 +966,13 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     };
   };
 
+  /** The announcement as the admin page shows it: what is saved, and today's Bangkok day to tell if it shows now. */
+  const announcementAdmin = () => ({
+    editable: Boolean(adminPolicy),
+    today: bangkokDay(now()),
+    announcement: adminPolicy?.readSync().announcement ?? null,
+  });
+
   const openRouterAdmin = async ({ who, req }: Context) => {
     adminOnly(who);
     const ai = options.organizationAi;
@@ -1391,6 +1398,52 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         await adminPolicy.setAsrModel(model, who.email);
         audit({ actor: who.userId, action: 'admin.asr.model', outcome: 'saved' });
         return asrAdmin();
+      },
+    ],
+    // The staff announcement: one line on every start page between two Bangkok days.
+    [
+      'GET',
+      /^\/api\/admin\/announcement$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return announcementAdmin();
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/announcement$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        const input = parseBody(AnnouncementInput, await readJson(req));
+        // A picture must be uploaded first (below); naming one that is not there is refused.
+        if (input.image && !(await adminPolicy.announcementImage(input.image)))
+          throw new GatewayError('INVALID_INPUT');
+        await adminPolicy.setAnnouncement(input, who.email);
+        audit({ actor: who.userId, action: 'admin.announcement', outcome: 'saved' });
+        return announcementAdmin();
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/announcement\/image$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        const image = await adminPolicy.saveAnnouncementImage(await readBytes(req, ANNOUNCEMENT_IMAGE_MAX));
+        if (!image) throw new GatewayError('INVALID_INPUT');
+        return { image };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/announcement$/,
+      async ({ who }) => {
+        adminOnly(who);
+        if (!adminPolicy) throw new GatewayError('NOT_FOUND');
+        await adminPolicy.setAnnouncement(null, who.email);
+        audit({ actor: who.userId, action: 'admin.announcement', outcome: 'removed' });
+        return announcementAdmin();
       },
     ],
     [
@@ -2844,6 +2897,48 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ req, who }) => {
         if (!onboarding) throw new GatewayError('NOT_FOUND');
         return onboarding.seeSetup(who.userId, parseBody(SeenSetup, await readJson(req)).setup);
+      },
+    ],
+    // announcement: null when there is none today or this person closed it.
+    [
+      'GET',
+      /^\/api\/announcement$/,
+      async ({ who }) => {
+        const active = adminPolicy?.activeAnnouncement(bangkokDay(now()));
+        if (!active || (await onboarding?.dismissedAnnouncement(who.userId)) === active.id)
+          return { announcement: null };
+        const { id, headline, text, image } = active;
+        return { announcement: { id, headline, text, image } };
+      },
+    ],
+    // Only the saved announcement's picture, for anyone signed in (the admin page previews one not showing yet).
+    [
+      'GET',
+      /^\/api\/announcement\/image\/([a-f0-9]{32})$/,
+      async ({ params, res }) => {
+        const image =
+          adminPolicy?.readSync().announcement?.image === params[0]
+            ? await adminPolicy.announcementImage(params[0])
+            : null;
+        if (!image) throw new GatewayError('NOT_FOUND');
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'private, max-age=86400, immutable',
+          'Content-Length': String(image.length),
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(image);
+        return undefined;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/announcement\/dismiss$/,
+      async ({ req, who }) => {
+        if (!onboarding) throw new GatewayError('NOT_FOUND');
+        const { id } = parseBody(DismissAnnouncement, await readJson(req));
+        await onboarding.dismissAnnouncement(who.userId, id);
+        return { announcement: null };
       },
     ],
     // headline: null keeps the fixed "เริ่มจากเรื่องไหนดี"; ask: true shows the one-line question under it.

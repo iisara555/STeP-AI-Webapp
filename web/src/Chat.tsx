@@ -114,6 +114,7 @@ import { prepareDraftImage } from './draft-images.ts';
 import { History, MessageCircle, NotebookPen } from 'lucide-react';
 import './mobile-notes.css';
 import { cloudMode, pageAvailable } from './gateway.ts';
+import { AnnouncementCard } from './announcement-card.tsx';
 import { StartHeadline } from './start-headline.tsx';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
@@ -2114,6 +2115,7 @@ export function Chat({
             {home && (
               <HomeIntro compact={compact} assistant={homeAssistant}>
                 <div className="welcome">
+                  <AnnouncementCard host={host} enabled={cloud && !host.demo} />
                   <p className="welcome-greeting">{greeting}</p>
                   {personaCue && <p className="small muted">{personaCue}</p>}
                   <StartHeadline host={host} enabled={cloud && !host.demo} typing={Boolean(text.trim())} />
