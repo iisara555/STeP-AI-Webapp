@@ -24,6 +24,7 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
   Copy,
   Download,
   FileAudio,
@@ -105,7 +106,6 @@ import {
 import { markdownDocument } from '../../harness/desktop/src/draft.ts';
 import type { PreparedWork } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { useStaffGuide } from './staff-guide.tsx';
-import { LiveMascotStage } from './pure-mascot.tsx';
 import { HomeIntro, WaitingTasks, type HomeAssistant } from './home-intro.tsx';
 import { draftDirty, type DraftBook } from './drafts.ts';
 import { extractStepFileImageMatches, isImageFileName, resolveWorkspaceImagePath } from './chat-images.ts';
@@ -2750,7 +2750,7 @@ export function Chat({
                       title="ถามวิธีใช้"
                       onClick={() => guide.open()}
                     >
-                      <LiveMascotStage width={34} height={25} activity={homeAssistant?.activity} />
+                      <CircleHelp size={21} />
                     </button>
                   )}
                 </div>

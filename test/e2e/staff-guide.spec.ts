@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-/** Opens the staff guide: beside เปิดร่าง on wide screens; phones keep only the mascot button (no header button). */
+/** Opens the staff guide: beside เปิดร่าง on wide screens; phones keep only the ? button in the bar (no header button). */
 async function openGuideInTask(page: Page, isMobile: boolean) {
   const inHeader = page.locator('.topbar').getByRole('button', { name: 'ถามวิธีใช้', exact: true });
   await expect(inHeader).toHaveCount(isMobile ? 0 : 1);

@@ -307,7 +307,7 @@ export function AssistantShortcut({
       title={count > 0 ? `ผู้ช่วยของฉัน (${count})` : 'ผู้ช่วยของฉัน'}
       onClick={onOpen}
     >
-      <LiveMascotStage width={32} height={23} activity={activity} />
+      <LiveMascotStage width={28} height={28} activity={activity} />
       <span>ผู้ช่วยของฉัน</span>
       {count > 0 && <small className="assistant-count-pill">{count > 99 ? '99+' : count}</small>}
     </button>
@@ -338,7 +338,7 @@ export function AssistantHomeStrip({
         }
       >
         <span className="mobile-tab-symbol">
-          <LiveMascotStage width={32} height={25} activity={activity} />
+          <LiveMascotStage width={28} height={28} activity={activity} />
           {count > 0 && <small>{count > 99 ? '99+' : count}</small>}
         </span>
         <span>ผู้ช่วย</span>

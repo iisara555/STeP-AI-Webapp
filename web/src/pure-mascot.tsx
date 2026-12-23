@@ -2,6 +2,11 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 
 export type MascotActivity = 'idle' | 'greeting' | 'thinking' | 'working' | 'success' | 'sleep' | 'alert';
 
+/** Below this height the mascot is an icon: shorter ears, bigger eyes, no shadow, and it only moves to say something. */
+export const COMPACT_MASCOT = 40;
+// At icon size a resting mascot holds still; a looping idle beside the task list reads as noise.
+const rests = (mood: MascotActivity) => mood === 'idle' || mood === 'sleep';
+
 const neutral = { x: 0, y: 0, r: 0, sx: 1, sy: 1, l: 0, e: 0, gx: 0, gy: 0, ex: 1, ey: 1, er: 0, h: 0, c: 0 };
 type Pose = typeof neutral;
 const keys = Object.keys(neutral) as (keyof Pose)[];
@@ -101,6 +106,34 @@ function targetPose(mood: MascotActivity, t: number, px: number, py: number, red
   return p;
 }
 
+// Full size: long ears that frame the face. Icon size: the same ears folded shorter, so the face fills the square.
+const EARS = {
+  full: [
+    'M123 48 C85 38 60 65 32 102 C9 132 3 153 20 167 C39 183 64 167 79 141 L109 82Z',
+    'M137 48 C175 38 200 65 228 102 C251 132 257 153 240 167 C221 183 196 167 181 141 L151 82Z',
+  ],
+  compact: [
+    'M121 50 C90 40 66 60 48 92 C32 120 28 142 40 152 C54 162 72 150 84 128 L108 84Z',
+    'M139 50 C170 40 194 60 212 92 C228 120 232 142 220 152 C206 162 188 150 176 128 L152 84Z',
+  ],
+};
+
+/** Bigger at icon size, and without the small glint that would be less than a pixel. */
+function Eye({ compact }: { compact: boolean }) {
+  return compact ? (
+    <>
+      <ellipse rx="16" ry="24" className="mascot-ink" fill="#231f20" />
+      <circle cx="-5" cy="-9" r="5.5" fill="#fff" />
+    </>
+  ) : (
+    <>
+      <ellipse rx="13.5" ry="21" className="mascot-ink" fill="#231f20" />
+      <circle cx="-4.4" cy="-8" r="4.5" fill="#fff" />
+      <circle cx="4.5" cy="6" r="1.7" fill="#fff" />
+    </>
+  );
+}
+
 /** One SVG, updated without a React render on every frame. */
 export function LiveMascotStage({
   width,
@@ -111,6 +144,7 @@ export function LiveMascotStage({
   height: number;
   activity?: MascotActivity;
 }) {
+  const compact = height < COMPACT_MASCOT;
   const stageRef = useRef<HTMLSpanElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const activityRef = useRef(activity);
@@ -189,6 +223,8 @@ export function LiveMascotStage({
       }
       const t = Math.max(0, (now - changed) / 1000);
       const p = targetPose(mood, t, px, py, false);
+      // A small mascot keeps its hop and ear wave inside the row it sits in.
+      if (compact) p.y *= 0.3;
       p.ey *= 1 - 0.97 * bump(((now - blinkStart) / 1000) % 3.7, 2.35, 0.105);
       const k = 1 - Math.exp(-Math.max(0, Math.min(50, now - previous)) / 72);
       previous = now;
@@ -200,7 +236,7 @@ export function LiveMascotStage({
       cancelAnimationFrame(frame);
       frame = 0;
       if (document.hidden || !visible) return;
-      if (media.matches) {
+      if (media.matches || (compact && rests(activityRef.current))) {
         mood = activityRef.current;
         Object.assign(q, targetPose(mood, 0, 0, 0, true));
         draw(0, true);
@@ -209,9 +245,10 @@ export function LiveMascotStage({
         frame = requestAnimationFrame(animate);
       }
     };
-    // A reduced-motion state change must update the pose without starting an animation.
+    // A reduced-motion state change must update the pose without starting an animation; an icon-size
+    // mascot also starts or stops its loop here when it wakes up or comes back to rest.
     const moodObserver = new MutationObserver(() => {
-      if (media.matches) sync();
+      if (media.matches || compact) sync();
     });
     moodObserver.observe(stage, { attributes: true, attributeFilter: ['data-mood'] });
     const observer =
@@ -223,7 +260,7 @@ export function LiveMascotStage({
           });
     observer?.observe(stage);
     const pointer = (event: PointerEvent) => {
-      if (!visible || document.hidden || media.matches || event.pointerType === 'touch') return;
+      if (compact || !visible || document.hidden || media.matches || event.pointerType === 'touch') return;
       const r = stage.getBoundingClientRect();
       px = clamp((event.clientX - r.left - r.width / 2) / 12, 13);
       py = clamp((event.clientY - r.top - r.height / 2) / 12, 9);
@@ -246,44 +283,46 @@ export function LiveMascotStage({
       document.removeEventListener('visibilitychange', sync);
       media.removeEventListener('change', sync);
     };
-  }, []);
+  }, [compact]);
 
   return (
     <span
       ref={stageRef}
       className="assistant-mascot-stage"
       data-mood={activity}
+      data-size={compact ? 'compact' : undefined}
       style={{ width, height }}
       aria-hidden="true"
     >
-      <svg ref={svgRef} className="assistant-mascot-rig" viewBox="0 26 260 210" focusable="false">
+      <svg
+        ref={svgRef}
+        className="assistant-mascot-rig"
+        viewBox={compact ? '28 30 204 192' : '0 26 260 210'}
+        focusable="false"
+      >
         <ellipse data-part="shadow" cx="130" cy="223" rx="86" ry="6" fill="#000" opacity="0.13" />
         <g data-part="jump">
           <g data-part="body">
-            <g fill="#FFC600">
+            <g className="mascot-body" fill="#ffc709">
               <g data-part="left-ear">
-                <path d="M123 48 C85 38 60 65 32 102 C9 132 3 153 20 167 C39 183 64 167 79 141 L109 82Z" />
+                <path d={compact ? EARS.compact[0] : EARS.full[0]} />
               </g>
               <g data-part="right-ear">
-                <path d="M137 48 C175 38 200 65 228 102 C251 132 257 153 240 167 C221 183 196 167 181 141 L151 82Z" />
+                <path d={compact ? EARS.compact[1] : EARS.full[1]} />
               </g>
               <path d="M130 43 C87 43 53 77 57 132 L58 153 C58 174 67 185 80 192 C83 215 114 219 123 196 L137 196 C146 219 177 215 180 192 C193 185 202 174 202 153 L203 132 C207 77 173 43 130 43Z" />
             </g>
             <g data-part="face">
               <g data-part="left-eye" transform="translate(102 119)">
-                <ellipse rx="13.5" ry="21" fill="#202020" />
-                <circle cx="-4.4" cy="-8" r="4.5" fill="#fff" />
-                <circle cx="4.5" cy="6" r="1.7" fill="#fff" />
+                <Eye compact={compact} />
               </g>
               <g data-part="right-eye" transform="translate(158 119)">
-                <ellipse rx="13.5" ry="21" fill="#202020" />
-                <circle cx="-4.4" cy="-8" r="4.5" fill="#fff" />
-                <circle cx="4.5" cy="6" r="1.7" fill="#fff" />
+                <Eye compact={compact} />
               </g>
               <g
                 data-part="happy"
                 opacity="0"
-                stroke="#202020"
+                stroke="#231f20"
                 strokeWidth="8"
                 fill="none"
                 strokeLinecap="round"
@@ -293,7 +332,7 @@ export function LiveMascotStage({
               <g
                 data-part="closed"
                 opacity="0"
-                stroke="#202020"
+                stroke="#231f20"
                 strokeWidth="7"
                 fill="none"
                 strokeLinecap="round"
