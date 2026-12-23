@@ -144,15 +144,6 @@
   text-align: center;
   margin: 0;
 }
-.mobile-welcome .announcement-card {
-  margin: 0 auto var(--space-4);
-}
-@media (pointer: coarse) {
-  .announcement-close {
-    width: 36px;
-    height: 36px;
-  }
-}
 .mobile-welcome .start-headline-ask {
   justify-content: center;
 }

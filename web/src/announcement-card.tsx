@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Host } from './host.ts';
 import { X } from './icons.tsx';
 
@@ -35,49 +35,37 @@ export function useAnnouncementPicture(host: Host, image: string | null | undefi
   return src;
 }
 
-/** The card itself: a 4:3 picture, the headline and one short line. Shared by the start page and the admin preview. */
+/** The card's content: a 16:9 picture, the headline and one short line. Shared by the popup and the admin preview. */
 export function AnnouncementCardView({
   headline,
   text,
   picture,
-  onClose,
 }: {
   headline: string;
   text: string;
   picture: string | null;
-  onClose?: () => void;
 }) {
   return (
-    <section className={'announcement-card' + (picture ? ' has-picture' : '')} aria-label="ประกาศ">
+    <div className={'announcement-card' + (picture ? ' has-picture' : '')}>
       {picture && <img src={picture} alt="" />}
       <div className="announcement-body">
         <p className="announcement-headline">{headline}</p>
         {text && <p className="announcement-text">{text}</p>}
       </div>
-      {onClose && (
-        <button
-          type="button"
-          className="announcement-close"
-          aria-label="ปิดประกาศ"
-          title="ปิดประกาศ"
-          onClick={onClose}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      )}
-    </section>
+    </div>
   );
 }
 
 /**
- * The administrator's announcement on the start page (for example "สัปดาห์นี้ลองโมเดลใหม่ได้เต็มที่").
- * The Gateway sends it only between its start and end days and only to people who have not closed it,
- * so closing it here also hides it on the person's other devices.
+ * The administrator's announcement as a popup when the web opens (for example "สัปดาห์นี้ลองโมเดลใหม่ได้เต็มที่").
+ * The Gateway sends it only between its start and end days and only to people who have not closed it, so it shows
+ * once per announcement: closing it here also keeps it closed on the person's other devices. `held` keeps it back
+ * while the first-time setup or tour is on screen.
  */
-export function AnnouncementCard({ host, enabled }: { host: Host; enabled: boolean }) {
+export function AnnouncementPopup({ host, held }: { host: Host; held: boolean }) {
   const [shown, setShown] = useState<Announcement | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (!enabled) return;
     let alive = true;
     host
       .call<{ announcement: Announcement | null }>('announcement.state', {})
@@ -88,28 +76,59 @@ export function AnnouncementCard({ host, enabled }: { host: Host; enabled: boole
     return () => {
       alive = false;
     };
-  }, [host, enabled]);
+  }, [host]);
   const picture = useAnnouncementPicture(host, shown?.image);
-  // With a picture, wait for it so the card does not jump in two steps; one that cannot load is left out.
-  if (!shown || picture === undefined) return null;
+  // With a picture, wait for it so the popup opens whole; one that cannot load is left out.
+  const ready = Boolean(shown) && picture !== undefined && !held;
+  useEffect(() => {
+    const node = dialog.current;
+    if (!ready || !node) return;
+    node.showModal();
+    return () => node.close();
+  }, [ready]);
+  if (!shown || !ready) return null;
+  const close = () => {
+    setShown(null);
+    // Closing is best-effort: if the server misses it, the popup comes back on the next visit.
+    void host.call('announcement.dismiss', { id: shown.id }).catch(() => undefined);
+  };
   return (
-    <AnnouncementCardView
-      headline={shown.headline}
-      text={shown.text}
-      picture={picture}
-      onClose={() => {
-        setShown(null);
-        // Closing is best-effort: if the server misses it, the card comes back on the next visit.
-        void host.call('announcement.dismiss', { id: shown.id }).catch(() => undefined);
+    <dialog
+      ref={dialog}
+      className="announcement-popup"
+      aria-label="ประกาศ"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
       }}
-    />
+      onClick={(event) => {
+        // A press on the dimmed backdrop (the dialog element itself) closes it too.
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <AnnouncementCardView headline={shown.headline} text={shown.text} picture={picture ?? null} />
+      <footer>
+        <button type="button" className="primary" onClick={close} autoFocus>
+          รับทราบ
+        </button>
+      </footer>
+      <button
+        type="button"
+        className="announcement-close"
+        aria-label="ปิดประกาศ"
+        title="ปิดประกาศ"
+        onClick={close}
+      >
+        <X size={14} aria-hidden="true" />
+      </button>
+    </dialog>
   );
 }
 
-const WIDTH = 1200;
+const WIDTH = 1600;
 const HEIGHT = 900;
 
-/** The picture cropped from its centre to 4:3 landscape and saved as a 1200×900 JPEG (the Gateway keeps only these). */
+/** The picture cropped from its centre to 16:9 landscape and saved as a 1600×900 JPEG (the Gateway keeps only these). */
 export async function toAnnouncementPicture(file: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const canvas = document.createElement('canvas');

@@ -41,7 +41,7 @@ export const AnnouncementImageId = z.string().regex(/^[a-f0-9]{32}$/);
 
 /**
  * Body of PUT /api/admin/announcement: a card on every staff start page from `from` to `until` (Bangkok calendar
- * days, both included): a 4:3 picture, a headline and a short line under it. Line breaks and runs of spaces become
+ * days, both included): a 16:9 picture, a headline and a short line under it. Line breaks and runs of spaces become
  * one space, so the card stays short.
  */
 export const AnnouncementInput = z
@@ -86,7 +86,7 @@ export const AdminPolicySchema = z.object({
 export type AdminPolicy = z.infer<typeof AdminPolicySchema>;
 export type UserQuotaOverrideInput = z.infer<typeof UserQuotaOverride>;
 
-/** The web crops and re-encodes every announcement picture to a 4:3 JPEG, so the Gateway keeps only JPEGs. */
+/** The web crops and re-encodes every announcement picture to a 16:9 JPEG, so the Gateway keeps only JPEGs. */
 export const ANNOUNCEMENT_IMAGE_MAX = 1_000_000;
 const isJpeg = (bytes: Uint8Array) =>
   bytes.length > 4 &&

@@ -1,8 +1,10 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 
-// The administrator's announcement card on every staff start page (a 4:3 picture, a headline, a short line).
-// The announcement is one for the whole test Gateway, so one test on the desktop project sets it, checks it on a
-// computer and a phone, and removes it again before other specs look at the start page.
+// The administrator's announcement, a popup for every staff member when the web opens (a 16:9 picture, a headline,
+// a short line). The announcement is one for the whole test Gateway and a popup would cover other specs' pages, so
+// the test saves it to start tomorrow (nobody sees it yet), shows staff pages that saved card through a routed
+// GET /api/announcement (the day window and per-person closing are checked in server/test/announcement.test.ts),
+// and removes it at the end.
 const APP = 'http://127.0.0.1:5175';
 const GATEWAY = 'http://127.0.0.1:8799';
 const SHOTS = process.env.STEP_SHOTS_DIR;
@@ -29,7 +31,7 @@ async function signIn(page: Page, subject: string, theme: 'light' | 'dark' = 'li
     ).toBe(true);
 }
 
-/** A synthetic wide picture (6:4, so the 4:3 crop shows), drawn in the page: no real photo in the repository. */
+/** A synthetic wide picture (3:2, so the 16:9 crop shows), drawn in the page: no real photo in the repository. */
 async function syntheticPicture(page: Page) {
   const dataUrl = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -71,7 +73,7 @@ async function staffPage(browser: Browser, name: string, mobile: boolean, theme:
   return page;
 }
 
-test('an administrator posts an announcement card; staff see it on the start page and can close it', async ({
+test('an administrator posts an announcement; staff see it as a popup once and can close it', async ({
   page,
   browser,
   isMobile,
@@ -86,6 +88,8 @@ test('an administrator posts an announcement card; staff see it on the start pag
     await expect(editor.getByRole('heading', { name: 'ประกาศถึงพนักงาน' })).toBeVisible();
     await editor.getByLabel('หัวข้อประกาศ').fill(HEADLINE);
     await editor.getByLabel('ข้อความสั้น').fill(TEXT);
+    const tomorrow = new Date(Date.now() + 31 * 3_600_000).toISOString().slice(0, 10);
+    await editor.locator('input[type=date]').first().fill(tomorrow);
     await editor.locator('input[type=file]').setInputFiles({
       name: 'promo.png',
       mimeType: 'image/png',
@@ -93,15 +97,19 @@ test('an administrator posts an announcement card; staff see it on the start pag
     });
     const preview = editor.locator('.announcement-card');
     await expect(preview.locator('img')).toBeVisible();
-    // The picture is cropped to 4:3 before it is sent.
+    // The picture is cropped to 16:9 before it is sent.
     const ratio = await preview
       .locator('img')
       .evaluate((img: HTMLImageElement) => img.naturalWidth / img.naturalHeight);
-    expect(ratio).toBeCloseTo(4 / 3, 2);
+    expect(ratio).toBeCloseTo(16 / 9, 2);
     await editor.getByRole('button', { name: 'บันทึก', exact: true }).click();
     await expect(editor.getByRole('status')).toHaveText('บันทึกแล้ว');
-    await expect(editor.locator('.announcement-state')).toContainText('แสดงอยู่ ถึง');
+    await expect(editor.locator('.announcement-state')).toContainText('เริ่มแสดง');
     if (SHOTS) await editor.screenshot({ path: `${SHOTS}/admin-editor.png` });
+    const saved = (await (await page.request.get(`${GATEWAY}/api/admin/announcement`, { headers })).json())
+      .announcement as { id: string; headline: string; text: string; image: string };
+    expect(saved.headline).toBe(HEADLINE);
+    expect(saved.image).toMatch(/^[a-f0-9]{32}$/);
 
     for (const [name, mobile, theme] of [
       ['desktop', false, 'light'],
@@ -110,21 +118,27 @@ test('an administrator posts an announcement card; staff see it on the start pag
       ['phone-dark', true, 'dark'],
     ] as const) {
       const staff = await staffPage(browser, name, mobile, theme);
+      // The saved card as the Gateway sends it once its first day comes.
+      await staff.route(`${GATEWAY}/api/announcement`, (route) =>
+        route.fulfill({
+          json: {
+            announcement: { id: saved.id, headline: saved.headline, text: saved.text, image: saved.image },
+          },
+        }),
+      );
       await staff.goto(APP + '/');
-      const card = staff.getByRole('region', { name: 'ประกาศ' });
-      await expect(card).toContainText(HEADLINE);
-      await expect(card).toContainText(TEXT);
-      await expect(card.locator('img')).toBeVisible();
-      await shot(staff, `start-${name}`);
-      if (name === 'desktop') {
-        await card.getByRole('button', { name: 'ปิดประกาศ' }).click();
-        await expect(card).toHaveCount(0);
-        // Closed stays closed for this person, on reload and on any other device.
-        await staff.reload();
-        await expect(staff.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
-        await staff.waitForTimeout(500);
-        await expect(card).toHaveCount(0);
-      }
+      const popup = staff.getByRole('dialog', { name: 'ประกาศ' });
+      await expect(popup).toContainText(HEADLINE);
+      await expect(popup).toContainText(TEXT);
+      await expect(popup.locator('img')).toBeVisible();
+      await shot(staff, `popup-${name}`);
+      const dismissed = staff.waitForRequest(
+        (r) => r.url() === `${GATEWAY}/api/announcement/dismiss` && r.method() === 'POST',
+      );
+      await popup.getByRole('button', { name: mobile ? 'ปิดประกาศ' : 'รับทราบ' }).click();
+      await expect(popup).toHaveCount(0);
+      expect((await dismissed).postDataJSON()).toEqual({ id: saved.id });
+      await expect(staff.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible();
       await staff.context().close();
     }
   } finally {

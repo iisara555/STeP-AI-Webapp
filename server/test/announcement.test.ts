@@ -1,4 +1,4 @@
-// The staff announcement (docs/announcement.md): the administrator saves one card (a 4:3 picture, a headline and a
+// The staff announcement (docs/announcement.md): the administrator saves one card (a 16:9 picture, a headline and a
 // short line) with a first and last Bangkok day; every signed-in person sees it on the start page in that window until
 // they close it, and a changed card shows again to people who closed the old one.
 import { test } from 'node:test';

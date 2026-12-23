@@ -867,7 +867,7 @@ function AnnouncementEditor({ host }: { host: Host }) {
               disabled={busy || !state.editable}
               onClick={() => file.current?.click()}
             >
-              {image ? 'เปลี่ยนรูป' : 'ใส่รูป 4:3'}
+              {image ? 'เปลี่ยนรูป' : 'ใส่รูป 16:9'}
             </button>
             {image && (
               <button
