@@ -254,6 +254,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
             <label className="push-pref-row">
               <input
                 type="checkbox"
+                role="switch"
                 checked={config.preferences.runComplete}
                 disabled={busy}
                 onChange={(e) => void togglePref('runComplete', e.currentTarget.checked)}
@@ -263,6 +264,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
             <label className="push-pref-row">
               <input
                 type="checkbox"
+                role="switch"
                 checked={config.preferences.approvalNeeded}
                 disabled={busy}
                 onChange={(e) => void togglePref('approvalNeeded', e.currentTarget.checked)}
@@ -272,6 +274,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
             <label className="push-pref-row">
               <input
                 type="checkbox"
+                role="switch"
                 checked={config.preferences.proactive}
                 disabled={busy}
                 onChange={(e) => void togglePref('proactive', e.currentTarget.checked)}

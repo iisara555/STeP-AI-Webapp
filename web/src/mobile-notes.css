@@ -448,7 +448,6 @@
 .notes-inner input[type='checkbox'] {
   width: 20px;
   height: 20px;
-  accent-color: var(--accent);
 }
 .notes-inner .note-task input {
   appearance: none;
@@ -461,8 +460,8 @@
   cursor: pointer;
 }
 .notes-inner .note-task input:checked {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--text);
+  border-color: var(--text);
 }
 .notes-inner .note-task input:checked::before {
   content: '';
@@ -472,7 +471,7 @@
   width: 5px;
   height: 10px;
   box-sizing: content-box;
-  border: solid var(--on-accent);
+  border: solid var(--paper);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }

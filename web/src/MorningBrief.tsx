@@ -291,6 +291,7 @@ export function MorningBriefSettings({ host, onError }: { host: Host; onError: (
         <label className="morning-brief-toggle">
           <input
             type="checkbox"
+            role="switch"
             checked={state.enabled}
             onChange={(e) => save({ enabled: e.target.checked })}
           />

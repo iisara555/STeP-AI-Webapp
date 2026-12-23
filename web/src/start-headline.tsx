@@ -82,6 +82,7 @@ export function StartHeadlineSwitch({ host, onError }: { host: Host; onError: (e
     <label className="checkbox-row">
       <input
         type="checkbox"
+        role="switch"
         checked={state.on === true}
         onChange={async (e) => {
           const on = e.target.checked,

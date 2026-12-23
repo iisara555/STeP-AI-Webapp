@@ -480,6 +480,7 @@ function ScheduleEditor({
       <label className="checkbox-row">
         <input
           type="checkbox"
+          role="switch"
           checked={job.enabled}
           onChange={(e) => setJob({ ...job, enabled: e.target.checked })}
         />
