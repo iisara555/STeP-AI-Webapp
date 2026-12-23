@@ -1,8 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-const ARTIFACT_DIR =
-  process.env.STEP_AUDIT_SHOT_DIR ||
-  'C:/Users/Itsara/.gemini/antigravity/brain/cd2f8387-88b7-43c1-9c7d-ca4629253a69';
+const ARTIFACT_DIR = process.env.STEP_AUDIT_SHOT_DIR || 'test-results/audit-shots';
 
 test('Antigravity deep-dark zones render with distinct surfaces and mobile back/forward navigation works', async ({
   page,
