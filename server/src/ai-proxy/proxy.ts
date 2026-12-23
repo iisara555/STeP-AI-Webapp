@@ -609,9 +609,10 @@ export function createAiProxy(options: AiProxyOptions) {
       if (picked && openTo(picked, who.email)) imageModel = standIn(config, picked, asked);
     }
     if (!imageModel && hasAttachment) imageModel = readerFor(config, asked);
-    // The levels each model takes are needed only when one was asked for, and one read of them is enough.
-    if (input.reasoning !== undefined && !reasoningOf.size) await openRouterCatalog(key);
     const first = imageModel ?? (await textModel(config, asked, who, key));
+    // The levels each model takes are needed only when one was asked for, and one read of them is enough. A request for
+    // the organization's own server never reaches out to OpenRouter.
+    if (input.reasoning !== undefined && !first.endpoint && !reasoningOf.size) await openRouterCatalog(key);
     const kind = { feature: chatFeature(asked.id, hasAttachment), toolStep: continuesTool(input.messages) };
     const department = await admit(config, who);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
