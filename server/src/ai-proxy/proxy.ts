@@ -1359,7 +1359,13 @@ export function createAiProxy(options: AiProxyOptions) {
               // Desktop offers reading a picture or a scanned PDF only on a model listed with "image".
               ...(inputs ? { architecture: { input_modalities: inputs, output_modalities: ['text'] } } : {}),
               // Desktop and the web then send tool requests as native calls, several in one reply.
-              ...(m.nativeTools ? { supports_tools: true, native_tool_calls: true } : {}),
+              ...(m.nativeTools
+                ? {
+                    supports_tools: true,
+                    native_tool_calls: true,
+                    ...(m.nativeToolLoop ? { native_tool_loop: true } : {}),
+                  }
+                : {}),
               ...(levels?.get(m.id) ? { reasoning: levels.get(m.id) } : {}),
             };
           }),

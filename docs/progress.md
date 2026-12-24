@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-24 · สวิตช์ native tool loop รายโมเดล
+
+- **ที่มา:** เจ้าของขอให้วัดผล native tool loop ของ Harness (#557–#559 ซึ่ง merge ผ่าน Harness #560 ใน 0.6.72) แล้วเปิดใช้ ("วัดผลแล้วเปิด")
+- **ได้อะไร:** ai-gateway.json ตั้ง `nativeToolLoop` รายโมเดลได้ แล้ว `/v1/models` บอก `native_tool_loop: true` (เฉพาะคู่กับ `native_tool_calls`) ส่วน engine เว็บอ่าน `STEP_AI_NATIVE_TOOL_LOOP` (ต้องเป็นโมเดลที่อยู่ใน `STEP_AI_NATIVE_TOOLS` ด้วย) gateway ส่ง `role: "tool"`, `tool_calls`, `reasoning` และ `tool_choice` ต่อให้อยู่แล้ว เทสต์ใหม่ใน `server/test/ai-proxy.test.ts`
+- **สถานะ:** จะมีผลก็ต่อเมื่อ harness pin เป็น desktop-v0.6.72 ขึ้นไป ยังไม่ได้ตั้งค่าบน ik-node-01 รอผลวัด A/B บน step-chat และรอให้ deploy 0.6.72 เสร็จก่อน
+
 ## 2026-12-24 · AI บนเว็บรัน Python ในกล่องปิดได้
 
 - **ที่มา:** เทียบเครื่องมือกับ ChatGPT/Claude/Gemini แล้วเว็บยังขาดการรันโค้ดมากที่สุด เจ้าของสั่งทำข้อนี้ก่อน (คำนวณให้แม่น วิเคราะห์ Excel ใหญ่ และทำกราฟ)

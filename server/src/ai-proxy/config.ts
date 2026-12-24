@@ -101,6 +101,12 @@ const Model = z
      * web see it as the model's native_tool_calls; unset = tool requests stay text (step-tool fences).
      */
     nativeTools: z.boolean().optional(),
+    /**
+     * With nativeTools: staff apps also run the native tool loop on this model (STeP-AI-Harness native-tools.ts): one
+     * function per core tool and each result sent back as a role "tool" message, instead of one growing user message.
+     * Desktop and the web see it as native_tool_loop; unset = the single step_tool function as before.
+     */
+    nativeToolLoop: z.boolean().optional(),
   })
   .strict();
 
