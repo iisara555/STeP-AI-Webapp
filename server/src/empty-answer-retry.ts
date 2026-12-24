@@ -24,6 +24,7 @@ export function emptyAnswerRetryAdapter(
       for (let attempt = 0; ; attempt++) {
         let shown = 0;
         let emitted = false;
+        let ranTools = false;
         let observed: TokenCount = ZERO;
         const attemptContext: ProviderContext = {
           ...context,
@@ -40,6 +41,14 @@ export function emptyAnswerRetryAdapter(
                 context.discard!(removed);
               }
             : undefined,
+          ...(context.nativeToolCall
+            ? {
+                nativeToolCall: (call: { name: string; arguments: string }, signal: AbortSignal) => {
+                  ranTools = true;
+                  return context.nativeToolCall!(call, signal);
+                },
+              }
+            : {}),
           onUsage: (usage: TokenCount) => {
             observed = combineUsage(observed, usage, 'max');
             context.onUsage?.(combineUsage(spent, observed));
@@ -52,8 +61,10 @@ export function emptyAnswerRetryAdapter(
             error instanceof Error &&
             (error.message === EMPTY_ANSWER_CODE || error.message === LEGACY_EMPTY_CODE);
           // Older pins used STREAM_INCOMPLETE for empty responses too. Never retry a visible partial response,
-          // even if a discard hook exists or the adapter already discarded that text.
-          if (!empty || emitted || attempt >= retries || context.signal.aborted) throw error;
+          // even if a discard hook exists or the adapter already discarded that text. Nor one whose native tool loop
+          // already ran tools: asking the same prompt here would run them twice, while the engine's own retry of this
+          // code continues from their results.
+          if (!empty || emitted || ranTools || attempt >= retries || context.signal.aborted) throw error;
           spent = combineUsage(spent, observed);
           options.onRetry?.(attempt + 1);
         }

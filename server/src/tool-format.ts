@@ -144,6 +144,30 @@ export function normalizeWorkspaceToolRequest(request: ToolRequest): ToolRequest
   return next as ToolRequest;
 }
 
+/**
+ * The same aliases for a call of the native tool loop, which runs during the provider turn and never becomes text that
+ * normalizeToolTagReply could rewrite. Arguments that are not a JSON object stay as they came, for ToolLoop to answer.
+ */
+export function normalizeNativeToolCall(call: { name: string; arguments: string }): {
+  name: string;
+  arguments: string;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(call.arguments || '{}');
+  } catch {
+    return call;
+  }
+  if (!plainObject(parsed)) return call;
+  const generic = call.name === 'step_tool';
+  if (generic && typeof parsed.tool !== 'string') return call;
+  const request = (generic ? parsed : { ...parsed, tool: call.name }) as ToolRequest;
+  const next = normalizeWorkspaceToolRequest(request);
+  if (next === request) return call;
+  const { tool, ...fields } = next;
+  return { name: call.name, arguments: JSON.stringify(generic ? { tool, ...fields } : fields) };
+}
+
 const fence = (body: string) => `\n\`\`\`step-tool\n${body}\n\`\`\`\n`;
 
 function normalizeStepToolBody(rawBody: string): string | null {
@@ -365,6 +389,12 @@ export function normalizingToolAdapter(inner: ProviderAdapter): ProviderAdapter 
                 forwardedChars -= toDiscard;
                 if (toDiscard > 0) context.discard!(toDiscard);
               },
+            }
+          : {}),
+        ...(context.nativeToolCall
+          ? {
+              nativeToolCall: (call: { name: string; arguments: string }, signal: AbortSignal) =>
+                context.nativeToolCall!(normalizeNativeToolCall(call), signal),
             }
           : {}),
       };

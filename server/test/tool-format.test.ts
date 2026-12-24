@@ -306,3 +306,37 @@ test('normalizingToolAdapter + ToolLoop executes reference search past 16k chars
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('native tool loop calls get the same alias fixes as text requests before the tools run', async () => {
+  const got: { name: string; arguments: string }[] = [];
+  const wrapped = normalizingToolAdapter({
+    async run(_prompt, _conn, context) {
+      for (const call of [
+        {
+          name: 'step_tool',
+          arguments: '{"tool":"reference","input":"","args":{"action":"search","query":"ลาพักผ่อน"}}',
+        },
+        { name: 'plan_update', arguments: '{"input":"1","args":{"status":"in_progress"}}' },
+        { name: 'step_tool', arguments: '{"tool":"files","input":".","args":{"action":"list"}}' },
+        { name: 'step_tool', arguments: 'not json' },
+      ])
+        await context.nativeToolCall!(call, context.signal);
+      return 'ok';
+    },
+  });
+  await wrapped.run('q', { id: 'org', provider: 'compatible', model: 'step-chat' } as any, {
+    cwd: '/tmp',
+    env: {},
+    signal: new AbortController().signal,
+    emit: () => {},
+    nativeToolCall: async (call) => (got.push(call), '{"ok":true}'),
+  });
+  assert.deepEqual(JSON.parse(got[0].arguments), {
+    tool: 'reference',
+    input: '',
+    args: { query: 'ลาพักผ่อน' },
+  });
+  assert.deepEqual([got[1].name, JSON.parse(got[1].arguments).args], ['plan_update', { status: 'doing' }]);
+  assert.equal(got[2].arguments, '{"tool":"files","input":".","args":{"action":"list"}}');
+  assert.equal(got[3].arguments, 'not json');
+});
