@@ -98,6 +98,8 @@ export const ProviderGrant = EndpointGrant.extend({
   browserActions: z.boolean().optional(),
   /** The Gateway runs the AI's Python in a closed box for this person (gateway/python-sandbox.ts). */
   python: z.boolean().optional(),
+  /** The task browser may also attach this person's Workspace files to forms and keep downloads (STEP_BROWSER_FILES). */
+  browserFiles: z.boolean().optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 

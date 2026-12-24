@@ -87,6 +87,14 @@ const browserActionsMode = (() => {
   return value as 'off' | 'admins' | 'all';
 })();
 const browserActionsToken = browserActionsMode === 'off' ? undefined : browserActionToken(process.env);
+const browserFilesOn = (() => {
+  const value = (process.env.STEP_BROWSER_FILES ?? 'off').trim().toLowerCase();
+  if (!['off', 'on'].includes(value)) {
+    console.error('STEP_BROWSER_FILES ต้องเป็น off หรือ on');
+    process.exit(2);
+  }
+  return value === 'on';
+})();
 if (browserActionsMode !== 'off' && (!browserActionsToken || !process.env.STEP_BROWSER_URL?.trim())) {
   console.error('STEP_BROWSER_ACTIONS เปิดได้เมื่อตั้ง STEP_BROWSER_URL และ STEP_BROWSER_ACTION_TOKEN');
   process.exit(2);
@@ -154,6 +162,7 @@ const grant = (ownerId: string) => ({
   ...(webSearchToken ? { webSearchToken } : {}),
   ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
   ...(pythonSandbox?.enabled() ? { python: true } : {}),
+  ...(browserActions?.filesFor(ownerId) ? { browserFiles: true } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -322,9 +331,15 @@ const browserActions = browserActionsToken
       isAdmin: (ownerId) => admins.has(emails.get(ownerId) ?? ''),
       policyAllows: () => adminPolicy.readSync().tools.webBrowser,
       actionsPerDay: number('STEP_BROWSER_ACTIONS_PER_DAY', 400),
+      // Attaching Workspace files to web forms and keeping downloads: off unless STEP_BROWSER_FILES=on.
+      fileActions: browserFilesOn,
+      files: {
+        read: (ownerId, workspaceId, name, limit) => files.read(ownerId, workspaceId, name, limit),
+        save: (ownerId, workspaceId, name, bytes) => files.saveBytes(ownerId, workspaceId, name, bytes),
+      },
+      privacy: (text) => privacy.evaluatePrivacyGate(text),
     })
   : undefined;
-if (browserActions) console.log(`Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}`);
 const pythonSandbox =
   pythonReady && pythonConfig.mode !== 'off'
     ? new PythonSandbox({
@@ -338,6 +353,10 @@ const pythonSandbox =
         policyAllows: () => adminPolicy.readSync().tools.python,
       })
     : undefined;
+if (browserActions)
+  console.log(
+    `Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}${browserFilesOn ? ' (files on)' : ''}`,
+  );
 const profiles = new ProfileStore(dataRoot);
 const push = new PushService({
   dataRoot,

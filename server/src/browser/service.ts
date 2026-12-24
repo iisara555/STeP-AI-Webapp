@@ -3,7 +3,10 @@
 // credentials/cookies). Chromium's every connection goes through egress-proxy.ts, which checks the address it
 // actually connects to; page.route below is a first, earlier refusal.
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Browser } from 'playwright-core';
 import { extractWeb } from '../../../harness/desktop/electron/web-extract.ts';
 import {
@@ -14,7 +17,13 @@ import {
 } from '../../../harness/desktop/electron/web-fetch.ts';
 import { webScope, webScopeFromEnv } from '../web-scope.ts';
 import { createEgressProxy } from './egress-proxy.ts';
-import { BrowserSessions, type TakeoverInput, type VaultTarget } from './sessions.ts';
+import {
+  BrowserSessions,
+  UPLOAD_LIMITS,
+  type TakeoverInput,
+  type UploadFile,
+  type VaultTarget,
+} from './sessions.ts';
 
 export type BrowserRenderRequest = {
   url: string;
@@ -36,6 +45,8 @@ export function smartExtractWeb(html: string, url: string) {
 
 const MAX_BODY = 16_384;
 const MAX_SESSION_BODY = 65_536;
+/** An upload's files travel as base64 in the request (20 MB of files is about 27 MB). */
+const MAX_UPLOAD_BODY = Math.ceil((UPLOAD_LIMITS.bytes * 4) / 3) + 65_536;
 const MAX_WAIT_MS = 3_000;
 const NAV_TIMEOUT_MS = 15_000;
 const MAX_CONCURRENT = 2;
@@ -87,6 +98,7 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
   const scope = options.scope ?? webScope(webScopeFromEnv(), options.resolve);
   const proxy = createEgressProxy({ scope, ...(options.resolve ? { resolve: options.resolve } : {}) });
   let proxyUrl: Promise<string> | undefined;
+  let downloadsDir: string | undefined;
 
   const assertPublicDestination = async (rawUrl: string) => {
     let pre: URL;
@@ -110,12 +122,17 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
     }
     const executablePath = options.chromiumPath || process.env.CHROMIUM_PATH || undefined;
     proxyUrl ??= proxy.listen();
+    // Task browsers keep a download only when the AI asked for one (sessions.ts download); the folder is on /tmp.
+    downloadsDir ??= options.actionToken ? mkdtempSync(join(tmpdir(), 'step-downloads-')) : undefined;
     const pending = proxyUrl
       .then((server) =>
         chromium.launch({
           headless: true,
           ...(executablePath ? { executablePath } : {}),
           proxy: { server, bypass: '<-loopback>' },
+          ...(downloadsDir ? { downloadsPath: downloadsDir } : {}),
+          // Chromium reads file names in the locale's encoding: without UTF-8 a Thai file name is not attached.
+          env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' },
           args: [
             '--no-sandbox',
             '--disable-dev-shm-usage',
@@ -218,7 +235,13 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
   const sessions =
     options.sessions ??
     (options.actionToken
-      ? new BrowserSessions({ browser: getBrowser, assertDestination: assertPublicDestination })
+      ? new BrowserSessions({
+          browser: getBrowser,
+          assertDestination: assertPublicDestination,
+          get downloadsDir() {
+            return downloadsDir;
+          },
+        })
       : undefined);
 
   const readJson = (req: IncomingMessage, limit = MAX_BODY) =>
@@ -260,11 +283,11 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
           json(res, 401, { error: 'UNAUTHENTICATED' });
           return;
         }
-        const body = await readJson(req, MAX_SESSION_BODY);
+        const route = req.url.slice('/session/'.length);
+        const body = await readJson(req, route === 'upload' ? MAX_UPLOAD_BODY : MAX_SESSION_BODY);
         const owner = typeof body.owner === 'string' ? body.owner : '';
         const tab = typeof body.tab === 'string' ? body.tab : '';
         const snapshot = typeof body.snapshot === 'string' ? body.snapshot : '';
-        const route = req.url.slice('/session/'.length);
         if (route === 'screenshot') {
           const image = await sessions.screenshot(owner, tab);
           res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' });
@@ -298,39 +321,55 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
                               ? body.fields.map((f: any) => ({ ref: String(f?.ref), value: f?.value }))
                               : [],
                           )
-                        : route === 'input'
-                          ? await sessions.input(owner, tab, body.event as TakeoverInput)
-                          : route === 'close'
-                            ? await sessions.close(owner, tab)
-                            : route === 'close-owner'
-                              ? (await sessions.closeOwner(owner), { closed: true })
-                              : route === 'vault-target'
-                                ? sessions.vaultTarget(owner, tab)
-                                : route === 'vault-form'
-                                  ? await sessions.vaultForm(
-                                      owner,
-                                      tab,
-                                      body.kind === 'code' ? 'code' : 'login',
-                                    )
-                                  : route === 'vault-fill'
-                                    ? await sessions.vaultFill(
-                                        owner,
-                                        tab,
-                                        vaultExpected(body.expected),
-                                        {
-                                          username: body.username as string,
-                                          password: body.password as string,
-                                        },
-                                        body.submit === true,
-                                      )
-                                    : route === 'vault-code'
-                                      ? await sessions.vaultCode(
+                        : route === 'upload'
+                          ? await sessions.upload(
+                              owner,
+                              tab,
+                              snapshot,
+                              String(body.ref || ''),
+                              Array.isArray(body.files) ? (body.files as UploadFile[]) : [],
+                            )
+                          : route === 'download'
+                            ? await sessions.download(
+                                owner,
+                                tab,
+                                snapshot,
+                                String(body.ref || ''),
+                                Number(body.maxBytes) || undefined,
+                              )
+                            : route === 'input'
+                              ? await sessions.input(owner, tab, body.event as TakeoverInput)
+                              : route === 'close'
+                                ? await sessions.close(owner, tab)
+                                : route === 'close-owner'
+                                  ? (await sessions.closeOwner(owner), { closed: true })
+                                  : route === 'vault-target'
+                                    ? sessions.vaultTarget(owner, tab)
+                                    : route === 'vault-form'
+                                      ? await sessions.vaultForm(
                                           owner,
                                           tab,
-                                          vaultExpected(body.expected),
-                                          body.code as string,
+                                          body.kind === 'code' ? 'code' : 'login',
                                         )
-                                      : undefined;
+                                      : route === 'vault-fill'
+                                        ? await sessions.vaultFill(
+                                            owner,
+                                            tab,
+                                            vaultExpected(body.expected),
+                                            {
+                                              username: body.username as string,
+                                              password: body.password as string,
+                                            },
+                                            body.submit === true,
+                                          )
+                                        : route === 'vault-code'
+                                          ? await sessions.vaultCode(
+                                              owner,
+                                              tab,
+                                              vaultExpected(body.expected),
+                                              body.code as string,
+                                            )
+                                          : undefined;
         if (result === undefined) json(res, 404, { error: 'NOT_FOUND' });
         else json(res, 200, result);
         return;
@@ -378,13 +417,15 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
           ? 403
           : code === 'INVALID_URL' || code === 'INVALID_INPUT' || code === 'INVALID_BROWSER_TARGET'
             ? 400
-            : code === 'BROWSER_BUSY' || code === 'TASK_LIMIT'
+            : code === 'BROWSER_BUSY' || code === 'TASK_LIMIT' || code === 'UPLOAD_LIMIT'
               ? 429
-              : /^(BROWSER_(CLOSED|STALE_TARGET|NOT_EDITABLE|PAGE_CHANGED|ORIGIN_CHANGED|VAULT_SENSITIVE)|VAULT_(ORIGIN_CHANGED|FORM_UNSUPPORTED))$/.test(
-                    code,
-                  )
-                ? 409
-                : 502;
+              : code === 'UPLOAD_TOO_LARGE' || code === 'DOWNLOAD_TOO_LARGE'
+                ? 413
+                : /^(BROWSER_(CLOSED|STALE_TARGET|NOT_EDITABLE|PAGE_CHANGED|ORIGIN_CHANGED|VAULT_SENSITIVE|USE_UPLOAD|NOT_UPLOAD|ONE_FILE_ONLY|OPTION_NOT_FOUND|NO_DOWNLOAD)|VAULT_(ORIGIN_CHANGED|FORM_UNSUPPORTED)|DOWNLOAD_(FAILED|TIMEOUT)|DOWNLOADS_DISABLED|UPLOAD_FAILED)$/.test(
+                      code,
+                    )
+                  ? 409
+                  : 502;
       json(res, status, { error: code });
     }
   });

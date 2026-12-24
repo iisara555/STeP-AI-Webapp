@@ -15,6 +15,9 @@ services:
       - '127.0.0.1:8895:8895'
     environment:
       HOME: /tmp
+      # Chromium reads attached file names in this encoding (Thai file names, docs/browser-actions.md).
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       NODE_ENV: production
       CHROMIUM_PATH: /usr/bin/chromium-browser
       STEP_BROWSER_HOST: 0.0.0.0

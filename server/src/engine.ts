@@ -82,6 +82,7 @@ export type EngineOptions = {
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
     python?: import('./workspace-tools.ts').WorkspaceToolsOptions['python'];
     pythonHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['pythonHost'];
+    browserFiles?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserFiles'];
     /** What administrators changed in the Skills from the web, as of the latest run. */
     orgSkills?: () => OrgSkillChanges | undefined;
   };
@@ -222,6 +223,7 @@ export async function createEngine({
                 imagesEnabled: Boolean(workspaceTools.generateImage),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
                 python: Boolean(workspaceTools.pythonHost && workspaceTools.python?.()),
+                browserFiles: Boolean(workspaceTools.browserFiles?.()),
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
@@ -238,7 +240,11 @@ export async function createEngine({
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
-                  ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
+                  ? {
+                      browserActions: workspaceTools.browserActions,
+                      browserHost: workspaceTools.browserHost,
+                      ...(workspaceTools.browserFiles ? { browserFiles: workspaceTools.browserFiles } : {}),
+                    }
                   : {}),
                 ...(workspaceTools.python && workspaceTools.pythonHost
                   ? { python: workspaceTools.python, pythonHost: workspaceTools.pythonHost }
