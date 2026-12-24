@@ -57,6 +57,8 @@ import { normalizingToolAdapter } from '../tool-format.ts';
 import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
 import { readPicture } from './picture-reader.ts';
 import { researchDeps, researchTurn } from './deep-research.ts';
+import { makeSpeech } from './media-client.ts';
+import { findFfmpeg, findThaiFont } from './slideshow.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -119,6 +121,7 @@ const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
 // The organization's own web search on this machine (docs/web-search.md); unset means no web search, as before.
 const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
 const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
+const mediaFfmpeg = findFfmpeg();
 const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
@@ -155,6 +158,9 @@ const engine = await createEngine({
                 prompt: req.prompt,
                 ...(req.model ? { model: req.model } : {}),
                 ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+                ...(req.images?.length
+                  ? { input_references: req.images.map((url) => ({ type: 'image_url', image_url: { url } })) }
+                  : {}),
                 n: 1,
               }),
               redirect: 'error',
@@ -180,6 +186,14 @@ const engine = await createEngine({
               b64_json: b64,
             };
           },
+          // Speech goes through the organization AI gateway (Zero Data Retention there); a local model has none.
+          makeSpeech: (req, signal) => {
+            if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token)
+              return Promise.reject(new Error('SPEECH_DISABLED'));
+            return makeSpeech(grant, req, signal);
+          },
+          // Videos are made here with the system ffmpeg; without one (STEP_FFMPEG=off) the AI is told there is none.
+          ...(mediaFfmpeg ? { media: { ffmpeg: mediaFfmpeg, ...findThaiFont() } } : {}),
           // A Workspace picture goes to the organization's picture reader like one attached in the chat; a local
           // model cannot read pictures (VISION_LOCAL_UNSUPPORTED on the chat side).
           readPicture: (bytes, signal, question) => {

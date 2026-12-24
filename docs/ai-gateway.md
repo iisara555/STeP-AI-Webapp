@@ -66,11 +66,19 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ถ้าโมเดลภาพไม่มีผู้ให้บริการที่ผ่าน ZDR จะได้ `image_unavailable` รูปที่สร้างไม่สำเร็จ OpenRouter ไม่คิดเงิน
   ตัวอย่างโมเดล: `{ "id": "step-image", "label": "สร้างรูป", "upstream": "openai/gpt-image-2.5-sunburst",
 "pricePerImageUsd": 0.2, "default": true }` (ราคาในไฟล์ใช้ประมาณเมื่อ OpenRouter ไม่รายงาน ตรวจราคาจริงก่อนตั้ง)
+- **แก้รูป**: `POST /v1/images` รับ `input_references` (data URL ของ PNG/JPEG/WebP ไม่เกิน 3 รูป) แล้วส่งต่อให้ OpenRouter
+  ใช้โมเดลและราคาเดียวกับการสร้างรูป
+- **เสียงพูด**: `speechModels` คือโมเดลเสียงที่องค์กรเปิด (ว่าง = ปิด) เว็บเรียก `POST /v1/audio/speech` แล้ว gateway ส่งต่อ
+  `POST /audio/speech` ของ OpenRouter ได้ MP3 กลับ บังคับ `provider: { zdr: true, data_collection: "deny" }` ข้อความไม่เกิน
+  4,000 ตัวอักษรต่อครั้ง นับเงินจาก `pricePer1kCharsUsd` และจำนวนตัวอักษรต่อคนต่อเดือน (`budget.userMonthlySpeechChars`
+  ค่าเริ่มต้น 20,000) รายชื่อโมเดลที่ `GET /v1/audio/models` ถ้าไม่มีผู้ให้บริการที่ผ่าน ZDR จะได้ `speech_unavailable`
+  ตัวอย่าง: `{ "id": "step-speech", "label": "เสียงพูด", "upstream": "<โมเดลเสียงบน OpenRouter เช่น Inworld TTS-2>", "voice": "<เสียงที่ทดลองแล้ว>",
+"pricePer1kCharsUsd": 0.02, "default": true }` (ทดลองเสียงไทยจริงและตรวจราคา/ZDR ก่อนตั้ง)
 - **รายงาน**: `<STEP_DATA_ROOT>/ai-usage/<YYYY-MM>.jsonl` (0600) บันทึกเฉพาะ ใคร หน่วยงาน โมเดล จำนวน token และเงิน
   ดูด้วย `npm run ai-gateway:report -- 2026-11` บนเครื่อง server หรือ `GET /v1/admin/usage?month=2026-11` (เฉพาะ `STEP_ADMINS`)
   พนักงานดูของตัวเองที่ `GET /v1/usage`
 - **ใช้ทำอะไร**: ทุกบรรทัดในรายงานมี `feature` ที่ gateway แยกเองจากคำขอ (ไม่ต้องแก้ Desktop): มีรูปหรือ PDF = `file`
-  (อ่านรูป/ใบเสร็จ/PDF), ขอโมเดล `step-long` = `document` (ร่างเอกสาร), `POST /v1/images` = `image`, ที่เหลือ = `chat`
+  (อ่านรูป/ใบเสร็จ/PDF), ขอโมเดล `step-long` = `document` (ร่างเอกสาร), `POST /v1/images` = `image`, `POST /v1/audio/speech` = `speech`, ที่เหลือ = `chat`
   พร้อม `source` (`desktop` หรือ `web` จาก token ของ Workspace), `toolStep` (คำขอที่ส่งผลเครื่องมือกลับไป: ข้อความ
   `<tool_results>` หรือข้อความ role `tool`) และ `tools` (ชื่อเครื่องมือที่คำตอบขอ อ่านจาก fence `step-tool` หรือ native
   `step_tool` เท่านั้น ไม่เก็บข้อความอื่น) บรรทัดก่อนมีฟิลด์นี้นับเป็น "ก่อนเริ่มแยกประเภท" Desktop ที่ตรวจคำตอบเบื้องหลัง

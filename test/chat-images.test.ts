@@ -3,10 +3,13 @@ import test from 'node:test';
 import { workspaceFileReference } from '../server/src/workspace-file-references.ts';
 import {
   extractStepFileImageMatches,
+  extractStepFileMediaMatches,
   extractUserMessageImages,
   isImageFileName,
   resolveWorkspaceImagePath,
+  resolveWorkspaceMediaPath,
   safeStepImageName,
+  safeStepMediaName,
 } from '../web/src/chat-images.ts';
 
 test('safeStepImageName accepts ASCII, Thai, and URL-encoded image names and blocks traversal or scripts', () => {
@@ -140,4 +143,25 @@ test('resolveWorkspaceImagePath prefers matching document object_path before wor
     'ws_11111111111111111111111111111111/%E0%B9%83%E0%B8%AB%E0%B8%A1%E0%B9%88%201.png',
   );
   assert.equal(resolveWorkspaceImagePath('missing.png', undefined, []), null);
+});
+
+test('speech and videos the AI made show as players; other links and unsafe names stay plain', () => {
+  const md =
+    'ฟังได้ที่นี่ [เสียงพูด](step-file://speech-a1b2c3.mp3) และ [วิดีโอ](step-file://video%20(2).mp4) ' +
+    '[ไฟล์](step-file://notes.md) [x](step-file://..%2Fsecret.mp3) ![ภาพ](step-file://a.png)';
+  const media = extractStepFileMediaMatches(md);
+  assert.deepEqual(
+    media.map((m) => [m.kind, m.fileName, m.alt]),
+    [
+      ['audio', 'speech-a1b2c3.mp3', 'เสียงพูด'],
+      ['video', 'video (2).mp4', 'วิดีโอ'],
+    ],
+  );
+  assert.equal(safeStepMediaName('.hidden.mp3'), null);
+  assert.equal(safeStepMediaName('a/b.mp4'), null);
+  assert.equal(
+    resolveWorkspaceMediaPath('speech-a1b2c3.mp3', 'ws_' + 'a'.repeat(32), []),
+    `ws_${'a'.repeat(32)}/speech-a1b2c3.mp3`,
+  );
+  assert.equal(resolveWorkspaceMediaPath('notes.md', 'ws_' + 'a'.repeat(32), []), null);
 });

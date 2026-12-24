@@ -55,6 +55,9 @@ import {
 } from './office-files.ts';
 import { PICTURE_EXTENSIONS, PICTURE_MAX_BYTES } from './workspace/picture-reader.ts';
 import { PYTHON_MAX_CODE, PYTHON_MAX_INPUT_BYTES, PYTHON_MAX_INPUT_FILES } from './workspace/contract.ts';
+import { MAX_MEDIA_PER_RUN, MEDIA_INSTRUCTIONS, mediaCreate, pictureKind } from './workspace-media.ts';
+import type { SpeechRequest, SpeechResult } from './workspace/media-client.ts';
+import type { MediaTools } from './workspace/slideshow.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
@@ -98,9 +101,19 @@ export type WorkspaceToolsOptions = {
   inPlanWorkflow?: () => boolean;
   /** Optional image generator backed by the organization AI gateway's OpenRouter /images API. */
   generateImage?: (
-    req: { prompt: string; model?: string; aspectRatio?: string },
+    req: {
+      prompt: string;
+      model?: string;
+      aspectRatio?: string;
+      /** Workspace pictures to edit or work from, as data URLs (OpenRouter input_references). */
+      images?: string[];
+    },
     signal: AbortSignal,
   ) => Promise<{ model: string; b64_json: string }>;
+  /** Thai speech through the organization AI gateway's speech model (workspace/media-client.ts); unset = off. */
+  makeSpeech?: (req: SpeechRequest, signal: AbortSignal) => Promise<SpeechResult>;
+  /** ffmpeg and a Thai font on this server for media_create videos (workspace/slideshow.ts); unset = off. */
+  media?: MediaTools;
   /**
    * Reads a picture in the files folder with the organization's picture reader (workspace/picture-reader.ts) and
    * returns the text it saw, or with `question` (vision_analyze) its answer to that question about the picture. Unset
@@ -215,6 +228,7 @@ export const WORKSPACE_TOOLS = [
   'artifact_read',
   'image_generate',
   'sandbox',
+  'media_create',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -235,7 +249,7 @@ ${OFFICE_FILE_INSTRUCTIONS}
 - session_search(input=query, args.action=read to inspect one hit id): searches earlier conversations in this Workspace only. args.action=chat searches this conversation's own turns; args.action=chat_read (input=turn number, args.offset=character offset) reads one turn word for word, for details a summary left out.
 - plan(input=markdown step list) and plan_update(input=1-based task number, args.status=todo|doing|done|blocked): tracks structured execution steps.
 - artifact_save(input=file name like summary.md, args.content=text, args.kind=markdown|html|table|code|json|mermaid) and artifact_read(input=file name or empty to list): saves or reads text deliverables in this Workspace's files folder. Saving never replaces a file: a taken name is saved as "name (2)"; tell the employee the saved name.
-- image_generate(input=clear image prompt without personal data, args.aspect_ratio=optional 1:1|16:9|9:16|4:3|4:5|3:2, args.model=optional): creates one image through the organization's image model and saves it in this Workspace's files folder. After success, embed the returned markdown link verbatim in your answer so the image shows directly in chat.
+- image_generate(input=clear image prompt without personal data, args.aspect_ratio=optional 1:1|16:9|9:16|4:3|4:5|3:2, args.model=optional, args.images=optional [up to 3 Workspace picture paths] to edit or work from those pictures, with the prompt saying what to change): creates one image through the organization's image model and saves it in this Workspace's files folder as a new file (the original stays). After success, embed the returned markdown link verbatim in your answer so the image shows directly in chat.
 - ask_user(input=short question in Thai,args.options=[2-5 concise choice labels]): asks the employee one structured question card with clickable options and a free-text input box before continuing when a key detail is missing or ambiguous; throws CANCELLED if dismissed.
 Rich answers: use fenced \`\`\`mermaid diagrams for flows, LaTeX math ($...$ or $...$) for formulas, and GitHub callout blockquotes (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) for highlighted callouts/textboxes when helpful.
 When a Skill is routed or selected, follow its required workflow, gates, and structured ## Output deliverables (including checklists, tables, briefs, and [รอยืนยัน] markers) while keeping the employee's preferred speaking tone; never silently drop required Skill deliverables just to sound shorter or more casual unless the employee explicitly asks to omit them.
@@ -256,6 +270,7 @@ export function workspaceInstructions(
     taskBrowser?: boolean;
     browserFiles?: boolean;
     python?: boolean;
+    mediaEnabled?: boolean;
   } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
@@ -273,6 +288,9 @@ export function workspaceInstructions(
       ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
       : '\nImage generation (image_generate) is currently disabled in this environment.') +
     (options.python ? PYTHON_INSTRUCTIONS : '') +
+    (options.mediaEnabled
+      ? MEDIA_INSTRUCTIONS
+      : '\nSpeech and video (media_create) are unavailable in this environment.') +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -365,6 +383,7 @@ const PYTHON_OUTPUT_EXTS = new Set([
 ]);
 /** Shown in the chat as a picture; an SVG is saved as a file only (it can carry script). */
 const PYTHON_PICTURES = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const PICTURE_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp' } as const;
 const IMAGE_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '3:2', '2:3']);
 /** Desktop reads Excel and PDF/DOCX files up to this size (main.ts), in a bounded worker. */
 const MAX_SHEET_FILE = 8_000_000;
@@ -515,6 +534,7 @@ export function workspaceToolsHost(
   let saves = 0;
   let imagesMade = 0;
   let officeFiles = 0;
+  let mediaMade = 0;
   let picturesRead = 0;
   let pythonRuns = 0;
   let pythonSaved = 0;
@@ -618,6 +638,24 @@ export function workspaceToolsHost(
       total: text.length,
       ...(start + PAGE < text.length ? { nextOffset: start + PAGE } : {}),
     };
+  };
+  /** A picture in this Workspace (PNG, JPEG or WebP by its bytes), within the picture reader's size limit. */
+  const workspacePicture = async (path: string) => {
+    if (!path.trim() || !PICTURE_EXTENSIONS.has(extname(path.trim()).toLowerCase()))
+      throw new Error('ATTACH_UNSUPPORTED');
+    const { actual, within } = await inside(
+      options.filesDir,
+      resolveWorkspaceFile(options.filesDir, path.trim(), options.privacy),
+      'file',
+      '/workspace/',
+      PICTURE_MAX_BYTES,
+    ).catch((error: Error) => {
+      throw error.message === 'CONTEXT_LIMIT' ? new Error('PICTURE_TOO_LARGE') : error;
+    });
+    const bytes = await readBytes(actual);
+    const ext = pictureKind(bytes);
+    if (!ext) throw new Error('ATTACH_UNSUPPORTED');
+    return { bytes, within, ext };
   };
   const listWorkspace = async (dirInput: string) => {
     const { actual, within } = await inside(options.filesDir, dirInput || '.', 'dir');
@@ -752,6 +790,7 @@ export function workspaceToolsHost(
       const allowContent =
         request.tool === 'artifact_save' ||
         (request.tool as string) === 'doc_create' ||
+        (request.tool as string) === 'media_create' ||
         request.tool === 'plan_update' ||
         request.tool === 'sandbox' ||
         (taskBrowser && request.args?.action === 'fill');
@@ -768,6 +807,45 @@ export function workspaceToolsHost(
       const target = ['files', 'sheet_read', 'doc_outline', 'doc_section'].includes(request.tool)
         ? resolveWorkspaceFile(options.filesDir, rawInput, options.privacy)
         : rawInput;
+      // media_create is a Harness tool name from the next Desktop release; until the engine pin carries it, the parser never
+      // hands it over and this stays unused (compared as a string so either pin compiles).
+      if ((request.tool as string) === 'media_create') {
+        const result = await mediaCreate(
+          request,
+          {
+            picture: workspacePicture,
+            audio: async (path) => {
+              const { actual } = await inside(
+                options.filesDir,
+                resolveWorkspaceFile(options.filesDir, path, options.privacy),
+                'file',
+                '/workspace/',
+                16 * 1024 * 1024,
+              );
+              return readBytes(actual);
+            },
+            outbound: (text) => {
+              const review = options.privacy(text);
+              if (review.action !== 'pass' || review.redactedText !== text)
+                throw new Error('PRIVACY_REVIEW_REQUIRED');
+              return text;
+            },
+            save: async (name, bytes) => {
+              await check();
+              return saveArtifact(options.filesDir, name, Buffer.from(bytes));
+            },
+            // Counted once a request is checked and about to cost something, so a refused one is not.
+            spend: () => {
+              if (++mediaMade > MAX_MEDIA_PER_RUN) throw new Error('TOOL_OUTPUT_LIMIT');
+            },
+            uniqueName: (stem, ext) => safeFileName(`${stem}-${randomBytes(3).toString('hex')}${ext}`),
+            ...(options.makeSpeech ? { makeSpeech: options.makeSpeech } : {}),
+            ...(options.media ? { tools: options.media } : {}),
+          },
+          signal,
+        );
+        return result;
+      }
       switch (request.tool) {
         case 'skill': {
           if (a.action === 'catalog' && (a.resource !== undefined || a.resources !== undefined))
@@ -1738,9 +1816,26 @@ export function workspaceToolsHost(
           if (ratioRaw && !IMAGE_RATIOS.has(ratioRaw)) throw new Error('INVALID_INPUT');
           const model =
             typeof a.model === 'string' && a.model.trim() ? a.model.trim().slice(0, 64) : undefined;
+          // Pictures to edit: this Workspace's own, checked like any file the AI reads, and sent as they are
+          // (as the chat sends an attached picture to the picture reader).
+          const sources = a.images === undefined ? [] : typeof a.images === 'string' ? [a.images] : a.images;
+          if (!Array.isArray(sources) || sources.length > 3 || sources.some((p) => typeof p !== 'string'))
+            throw new Error('INVALID_INPUT');
+          const images: string[] = [];
+          for (const source of sources as string[]) {
+            const picture = await workspacePicture(source);
+            images.push(
+              `data:${PICTURE_MIME[picture.ext]};base64,${Buffer.from(picture.bytes).toString('base64')}`,
+            );
+          }
           if (++imagesMade > MAX_IMAGE_GENERATIONS) throw new Error('TOOL_OUTPUT_LIMIT');
           const generated = await options.generateImage(
-            { prompt, ...(model ? { model } : {}), ...(ratioRaw ? { aspectRatio: ratioRaw } : {}) },
+            {
+              prompt,
+              ...(model ? { model } : {}),
+              ...(ratioRaw ? { aspectRatio: ratioRaw } : {}),
+              ...(images.length ? { images } : {}),
+            },
             signal,
           );
           await check();
@@ -1917,7 +2012,9 @@ export function workspaceToolsHost(
                                         ? 'กำลังสร้างภาพ'
                                         : tool === 'sandbox'
                                           ? 'กำลังคำนวณด้วย Python'
-                                          : 'กำลังอ่านไฟล์ใน Workspace',
+                                          : tool === 'media_create'
+                                            ? 'กำลังทำเสียงหรือวิดีโอ'
+                                            : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

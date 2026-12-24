@@ -5,6 +5,8 @@
 
 const SAFE_IMAGE_NAME = /^[\p{L}\p{M}\p{N}._() -]{1,200}\.(?:png|jpe?g|webp)$/iu;
 const IMAGE_FILE_EXT = /\.(?:png|jpe?g|webp)$/i;
+/** Speech and videos the AI made in the Workspace (media_create). */
+const SAFE_MEDIA_NAME = /^[\p{L}\p{M}\p{N}._() -]{1,200}\.(?:mp3|mp4)$/iu;
 const STEP_FILE_LINK_RE = /!?\[([^\]]*)\]\(step-file:\/\/((?:[^()\r\n]|\([^()\r\n]*\))+)\)/g;
 const USER_STEP_FILE_IMAGE_RE = /!\[([^\]]*)\]\(step-file:\/\/((?:[^()\r\n]|\([^()\r\n]*\))+)\)/g;
 const TRAILING_ATTACHMENTS_RE = /(?:^|\n\n)ไฟล์แนบ:\s*([^\n]+)$/;
@@ -45,6 +47,39 @@ export function safeStepImageName(rawTarget: string): string | null {
     return null;
   }
   return SAFE_IMAGE_NAME.test(decoded.replaceAll(REDACTED_ID, 'redacted')) ? decoded : null;
+}
+
+/** A plain Workspace .mp3/.mp4 name referenced via `step-file://...`, or null. */
+export function safeStepMediaName(rawTarget: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawTarget.trim());
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.startsWith('.') || /[\\/\0]|\.\./.test(decoded)) return null;
+  return SAFE_MEDIA_NAME.test(decoded) ? decoded : null;
+}
+
+export type StepFileMediaMatch = StepFileImageMatch & { kind: 'audio' | 'video' };
+
+/** Finds safe `[label](step-file://name.mp3|.mp4)` links inside Markdown, to show a player in their place. */
+export function extractStepFileMediaMatches(markdown: string): StepFileMediaMatch[] {
+  if (!markdown.includes('step-file://')) return [];
+  const matches: StepFileMediaMatch[] = [];
+  for (const match of markdown.matchAll(STEP_FILE_LINK_RE)) {
+    const fileName = safeStepMediaName(match[2] ?? '');
+    if (!fileName || match.index === undefined) continue;
+    matches.push({
+      fullMatch: match[0],
+      index: match.index,
+      length: match[0].length,
+      alt: (match[1] ?? '').trim() || fileName,
+      fileName,
+      kind: /\.mp3$/i.test(fileName) ? 'audio' : 'video',
+    });
+  }
+  return matches;
 }
 
 /** Finds safe `![alt](step-file://...)` or `[label](step-file://...)` image references inside Markdown. */
@@ -124,6 +159,25 @@ export function resolveWorkspaceImagePath(
   activeWorkspaceScope?: string | null,
 ): string | null {
   if (!safeStepImageName(fileName)) return null;
+  return resolveWorkspacePath(fileName, workspaceId, documents, activeWorkspaceScope);
+}
+
+/** The download `object_path` of a Workspace .mp3/.mp4 the AI made, as for pictures. */
+export function resolveWorkspaceMediaPath(
+  fileName: string,
+  workspaceId?: string,
+  documents?: Parameters<typeof resolveWorkspaceImagePath>[2],
+): string | null {
+  if (!safeStepMediaName(fileName)) return null;
+  return resolveWorkspacePath(fileName, workspaceId, documents);
+}
+
+function resolveWorkspacePath(
+  fileName: string,
+  workspaceId?: string,
+  documents?: Parameters<typeof resolveWorkspaceImagePath>[2],
+  activeWorkspaceScope?: string | null,
+): string | null {
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const legacy = fileName.includes(REDACTED_ID)
     ? new RegExp('^' + fileName.split(REDACTED_ID).map(escape).join('[0-9]{13}') + '$', 'u')

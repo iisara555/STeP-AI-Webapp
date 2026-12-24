@@ -48,6 +48,18 @@
 - **ต้องรอ:** `doc_create` ต้องมาพร้อม Harness ที่มีชื่อนี้ (Harness PR #554 แล้วออก Desktop release และ bump pin) ก่อนหน้านั้น parser ทิ้งคำขอ จึงบอก AI เรื่อง `doc_create` เฉพาะเมื่อ pin รองรับ (`DOC_CREATE_IN_PROTOCOL`) PowerPoint ใช้ได้ทันทีกับ pin ปัจจุบัน
 - **Deploy:** เพิ่ม `pptxgenjs` และ `qrcode` ใน `server/package.json` (Harness ใช้รุ่นเดียวกัน) ต้อง `npm ci` และรีสตาร์ต gateway กับ sidecar เบราว์เซอร์ (`deploy/browser`) ด้วย
 - **ทดสอบ:** `server/test/office-files.test.ts`, `test/chat-file-links.test.ts`, `test/e2e/chat-office-file.spec.ts` (ข้อมูลสังเคราะห์ ไม่มี AI จริง) และลองพิมพ์ PDF จริงด้วย Chromium ในเครื่องทดสอบ ยังไม่ได้ลองกับโมเดลจริงบน :10000
+
+## 2026-12-24 · AI บนเว็บแก้รูป ทำเสียงพูด และทำวิดีโอสไลด์ได้
+
+- **ที่มา:** เจ้าของขอปิดช่องว่างเครื่องมือ AI เทียบค่ายอื่น ข้อ “แก้รูป ทำวิดีโอและเสียง” ทุกอย่างต้องผ่านกฎ ZDR (ผู้ให้บริการไม่เก็บข้อมูล)
+- **แก้รูป:** `image_generate` รับ `args.images` (รูปใน Workspace ไม่เกิน 3 รูป) แล้วส่งเป็น `input_references` ไป Images API ของ OpenRouter ผลเป็นไฟล์ใหม่ รูปเดิมไม่ถูกเขียนทับ ราคาเท่าการสร้างรูป (`step-image` ตอนนี้ $0.04 ต่อรูป)
+- **เสียงพูด:** เครื่องมือ `media_create` แบบ `speech` เรียก `POST /v1/audio/speech` ของ AI gateway ซึ่งส่งต่อ `/audio/speech` ของ OpenRouter บังคับ `provider.zdr` และ `data_collection: deny` ได้ไฟล์ MP3 ใน Workspace ข้อความผ่าน privacy gate ก่อนออกจากเครื่อง ปิดอยู่จนกว่าผู้ดูแลตั้ง `speechModels` (ดู [ai-gateway.md](ai-gateway.md)) โควตาต่อคน `budget.userMonthlySpeechChars` (เริ่ม 20,000 ตัวอักษรต่อเดือน)
+- **วิดีโอ:** `media_create` แบบ `video` ประกอบบนเครื่องเราด้วย ffmpeg (`server/src/workspace/slideshow.ts`): รูปหรือการ์ดข้อความ + คำบรรยายไทยฝังในภาพ (ฟอนต์ TLWG) + เสียงพูดจากข้อก่อนหน้า ได้ MP4 ไม่เกิน 3 นาที / 24 MB ไม่มีอะไรออกนอกเครื่อง จึงไม่เสียเงิน เปิดเองเมื่อเครื่องมี `/usr/bin/ffmpeg` (`STEP_FFMPEG=off` ปิด)
+- **ยังไม่มี:** วิดีโอที่ AI สร้างภาพเคลื่อนไหวเอง เพราะ video generation ของ OpenRouter ไม่รองรับ ZDR (เปิด ZDR แล้วไม่ส่งคำขอให้) และแพง ($0.40–3.20 ต่อคลิป 8 วินาที) ถ้าเจ้าของต้องการต้องยกเว้นกฎ ZDR เฉพาะงานนี้
+- **หน้าแชต:** คำตอบที่มีลิงก์ `step-file://…mp3|mp4` แสดงเป็นเครื่องเล่นเสียง/วิดีโอพร้อมปุ่มดาวน์โหลด (`web/src/WorkspaceMediaCard.tsx`)
+- **ต้องรอ:** ชื่อเครื่องมือ `media_create` อยู่ใน Harness PR (#555) ต้อง merge → ออก Desktop รุ่นใหม่ → ย้าย engine pin ก่อน AI จึงเรียกได้ ระหว่างนี้โค้ดเว็บไม่ทำงาน (แก้รูปใช้ได้ทันทีหลัง deploy)
+- **Deploy:** `sudo apt install ffmpeg fonts-thai-tlwg` บน ik-node-01, เพิ่ม `speechModels` หลังทดลองเสียงไทยจริงหนึ่งครั้ง (~$0.01), รีสตาร์ต AI gateway และ step-gateway
+- **ทดสอบ:** `server/test/workspace-media.test.ts` (ffmpeg จริง รูปสังเคราะห์), `ai-proxy.test.ts` (OpenRouter สังเคราะห์), `test/chat-images.test.ts` ยังไม่ได้ลองกับโมเดลเสียงจริง
 - **สถานะ:** ยังไม่ deploy
 
 ## 2026-12-23 · พนักงานเลือกระดับการคิดของ AI (Effort) ได้เองในกล่องแชต

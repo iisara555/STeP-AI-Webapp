@@ -25,6 +25,8 @@ export type UsageEntry = {
   outcome: 'ok' | 'error' | 'cancelled';
   /** Pictures this request created (only picture requests carry it). */
   images?: number;
+  /** Characters read aloud (only speech requests carry it). */
+  speechChars?: number;
   /** What the request was for (usage-kind.ts); entries written before it existed have none. */
   feature?: string;
   /** Which app sent it: STeP Desktop or a web (Cloud Workspace) runtime. */
@@ -44,6 +46,7 @@ export type Tally = {
   cacheWriteTokens: number;
   cacheSavedUsd: number;
   images: number;
+  speechChars: number;
 };
 export type FeatureTally = Tally & { toolSteps: number };
 export type MonthTotals = {
@@ -73,6 +76,7 @@ const emptyTally = (): Tally => ({
   cacheWriteTokens: 0,
   cacheSavedUsd: 0,
   images: 0,
+  speechChars: 0,
 });
 const emptyFeature = (): FeatureTally => ({ ...emptyTally(), toolSteps: 0 });
 export const emptyTotals = (): MonthTotals => ({
@@ -97,6 +101,7 @@ function add(tally: Tally, entry: UsageEntry) {
   tally.cacheSavedUsd +=
     typeof entry.cacheSavedUsd === 'number' && Number.isFinite(entry.cacheSavedUsd) ? entry.cacheSavedUsd : 0;
   tally.images += typeof entry.images === 'number' && entry.images > 0 ? entry.images : 0;
+  tally.speechChars += typeof entry.speechChars === 'number' && entry.speechChars > 0 ? entry.speechChars : 0;
 }
 
 function apply(totals: MonthTotals, entry: UsageEntry) {
