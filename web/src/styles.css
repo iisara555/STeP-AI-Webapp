@@ -1798,6 +1798,47 @@ summary {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* The AI's memory changes under the answers (MemoryNotices.tsx): quiet, one line each. */
+.memory-notices {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.memory-notices li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.memory-notices li.undone {
+  opacity: 0.7;
+}
+.memory-notice-action {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memory-notice-action:hover:not(:disabled),
+.memory-notice-action:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.memory-notice-action + .memory-notice-action {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
 .run-status {
   margin: 0 0 var(--space-6);
   font-size: var(--text-base);
