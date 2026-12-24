@@ -1333,6 +1333,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             });
           case 'google.control':
             return request('PUT', '/api/google', { state: input.state });
+          case 'connectors.state':
+            return request('GET', '/api/connectors');
+          case 'connectors.connect':
+            return request<{ url: string }>(
+              'POST',
+              `/api/connectors/${encodeURIComponent(String(input.id ?? ''))}/connect`,
+            );
+          case 'connectors.disconnect':
+            return request('DELETE', `/api/connectors/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'assistant.state':
             return request('GET', '/api/assistant');
           case 'assistant.setEnabled':

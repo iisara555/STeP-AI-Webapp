@@ -66,6 +66,7 @@ import {
   googleOperations,
   runGoogle,
 } from './google-tool.ts';
+import { mcpInstructions, runMcpTool, type ConnectorInfo, type McpHost } from './workspace/mcp-tool.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
 export type BrowserRenderFn = (
@@ -138,6 +139,9 @@ export type WorkspaceToolsOptions = {
   pythonHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
   /** The task browser may also attach this Workspace's files and keep downloads (the Gateway's STEP_BROWSER_FILES). */
   browserFiles?: () => boolean;
+  /** Apps outside Google (workspace/mcp-tool.ts): what the administrator set up, and the Gateway that reaches them. */
+  connectors?: () => ConnectorInfo[];
+  mcpHost?: McpHost;
 };
 
 /** The tool guide when the Gateway's Python box is on; the code goes in `content` (up to 40,000 characters). */
@@ -271,6 +275,7 @@ export function workspaceInstructions(
     browserFiles?: boolean;
     python?: boolean;
     mediaEnabled?: boolean;
+    connectors?: ConnectorInfo[];
   } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
@@ -294,6 +299,7 @@ export function workspaceInstructions(
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
+    mcpInstructions(options.connectors ?? []) +
     (names.length
       ? `\nFiles in this Workspace (read them with files): ${names.join(', ')}.`
       : '\nThis Workspace has no files yet.')
@@ -538,6 +544,8 @@ export function workspaceToolsHost(
   let picturesRead = 0;
   let pythonRuns = 0;
   let pythonSaved = 0;
+  const mcpCounts = { calls: 0, searches: 0 };
+  const connectors = () => (options.mcpHost ? (options.connectors?.() ?? []) : []);
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
   /** Questions one run may ask about pictures (vision_analyze); each is one request to the picture reader. */
@@ -775,6 +783,7 @@ export function workspaceToolsHost(
       )
         return false;
       if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
+      if (request.tool === 'mcp_search') return true;
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
@@ -797,7 +806,8 @@ export function workspaceToolsHost(
       if (
         !(
           (WORKSPACE_TOOLS as readonly string[]).includes(request.tool) ||
-          (google && request.tool === 'google_workspace')
+          (google && request.tool === 'google_workspace') ||
+          ((request.tool === 'mcp_search' || request.tool === 'mcp_call') && connectors().length > 0)
         ) ||
         (!allowContent && request.content !== undefined)
       )
@@ -1951,6 +1961,23 @@ export function workspaceToolsHost(
               : {}),
           };
         }
+        case 'mcp_search':
+        case 'mcp_call': {
+          await check();
+          const result = await runMcpTool(
+            request,
+            {
+              sessionId: scope.sessionId,
+              connectors: connectors(),
+              host: options.mcpHost!,
+              privacy: options.privacy,
+              counts: mcpCounts,
+            },
+            signal,
+          );
+          await check();
+          return sanitizePublicWebValue(result);
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -1983,38 +2010,40 @@ export function workspaceToolsHost(
               ? 'รอคำตอบจากคุณ'
               : tool === 'google_workspace'
                 ? 'กำลังทำงานกับ Google Workspace'
-                : tool === 'web_search'
-                  ? 'กำลังค้นเว็บ'
-                  : tool === 'browser_vault'
-                    ? 'กำลังเข้าสู่ระบบด้วย Vault'
-                    : tool === 'web_fetch' ||
-                        tool === 'browser' ||
-                        tool === 'browser_control' ||
-                        tool === 'web_extract'
-                      ? 'กำลังอ่านเว็บ'
-                      : tool === 'search_files'
-                        ? 'กำลังค้นไฟล์'
-                        : tool === 'sheet_read'
-                          ? 'กำลังอ่านตาราง'
-                          : tool === 'session_search'
-                            ? 'กำลังค้นงานเก่า'
-                            : tool === 'plan' || tool === 'plan_update'
-                              ? 'กำลังวางแผน'
-                              : tool === 'sheet_create'
-                                ? 'กำลังสร้างไฟล์ Excel'
-                                : tool === 'slides_create'
-                                  ? 'กำลังสร้างไฟล์ PowerPoint'
-                                  : tool === 'doc_create'
-                                    ? 'กำลังสร้างไฟล์เอกสาร'
-                                    : tool === 'artifact_save'
-                                      ? 'กำลังบันทึกไฟล์'
-                                      : tool === 'image_generate'
-                                        ? 'กำลังสร้างภาพ'
-                                        : tool === 'sandbox'
-                                          ? 'กำลังคำนวณด้วย Python'
-                                          : tool === 'media_create'
-                                            ? 'กำลังทำเสียงหรือวิดีโอ'
-                                            : 'กำลังอ่านไฟล์ใน Workspace',
+                : tool === 'mcp_search' || tool === 'mcp_call'
+                  ? 'กำลังทำงานกับแอปที่เชื่อมไว้'
+                  : tool === 'web_search'
+                    ? 'กำลังค้นเว็บ'
+                    : tool === 'browser_vault'
+                      ? 'กำลังเข้าสู่ระบบด้วย Vault'
+                      : tool === 'web_fetch' ||
+                          tool === 'browser' ||
+                          tool === 'browser_control' ||
+                          tool === 'web_extract'
+                        ? 'กำลังอ่านเว็บ'
+                        : tool === 'search_files'
+                          ? 'กำลังค้นไฟล์'
+                          : tool === 'sheet_read'
+                            ? 'กำลังอ่านตาราง'
+                            : tool === 'session_search'
+                              ? 'กำลังค้นงานเก่า'
+                              : tool === 'plan' || tool === 'plan_update'
+                                ? 'กำลังวางแผน'
+                                : tool === 'sheet_create'
+                                  ? 'กำลังสร้างไฟล์ Excel'
+                                  : tool === 'slides_create'
+                                    ? 'กำลังสร้างไฟล์ PowerPoint'
+                                    : tool === 'doc_create'
+                                      ? 'กำลังสร้างไฟล์เอกสาร'
+                                      : tool === 'artifact_save'
+                                        ? 'กำลังบันทึกไฟล์'
+                                        : tool === 'image_generate'
+                                          ? 'กำลังสร้างภาพ'
+                                          : tool === 'sandbox'
+                                            ? 'กำลังคำนวณด้วย Python'
+                                            : tool === 'media_create'
+                                              ? 'กำลังทำเสียงหรือวิดีโอ'
+                                              : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

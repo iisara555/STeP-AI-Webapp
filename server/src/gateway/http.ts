@@ -37,6 +37,7 @@ import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } fr
 import type { ResearchLimits } from './research-limits.ts';
 import type { BrowserActions } from './browser-actions.ts';
 import type { PythonSandbox } from './python-sandbox.ts';
+import type { McpConnectors } from './mcp-connectors.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
@@ -162,6 +163,8 @@ export type GatewayOptions = {
   browserActions?: BrowserActions;
   /** The AI's Python in a closed box (python-sandbox.ts); unset = the tool is not offered. */
   pythonSandbox?: PythonSandbox;
+  /** Apps outside Google (docs/mcp-connectors.md); without it a runtime's `mcp` request is refused. */
+  mcpConnectors?: McpConnectors;
   /** Each person's saved web sign-ins, locked by their own PIN (docs/browser-actions.md); none: no Vault. */
   vault?: WebVault;
   auditRoot?: string;
@@ -397,6 +400,10 @@ const STATUS: Record<string, number> = {
   PRIVACY_REVIEW_REQUIRED: 400,
   GOOGLE_NOT_CONFIGURED: 404,
   GOOGLE_NOT_CONNECTED: 409,
+  MCP_SERVER_NOT_ALLOWED: 404,
+  MCP_SHARED_CONNECTOR: 409,
+  MCP_NOT_CONNECTED: 409,
+  MCP_BUSY: 429,
   GOOGLE_PAUSED: 409,
   GOOGLE_REAUTH_REQUIRED: 409,
   GOOGLE_SCOPE_MISSING: 409,
@@ -578,6 +585,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         await manager.stopUser(userId).catch(() => {});
         await meetingAudio?.cancelUser(userId).catch(() => {});
         google?.invalidate(userId);
+        options.mcpConnectors?.invalidate(userId);
         presence?.forget?.(userId);
         options.onUserRevoked?.(userId, email);
       }),
@@ -599,6 +607,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     if (method === 'python') {
       if (!pythonSandbox) throw new GatewayError('TOOL_UNAVAILABLE');
       return pythonSandbox.host(ownerId, workspaceId, params);
+    }
+    if (method === 'mcp') {
+      if (!options.mcpConnectors) throw new GatewayError('TOOL_UNAVAILABLE');
+      return options.mcpConnectors.host(ownerId, workspaceId, params);
     }
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
@@ -2810,6 +2822,31 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         return googleService().control(who.userId, state);
       },
     ],
+    // Apps outside Google (Settings → แอปอื่น): names and status only; no token ever leaves through these routes.
+    [
+      'GET',
+      /^\/api\/connectors$/,
+      async ({ who }) =>
+        options.mcpConnectors
+          ? { configured: true, apps: await options.mcpConnectors.state(who.userId) }
+          : { configured: false, apps: [] },
+    ],
+    [
+      'POST',
+      /^\/api\/connectors\/([a-z][a-z0-9-]{1,30})\/connect$/,
+      async ({ who, params }) => {
+        if (!options.mcpConnectors) throw new GatewayError('NOT_FOUND');
+        return options.mcpConnectors.begin(who.userId, params[0]!);
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/connectors\/([a-z][a-z0-9-]{1,30})$/,
+      async ({ who, params }) => {
+        if (!options.mcpConnectors) throw new GatewayError('NOT_FOUND');
+        return { apps: await options.mcpConnectors.disconnect(who.userId, params[0]!) };
+      },
+    ],
     ['GET', /^\/api\/assistant$/, async ({ who }) => assistantService().state(who.userId, who.email)],
     [
       'PUT',
@@ -3615,6 +3652,22 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         }
         res.statusCode = 303;
         res.setHeader('Location', `${origin ?? ''}/settings?tab=google&google=${encodeURIComponent(result)}`);
+        return res.end();
+      }
+      // The same for an app outside Google: the one-time state ties the sign-in to who started it.
+      if (req.method === 'GET' && url.pathname === '/api/connectors/callback' && options.mcpConnectors) {
+        let result = 'connected';
+        let app = '';
+        try {
+          app = await options.mcpConnectors.callback(url.searchParams);
+        } catch (error) {
+          result = error instanceof GatewayError ? error.code : 'MCP_LOGIN_FAILED';
+        }
+        res.statusCode = 303;
+        res.setHeader(
+          'Location',
+          `${origin ?? ''}/settings?tab=apps&connector=${encodeURIComponent(result)}${app ? `&app=${encodeURIComponent(app)}` : ''}`,
+        );
         return res.end();
       }
       const requestOrigin = req.headers.origin;
