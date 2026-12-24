@@ -59,6 +59,7 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { MemoryNotices } from './MemoryNotices.tsx';
 import { LearningSuggestionCard } from './LearningSuggestionCard.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import {
@@ -222,6 +223,15 @@ const titleFrom = (text: string) => {
  */
 export const streamBatchMs = (length: number) => Math.min(320, 80 + Math.floor(length / 50));
 
+/** The run's answer when the transcript already ends with it (saved at or after the run started). */
+export const savedAnswer = (messages: ChatMessage[], run: Run) => {
+  const last = messages.at(-1);
+  if (last?.role !== 'assistant') return undefined;
+  const at = Date.parse(last.created_at);
+  const started = Date.parse(run.created_at);
+  return Number.isFinite(at) && Number.isFinite(started) && at >= started ? last.body : undefined;
+};
+
 /** Batch incoming tokens so rendering Markdown never blocks each individual stream event. */
 function StreamingAnswer({
   host,
@@ -229,12 +239,15 @@ function StreamingAnswer({
   documents,
   onPreviewFile,
   run,
+  saved,
 }: {
   host: Host;
   workspaceId?: string;
   documents?: ViewProps['data']['documents'];
   onPreviewFile?: (fileName: string) => void;
   run: Run;
+  /** This run's answer, when the transcript already holds it while the run still reads as running. */
+  saved?: string;
 }) {
   const [streamed, setStreamed] = useState<string>();
   useEffect(() => {
@@ -254,7 +267,9 @@ function StreamingAnswer({
   }, [host, run.id]);
   const raw = streamed ?? run.partial;
   const text = visibleStream(raw);
-  return text && !raw.includes('<document_draft>') ? (
+  // A fast answer can be saved before the run's status catches up: the transcript shows it, so it is not shown twice.
+  const shown = saved !== undefined && text.trim() !== '' && saved.includes(text.trim());
+  return text && !shown && !raw.includes('<document_draft>') ? (
     <ChatAnswer
       text={text}
       fromAI
@@ -2156,6 +2171,7 @@ export function Chat({
                     documents={data.documents}
                     onPreviewFile={openDocumentPreview}
                     run={run}
+                    saved={savedAnswer(turns, run)}
                   />
                 )}
                 <ChatActivityTimeline
@@ -2169,6 +2185,14 @@ export function Chat({
                   active
                 />
               </article>
+            )}
+            {cloud && session?.id && (
+              <MemoryNotices
+                host={host}
+                conversationId={session.id}
+                onOpenMemories={() => onOpenPage('memory')}
+                onError={fail}
+              />
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
               <div

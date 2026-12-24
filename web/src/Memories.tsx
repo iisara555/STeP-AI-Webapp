@@ -101,7 +101,8 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
                 <p>{m.body}</p>
                 <footer>
                   <span>
-                    {m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'} · {lifetime(m)}
+                    {m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'} ·{' '}
+                    {lifetime(m)}
                   </span>
                   {m.owner_id === data.user.id && (
                     <div className="inline-actions">

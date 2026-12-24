@@ -444,6 +444,36 @@ export async function runPython(
 }
 
 /**
+ * Python source defining host_files_seen(): true when the sandbox can see the marker file or anything under /home other
+ * than the folders it was given on purpose. The install folder is mounted at its real path, so an install under /home
+ * (install.sh's default ~/step-python-sandbox) shows /home/<user>/step-python-sandbox and the folders on the way to it;
+ * those are expected. Any other name under /home, or under a folder on the way, counts as a leak.
+ */
+export function isolationCheck(marker: string, allowed: string[]): string {
+  const given = allowed
+    .map((path) => resolve(path))
+    .filter((path) => path === '/home' || path.startsWith('/home/'));
+  return `
+def host_files_seen():
+    if os.path.exists(${JSON.stringify(marker)}):
+        return True
+    given = ${JSON.stringify(given)}
+    def seen(folder):
+        for entry in os.scandir(folder):
+            path = entry.path
+            if path in given:
+                continue
+            if entry.is_dir(follow_symlinks=False) and any(g.startswith(path + '/') for g in given):
+                if seen(path):
+                    return True
+                continue
+            return True
+        return False
+    return os.path.isdir('/home') and '/home' not in given and seen('/home')
+`;
+}
+
+/**
  * One throwaway call before the tool is offered: it must start, see no network, no host files and no host processes,
  * and import the pinned libraries. Exit 3 = it started but leaks. The Thai font is reported, not required.
  */
@@ -461,7 +491,8 @@ export async function probePythonSandbox(
   writeFileSync(marker, 'synthetic');
   const code = `
 import os, socket, sys
-leak = os.path.exists(${JSON.stringify(marker)}) or os.path.exists('/home') and any(os.scandir('/home'))
+${isolationCheck(marker, [home, ...pythonPaths(home).extra])}
+leak = host_files_seen()
 pids = [n for n in os.listdir('/proc') if n.isdigit()]
 net = False
 for host in (('1.1.1.1', 53), ('127.0.0.1', 8787)):

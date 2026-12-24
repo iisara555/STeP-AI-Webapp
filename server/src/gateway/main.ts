@@ -26,6 +26,7 @@ import { SkillPublisher } from './skill-publisher.ts';
 import { PersonalSkillStore } from './personal-skills.ts';
 import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
+import { MemoryTool, memoryAutoDefault } from './memory-tool.ts';
 import { AiNotes } from './ai-notes.ts';
 import { LearningStore } from './learning.ts';
 import { ProfileStore, runPreferences } from './profiles.ts';
@@ -392,6 +393,20 @@ const learning = new LearningStore(dataRoot);
 const privacy = await import(
   pathToFileURL(resolve(import.meta.dirname, '../../../harness/src/modules/privacy/index.js')).href
 );
+// The AI keeps people's own memories during a chat (docs/memory-tool.md). STEP_MEMORY_TOOL=off removes the tool;
+// STEP_MEMORY_AUTO=off leaves each person's switch off until they turn it on (default: on until they turn it off).
+const memoryTool =
+  process.env.STEP_MEMORY_TOOL === 'off'
+    ? undefined
+    : new MemoryTool({
+        memories,
+        dataRoot,
+        privacy: (text) => privacy.evaluatePrivacyGate(text),
+        defaultOn: memoryAutoDefault(process.env.STEP_MEMORY_AUTO),
+      });
+console.log(
+  `Memory tool: ${memoryTool ? (memoryAutoDefault(process.env.STEP_MEMORY_AUTO) ? 'on by default' : 'off until each person turns it on') : 'off'}`,
+);
 const schedules = new ScheduleService({
   dataRoot,
   runs,
@@ -576,6 +591,7 @@ const server = createGateway({
   skillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
   memories,
+  ...(memoryTool ? { memoryTool } : {}),
   learning,
   aiNotes: new AiNotes({
     dataRoot,

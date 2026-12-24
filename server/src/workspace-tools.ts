@@ -58,8 +58,15 @@ import { PYTHON_MAX_CODE, PYTHON_MAX_INPUT_BYTES, PYTHON_MAX_INPUT_FILES } from 
 import { MAX_MEDIA_PER_RUN, MEDIA_INSTRUCTIONS, mediaCreate, pictureKind } from './workspace-media.ts';
 import type { SpeechRequest, SpeechResult } from './workspace/media-client.ts';
 import type { MediaTools } from './workspace/slideshow.ts';
+import { MAX_SCHEDULE_CHANGES, SCHEDULE_INSTRUCTIONS, scheduleParams } from './workspace/schedule-tool.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
+import {
+  MEMORY_TOOL_INSTRUCTIONS,
+  MEMORY_TOOL_OFF_INSTRUCTIONS,
+  memoryToolRequest,
+  type MemoryHost,
+} from './workspace/memory-tool.ts';
 import {
   formatGoogleWriteConfirmation,
   googleInstructions,
@@ -100,6 +107,9 @@ export type WorkspaceToolsOptions = {
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
   /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
   inPlanWorkflow?: () => boolean;
+  /** The AI keeps the person's own memories this run (their switch is on); each change is the Gateway's to make. */
+  memoryTool?: () => boolean;
+  memoryHost?: MemoryHost;
   /** Optional image generator backed by the organization AI gateway's OpenRouter /images API. */
   generateImage?: (
     req: {
@@ -142,6 +152,8 @@ export type WorkspaceToolsOptions = {
   /** Apps outside Google (workspace/mcp-tool.ts): what the administrator set up, and the Gateway that reaches them. */
   connectors?: () => ConnectorInfo[];
   mcpHost?: McpHost;
+  /** The employee's scheduled tasks (tool `schedule`): the Gateway confirms and saves (gateway/schedule-host.ts). */
+  scheduleHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 };
 
 /** The tool guide when the Gateway's Python box is on; the code goes in `content` (up to 40,000 characters). */
@@ -233,6 +245,8 @@ export const WORKSPACE_TOOLS = [
   'image_generate',
   'sandbox',
   'media_create',
+  'memory',
+  'schedule',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -276,6 +290,8 @@ export function workspaceInstructions(
     python?: boolean;
     mediaEnabled?: boolean;
     connectors?: ConnectorInfo[];
+    memory?: boolean;
+    schedules?: boolean;
   } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
@@ -296,6 +312,8 @@ export function workspaceInstructions(
     (options.mediaEnabled
       ? MEDIA_INSTRUCTIONS
       : '\nSpeech and video (media_create) are unavailable in this environment.') +
+    (options.memory ? MEMORY_TOOL_INSTRUCTIONS : MEMORY_TOOL_OFF_INSTRUCTIONS) +
+    (options.schedules ? SCHEDULE_INSTRUCTIONS : '') +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -546,6 +564,7 @@ export function workspaceToolsHost(
   let pythonSaved = 0;
   const mcpCounts = { calls: 0, searches: 0 };
   const connectors = () => (options.mcpHost ? (options.connectors?.() ?? []) : []);
+  let scheduleChanges = 0;
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
   /** Questions one run may ask about pictures (vision_analyze); each is one request to the picture reader. */
@@ -784,7 +803,14 @@ export function workspaceToolsHost(
         return false;
       if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
       if (request.tool === 'mcp_search') return true;
+      if ((request.tool as string) === 'memory')
+        return (
+          String(request.args?.action || request.input || 'list')
+            .trim()
+            .toLowerCase() === 'list'
+        );
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
+      if (request.tool === 'schedule') return (request.args?.action ?? 'list') === 'list';
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
       }
@@ -797,11 +823,13 @@ export function workspaceToolsHost(
       const taskBrowser =
         request.tool === 'browser_control' && Boolean(options.browserActions?.() && options.browserHost);
       const allowContent =
+        (request.tool as string) === 'memory' ||
         request.tool === 'artifact_save' ||
         (request.tool as string) === 'doc_create' ||
         (request.tool as string) === 'media_create' ||
         request.tool === 'plan_update' ||
         request.tool === 'sandbox' ||
+        request.tool === 'schedule' ||
         (taskBrowser && request.args?.action === 'fill');
       if (
         !(
@@ -812,6 +840,12 @@ export function workspaceToolsHost(
         (!allowContent && request.content !== undefined)
       )
         throw new Error('TOOL_DENIED');
+      // `memory` is its own module (workspace/memory-tool.ts); compared as a string so an older Harness pin builds.
+      if ((request.tool as string) === 'memory') {
+        const changed = await memoryToolRequest(request, scope.sessionId, options, signal);
+        await check();
+        return changed;
+      }
       const a = request.args || {};
       const rawInput = request.input.trim();
       const target = ['files', 'sheet_read', 'doc_outline', 'doc_section'].includes(request.tool)
@@ -1978,6 +2012,14 @@ export function workspaceToolsHost(
           await check();
           return sanitizePublicWebValue(result);
         }
+        case 'schedule': {
+          if (!options.scheduleHost) throw new Error('TOOL_UNAVAILABLE');
+          const params = scheduleParams(request, scope.sessionId);
+          if (params.action !== 'list' && ++scheduleChanges > MAX_SCHEDULE_CHANGES)
+            throw new Error('TOOL_OUTPUT_LIMIT');
+          await check();
+          return options.scheduleHost(params, signal);
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -2043,7 +2085,11 @@ export function workspaceToolsHost(
                                             ? 'กำลังคำนวณด้วย Python'
                                             : tool === 'media_create'
                                               ? 'กำลังทำเสียงหรือวิดีโอ'
-                                              : 'กำลังอ่านไฟล์ใน Workspace',
+                                              : tool === 'memory'
+                                                ? 'กำลังจดความจำ'
+                                                : tool === 'schedule'
+                                                  ? 'กำลังตั้งงานตั้งเวลา'
+                                                  : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }
