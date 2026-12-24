@@ -59,6 +59,7 @@ import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
+import { MemoryNotices } from './MemoryNotices.tsx';
 import { LearningSuggestionCard } from './LearningSuggestionCard.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import {
@@ -2169,6 +2170,14 @@ export function Chat({
                   active
                 />
               </article>
+            )}
+            {cloud && session?.id && (
+              <MemoryNotices
+                host={host}
+                conversationId={session.id}
+                onOpenMemories={() => onOpenPage('memory')}
+                onError={fail}
+              />
             )}
             {run && ['failed', 'interrupted', 'cancelled'].includes(run.status) && (
               <div

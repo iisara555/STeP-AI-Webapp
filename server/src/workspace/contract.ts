@@ -284,6 +284,8 @@ export const AskInput = z.object({
   workflow: z.enum(['plan', 'execute', 'research']).optional(),
   /** Admin tool policy switch for public web search & headless browser (default true). */
   allowWeb: z.boolean().optional(),
+  /** The AI may keep this person's own memories during the run (gateway/memory-tool.ts); their switch is on. */
+  memoryTool: z.boolean().optional(),
 });
 export type AskInput = z.input<typeof AskInput>;
 
@@ -487,6 +489,15 @@ const PythonInputName = z
 
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */
 export const HostCalls = {
+  /** The AI keeps the person's own memories; the Gateway checks it again (MemoryToolCall in gateway/memory-tool.ts). */
+  memory: z.object({
+    sessionId: z.string().min(1).max(200),
+    action: z.enum(['list', 'save', 'update', 'forget']),
+    id: z.string().max(64).optional(),
+    title: z.string().max(120).optional(),
+    text: z.string().max(4000).optional(),
+    kind: z.enum(['preference', 'reference', 'feedback', 'project']).optional(),
+  }),
   googleRead: z.object({
     sessionId: z.string().min(1).max(200),
     operation: z.string().min(1).max(80),

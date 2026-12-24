@@ -76,6 +76,8 @@ export type EngineOptions = {
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
+    memoryTool?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryTool'];
+    memoryHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryHost'];
     generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
     makeSpeech?: import('./workspace-tools.ts').WorkspaceToolsOptions['makeSpeech'];
     media?: import('./workspace-tools.ts').WorkspaceToolsOptions['media'];
@@ -226,6 +228,7 @@ export async function createEngine({
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
                 mediaEnabled: Boolean(workspaceTools.makeSpeech || workspaceTools.media),
+                memory: Boolean(workspaceTools.memoryHost && workspaceTools.memoryTool?.()),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
                 python: Boolean(workspaceTools.pythonHost && workspaceTools.python?.()),
                 browserFiles: Boolean(workspaceTools.browserFiles?.()),
@@ -247,6 +250,9 @@ export async function createEngine({
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
                 ...(workspaceTools.makeSpeech ? { makeSpeech: workspaceTools.makeSpeech } : {}),
                 ...(workspaceTools.media ? { media: workspaceTools.media } : {}),
+                ...(workspaceTools.memoryTool && workspaceTools.memoryHost
+                  ? { memoryTool: workspaceTools.memoryTool, memoryHost: workspaceTools.memoryHost }
+                  : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
                   ? {
                       browserActions: workspaceTools.browserActions,

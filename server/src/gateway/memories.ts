@@ -28,8 +28,8 @@ export const SaveMemory = z.object({
   kind: z.enum(KINDS).default('preference'),
   /** Days until it stops being used; 0 removes the expiry. Left out on an edit, the expiry stays as it was. */
   ttlDays: z.number().int().min(0).max(3650).optional(),
-  /** Where a new memory came from, shown beside it as on Desktop. */
-  origin: z.enum(['manual', 'chat', 'import']).default('manual'),
+  /** Where a new memory came from, shown beside it as on Desktop; `ai` = the AI kept it during a chat (memory-tool.ts). */
+  origin: z.enum(['manual', 'chat', 'import', 'ai']).default('manual'),
 });
 export type SaveMemory = z.input<typeof SaveMemory>;
 

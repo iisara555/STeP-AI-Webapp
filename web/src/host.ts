@@ -21,6 +21,18 @@ export type HostWorkspaceEvent = {
   code?: string;
   /** With `plan`: the conversation's approved plan and its progress (Gateway PlanView). */
   plan?: WorkPlanView;
+  /** With `memory`: a change the AI made to the person's own memories (gateway/memory-tool.ts), title only. */
+  memory?: MemoryChange;
+};
+/** One change the AI made to the person's memories during a chat, as the chat's "จำไว้แล้ว" line shows it. */
+export type MemoryChange = {
+  id: string;
+  at: string;
+  sessionId: string;
+  action: 'save' | 'update' | 'forget';
+  memoryId: string;
+  title: string;
+  undone: boolean;
 };
 /** A conversation's approved plan and its progress, as the Gateway's PlanView. */
 export type WorkPlanView = {

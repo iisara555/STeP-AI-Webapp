@@ -41,6 +41,7 @@ import type { McpConnectors } from './mcp-connectors.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
+import { MemoryToolCall, type MemoryTool } from './memory-tool.ts';
 import { NoteTaskExports, noteTaskConfirmation } from './note-tasks.ts';
 import type { AiNotes } from './ai-notes.ts';
 import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/harness-core/src/ai-note.ts';
@@ -101,6 +102,8 @@ export type GatewayOptions = {
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
   memories?: MemoryStore;
+  /** The AI keeps people's own memories during a chat (memory-tool.ts); without it the tool is never offered. */
+  memoryTool?: MemoryTool;
   /** Governed self-improvement lessons per user (pending human approval + revisions). */
   learning?: LearningStore;
   aiNotes?: AiNotes;
@@ -358,6 +361,7 @@ const STATUS: Record<string, number> = {
   PERSONAL_SKILL_LIMIT: 409,
   FILE_NOT_FOUND: 404,
   MEMORY_NOT_FOUND: 404,
+  MEMORY_CHANGE_NOT_FOUND: 404,
   MEMORY_INVALID: 400,
   MEMORY_EPHEMERAL: 400,
   SECRET_DETECTED: 400,
@@ -507,6 +511,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     skillPublisher,
     files,
     memories,
+    memoryTool,
     learning,
     aiNotes,
     profiles,
@@ -599,6 +604,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
   // with the person's own token, which never goes to the runtime. Everything else a runtime asks for is refused.
   manager.host = async (ownerId, workspaceId, method, params) => {
+    if (method === 'memory') return memoryHost(ownerId, workspaceId, params);
     if (method === 'googleWrite') return googleWrite(ownerId, workspaceId, params);
     if (method === 'browser') {
       if (!browserActions) throw new GatewayError('TOOL_UNAVAILABLE');
@@ -633,6 +639,43 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         outcome: 'failed',
         code: codeOf(error),
       });
+      throw error;
+    }
+  };
+  // The AI's change to its owner's memories: only during that person's own run that was given the tool, decided by
+  // MemoryTool (switch, limits, privacy, similar memories), recorded for undo and shown in the person's open chats.
+  const memoryHost = async (ownerId: string, workspaceId: string, params: unknown) => {
+    if (!memoryTool) throw new GatewayError('TOOL_UNAVAILABLE');
+    const call = MemoryToolCall.safeParse(params);
+    if (!call.success) throw new GatewayError('INVALID_INPUT');
+    const runId = runs.browserRun(ownerId, workspaceId, call.data.sessionId);
+    if (!runId) throw new GatewayError('MEMORY_TOOL_OFF');
+    const action = call.data.action;
+    try {
+      const result = await memoryTool.run(ownerId, workspaceId, runId, call.data);
+      if (action !== 'list' && typeof result.done === 'string') {
+        audit({
+          actor: ownerId,
+          action: action === 'save' ? 'memory.create' : action === 'update' ? 'memory.edit' : 'memory.delete',
+          workspaceId,
+          runId,
+          outcome: 'ai',
+        });
+        const [change] = await memoryTool.changes(ownerId, { workspaceId, sessionId: call.data.sessionId });
+        if (change)
+          void runs.memoryNotice(ownerId, workspaceId, { runId, sessionId: call.data.sessionId, change });
+      }
+      return result;
+    } catch (error) {
+      if (action !== 'list')
+        audit({
+          actor: ownerId,
+          action: 'memory.ai',
+          workspaceId,
+          runId,
+          outcome: 'refused',
+          code: codeOf(error),
+        });
       throw error;
     }
   };
@@ -2499,6 +2542,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           throw new GatewayError(google ? 'GOOGLE_NOT_CONNECTED' : 'GOOGLE_NOT_CONFIGURED');
         // Only the Gateway picks memories & active learned lessons for the owner; never from the request body.
         const chosen = useMemory && memories ? await memories.relevant(who.userId, input.text) : [];
+        const keepMemories = Boolean(useMemory && memoryTool && (await memoryTool.isOn(who.userId)));
         const matchedLessons = learning ? await learning.matchForRun(who.userId, input.text) : [];
         if (matchedLessons.length && learning) {
           void learning
@@ -2529,6 +2573,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
               ? { skill: undefined, ...(webOrgSkill ? { personalSkill: webOrgSkill } : {}) }
               : {}),
           ...(chosen.length ? { memories: chosen.map(({ title, body }) => ({ title, body })) } : {}),
+          ...(keepMemories ? { memoryTool: true } : {}),
           ...(matchedLessons.length
             ? {
                 lessons: matchedLessons.map(({ id, kind, title, rule }) => ({ id, kind, title, rule })),
@@ -3163,6 +3208,45 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         await memoryStore().remove(who.userId, params[0]);
         audit({ actor: who.userId, action: 'memory.delete', outcome: 'deleted' });
         res.statusCode = 204;
+      },
+    ],
+    // The AI's own memory changes (memory-tool.ts): the person's switch, a chat's "จำไว้แล้ว" lines, and their undo.
+    [
+      'GET',
+      /^\/api\/memories\/auto$/,
+      async ({ who }) =>
+        memoryTool
+          ? { available: true, on: await memoryTool.isOn(who.userId) }
+          : { available: false, on: false },
+    ],
+    [
+      'PUT',
+      /^\/api\/memories\/auto$/,
+      async ({ req, who }) => {
+        if (!memoryTool) throw new GatewayError('NOT_FOUND');
+        const { on } = parseBody(z.object({ on: z.boolean() }).strict(), await readJson(req));
+        const saved = await memoryTool.setOn(who.userId, on);
+        audit({ actor: who.userId, action: 'memory.auto', outcome: on ? 'on' : 'off' });
+        return { available: true, ...saved };
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/memory-changes$`),
+      async ({ who, params }) => {
+        if (!memoryTool) return [];
+        await manager.get(who.userId, params[0]);
+        return memoryTool.changes(who.userId, { workspaceId: params[0], sessionId: params[1] });
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/memories\/changes\/([0-9a-f-]{36})\/undo$/,
+      async ({ who, params }) => {
+        if (!memoryTool) throw new GatewayError('NOT_FOUND');
+        const undone = await memoryTool.undo(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'memory.undo', outcome: 'undone' });
+        return undone;
       },
     ],
     [

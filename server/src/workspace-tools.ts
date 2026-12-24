@@ -61,6 +61,12 @@ import type { MediaTools } from './workspace/slideshow.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
+  MEMORY_TOOL_INSTRUCTIONS,
+  MEMORY_TOOL_OFF_INSTRUCTIONS,
+  memoryToolRequest,
+  type MemoryHost,
+} from './workspace/memory-tool.ts';
+import {
   formatGoogleWriteConfirmation,
   googleInstructions,
   googleOperations,
@@ -100,6 +106,9 @@ export type WorkspaceToolsOptions = {
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
   /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
   inPlanWorkflow?: () => boolean;
+  /** The AI keeps the person's own memories this run (their switch is on); each change is the Gateway's to make. */
+  memoryTool?: () => boolean;
+  memoryHost?: MemoryHost;
   /** Optional image generator backed by the organization AI gateway's OpenRouter /images API. */
   generateImage?: (
     req: {
@@ -233,6 +242,7 @@ export const WORKSPACE_TOOLS = [
   'image_generate',
   'sandbox',
   'media_create',
+  'memory',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -276,6 +286,7 @@ export function workspaceInstructions(
     python?: boolean;
     mediaEnabled?: boolean;
     connectors?: ConnectorInfo[];
+    memory?: boolean;
   } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
@@ -296,6 +307,7 @@ export function workspaceInstructions(
     (options.mediaEnabled
       ? MEDIA_INSTRUCTIONS
       : '\nSpeech and video (media_create) are unavailable in this environment.') +
+    (options.memory ? MEMORY_TOOL_INSTRUCTIONS : MEMORY_TOOL_OFF_INSTRUCTIONS) +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -784,6 +796,12 @@ export function workspaceToolsHost(
         return false;
       if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
       if (request.tool === 'mcp_search') return true;
+      if ((request.tool as string) === 'memory')
+        return (
+          String(request.args?.action || request.input || 'list')
+            .trim()
+            .toLowerCase() === 'list'
+        );
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
@@ -797,6 +815,7 @@ export function workspaceToolsHost(
       const taskBrowser =
         request.tool === 'browser_control' && Boolean(options.browserActions?.() && options.browserHost);
       const allowContent =
+        (request.tool as string) === 'memory' ||
         request.tool === 'artifact_save' ||
         (request.tool as string) === 'doc_create' ||
         (request.tool as string) === 'media_create' ||
@@ -812,6 +831,12 @@ export function workspaceToolsHost(
         (!allowContent && request.content !== undefined)
       )
         throw new Error('TOOL_DENIED');
+      // `memory` is its own module (workspace/memory-tool.ts); compared as a string so an older Harness pin builds.
+      if ((request.tool as string) === 'memory') {
+        const changed = await memoryToolRequest(request, scope.sessionId, options, signal);
+        await check();
+        return changed;
+      }
       const a = request.args || {};
       const rawInput = request.input.trim();
       const target = ['files', 'sheet_read', 'doc_outline', 'doc_section'].includes(request.tool)
@@ -2043,7 +2068,9 @@ export function workspaceToolsHost(
                                             ? 'กำลังคำนวณด้วย Python'
                                             : tool === 'media_create'
                                               ? 'กำลังทำเสียงหรือวิดีโอ'
-                                              : 'กำลังอ่านไฟล์ใน Workspace',
+                                              : tool === 'memory'
+                                                ? 'กำลังจดความจำ'
+                                                : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }
