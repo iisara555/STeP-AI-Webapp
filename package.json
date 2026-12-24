@@ -45,6 +45,9 @@
   },
   "overrides": {
     "katex": "0.19.1",
+    "pptxgenjs": {
+      "image-size": "2.0.4"
+    },
     "unzipper": "0.12.5"
   },
   "devDependencies": {
