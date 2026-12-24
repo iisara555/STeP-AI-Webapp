@@ -6,6 +6,13 @@
 - **ได้อะไร:** ai-gateway.json ตั้ง `nativeToolLoop` รายโมเดลได้ แล้ว `/v1/models` บอก `native_tool_loop: true` (เฉพาะคู่กับ `native_tool_calls`) ส่วน engine เว็บอ่าน `STEP_AI_NATIVE_TOOL_LOOP` (ต้องเป็นโมเดลที่อยู่ใน `STEP_AI_NATIVE_TOOLS` ด้วย) gateway ส่ง `role: "tool"`, `tool_calls`, `reasoning` และ `tool_choice` ต่อให้อยู่แล้ว เทสต์ใหม่ใน `server/test/ai-proxy.test.ts`
 - **สถานะ:** ยังไม่ได้ตั้งค่าบน ik-node-01 วัด A/B บน step-chat แล้ว loop ดีกว่าแบบเดิมเล็กน้อย แต่ต้องมีตัวแก้ใน Harness #561 และ #562 ก่อน (pin da7f2cf ยังไม่มี) ลองงานจริงบนเว็บก่อนเปิด และเปิดด้วย `STEP_AI_NATIVE_TOOL_LOOP` เฉพาะเว็บ อย่าตั้ง `nativeToolLoop` ใน ai-gateway.json ขณะที่ยังมีคนใช้ Desktop 0.6.72 เพราะรุ่นนั้นมี loop ที่ยังไม่ได้แก้
 
+## 2026-12-24 · เล่นเสียงและวิดีโอที่ AI ทำในแชตได้
+
+- **ปัญหา:** เจ้าของลองให้ AI ทำไฟล์เสียงบน :10000 ได้ไฟล์ แต่ตัวเล่นในแชตขึ้น "Error" เพราะ Content-Security-Policy (กฎว่าหน้าเว็บโหลดอะไรได้) ไม่มี `media-src` เบราว์เซอร์จึงใช้ `default-src 'self'` และบล็อกไฟล์จาก `blob:` (ไฟล์ที่หน้าเว็บดาวน์โหลดมาเก็บไว้เล่น)
+- **แก้:** เพิ่ม `media-src 'self' blob:` ใน `deploy/homelab/nginx.conf`, `deploy/production/nginx.conf` และ `web/public/_headers` ส่วนอื่นของกฎเหมือนเดิม
+- **ทดสอบ:** `test/media-csp.test.ts` และลองใน Chromium ด้วย header จริงจากไฟล์: กฎเดิมเล่น MP3 ไม่ได้ (error 4) กฎใหม่เล่นได้ ยังไม่ได้ลองบน Safari ของ iPhone
+- **ตอน deploy:** :10000 ใช้ `~/step-gateway-trial/nginx.conf` บน ik-node-01 ซึ่งไม่ได้อยู่ใน git และ `step-deploy.sh` ไม่แตะ ต้องเพิ่ม `media-src` ในไฟล์นั้นเองแล้ว `nginx -s reload`
+
 ## 2026-12-24 · เปิดเครื่องมือ Python บน ik-node-01 ได้ (ตัวตรวจกล่องไม่เตือนผิดอีก)
 
 - **ปัญหา:** deploy แล้ว Gateway ปิดเครื่องมือ Python ไว้ด้วย `PYTHON_SANDBOX_NOT_ISOLATED` เพราะตัวตรวจก่อนเปิดถือว่าอะไรก็ตามใต้ `/home` ในกล่องคือรั่ว แต่โฟลเดอร์ติดตั้ง (`~/step-python-sandbox` ค่าเริ่มต้นของ install.sh) ถูกเมานต์ที่ path จริงซึ่งอยู่ใต้ `/home` กล่องจึงเห็น `/home/itsara/step-python-sandbox` เสมอ ตรวจบนเครื่องจริงแล้วกล่องเห็นแค่โฟลเดอร์นี้ ไม่มีเครือข่าย ไม่เห็น process อื่น
