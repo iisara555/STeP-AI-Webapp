@@ -19,7 +19,7 @@ services:
       CHROMIUM_PATH: /usr/bin/chromium-browser
       STEP_BROWSER_HOST: 0.0.0.0
       STEP_BROWSER_PORT: '8895'
-      # Shared bearer token (set in host .env, chmod 600) required on POST /render (SEC-002).
+      # Shared bearer token (set in host .env, chmod 600) required on POST /render and POST /pdf (SEC-002).
       STEP_BROWSER_TOKEN: ${STEP_BROWSER_TOKEN:?configure the browser sidecar token}
       # Gateway-only token for task browsers (click, fill, take-over; docs/browser-actions.md). Unset = read-only.
       STEP_BROWSER_ACTION_TOKEN: ${STEP_BROWSER_ACTION_TOKEN:-}

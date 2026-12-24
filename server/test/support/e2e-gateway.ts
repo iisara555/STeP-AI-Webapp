@@ -103,7 +103,7 @@ function scriptedDriver(): RuntimeDriver {
   const running = new Map<string, () => void>();
   let next = 0;
   return {
-    async start({ workspaceId }) {
+    async start({ workspaceId, filesDir }) {
       // Keep each workspace's conversations available after its runtime restarts.
       const conversations =
         workspaceConversations.get(workspaceId) ?? new Map<string, ScriptedConversation>();
@@ -340,6 +340,14 @@ function scriptedDriver(): RuntimeDriver {
               plans.set(params.sessionId, plan);
               emit({ sessionId: params.sessionId, type: 'plan', plan } as any);
               const answer = finished ? 'ร่างรายงานสรุปเสร็จแล้ว' : 'อ่านเอกสารครบแล้ว ยังเหลือร่างรายงาน';
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
+            // A file the AI made in the Workspace (doc_create/slides_create): the answer links it as a card.
+            if (String(params.text || '').includes('__E2E_OFFICE_FILE__')) {
+              await writeFile(join(filesDir, 'synthetic-report.docx'), 'synthetic office file');
+              const answer = `ทำไฟล์ Word ให้แล้ว\n\n[synthetic-report.docx](step-file://${encodeURIComponent('synthetic-report.docx')})`;
               emit({ sessionId: params.sessionId, type: 'delta', text: answer });
               conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };

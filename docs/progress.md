@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-24 · AI บนเว็บทำไฟล์ Word, PDF และ PowerPoint จากแชตได้
+
+- **ที่มา:** เจ้าของเลือกข้อ 2 จากรายการที่เว็บยังขาดเทียบกับ ChatGPT/Claude/Gemini: AI สร้างไฟล์พร้อมส่งได้ ไม่ใช่แค่ Excel
+- **PowerPoint (`slides_create`):** ชื่อนี้อยู่ในโปรโตคอลของ Harness อยู่แล้ว เว็บใช้ `sheet-worker.cjs` ตัวเดียวกับ Desktop (pptxgenjs) แล้วเปิดไฟล์นับสไลด์อีกครั้งก่อนบันทึก
+- **Word และ PDF (`doc_create`):** AI ส่ง Markdown ใน `content` พร้อมชื่อไฟล์ `.docx` หรือ `.pdf` และ `args.documentTool` เมื่อเป็นเอกสารราชการ เว็บใช้ `exportDocument` ของ Harness ตัวเดียวกับปุ่มส่งออกของ Desktop จึงได้ฟอนต์ TH Sarabun ฝังในไฟล์ ตัดคำไทย ครุฑ/ระยะสารบรรณ และถ้ายังมี `[รอยืนยัน]` ไฟล์จะขึ้นว่าเป็นร่างพร้อมหน้าสุดท้ายที่รวมช่องที่ต้องเติม ตรวจไฟล์ซ้ำก่อนบันทึก (Word มีเนื้อหา PDF เปิดได้และมีหน้า)
+- **PDF:** พิมพ์ที่ `/pdf` ของ sidecar เบราว์เซอร์ (`server/src/browser/service.ts`) แบบ Desktop: A4 ขอบเท่า Desktop ปิด JavaScript และไม่มีเน็ต (context offline และปฏิเสธทุกคำขอยกเว้น `data:`) ใช้ token เดียวกับ `/render` ถ้าไม่มี sidecar จะตอบ `PDF_UNAVAILABLE` และ AI เสนอ .docx แทน
+- **ในแชต:** ลิงก์ `[ชื่อไฟล์](step-file://…)` ที่เป็น docx/pdf/pptx/xlsx แสดงเป็นการ์ดไฟล์ มีปุ่มเปิดดูข้างแชตและดาวน์โหลด (`web/src/WorkspaceFileCard.tsx`)
+- **ขอบเขต:** ชื่อซ้ำบันทึกเป็น "ชื่อ (2)" ไม่ทับไฟล์เดิม ไม่เกิน 5 ไฟล์ต่อรอบ (นับรวมเพดาน 10 ไฟล์ของ `artifact_save`) ผ่านการตรวจความเป็นส่วนตัวแบบเดียวกับ `sheet_create` ยังไม่ใส่รูปในไฟล์ Word/PDF (ปฏิเสธ `step-asset:`) และ PowerPoint ยังเป็นแบบเรียบของ Desktop
+- **ต้องรอ:** `doc_create` ต้องมาพร้อม Harness ที่มีชื่อนี้ (Harness PR #554 แล้วออก Desktop release และ bump pin) ก่อนหน้านั้น parser ทิ้งคำขอ จึงบอก AI เรื่อง `doc_create` เฉพาะเมื่อ pin รองรับ (`DOC_CREATE_IN_PROTOCOL`) PowerPoint ใช้ได้ทันทีกับ pin ปัจจุบัน
+- **Deploy:** เพิ่ม `pptxgenjs` และ `qrcode` ใน `server/package.json` (Harness ใช้รุ่นเดียวกัน) ต้อง `npm ci` และรีสตาร์ต gateway กับ sidecar เบราว์เซอร์ (`deploy/browser`) ด้วย
+- **ทดสอบ:** `server/test/office-files.test.ts`, `test/chat-file-links.test.ts`, `test/e2e/chat-office-file.spec.ts` (ข้อมูลสังเคราะห์ ไม่มี AI จริง) และลองพิมพ์ PDF จริงด้วย Chromium ในเครื่องทดสอบ ยังไม่ได้ลองกับโมเดลจริงบน :10000
+- **สถานะ:** ยังไม่ deploy
+
 ## 2026-12-23 · พนักงานเลือกระดับการคิดของ AI (Effort) ได้เองในกล่องแชต
 
 - **ที่มา:** เจ้าของให้ความละเอียดและการใช้โควตาเป็นดุลพินิจของพนักงาน และให้ใช้ชื่อระดับแบบที่โมเดลทั่วไปใช้ เฉพาะระดับที่โมเดลรองรับ

@@ -10,6 +10,8 @@ import { HtmlPreviewFrame } from './HtmlPreviewFrame.tsx';
 import { splitMarkdownHtmlBlocks } from './html-sandbox.ts';
 import { extractStepFileImageMatches } from './chat-images.ts';
 import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
+import { extractStepFileLinks } from './chat-file-links.ts';
+import { WorkspaceFileCard } from './WorkspaceFileCard.tsx';
 import type { Host } from './host.ts';
 
 type Props = {
@@ -24,17 +26,31 @@ type Props = {
   onPreviewFile?: (fileName: string) => void;
 };
 
-type TextPart = { kind: 'md'; text: string } | { kind: 'image'; alt: string; fileName: string };
+type TextPart =
+  | { kind: 'md'; text: string }
+  | { kind: 'image'; alt: string; fileName: string }
+  | { kind: 'file'; fileName: string };
 
 function splitWorkspaceImages(markdown: string, enabled: boolean): TextPart[] {
   if (!enabled || !markdown.includes('step-file://')) return [{ kind: 'md', text: markdown }];
-  const matches = extractStepFileImageMatches(markdown);
+  // Pictures show as pictures; Word, PDF, PowerPoint and Excel files the AI made show as a card.
+  const matches = [
+    ...extractStepFileImageMatches(markdown).map((m) => ({
+      ...m,
+      part: { kind: 'image', alt: m.alt, fileName: m.fileName } as TextPart,
+    })),
+    ...extractStepFileLinks(markdown).map((m) => ({
+      ...m,
+      part: { kind: 'file', fileName: m.fileName } as TextPart,
+    })),
+  ].sort((a, b) => a.index - b.index);
   if (!matches.length) return [{ kind: 'md', text: markdown }];
   const parts: TextPart[] = [];
   let cursor = 0;
   for (const match of matches) {
+    if (match.index < cursor) continue;
     if (match.index > cursor) parts.push({ kind: 'md', text: markdown.slice(cursor, match.index) });
-    parts.push({ kind: 'image', alt: match.alt, fileName: match.fileName });
+    parts.push(match.part);
     cursor = match.index + match.length;
   }
   if (cursor < markdown.length) parts.push({ kind: 'md', text: markdown.slice(cursor) });
@@ -64,7 +80,16 @@ export function ChatMarkdown({
         ) : (
           <Fragment key={idx}>
             {splitWorkspaceImages(seg.text, allowWorkspaceImages).map((part, pIdx) =>
-              part.kind === 'image' && host ? (
+              part.kind === 'file' && host ? (
+                <WorkspaceFileCard
+                  key={pIdx}
+                  host={host}
+                  workspaceId={workspaceId}
+                  documents={documents}
+                  fileName={part.fileName}
+                  onPreviewFile={onPreviewFile}
+                />
+              ) : part.kind === 'image' && host ? (
                 <WorkspaceImageCard
                   key={pIdx}
                   host={host}
