@@ -18,6 +18,7 @@ import { FeedbackService } from './feedback.ts';
 import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
+import { ResearchLimits, researchLimitsFromEnv } from './research-limits.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { RunStore } from './run-store.ts';
 import { skillLibrary } from './skills.ts';
@@ -347,6 +348,15 @@ const push = new PushService({
   enabled: process.env.STEP_PUSH !== 'off',
 });
 runs.setNotifier((userId, kind) => void push.notify(userId, kind));
+// Deep Research (docs/deep-research.md) searches through the organization's own search front; none means not offered.
+const research = process.env.STEP_WEB_SEARCH_URL?.trim()
+  ? new ResearchLimits(researchLimitsFromEnv())
+  : undefined;
+if (research) {
+  runs.setResearchLimits(research);
+  const { perDay } = research.status('');
+  console.log(perDay ? `Deep Research: ${perDay} a day per person` : 'Deep Research: off');
+}
 const memories = new MemoryStore(dataRoot);
 const learning = new LearningStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
@@ -461,6 +471,7 @@ const search = new SearchService({
   },
 });
 const server = createGateway({
+  ...(research ? { research } : {}),
   ...(browserActions ? { browserActions } : {}),
   ...(pythonSandbox ? { pythonSandbox } : {}),
   ...(vault ? { vault } : {}),

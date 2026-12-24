@@ -37,6 +37,7 @@ import {
   Plus,
   Receipt,
   Save,
+  Search,
   Sparkles,
   Square,
   Timer,
@@ -200,9 +201,10 @@ export type PreparedText = {
   attachments?: PreparedAttachment[];
   /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
   images?: VisionImage[];
-  /** Explicit workflow (`plan` drafts and holds for employee approval before execution). */
-  workflow?: 'plan' | 'execute';
+  /** Explicit workflow (`plan` drafts and holds for employee approval; `research` searches the web first). */
+  workflow?: ChatWorkflow;
 };
+type ChatWorkflow = 'plan' | 'execute' | 'research';
 /** Desktop's "/" token at the end of the composer (desktop/src/composer-command.ts trailingSkillToken). */
 const trailingSkillToken = (value: string) => {
   const match = /(?:^|\s)\/([\p{L}\p{M}\p{N}_-]*)$/u.exec(value);
@@ -452,7 +454,25 @@ export function Chat({
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
   const [mobilePanel, setMobilePanel] = useState<'options'>();
-  const [planMode, setPlanMode] = useState(false);
+  const [planMode, setPlanModeOnly] = useState(false);
+  // Deep Research ("ค้นลึก"): the next message is researched on the web in rounds before the report is written.
+  const [researchMode, setResearchModeOnly] = useState(false);
+  const [research, setResearch] = useState<{ available: boolean; leftToday: number } | null>(null);
+  // The two modes shape the same next message, so turning one on turns the other off.
+  const setPlanMode = useCallback((value: boolean | ((on: boolean) => boolean)) => {
+    setPlanModeOnly((on) => {
+      const next = typeof value === 'function' ? value(on) : value;
+      if (next) setResearchModeOnly(false);
+      return next;
+    });
+  }, []);
+  const setResearchMode = useCallback((value: boolean | ((on: boolean) => boolean)) => {
+    setResearchModeOnly((on) => {
+      const next = typeof value === 'function' ? value(on) : value;
+      if (next) setPlanModeOnly(false);
+      return next;
+    });
+  }, []);
   // The conversation's notebook (สมุดงาน, Desktop src/chat-notes.tsx), read again after each answer for its documents.
   const [notebook, setNotebook] = useState<ChatNotebook | null>(null);
   const [slashIndex, setSlashIndex] = useState(0),
@@ -492,6 +512,13 @@ export function Chat({
   }, [host]);
   // AI Note uses the same daily minutes, so they are read again when it closes.
   useEffect(refreshMeeting, [refreshMeeting, notesOpen]);
+  const refreshResearch = useCallback(() => {
+    if (!cloud) return;
+    void host
+      .call<{ available: boolean; leftToday: number }>('research.status')
+      .then(setResearch, () => setResearch(null));
+  }, [host]);
+  useEffect(refreshResearch, [refreshResearch]);
   const meetingApi = useMemo(() => meetingRecorderApi(host, () => meetingWorkspace.current), [host]);
   const recorder = useMeetingRecorder({
     api: cloud && meeting?.available ? meetingApi : undefined,
@@ -1371,15 +1398,30 @@ export function Chat({
       return;
     }
     const slashPlan = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim());
-    if (slashPlan && !slashPlan[1]?.trim()) {
-      setPlanMode(true);
+    const slashResearch = research?.available
+      ? /^\/(?:research|ค้นลึก)(?:\s+([\s\S]*))?$/i.exec(text.trim())
+      : null;
+    if ((slashPlan && !slashPlan[1]?.trim()) || (slashResearch && !slashResearch[1]?.trim())) {
+      if (slashPlan) setPlanMode(true);
+      else setResearchMode(true);
       setText('');
       writeUnsent(session?.id ?? '', '');
       composer.current?.focus();
       return;
     }
-    const workflow = cloud && (planMode || Boolean(slashPlan)) ? 'plan' : undefined;
-    const rawBody = slashPlan ? (slashPlan[1] || '').trim() : text;
+    const researching = cloud && (researchMode || Boolean(slashResearch)) && !slashPlan;
+    const workflow: ChatWorkflow | undefined = researching
+      ? 'research'
+      : cloud && (planMode || Boolean(slashPlan))
+        ? 'plan'
+        : undefined;
+    const rawBody = slashPlan
+      ? (slashPlan[1] || '').trim()
+      : slashResearch
+        ? (slashResearch[1] || '').trim()
+        : text;
+    // Deep Research reads the public web only; an attached file would be left out silently.
+    if (researching && (attached.length || documents.length)) return fail(new ApiError('RESEARCH_NO_FILES'));
     if (!attached.length && !documents.length && !skill && !workflow && guide.ask(rawBody)) {
       setText('');
       writeUnsent(session?.id ?? '', '');
@@ -1459,7 +1501,7 @@ export function Chat({
       images?: VisionImage[];
       /** Carry on with the approved plan's open tasks instead of a new request. */
       continuePlan?: boolean;
-      workflow?: 'plan' | 'execute';
+      workflow?: ChatWorkflow;
     } = {},
   ) => {
     if (!id) return;
@@ -1512,7 +1554,9 @@ export function Chat({
         for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
         attachedPreviewUrls.current.clear();
         setPlanMode(false);
+        setResearchMode(false);
       }
+      if (workflow === 'research') refreshResearch();
       setRun(result);
       const state = await host
         .call<ChatSessionRead>('session.read', {
@@ -1709,6 +1753,19 @@ export function Chat({
         <ListChecks size={15} aria-hidden="true" />
         <span>วางแผน</span>
       </button>
+      {research?.available && (
+        <button
+          type="button"
+          className={'pill composer-plan-toggle' + (researchMode ? ' active' : '')}
+          aria-pressed={researchMode}
+          title={`ค้นลึก: AI ค้นเว็บหลายรอบแล้วเขียนรายงานพร้อมแหล่งอ้างอิง (เหลือวันนี้ ${research.leftToday} ครั้ง)`}
+          disabled={active || busy || (!researchMode && research.leftToday < 1)}
+          onClick={() => setResearchMode((v) => !v)}
+        >
+          <Search size={15} aria-hidden="true" />
+          <span>ค้นลึก</span>
+        </button>
+      )}
       <select
         className="composer-ai-source"
         aria-label="แหล่ง AI สำหรับแชต"
@@ -2272,7 +2329,7 @@ export function Chat({
               className={
                 'composer' +
                 (draggingFiles && canAttach ? ' composer-drop-active' : '') +
-                (planMode ? ' composer-plan-mode' : '')
+                (planMode || researchMode ? ' composer-plan-mode' : '')
               }
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2294,6 +2351,20 @@ export function Chat({
                     className="quiet"
                     aria-label="ปิดโหมดวางแผน"
                     onClick={() => setPlanMode(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+              {researchMode && (
+                <div className="composer-plan-banner" role="status">
+                  <Search size={14} aria-hidden="true" />
+                  <span>ค้นลึก: AI ค้นเว็บหลายรอบ ใช้เวลา 2–5 นาที แล้วส่งรายงานพร้อมแหล่งอ้างอิง</span>
+                  <button
+                    type="button"
+                    className="quiet"
+                    aria-label="ปิดค้นลึก"
+                    onClick={() => setResearchMode(false)}
                   >
                     <X size={13} />
                   </button>
@@ -2756,9 +2827,15 @@ export function Chat({
                     onClick={() => setMobilePanel('options')}
                   >
                     <span className="mobile-tab-symbol">
-                      {planMode ? <ListChecks size={21} /> : <MessageCircle size={21} />}
+                      {planMode ? (
+                        <ListChecks size={21} />
+                      ) : researchMode ? (
+                        <Search size={21} />
+                      ) : (
+                        <MessageCircle size={21} />
+                      )}
                     </span>
-                    {planMode ? 'วางแผน' : 'แชต'}
+                    {planMode ? 'วางแผน' : researchMode ? 'ค้นลึก' : 'แชต'}
                   </button>
                   <button className="quiet" type="button" aria-haspopup="dialog" onClick={onOpenNotes}>
                     <span className="mobile-tab-symbol">

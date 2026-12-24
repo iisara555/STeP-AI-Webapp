@@ -34,6 +34,7 @@ import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
 import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
+import type { ResearchLimits } from './research-limits.ts';
 import type { BrowserActions } from './browser-actions.ts';
 import type { PythonSandbox } from './python-sandbox.ts';
 import type { WebVault } from './vault.ts';
@@ -114,6 +115,8 @@ export type GatewayOptions = {
   receipts?: ReceiptService;
   /** Meeting transcription with the organization's Typhoon ASR; without it recording is not offered. */
   meetingAudio?: MeetingAudioService;
+  /** Deep Research limits (research-limits.ts); without them "ค้นลึก" is not offered and such runs are refused. */
+  research?: ResearchLimits;
   /** Scheduled tasks ("งานตั้งเวลา"); without it the schedule routes answer an empty list and NOT_FOUND. */
   schedules?: ScheduleService;
   /** People's own Google accounts, read-only; without it Google is "not set up here". */
@@ -424,6 +427,10 @@ const STATUS: Record<string, number> = {
   QUOTA_WORKSPACES: 429,
   QUOTA_ACTIVE_RUNS: 429,
   QUOTA_DAILY_RUNS: 429,
+  RESEARCH_DAILY_LIMIT: 429,
+  RESEARCH_BUSY: 429,
+  RESEARCH_DISABLED: 403,
+  RESEARCH_UNAVAILABLE: 503,
   RUNTIME_CAPACITY: 503,
   GATEWAY_DRAINING: 503,
   PROVIDER_NOT_CONNECTED: 503,
@@ -2466,6 +2473,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             : undefined;
         if (personal && input.continuePlan) throw new GatewayError('INVALID_INPUT');
         if (input.workflow === 'plan' && input.continuePlan) throw new GatewayError('INVALID_INPUT');
+        // Deep Research needs the organization's AI and search, with web reading allowed by the admin policy.
+        if (
+          input.workflow === 'research' &&
+          (!options.research?.enabled ||
+            input.aiSource === 'local' ||
+            (adminPolicy && !adminPolicy.readSync().tools.webBrowser))
+        )
+          throw new GatewayError('RESEARCH_UNAVAILABLE');
         // The run may read only what the person's connection allows, and only while it is on.
         const connection = useGoogle === false ? null : await google?.connection(who.userId);
         if (useGoogle && !connection)
@@ -2521,6 +2536,20 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       'POST',
       new RegExp(`^/api/workspaces/${WS}/runs/${RUN}/cancel$`),
       async ({ who, params }) => runs.cancel(who.userId, params[0], params[1]),
+    ],
+    // Deep Research (docs/deep-research.md): whether "ค้นลึก" is offered and how many are left today.
+    [
+      'GET',
+      /^\/api\/research\/status$/,
+      async ({ who }) => {
+        const status = options.research?.status(who.userId);
+        const allowed = !adminPolicy || adminPolicy.readSync().tools.webBrowser;
+        return {
+          available: Boolean(status?.enabled && allowed),
+          leftToday: status && allowed ? status.leftToday : 0,
+          perDay: status?.perDay ?? 0,
+        };
+      },
     ],
     // Meeting transcription (docs/meeting-audio.md): whether it is offered here and the minutes left today.
     [

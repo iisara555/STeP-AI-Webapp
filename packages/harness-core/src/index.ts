@@ -160,6 +160,36 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    RESEARCH_DAILY_LIMIT: {
+      title: 'ใช้ค้นลึกครบจำนวนของวันนี้แล้ว',
+      detail: 'ค้นลึกได้อีกครั้งหลังเที่ยงคืน ระหว่างนี้ถามในแชตปกติได้ AI ยังค้นเว็บได้บ้าง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    RESEARCH_BUSY: {
+      title: 'มีคนใช้ค้นลึกพร้อมกันเต็มแล้ว',
+      detail: 'รอสักครู่แล้วส่งใหม่ หรือถามในแชตปกติก่อน',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
+    RESEARCH_UNAVAILABLE: {
+      title: 'ค้นลึกยังใช้ไม่ได้ตอนนี้',
+      detail: 'ต้องใช้ AI ขององค์กรและเปิดการค้นเว็บไว้ ถ้าผู้ดูแลปิดการค้นเว็บอยู่ ให้ถามในแชตปกติแทน',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    RESEARCH_NO_FILES: {
+      title: 'ค้นลึกใช้กับไฟล์แนบไม่ได้',
+      detail: 'นำไฟล์ออก หรือปิดค้นลึกแล้วส่งพร้อมไฟล์ตามปกติ',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    RESEARCH_DISABLED: {
+      title: 'ผู้ดูแลยังไม่เปิดค้นลึก',
+      detail: 'ถามในแชตปกติได้ AI ยังค้นเว็บได้บ้าง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     RUNTIME_CAPACITY: {
       title: 'เครื่องของระบบกำลังเต็ม',
       detail: 'มีผู้ใช้เปิด Workspace พร้อมกันครบจำนวนแล้ว ลองใหม่อีกสักครู่',
