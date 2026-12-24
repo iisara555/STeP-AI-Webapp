@@ -47,6 +47,12 @@ export function runtimeEnv(spec: RuntimeSpec): Record<string, string> {
     ...(localSearchUrl(process.env.STEP_BROWSER_URL)
       ? { STEP_BROWSER_URL: localSearchUrl(process.env.STEP_BROWSER_URL)! }
       : {}),
+    // ffmpeg and the Thai font for media_create videos (workspace/slideshow.ts); unset = the system ones.
+    ...Object.fromEntries(
+      (['STEP_FFMPEG', 'STEP_MEDIA_FONT_DIR', 'STEP_MEDIA_FONT'] as const)
+        .filter((key) => process.env[key] !== undefined)
+        .map((key) => [key, process.env[key]!]),
+    ),
     // Which web hosts the AI may open (web-scope.ts); unset keeps the built-in organization defaults.
     ...Object.fromEntries(
       (['STEP_WEB_BLOCK_DOMAINS', 'STEP_WEB_BLOCK_RANGES', 'STEP_WEB_ALLOW_HOSTS'] as const)

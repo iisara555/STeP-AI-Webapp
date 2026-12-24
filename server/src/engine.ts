@@ -77,6 +77,8 @@ export type EngineOptions = {
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
     generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
+    makeSpeech?: import('./workspace-tools.ts').WorkspaceToolsOptions['makeSpeech'];
+    media?: import('./workspace-tools.ts').WorkspaceToolsOptions['media'];
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
@@ -218,6 +220,7 @@ export async function createEngine({
               workspaceInstructions(workspaceTools.filesDir, scanText, {
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
+                mediaEnabled: Boolean(workspaceTools.makeSpeech || workspaceTools.media),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
               }),
             tools: async (scope) =>
@@ -234,6 +237,8 @@ export async function createEngine({
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
+                ...(workspaceTools.makeSpeech ? { makeSpeech: workspaceTools.makeSpeech } : {}),
+                ...(workspaceTools.media ? { media: workspaceTools.media } : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
                   ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
                   : {}),

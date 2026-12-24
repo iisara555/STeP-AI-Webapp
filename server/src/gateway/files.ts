@@ -49,8 +49,12 @@ export const MIME_TYPES: Record<string, string> = {
 
 const UPLOAD_PREFIX = '.upload-';
 
+/** Kinds only the AI makes in a Workspace (media_create); they cannot be uploaded. */
+const MADE_TYPES: Record<string, string> = { '.mp3': 'audio/mpeg', '.mp4': 'video/mp4' };
+
 export function mimeOf(name: string) {
-  return MIME_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
+  const ext = extname(name).toLowerCase();
+  return MIME_TYPES[ext] ?? MADE_TYPES[ext] ?? 'application/octet-stream';
 }
 
 const asciiSlice = (b: Uint8Array, from: number, to: number) =>

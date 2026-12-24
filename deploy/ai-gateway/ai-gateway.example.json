@@ -29,12 +29,14 @@
   ],
   "routes": { "images": "step-read" },
   "imageModels": [],
+  "speechModels": [],
   "providers": ["google-vertex", "amazon-bedrock"],
   "budget": {
     "orgMonthlyUsd": 55,
     "userMonthlyUsd": 3,
     "userConcurrency": 3,
     "userMonthlyImages": 20,
+    "userMonthlySpeechChars": 20000,
     "thbPerUsd": 33
   },
   "departments": [

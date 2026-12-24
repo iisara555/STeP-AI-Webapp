@@ -124,6 +124,30 @@ const ImageModel = z
   })
   .strict();
 
+/**
+ * A speech model on OpenRouter's speech API (POST /audio/speech), e.g. inworld/inworld-tts-2 or
+ * google/gemini-3.8-flash-lite-tts. Staff see only `id`; every request is sent with Zero Data Retention.
+ */
+const SpeechModel = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/),
+    label: z.string().trim().min(1).max(120),
+    upstream: z
+      .string()
+      .max(160)
+      .regex(/^[a-z0-9~][a-z0-9._-]*\/[a-z0-9._:-]+$/i),
+    /** The provider's voice used when the request names none (models without a default voice need one). */
+    voice: z.string().trim().min(1).max(80).optional(),
+    /** Voices staff may pick by name, besides `voice`; unset = only `voice`. */
+    voices: z.array(z.string().trim().min(1).max(80)).max(40).optional(),
+    /** USD per 1,000 characters read aloud; the speech answer is audio only, so the cost is always estimated. */
+    pricePer1kCharsUsd: Usd,
+    default: z.boolean().optional(),
+    /** Providers allowed for this model only (replaces the top-level list). */
+    providers: ProviderSlugs.optional(),
+  })
+  .strict();
+
 export const Department = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/),
@@ -150,6 +174,8 @@ export const AiGatewayConfig = z
       .optional(),
     /** Picture models; empty (the default) turns picture creation off for the whole organization. */
     imageModels: z.array(ImageModel).max(10).default([]),
+    /** Speech (read-aloud) models; empty (the default) turns speech off for the whole organization. */
+    speechModels: z.array(SpeechModel).max(10).default([]),
     /** OpenRouter provider slugs allowed to serve requests (e.g. google-vertex, amazon-bedrock); empty = any ZDR one. */
     providers: ProviderSlugs.optional(),
     /**
@@ -167,6 +193,8 @@ export const AiGatewayConfig = z
         userConcurrency: z.number().int().min(1).max(10).default(3),
         /** Pictures one person may create a month, on top of the money cap (pictures cost far more than text). */
         userMonthlyImages: z.number().int().min(0).max(10_000).default(20),
+        /** Characters one person may have read aloud a month (about 15 minutes of Thai speech by default). */
+        userMonthlySpeechChars: z.number().int().min(0).max(10_000_000).default(20_000),
         /** Only for showing baht in reports. */
         thbPerUsd: z.number().positive().max(1_000).optional(),
       })
@@ -202,6 +230,11 @@ export const AiGatewayConfig = z
     if ([...imageIds].some((id) => ids.has(id)))
       issue('an image model id must differ from every text model id');
     if (config.imageModels.filter((m) => m.default).length > 1) issue('at most one default image model');
+    const speechIds = new Set(config.speechModels.map((m) => m.id));
+    if (speechIds.size !== config.speechModels.length) issue('speech model ids must be unique');
+    if ([...speechIds].some((id) => ids.has(id) || imageIds.has(id)))
+      issue('a speech model id must differ from every text and image model id');
+    if (config.speechModels.filter((m) => m.default).length > 1) issue('at most one default speech model');
     if (config.routes.images !== undefined && !ids.has(config.routes.images))
       issue('routes.images must be a model id');
     if (config.models.find((m) => m.id === config.routes.images)?.vision === false)
@@ -214,6 +247,7 @@ export const AiGatewayConfig = z
 export type AiGatewayConfig = z.infer<typeof AiGatewayConfig>;
 export type AiModel = AiGatewayConfig['models'][number];
 export type AiImageModel = AiGatewayConfig['imageModels'][number];
+export type AiSpeechModel = AiGatewayConfig['speechModels'][number];
 
 /** Staff not listed under a department are counted here, under the organization-wide per-person cap. */
 export const UNASSIGNED = { id: 'unassigned', name: 'ไม่ระบุทีม' } as const;
@@ -250,6 +284,10 @@ export function inputModalities(config: AiGatewayConfig, model: AiModel): string
 
 export function defaultImageModel(config: AiGatewayConfig) {
   return config.imageModels.find((m) => m.default) ?? config.imageModels[0];
+}
+
+export function defaultSpeechModel(config: AiGatewayConfig) {
+  return config.speechModels.find((m) => m.default) ?? config.speechModels[0];
 }
 
 /**
