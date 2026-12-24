@@ -96,9 +96,14 @@ export type WorkspaceToolsOptions = {
   ) => Promise<{ model: string; b64_json: string }>;
   /**
    * Reads a picture in the files folder with the organization's picture reader (workspace/picture-reader.ts) and
-   * returns the text it saw. Unset (a local model, or no AI address yet) leaves pictures unreadable by `files`.
+   * returns the text it saw, or with `question` (vision_analyze) its answer to that question about the picture. Unset
+   * (a local model, or no AI address yet) leaves pictures unreadable by `files` and `vision_analyze`.
    */
-  readPicture?: (bytes: Uint8Array, signal: AbortSignal) => Promise<{ text: string; model?: string }>;
+  readPicture?: (
+    bytes: Uint8Array,
+    signal: AbortSignal,
+    question?: string,
+  ) => Promise<{ text: string; model?: string }>;
   /**
    * The task browser (gateway/browser-actions.ts): the Gateway opens, clicks and fills for this conversation after the
    * employee's approval. Unset, or answering false, keeps browser_control to reading pages.
@@ -176,6 +181,7 @@ export const WORKSPACE_TOOLS = [
   'skill',
   'reference',
   'files',
+  'vision_analyze',
   'search_files',
   'sheet_read',
   'sheet_create',
@@ -204,6 +210,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 - skill(input=routed Skill ID; args.action=catalog with empty input lists Skills; args.resource=references/...md|examples/...md|templates/...md reads one scoped Markdown resource, or args.resources=[up to 4 paths] reads several in one call. Always use skill (not files) to read a Skill's references, templates, or examples. Never request scripts/* files (executable scripts cannot be read or run here); apply the equivalent rules documented in references/*.md instead).
 - reference(input=registered STeP document ID; args.action=outline for its headings, args.section=heading or args.sections=[headings] for sections, args.query=keyword/name/acronym searches STeP staff, teams and registered documents — use args.query directly instead of reading large directory files page by page, args.action=catalog with empty input lists documents).
 - files(input=path relative to this Workspace's files folder, "." for the top; args.action=list|read default read; args.offset=character offset). Text files and Excel (.xlsx: each sheet's headings, a preview of its rows and exact column totals computed by the host, summary rows not counted twice; CSV/TSV also get those totals at the end). Use the host totals for sums and averages; never add up rows yourself. Pictures (.jpg, .jpeg, .png, .webp, such as a receipt photo) are read by the organization's picture reader: the result is the text it saw, an AI reading still to be checked against the original by a person. The privacy check applies.
+- vision_analyze(input=picture path as for files, args.prompt=the employee's question in Thai, for example "มุมขวาล่างมีลายเซ็นไหม"): the organization's picture reader looks at a picture in this Workspace (a photo attached in an earlier message, a receipt photo) and answers that question: what is in a part of it, whether there is a signature or stamp, a count, a colour, a detail. Use it when the employee asks about what a picture shows, also on a later turn, instead of guessing from an earlier reading or from files; ask again with a narrower question rather than reading the whole picture. Pictures attached to the current message are already visible to you. The answer is an AI look still to be checked against the original by a person; never claim a signature or stamp is genuine or whose it is. PDF pages are not pictures here.
 - search_files(input=search text, args.path=optional subfolder, args.limit=max hits): searches filenames and text files inside this Workspace.
 - sheet_read(input=.xlsx|.csv|.tsv path in Workspace, args.sheet=sheet name, args.range=A1 range): reads bounded spreadsheet data cleanly.
 - sheet_create creates an actual Excel workbook in this Workspace. Use it when the employee asks for an Excel file. Send one valid JSON object, for example {"tool":"sheet_create","input":"งบทดสอบ.xlsx","args":{"spec":{"sheets":[{"name":"งบ","columns":[{"label":"รหัส","type":"text"},{"label":"ยอด","type":"currency"}],"rows":[["00123",150]]}]}}}. Use a plain .xlsx filename, JSON arrays for rows, strings for identifiers, and optional formulas [{cell:"B3",formula:"SUM(B2:B2)"}] on the sheet. Keep the request small and omit unsupported or unverified values. If a file with that name already exists, use a new filename. After success, give the saved filename and tell the employee to open เอกสาร in this Workspace to download it.
@@ -351,6 +358,7 @@ const READ_ONLY_WORKSPACE_TOOLS = new Set([
   'web_extract',
   'session_search',
   'artifact_read',
+  'vision_analyze',
 ]);
 const SHEET_WORKER = fileURLToPath(
   new URL('../../harness/desktop/electron/sheet-worker.cjs', import.meta.url),
@@ -485,6 +493,11 @@ export function workspaceToolsHost(
   let pythonSaved = 0;
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
+  /** Questions one run may ask about pictures (vision_analyze); each is one request to the picture reader. */
+  const MAX_PICTURE_QUESTIONS = 8;
+  let pictureQuestions = 0;
+  /** The same question about the same picture in one run reuses its answer. */
+  const pictureAnswers = new Map<string, Promise<{ text: string; model?: string }>>();
   const scopeOfWeb = options.webScope ?? webScope(webScopeFromEnv());
   const plans = new Map<string, WorkPlan>();
   // The approved plan lives on the conversation (Desktop's session.workPlan), so a later run, the automatic
@@ -1026,6 +1039,41 @@ export function workspaceToolsHost(
           // CSV/TSV get Desktop's host-computed column totals after the masked text.
           const text = enrichDelimitedAttachmentText(reviewed(await readText(actual)), extension.slice(1));
           return { path: shownWorkspaceFile(within, options.privacy), ...page(text, a.offset) };
+        }
+        case 'vision_analyze': {
+          // Desktop's vision_analyze for a Workspace picture: the question and the picture go to the organization's
+          // picture reader (no file name), and only its answer comes back, through the privacy check.
+          const picture = resolveWorkspaceFile(options.filesDir, rawInput, options.privacy);
+          if (!PICTURE_EXTENSIONS.has(extname(picture).toLowerCase())) throw new Error('ATTACH_UNSUPPORTED');
+          if (!options.readPicture) throw new Error('PICTURE_READ_UNAVAILABLE');
+          const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
+          // The question leaves the server with the picture, so it is masked like any other outgoing text.
+          const question = reviewed(prompt || 'ภาพนี้คืออะไร มีอะไรสำคัญบ้าง และส่วนไหนที่มองไม่ชัด');
+          const { actual, within } = await inside(
+            options.filesDir,
+            picture,
+            'file',
+            '/workspace/',
+            PICTURE_MAX_BYTES,
+          ).catch((error: Error) => {
+            throw error.message === 'CONTEXT_LIMIT' ? new Error('PICTURE_TOO_LARGE') : error;
+          });
+          const key = `${within}\n${question}`;
+          let answer = pictureAnswers.get(key);
+          if (!answer) {
+            if (++pictureQuestions > MAX_PICTURE_QUESTIONS) throw new Error('TOOL_OUTPUT_LIMIT');
+            const bytes = await readBytes(actual);
+            answer = options.readPicture(bytes, scope.signal, question);
+            pictureAnswers.set(key, answer);
+            answer.catch(() => pictureAnswers.delete(key));
+          }
+          const { text } = await answer;
+          return {
+            path: shownWorkspaceFile(within, options.privacy),
+            question,
+            picture: 'คำตอบที่ AI ดูจากรูป ยังไม่ได้ตรวจเทียบกับต้นฉบับ',
+            answer: reviewed(text),
+          };
         }
         case 'search_files': {
           if (!target || target.length > 200) throw new Error('INVALID_INPUT');

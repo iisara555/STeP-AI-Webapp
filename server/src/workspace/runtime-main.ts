@@ -178,10 +178,10 @@ const engine = await createEngine({
           },
           // A Workspace picture goes to the organization's picture reader like one attached in the chat; a local
           // model cannot read pictures (VISION_LOCAL_UNSUPPORTED on the chat side).
-          readPicture: (bytes, signal) => {
+          readPicture: (bytes, signal, question) => {
             if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token)
               return Promise.reject(new Error('PICTURE_READ_UNAVAILABLE'));
-            return readPicture(grant, bytes, signal);
+            return readPicture(grant, bytes, signal, fetch, question);
           },
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&
