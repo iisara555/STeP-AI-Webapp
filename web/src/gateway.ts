@@ -1483,6 +1483,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             if (!(input.file instanceof Blob)) throw new ApiError('FILE_UNSUPPORTED');
             return (await gatewayFetch('POST', '/api/ai-notes/extract', { file: input.file }, 210000)).json();
           }
+          case 'research.status':
+            return request<{ available: boolean; leftToday: number }>('GET', '/api/research/status');
           case 'meeting.status':
             return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
           case 'meeting.start': {
@@ -1927,7 +1929,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),
-                ...(input.workflow === 'plan' || input.workflow === 'execute'
+                ...(input.workflow === 'plan' || input.workflow === 'execute' || input.workflow === 'research'
                   ? { workflow: input.workflow }
                   : {}),
               },

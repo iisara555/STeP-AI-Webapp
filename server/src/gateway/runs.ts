@@ -7,6 +7,7 @@ import type { RuntimeManager } from '../workspace/manager.ts';
 import type { Audit } from './audit.ts';
 import type { DailyFeatureCounts, DailyFeatureKey, QuotaStore } from './quota-store.ts';
 import type { RunStore } from './run-store.ts';
+import type { ResearchLimits } from './research-limits.ts';
 import { bangkokDay } from './thai-time.ts';
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled';
@@ -28,6 +29,8 @@ type OwnedRun = Run & {
   google?: boolean;
   scheduled?: boolean;
   continuation?: boolean;
+  /** Gives back this run's Deep Research slot (research-limits.ts). */
+  releaseResearch?: () => void;
 };
 
 export type FeedEvent = {
@@ -110,6 +113,7 @@ export class RunService {
   /** Gateway-owned human approvals (e.g. external Google writes), never controllable by a runtime. */
   private readonly hostApprovals = new Map<string, PendingHostApproval>();
   private onNotify?: (userId: string, kind: 'run-complete' | 'approval-needed') => void;
+  private research?: ResearchLimits;
   private draining = false;
   private readonly idleWaiters = new Set<() => void>();
   private readonly featureCounts = new Map<string, DailyFeatureCounts>();
@@ -142,6 +146,11 @@ export class RunService {
 
   setNotifier(listener: (userId: string, kind: 'run-complete' | 'approval-needed') => void) {
     this.onNotify = listener;
+  }
+
+  /** Deep Research runs (`workflow: 'research'`) need a slot; without limits set they are refused. */
+  setResearchLimits(limits: ResearchLimits) {
+    this.research = limits;
   }
 
   private limitsFor(actor: string, email?: string): Quotas {
@@ -221,11 +230,19 @@ export class RunService {
     // Checked again after the awaits above, so two requests at once cannot both pass the limit.
     if (this.draining) throw new GatewayError('GATEWAY_DRAINING');
     if (this.activeCount(actor) >= limits.activeRunsPerUser) throw new GatewayError('QUOTA_ACTIVE_RUNS');
+    let releaseResearch: (() => void) | undefined;
+    if (input.workflow === 'research') {
+      if (!this.research) throw new GatewayError('RESEARCH_DISABLED');
+      releaseResearch = this.research.take(actor);
+    }
     // Counted at once with the check, with no await before the run is recorded, so nothing needs giving back.
     if (this.quotaStore) {
-      if (!this.quotaStore.reserve(actor, day, limits.runsPerUserPerDay))
+      if (!this.quotaStore.reserve(actor, day, limits.runsPerUserPerDay)) {
+        releaseResearch?.();
         throw new GatewayError('QUOTA_DAILY_RUNS');
+      }
     } else if ((this.daily.get(dayKey) ?? 0) >= limits.runsPerUserPerDay) {
+      releaseResearch?.();
       throw new GatewayError('QUOTA_DAILY_RUNS');
     }
 
@@ -241,6 +258,7 @@ export class RunService {
       ...(input.google ? { google: true } : {}),
       ...(input.scheduled ? { scheduled: true } : {}),
       ...(input.continuePlan ? { continuation: true } : {}),
+      ...(releaseResearch ? { releaseResearch } : {}),
     };
     this.runs.set(run.id, run);
     this.active.set(key, run.id);
@@ -610,6 +628,7 @@ export class RunService {
 
   private finish(run: OwnedRun, feed: Feed, result?: AskResult, code?: string) {
     if (run.status !== 'running') return;
+    run.releaseResearch?.();
     this.denyHostApprovalsForRun(run.id);
     const status: RunStatus =
       result?.status === 'review' ? 'done' : result?.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -735,7 +754,12 @@ export class RunService {
     return `${actor}/${workspaceId}/${sessionId}`;
   }
 
-  private view({ ownerId: _owner, dispatched: _dispatched, ...run }: OwnedRun): Run {
+  private view({
+    ownerId: _owner,
+    dispatched: _dispatched,
+    releaseResearch: _release,
+    ...run
+  }: OwnedRun): Run {
     return { ...run };
   }
 }

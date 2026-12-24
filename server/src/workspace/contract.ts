@@ -261,8 +261,11 @@ export const AskInput = z.object({
    * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
    */
   continuePlan: z.boolean().optional(),
-  /** Explicit native workflow for this turn: `plan` creates/revises an unapproved draft plan before execution. */
-  workflow: z.enum(['plan', 'execute']).optional(),
+  /**
+   * Explicit native workflow for this turn: `plan` creates/revises an unapproved draft plan before execution;
+   * `research` searches the public web in rounds first and answers with a report (workspace/deep-research.ts).
+   */
+  workflow: z.enum(['plan', 'execute', 'research']).optional(),
   /** Admin tool policy switch for public web search & headless browser (default true). */
   allowWeb: z.boolean().optional(),
 });
