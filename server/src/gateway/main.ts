@@ -153,11 +153,19 @@ const nativeToolModels = (process.env.STEP_AI_NATIVE_TOOLS ?? '')
   .map((id) => id.trim())
   .filter((id) => /^[a-z0-9][a-z0-9._-]{0,62}$/.test(id))
   .slice(0, 8);
+// Of those, the models whose runs use the native tool loop (STEP_AI_NATIVE_TOOL_LOOP=step-chat, as nativeToolLoop marks
+// them in the AI gateway's settings): one function per tool, results as tool messages. A model not in
+// STEP_AI_NATIVE_TOOLS is ignored here, as the gateway lists the loop only with native tool calls.
+const nativeToolLoopModels = (process.env.STEP_AI_NATIVE_TOOL_LOOP ?? '')
+  .split(',')
+  .map((id) => id.trim())
+  .filter((id) => nativeToolModels.includes(id));
 const grant = (ownerId: string) => ({
   baseUrl: env('STEP_AI_BASE_URL'),
   model: env('STEP_AI_MODEL'),
   ...(documentModel ? { documentModel } : {}),
   ...(nativeToolModels.length ? { nativeToolModels } : {}),
+  ...(nativeToolLoopModels.length ? { nativeToolLoopModels } : {}),
   ...(aiMaxOutputTokens ? { maxOutputTokens: aiMaxOutputTokens } : {}),
   ...(aiContextWindow ? { contextWindow: aiContextWindow } : {}),
   ...(browserToken ? { browserToken } : {}),

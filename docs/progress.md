@@ -1,5 +1,13 @@
 # Progress
 
+## 2026-12-24 · สวิตช์ native tool loop รายโมเดล
+
+- **ที่มา:** เจ้าของขอให้วัดผล native tool loop ของ Harness (#557–#559 ซึ่ง merge ผ่าน Harness #560 ใน 0.6.72) แล้วเปิดใช้ ("วัดผลแล้วเปิด")
+- **ได้อะไร:** ai-gateway.json ตั้ง `nativeToolLoop` รายโมเดลได้ แล้ว `/v1/models` บอก `native_tool_loop: true` (เฉพาะคู่กับ `native_tool_calls`) ส่วน engine เว็บอ่าน `STEP_AI_NATIVE_TOOL_LOOP` (ต้องเป็นโมเดลที่อยู่ใน `STEP_AI_NATIVE_TOOLS` ด้วย) gateway ส่ง `role: "tool"`, `tool_calls`, `reasoning` และ `tool_choice` ต่อให้อยู่แล้ว เทสต์ใหม่ใน `server/test/ai-proxy.test.ts`
+- **ใน loop เว็บทำต่างจากเดิมสองจุด:** ชื่อ field ที่โมเดลเขียนไม่ตรงถูกแก้ให้ก่อนรันเครื่องมือ (`normalizeNativeToolCall`) และคำตอบว่างหลังเรียกเครื่องมือแล้วส่งกลับให้ engine ลองต่อจากผลเดิม ไม่รันเครื่องมือซ้ำ (`empty-answer-retry.ts`)
+- **ผลวัดบนชุดเครื่องมือของเว็บ (step-chat, 8 งาน × 2 รอบ):** loop ผ่าน 16/16 ไม่มีเครื่องมือพลาด แบบเดิมผ่าน 16/16 พลาด 7 ครั้ง ค่าใช้จ่ายรวม $0.021 เทียบกับ $0.015
+- **สถานะ:** harness pin เป็น Desktop 0.6.73 (221307d, Harness #563) ซึ่งมีตัวแก้ครบ เจ้าของอนุมัติให้ deploy แบบปิดไว้ก่อนแล้วเปิดด้วย `STEP_AI_NATIVE_TOOL_LOOP=step-chat` เฉพาะเว็บ อย่าตั้ง `nativeToolLoop` ใน ai-gateway.json ขณะที่ยังมีคนใช้ Desktop 0.6.72 เพราะรุ่นนั้นมี loop ที่ยังไม่ได้แก้
+
 ## 2026-12-24 · เล่นเสียงและวิดีโอที่ AI ทำในแชตได้
 
 - **ปัญหา:** เจ้าของลองให้ AI ทำไฟล์เสียงบน :10000 ได้ไฟล์ แต่ตัวเล่นในแชตขึ้น "Error" เพราะ Content-Security-Policy (กฎว่าหน้าเว็บโหลดอะไรได้) ไม่มี `media-src` เบราว์เซอร์จึงใช้ `default-src 'self'` และบล็อกไฟล์จาก `blob:` (ไฟล์ที่หน้าเว็บดาวน์โหลดมาเก็บไว้เล่น)

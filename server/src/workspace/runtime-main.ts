@@ -507,6 +507,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       };
     }
     // Keep each endpoint in its own connection row so parallel runs can use different sources.
+    const loopModels = grant.nativeToolLoopModels;
     for (const [id, endpoint] of [
       ['central', grant],
       ['local', grant.local],
@@ -528,6 +529,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
                 id: model,
                 label: model,
                 nativeToolCalls: true,
+                ...(loopModels?.includes(model) ? { nativeToolLoop: true } : {}),
               })),
             }
           : {}),

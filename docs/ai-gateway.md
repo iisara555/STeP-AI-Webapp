@@ -32,6 +32,11 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ลบออก = ข้อความ step-tool เหมือนเดิม Desktop เห็นค่าที่เปลี่ยนภายใน 1 วัน (หรือเมื่อกดโหลดรายชื่อโมเดล) เว็บ :10000 ต้องตั้ง
   `STEP_AI_NATIVE_TOOLS=step-chat` (รายชื่อโมเดลคั่นด้วย `,`) ใน gateway.env ให้ตรงกันแล้ว recreate gateway ทั้งสองทางต้องใช้
   harness ที่รู้จัก `native_tool_calls` (Desktop รุ่นที่มี STeP-AI-Harness #541 และ harness pin ของเว็บรุ่นเดียวกัน)
+- **native tool loop**: ตั้ง `"nativeToolLoop": true` คู่กับ `"nativeTools": true` `/v1/models` จะบอก `native_tool_loop: true`
+  แอปจะส่งเครื่องมือหลักเป็นฟังก์ชันแยกตัว (Desktop; เว็บยังใช้ `step_tool` ตัวเดียวเพราะชุดเครื่องมือ Workspace) และส่งผลแต่ละครั้ง
+  กลับเป็นข้อความ `role: "tool"` แทนข้อความผู้ใช้ก้อนเดียว (STeP-AI-Harness #559, Desktop 0.6.72 ขึ้นไป) gateway ส่ง `messages`
+  (รวม `tool_calls`, `tool_call_id`, `reasoning`) และ `tool_choice` ต่อให้ตรง ๆ เว็บ :10000 ต้องตั้ง `STEP_AI_NATIVE_TOOL_LOOP=step-chat`
+  ใน gateway.env (ต้องอยู่ใน `STEP_AI_NATIVE_TOOLS` ด้วย) แล้ว recreate gateway ไม่ตั้ง = แบบเดิม ย้อนกลับ = ลบค่าทั้งสองที่
 - **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
   เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
   reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น

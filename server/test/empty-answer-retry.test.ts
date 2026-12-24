@@ -118,3 +118,18 @@ test('a partial stream is never silently replayed, even when discard is availabl
     }
   }
 });
+
+test('an empty answer after native tool calls goes back to the engine instead of running the tools again', async () => {
+  let calls = 0;
+  let ran = 0;
+  const { ctx } = context({ nativeToolCall: async () => (ran++, '{"ok":true}') });
+  const adapter = emptyAnswerRetryAdapter({
+    async run(_prompt, _conn, c) {
+      calls++;
+      await c.nativeToolCall!({ name: 'step_tool', arguments: '{}' }, c.signal);
+      throw new Error('PROVIDER_EMPTY_RESPONSE');
+    },
+  });
+  await assert.rejects(adapter.run('q', connection, ctx), /PROVIDER_EMPTY_RESPONSE/);
+  assert.deepEqual([calls, ran], [1, 1]);
+});

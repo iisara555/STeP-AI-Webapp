@@ -89,6 +89,8 @@ export const ProviderGrant = EndpointGrant.extend({
    * the AI gateway's settings. The engine then offers the step_tool function to runs on them; others keep step-tool text.
    */
   nativeToolModels: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
+  /** Of nativeToolModels, those whose runs use the native tool loop (nativeToolLoop in the AI gateway's settings). */
+  nativeToolLoopModels: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
   local: LocalProviderGrant.optional(),
   /** Public web retrieval needs the Workspace's consent (ADR 0001 §4); off unless granted. */
   publicSearch: z.boolean().default(false),

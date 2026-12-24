@@ -262,6 +262,53 @@ test('an approved trial without a separate key cannot use the normal gateway key
   }
 });
 
+test('nativeToolLoop is listed as native_tool_loop only beside native tool calls, and tool messages pass through', async () => {
+  const settings = {
+    ...SETTINGS,
+    models: SETTINGS.models.map((m) =>
+      m.id === 'step-chat'
+        ? { ...m, nativeTools: true, nativeToolLoop: true }
+        : { ...m, nativeToolLoop: true },
+    ),
+  };
+  const t = await setup(streamReply(), { settings });
+  try {
+    const listed = (await (await t.call('/v1/models', 'staff')).json()).data;
+    assert.deepEqual(
+      listed.map((m: any) => [m.id, m.native_tool_calls, m.native_tool_loop]),
+      [
+        ['step-chat', true, true],
+        ['step-long', undefined, undefined],
+      ],
+    );
+    const messages = [
+      { role: 'user', content: 'งาน' },
+      {
+        role: 'assistant',
+        content: null,
+        reasoning: 'ต้องอ่านไฟล์',
+        tool_calls: [
+          { id: 'c1', type: 'function', function: { name: 'files', arguments: '{"input":"a.md"}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: '{"ok":true}' },
+    ];
+    const reply = await t.call('/v1/chat/completions', 'staff', {
+      model: 'step-chat',
+      stream: true,
+      messages,
+      tool_choice: 'none',
+    });
+    assert.equal(reply.status, 200);
+    await reply.text();
+    const sent = t.upstream.seen.find((s) => s.path.endsWith('/chat/completions'))!.body;
+    assert.deepEqual(sent.messages, messages);
+    assert.equal(sent.tool_choice, 'none');
+  } finally {
+    await t.close();
+  }
+});
+
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
   for (let i = 0; i < 100; i++) {
     const value = await read();
