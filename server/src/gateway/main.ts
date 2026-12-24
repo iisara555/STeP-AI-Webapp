@@ -48,6 +48,7 @@ import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
 import { bangkokDay } from './thai-time.ts';
+import { probePythonSandbox, PythonSandbox, pythonSandboxConfig } from './python-sandbox.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -151,6 +152,7 @@ const grant = (ownerId: string) => ({
   ...(browserToken ? { browserToken } : {}),
   ...(webSearchToken ? { webSearchToken } : {}),
   ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
+  ...(pythonSandbox?.enabled() ? { python: true } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -185,6 +187,31 @@ if (runtimeSandbox.sandbox === 'none') {
     process.exit(2);
   }
   console.log(`Runtime sandbox: ${runtimeSandbox.sandbox} (${JSON.stringify(runtimeSandbox.limits)})`);
+}
+// The AI's Python in a closed box (docs/python-sandbox.md). Off unless STEP_PYTHON_SANDBOX is set. A box that cannot
+// start or leaks keeps the tool off and says why; the Gateway itself still starts.
+const pythonConfig = (() => {
+  try {
+    const config = pythonSandboxConfig(process.env);
+    if (config.mode === 'bwrap' && process.env.STEP_REQUIRE_RUNTIME_SANDBOX === '1')
+      throw new Error('STEP_PYTHON_SANDBOX=bwrap ไม่มีเพดานหน่วยความจำ ใช้ systemd บนเครื่องจริง');
+    return config;
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+let pythonReady = false;
+if (pythonConfig.mode !== 'off') {
+  const probe = await probePythonSandbox(pythonConfig.mode, pythonConfig.home, pythonConfig.limits);
+  if (probe.ok) {
+    pythonReady = true;
+    console.log(`Python sandbox: ${pythonConfig.mode} (Thai font: ${probe.thaiFont ?? 'none'})`);
+  } else {
+    console.error(
+      `STEP_PYTHON_SANDBOX=${pythonConfig.mode} เปิดไม่ได้ จึงปิดเครื่องมือ Python ไว้: ${probe.detail}`,
+    );
+  }
 }
 const manager = new RuntimeManager({
   dataRoot,
@@ -297,6 +324,19 @@ const browserActions = browserActionsToken
     })
   : undefined;
 if (browserActions) console.log(`Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}`);
+const pythonSandbox =
+  pythonReady && pythonConfig.mode !== 'off'
+    ? new PythonSandbox({
+        mode: pythonConfig.mode,
+        home: pythonConfig.home,
+        limits: pythonConfig.limits,
+        maxRunning: pythonConfig.maxRunning,
+        runsPerDay: pythonConfig.runsPerDay,
+        audit,
+        activeRun: (ownerId, workspaceId, sessionId) => runs.toolRun(ownerId, workspaceId, sessionId),
+        policyAllows: () => adminPolicy.readSync().tools.python,
+      })
+    : undefined;
 const profiles = new ProfileStore(dataRoot);
 const push = new PushService({
   dataRoot,
@@ -422,6 +462,7 @@ const search = new SearchService({
 });
 const server = createGateway({
   ...(browserActions ? { browserActions } : {}),
+  ...(pythonSandbox ? { pythonSandbox } : {}),
   ...(vault ? { vault } : {}),
   externalActionJournal: runStore,
   manager,

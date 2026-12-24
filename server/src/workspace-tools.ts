@@ -47,6 +47,7 @@ import {
 import { decodeBase64Image } from './image-magic.ts';
 import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { PICTURE_EXTENSIONS, PICTURE_MAX_BYTES } from './workspace/picture-reader.ts';
+import { PYTHON_MAX_CODE, PYTHON_MAX_INPUT_BYTES, PYTHON_MAX_INPUT_FILES } from './workspace/contract.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
@@ -104,7 +105,19 @@ export type WorkspaceToolsOptions = {
    */
   browserActions?: () => boolean;
   browserHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+  /**
+   * The AI's Python (tool `sandbox`): the Gateway runs it in a closed box (gateway/python-sandbox.ts) when it is set up
+   * there for this person. Unset, or answering false, leaves the tool off.
+   */
+  python?: () => boolean;
+  pythonHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 };
+
+/** The tool guide when the Gateway's Python box is on; the code goes in `content` (up to 40,000 characters). */
+export const PYTHON_INSTRUCTIONS = `
+Python is LIVE as the sandbox tool (this replaces the note above that code cannot run here, for this tool only): \`\`\`step-tool
+{"tool":"sandbox","input":"สรุปยอดตามฝ่าย","content":"import pandas as pd\\ndf = pd.read_excel('ยอด.xlsx')\\nprint(df.groupby('ฝ่าย')['ยอด'].sum())","args":{"files":["ยอด.xlsx"]}}
+\`\`\` input = a short Thai label of what the code does; content = Python 3 code; args.files = up to 10 Workspace file paths, copied read-only into the working folder under their own file names. It runs on the organization's server in a closed box: no internet, about 60 seconds, a fresh folder every call (nothing stays for the next call), with numpy, pandas, scipy, matplotlib (Thai labels work), openpyxl and tabulate. Only what the code prints and the files it saves come back: print() every number you will use. Files the code saves in its working folder (.png, .jpg, .svg, .pdf charts, .xlsx, .csv, .json, .txt, .md, .html) are saved in this Workspace; a chart drawn but not saved comes back as figure-N.png. Use it whenever numbers must be exact (sums, averages, percentages, VAT, dates), for large Excel/CSV files, and for charts, instead of working numbers out in your head. On an error, read stderr, fix the code and run it again, at most twice. Put each returned picture markdown in the answer verbatim so the chart shows, and name saved files so the employee can open them in เอกสาร. Never claim a number, chart or file the result does not show.`;
 
 /** Desktop's browser guide (tool-loop.ts BROWSER_RULES) for the web, with its Vault part and without vision. */
 export const TASK_BROWSER_INSTRUCTIONS = `
@@ -181,6 +194,7 @@ export const WORKSPACE_TOOLS = [
   'artifact_save',
   'artifact_read',
   'image_generate',
+  'sandbox',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -214,7 +228,7 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
 export function workspaceInstructions(
   filesDir: string,
   privacy: (text: string) => PrivacyResult,
-  options: { webEnabled?: boolean; imagesEnabled?: boolean; taskBrowser?: boolean } = {},
+  options: { webEnabled?: boolean; imagesEnabled?: boolean; taskBrowser?: boolean; python?: boolean } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
   const google = runGoogle();
@@ -227,6 +241,7 @@ export function workspaceInstructions(
     (options.imagesEnabled
       ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
       : '\nImage generation (image_generate) is currently disabled in this environment.') +
+    (options.python ? PYTHON_INSTRUCTIONS : '') +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -297,6 +312,26 @@ const MAX_WEB_FETCHES = 8;
 const MAX_IMAGE_GENERATIONS = 3;
 /** Pictures one run may have read: each is one request to the organization's picture reader. */
 const MAX_PICTURE_READS = 5;
+/** Python calls one run may make, and how much of what they save may land in the Workspace in that run. */
+const MAX_PYTHON_RUNS = 8;
+const MAX_PYTHON_SAVED_BYTES = 40 * 1024 * 1024;
+const PYTHON_OUTPUT_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.svg',
+  '.webp',
+  '.pdf',
+  '.csv',
+  '.tsv',
+  '.xlsx',
+  '.json',
+  '.txt',
+  '.md',
+  '.html',
+]);
+/** Shown in the chat as a picture; an SVG is saved as a file only (it can carry script). */
+const PYTHON_PICTURES = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const IMAGE_RATIOS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '3:2', '2:3']);
 /** Desktop reads Excel and PDF/DOCX files up to this size (main.ts), in a bounded worker. */
 const MAX_SHEET_FILE = 8_000_000;
@@ -446,6 +481,8 @@ export function workspaceToolsHost(
   let saves = 0;
   let imagesMade = 0;
   let picturesRead = 0;
+  let pythonRuns = 0;
+  let pythonSaved = 0;
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
   const scopeOfWeb = options.webScope ?? webScope(webScopeFromEnv());
@@ -651,6 +688,7 @@ export function workspaceToolsHost(
       const allowContent =
         request.tool === 'artifact_save' ||
         request.tool === 'plan_update' ||
+        request.tool === 'sandbox' ||
         (taskBrowser && request.args?.action === 'fill');
       if (
         !(
@@ -1552,6 +1590,107 @@ export function workspaceToolsHost(
             markdown: `![ภาพที่สร้างขึ้น](step-file://${encodeURIComponent(saved)})`,
           };
         }
+        case 'sandbox': {
+          if (!options.pythonHost || !options.python?.()) throw new Error('PYTHON_DISABLED');
+          // The code is the content (the step-tool input is only up to 2,000 characters); a short script may be the input.
+          const code =
+            typeof request.content === 'string' && request.content.trim()
+              ? request.content
+              : typeof a.code === 'string' && a.code.trim()
+                ? a.code
+                : rawInput;
+          if (!code.trim() || code.length > PYTHON_MAX_CODE || code.includes('\0'))
+            throw new Error('INVALID_INPUT');
+          const wanted = a.files === undefined ? [] : Array.isArray(a.files) ? a.files : [a.files];
+          if (
+            wanted.length > PYTHON_MAX_INPUT_FILES ||
+            wanted.some((file: unknown) => typeof file !== 'string' || !file.trim())
+          )
+            throw new Error('INVALID_INPUT');
+          const timeout = a.timeout_seconds ?? a.timeoutSeconds;
+          if (
+            timeout !== undefined &&
+            (!Number.isSafeInteger(timeout) || Number(timeout) < 5 || Number(timeout) > 300)
+          )
+            throw new Error('INVALID_INPUT');
+          if (pythonRuns >= MAX_PYTHON_RUNS) throw new Error('TOOL_OUTPUT_LIMIT');
+          const files: { name: string; data: string }[] = [];
+          let total = 0;
+          for (const raw of wanted as string[]) {
+            const found = await inside(
+              options.filesDir,
+              resolveWorkspaceFile(options.filesDir, raw.trim(), options.privacy),
+              'file',
+              '/workspace/',
+              PYTHON_MAX_INPUT_BYTES,
+            );
+            const name = safeFileName(found.within.split(sep).at(-1) || 'file');
+            if (files.some((file) => file.name === name)) throw new Error('INVALID_INPUT');
+            const bytes = await readBytes(found.actual);
+            total += bytes.length;
+            if (total > PYTHON_MAX_INPUT_BYTES) throw new Error('CONTEXT_LIMIT');
+            files.push({ name, data: bytes.toString('base64') });
+          }
+          await check();
+          pythonRuns++;
+          const ran = (await options.pythonHost(
+            {
+              sessionId: scope.sessionId,
+              code,
+              files,
+              ...(timeout !== undefined ? { timeoutSeconds: Number(timeout) } : {}),
+            },
+            signal,
+          )) as Record<string, unknown>;
+          await check();
+          const saved: { path: string; bytes: number; markdown?: string }[] = [];
+          const skipped: { name: string; reason: string }[] = Array.isArray(ran?.skipped)
+            ? (ran.skipped as { name?: unknown; reason?: unknown }[])
+                .filter((item) => typeof item?.name === 'string')
+                .slice(0, 20)
+                .map((item) => ({ name: String(item.name), reason: String(item.reason || 'limit') }))
+            : [];
+          for (const file of Array.isArray(ran?.files) ? (ran.files as unknown[]).slice(0, 10) : []) {
+            const entry = file as { name?: unknown; data?: unknown };
+            if (typeof entry?.name !== 'string' || typeof entry.data !== 'string') continue;
+            const name = safeFileName(entry.name);
+            const ext = extname(name).toLowerCase();
+            if (!PYTHON_OUTPUT_EXTS.has(ext) || sensitivePath('/workspace/' + name, '/')) {
+              skipped.push({ name: entry.name, reason: 'kind' });
+              continue;
+            }
+            const bytes = Buffer.from(entry.data, 'base64');
+            if (pythonSaved + bytes.length > MAX_PYTHON_SAVED_BYTES) {
+              skipped.push({ name: entry.name, reason: 'limit' });
+              continue;
+            }
+            pythonSaved += bytes.length;
+            const path = await saveArtifact(options.filesDir, name, bytes);
+            saved.push({
+              path,
+              bytes: bytes.length,
+              ...(PYTHON_PICTURES.has(ext)
+                ? {
+                    markdown: `![${path.slice(0, path.length - ext.length)}](step-file://${encodeURIComponent(path)})`,
+                  }
+                : {}),
+            });
+          }
+          const timedOut = ran?.timedOut === true;
+          return {
+            exitCode: typeof ran?.exitCode === 'number' ? ran.exitCode : null,
+            timedOut,
+            stdout: typeof ran?.stdout === 'string' ? ran.stdout : '',
+            stderr: typeof ran?.stderr === 'string' ? ran.stderr : '',
+            ...(ran?.stdoutTruncated ? { stdoutTruncated: true } : {}),
+            ...(ran?.stderrTruncated ? { stderrTruncated: true } : {}),
+            files: saved,
+            ...(skipped.length ? { skipped } : {}),
+            ...(timedOut
+              ? { note: 'The code ran past the time limit and was stopped; make it simpler or faster.' }
+              : {}),
+          };
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -1607,7 +1746,9 @@ export function workspaceToolsHost(
                                   ? 'กำลังบันทึกไฟล์'
                                   : tool === 'image_generate'
                                     ? 'กำลังสร้างภาพ'
-                                    : 'กำลังอ่านไฟล์ใน Workspace',
+                                    : tool === 'sandbox'
+                                      ? 'กำลังคำนวณด้วย Python'
+                                      : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }
