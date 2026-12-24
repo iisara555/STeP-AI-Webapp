@@ -5,7 +5,7 @@
 - **ปัญหา:** เจ้าของลองให้ AI ทำไฟล์เสียงบน :10000 ได้ไฟล์ แต่ตัวเล่นในแชตขึ้น "Error" เพราะ Content-Security-Policy (กฎว่าหน้าเว็บโหลดอะไรได้) ไม่มี `media-src` เบราว์เซอร์จึงใช้ `default-src 'self'` และบล็อกไฟล์จาก `blob:` (ไฟล์ที่หน้าเว็บดาวน์โหลดมาเก็บไว้เล่น)
 - **แก้:** เพิ่ม `media-src 'self' blob:` ใน `deploy/homelab/nginx.conf`, `deploy/production/nginx.conf` และ `web/public/_headers` ส่วนอื่นของกฎเหมือนเดิม
 - **ทดสอบ:** `test/media-csp.test.ts` และลองใน Chromium ด้วย header จริงจากไฟล์: กฎเดิมเล่น MP3 ไม่ได้ (error 4) กฎใหม่เล่นได้ ยังไม่ได้ลองบน Safari ของ iPhone
-- **ตอน deploy:** nginx ต้องโหลด config ใหม่ `step-deploy.sh` อย่างเดียวไม่พอ
+- **ตอน deploy:** :10000 ใช้ `~/step-gateway-trial/nginx.conf` บน ik-node-01 ซึ่งไม่ได้อยู่ใน git และ `step-deploy.sh` ไม่แตะ ต้องเพิ่ม `media-src` ในไฟล์นั้นเองแล้ว `nginx -s reload`
 
 ## 2026-12-24 · เปิดเครื่องมือ Python บน ik-node-01 ได้ (ตัวตรวจกล่องไม่เตือนผิดอีก)
 
