@@ -5,7 +5,7 @@
 
 export const HELPERS = `
 const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-const sensitive = el => /password|hidden|file/i.test(el.type || '') || /password|passwd|otp|one.time|verification|credit.card|cc-number|cc-csc|token|secret/i.test([el.name,el.id,el.autocomplete,el.getAttribute('aria-label')].join(' '));
+const sensitive = el => /password|hidden/i.test(el.type || '') || /password|passwd|otp|one.time|verification|credit.card|cc-number|cc-csc|token|secret/i.test([el.name,el.id,el.autocomplete,el.getAttribute('aria-label')].join(' '));
 const native = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="option"],[role="checkbox"],[role="radio"],[role="switch"],[onclick],[tabindex]:not([tabindex="-1"])';
 const inner = el => el.matches(native) ? '' : (el.querySelector('[aria-label]')?.getAttribute('aria-label') || el.querySelector('img[alt]')?.alt || '');
 const label = el => (el.getAttribute('aria-label') || el.labels?.[0]?.innerText || inner(el) || el.innerText || el.getAttribute('placeholder') || el.name || el.tagName).trim().slice(0,160);
@@ -13,7 +13,9 @@ const near = el => { const box = el.closest('li,article,section,tr,[role="listit
 const FINAL = /\\b(submit|send|pay|payment|checkout|check out|place order|order now|buy|purchase|confirm|book now|reserve|register|sign up|subscribe|delete|transfer|donate|approve|sign(?! ?in)|publish|post)\\b|ส่ง|ยืนยัน|ชำระ|จ่าย|สั่งซื้อ|ซื้อ|จอง|ลงทะเบียน|สมัคร|ลบ|โอน|บริจาค|อนุมัติ|ลงนาม|เผยแพร่|โพสต์|บันทึก/i;
 const final = el => ((el.tagName === 'BUTTON' || el.tagName === 'INPUT') && el.type === 'submit' && Boolean(el.form)) || el.type === 'image' || FINAL.test([label(el), el.value || '', el.getAttribute('title') || ''].join(' '));
 const fingerprint = el => JSON.stringify([el.outerHTML,el.getBoundingClientRect().x,el.getBoundingClientRect().y,el.getBoundingClientRect().width,el.getBoundingClientRect().height]);
-const editable = el => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && ['text','search','email','url','tel','number'].includes(el.type));
+const editable = el => el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && ['text','search','email','url','tel','number','date','time','datetime-local','month','week'].includes(el.type));
+const upload = el => el.tagName === 'INPUT' && el.type === 'file';
+const choices = el => Array.from(el.options || []).filter(o => !o.disabled).slice(0,30).map(o => (o.label || o.text || o.value).trim().slice(0,80));
 `;
 
 /** Waits until the page stops changing (Desktop's settle), at most `limitMs`. */
@@ -30,6 +32,13 @@ export type SnapshotElement = {
   label: string;
   context?: string;
   editable: boolean;
+  /** A file box: browser_control upload attaches Workspace files to it (gateway/browser-actions.ts asks first). */
+  upload?: boolean;
+  multiple?: boolean;
+  accept?: string;
+  /** A drop-down: its choices (at most 30) and the one chosen now; fill picks one by its text. */
+  options?: string[];
+  value?: string;
 };
 export type PageSnapshot = {
   snapshot: string;
@@ -53,14 +62,17 @@ export const snapshotScript = (snapshot: string) => `(() => { ${HELPERS}
   const found = new Set(document.querySelectorAll(native));
   for (const el of Array.from(document.body?.querySelectorAll('*') || []).slice(0, 4000))
     if (!found.has(el) && pointer(el) && !(el.parentElement && pointer(el.parentElement)) && !el.closest(native) && ![...found].some(f => f !== el && !f.matches(native) && f.contains(el))) found.add(el);
-  const all = Array.from(found).filter(visible).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  for (const el of Array.from(document.querySelectorAll('input[type="file"]')).slice(0, 5)) found.add(el);
+  const all = Array.from(found).filter(el => visible(el) || upload(el)).sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   const login = all.some(el => sensitive(el) && el.type !== 'hidden' && el.type !== 'file');
   const controls = all.slice(0,150);
   const refs = new Map();
   const elements = login ? [] : controls.filter(el => !sensitive(el) && !el.disabled).map((el,i) => {
     const ref = 'e'+(i+1); refs.set(ref,{el, fingerprint:fingerprint(el)});
-    const context = near(el);
-    return {ref, role:el.getAttribute('role') || el.tagName.toLowerCase(), label:label(el), ...(context ? {context} : {}), editable:editable(el)};
+    const context = near(el) || (upload(el) && !visible(el) ? (el.closest('label,div,section,form')?.innerText || '').replace(/\\s+/g,' ').trim().slice(0,120) : '');
+    const file = upload(el) ? {upload:true, ...(el.multiple ? {multiple:true} : {}), ...(el.accept ? {accept:el.accept.slice(0,120)} : {})} : {};
+    const options = el.tagName === 'SELECT' ? {options:choices(el), ...(el.selectedOptions?.[0] ? {value:(el.selectedOptions[0].label || el.selectedOptions[0].text).trim().slice(0,80)} : {})} : {};
+    return {ref, role:upload(el) ? 'file' : el.getAttribute('role') || el.tagName.toLowerCase(), label:label(el), ...(context ? {context} : {}), editable:editable(el), ...file, ...options};
   });
   globalThis.__stepBrowser?.observer.disconnect();
   globalThis.__stepBrowser?.controller.abort();
@@ -82,7 +94,7 @@ const selection = (snapshot: string, refs: string[]) => `const state=globalThis.
   const targets=[];
   for (const ref of ${JSON.stringify(refs)}) {
     const target=state.refs.get(ref); const el=target?.el;
-    if(!el || !el.isConnected || !visible(el) || sensitive(el) || el.disabled || fingerprint(el)!==target.fingerprint) return {error:'BROWSER_STALE_TARGET'};
+    if(!el || !el.isConnected || !(visible(el) || upload(el)) || sensitive(el) || el.disabled || fingerprint(el)!==target.fingerprint) return {error:'BROWSER_STALE_TARGET'};
     targets.push(el);
   }`;
 
@@ -91,14 +103,15 @@ export const describeScript = (
   snapshot: string,
   refs: string[],
 ) => `(() => { ${HELPERS} ${selection(snapshot, refs)}
-  return {url:location.href, labels:targets.map(el => label(el)), final:targets.length === 1 && final(targets[0]), editable:targets.map(el => editable(el) && !el.readOnly)};
+  const one = targets.length === 1 ? targets[0] : null;
+  return {url:location.href, labels:targets.map(el => label(el)), final:Boolean(one) && !upload(one) && final(one), editable:targets.map(el => editable(el) && !el.readOnly), upload:Boolean(one) && upload(one), ...(one && upload(one) && one.multiple ? {multiple:true} : {})};
 })()`;
 
 export const clickScript = (
   snapshot: string,
   ref: string,
 ) => `(() => { ${HELPERS} ${selection(snapshot, [ref])}
-  const el = targets[0]; const isFinal = final(el);
+  const el = targets[0]; if (upload(el)) return {error:'BROWSER_USE_UPLOAD'}; const isFinal = final(el);
   state.observer.disconnect(); state.controller.abort(); globalThis.__stepBrowser=null;
   el.click();
   return {performed:true,action:'click',readAgain:true,...(isFinal?{final:true}:{})};
@@ -110,11 +123,42 @@ export const fillScript = (snapshot: string, fields: FillField[]) => `(() => { $
 )}
   const values = ${JSON.stringify(fields.map((f) => f.value))};
   for (const el of targets) if (!editable(el) || el.readOnly) return {error:'BROWSER_NOT_EDITABLE'};
+  // A drop-down takes one of its own choices, by its text (or value); anything else is refused before any change.
+  const picked = targets.map((el, i) => {
+    if (el.tagName !== 'SELECT') return null;
+    const want = values[i].trim();
+    const list = Array.from(el.options).filter(o => !o.disabled);
+    return list.find(o => (o.label || o.text).trim() === want) || list.find(o => o.value === want) || list.find(o => (o.label || o.text).trim().toLowerCase() === want.toLowerCase()) || undefined;
+  });
+  const missing = picked.findIndex((o, i) => targets[i].tagName === 'SELECT' && !o);
+  if (missing >= 0) return {error:'BROWSER_OPTION_NOT_FOUND', ref:${JSON.stringify(fields.map((f) => f.ref))}[missing], options:choices(targets[missing])};
   state.observer.disconnect(); state.controller.abort(); globalThis.__stepBrowser=null;
+  const rejected = [];
   targets.forEach((el, i) => {
-    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto,'value').set.call(el, values[i]);
+    if (el.tagName === 'SELECT') { el.value = picked[i].value; }
+    else {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(el, values[i]);
+      // A date or number box drops a value in the wrong form (a date is YYYY-MM-DD).
+      if (values[i] && el.value !== values[i]) rejected.push(${JSON.stringify(fields.map((f) => f.ref))}[i]);
+    }
     el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
   });
-  return {performed:true,action:'fill',count:targets.length,readAgain:true};
+  return {performed:true,action:'fill',count:targets.length,readAgain:true,...(rejected.length ? {rejected} : {})};
+})()`;
+
+/**
+ * The file box of one upload, checked against the latest snapshot like any action: the element itself comes back (not
+ * by value), so the sidecar hands it to DOM.setFileInputFiles. The snapshot is used up.
+ */
+export const uploadTargetScript = (
+  snapshot: string,
+  ref: string,
+  count: number,
+) => `(() => { ${HELPERS} ${selection(snapshot, [ref])}
+  const el = targets[0];
+  if (!upload(el)) return {error:'BROWSER_NOT_UPLOAD'};
+  if (${count} > 1 && !el.multiple) return {error:'BROWSER_ONE_FILE_ONLY'};
+  state.observer.disconnect(); state.controller.abort(); globalThis.__stepBrowser=null;
+  return el;
 })()`;

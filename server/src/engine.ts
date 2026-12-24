@@ -80,6 +80,7 @@ export type EngineOptions = {
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
+    browserFiles?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserFiles'];
     /** What administrators changed in the Skills from the web, as of the latest run. */
     orgSkills?: () => OrgSkillChanges | undefined;
   };
@@ -219,6 +220,7 @@ export async function createEngine({
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
+                browserFiles: Boolean(workspaceTools.browserFiles?.()),
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
@@ -235,7 +237,11 @@ export async function createEngine({
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
-                  ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
+                  ? {
+                      browserActions: workspaceTools.browserActions,
+                      browserHost: workspaceTools.browserHost,
+                      ...(workspaceTools.browserFiles ? { browserFiles: workspaceTools.browserFiles } : {}),
+                    }
                   : {}),
                 skillText: editedSkillText,
                 ...(workspaceTools.readPicture && policy.features.vision

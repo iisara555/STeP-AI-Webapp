@@ -8,6 +8,7 @@
 // query or fragment asks again, a final step (send, pay, order, confirm, delete…) always asks; reading, ordinary
 // clicks and filling text go ahead, and the employee watches them in the chat's web panel.
 import { createHash, randomUUID } from 'node:crypto';
+import { extname } from 'node:path';
 import { z } from 'zod';
 import type { Audit } from './audit.ts';
 import { GatewayError } from './runs.ts';
@@ -27,7 +28,11 @@ export const BrowserHostCall = z.object({
     'vault_fill',
     'vault_save',
     'vault_code',
+    'upload',
+    'download',
   ]),
+  /** upload: names of files in this Workspace's files folder (top level), at most five. */
+  files: z.array(z.string().min(1).max(255)).min(1).max(5).optional(),
   /** A Vault handle from vault_list (never a stored id or a secret). */
   handle: z.string().max(80).optional(),
   submit: z.boolean().optional(),
@@ -49,6 +54,42 @@ export const TakeoverEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('key'), key: z.string().min(1).max(20) }),
   z.object({ type: z.literal('scroll'), dy: z.number().min(-2000).max(2000) }),
 ]);
+
+/** The employee's own Workspace files (gateway/files.ts FileStore), for uploads and downloads. */
+export type BrowserFiles = {
+  read: (ownerId: string, workspaceId: string, name: string, limit: number) => Promise<Buffer>;
+  save: (
+    ownerId: string,
+    workspaceId: string,
+    name: string,
+    bytes: Buffer,
+  ) => Promise<{ name: string; bytes: number }>;
+};
+
+/** Kinds of file the AI may attach to a web form or keep from a download: the Workspace's own upload types. */
+export const BROWSER_FILE_TYPES = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.txt',
+  '.md',
+  '.csv',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+]);
+const TEXT_TYPES = new Set(['.txt', '.md', '.csv']);
+export const BROWSER_FILE_LIMITS = {
+  fileBytes: 10 * 1024 * 1024,
+  uploadBytes: 20 * 1024 * 1024,
+  downloadBytes: 20 * 1024 * 1024,
+} as const;
+/** The sidecar waits up to 20 s for a download to start and 90 s for it to finish (sessions.ts DOWNLOAD_LIMITS). */
+const FILE_TIMEOUT_MS = 120_000;
+const megabytes = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 
 type Confirm = (
   ownerId: string,
@@ -76,6 +117,16 @@ export type BrowserActionsOptions = {
   actionsPerDay?: number;
   /** Each person's saved sign-ins (gateway/vault.ts); without it the Vault actions are refused. */
   vault?: WebVault;
+  /**
+   * Attaching Workspace files to web forms and keeping downloads (STEP_BROWSER_FILES=on). Off, or without the file
+   * store, both actions are refused and runs are not told about them.
+   */
+  fileActions?: boolean;
+  files?: BrowserFiles;
+  /** Desktop's privacy gate, to warn on the approval card when a text file or a file name looks personal. */
+  privacy?: (text: string) => { action: string; redactedText?: string };
+  /** Tests only: a local http page may take files (the web's uploads go to https sites only). */
+  allowHttpUploads?: boolean;
   /** How long a Vault form in the web panel waits for the employee. */
   promptMs?: number;
   fetch?: typeof fetch;
@@ -135,6 +186,11 @@ export class BrowserActions {
     return this.options.mode === 'all' || this.options.isAdmin(ownerId);
   }
 
+  /** Whether this person's task browser may also attach files and keep downloads. */
+  filesFor(ownerId: string) {
+    return Boolean(this.options.fileActions && this.options.files && this.enabledFor(ownerId));
+  }
+
   /** The browser of one conversation: another person or another chat never reaches it. */
   ownerKey(ownerId: string, workspaceId: string, sessionId: string) {
     return createHash('sha256')
@@ -143,7 +199,12 @@ export class BrowserActions {
       .slice(0, 32);
   }
 
-  private async call<T>(route: string, body: Record<string, unknown>, raw = false): Promise<T> {
+  private async call<T>(
+    route: string,
+    body: Record<string, unknown>,
+    raw = false,
+    timeoutMs = HOST_TIMEOUT_MS,
+  ): Promise<T> {
     let res: Response;
     try {
       res = await this.http(`${this.options.url.replace(/\/$/, '')}/session/${route}`, {
@@ -151,7 +212,7 @@ export class BrowserActions {
         headers: { 'content-type': 'application/json', authorization: `Bearer ${this.options.token}` },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new GatewayError('BROWSER_UNAVAILABLE');
@@ -270,6 +331,10 @@ export class BrowserActions {
           snapshot: request.snapshot,
           ref: request.ref,
         });
+      } else if (request.action === 'upload') {
+        result = await this.upload(ownerId, workspaceId, request, owner, ask);
+      } else if (request.action === 'download') {
+        result = await this.download(ownerId, workspaceId, request, owner, ask);
       } else if (request.action.startsWith('vault_')) {
         result = await this.vaultAction(ownerId, workspaceId, request, owner, runId);
       } else {
@@ -286,6 +351,150 @@ export class BrowserActions {
       if (code !== 'BROWSER_ACTION_DECLINED') audit('failed', runId, code);
       throw error instanceof GatewayError ? error : new GatewayError(code);
     }
+  }
+
+  /**
+   * Attaches the employee's own Workspace files to a file box of the page. The page can read a file the moment it is
+   * attached, before any send, so this always asks, naming the site, the box and every file; the send itself is the
+   * final step and asks again.
+   */
+  private async upload(
+    ownerId: string,
+    workspaceId: string,
+    request: BrowserHostCall,
+    owner: string,
+    ask: (question: string, approveValue: string, digest: unknown) => Promise<void>,
+  ) {
+    if (!this.filesFor(ownerId)) throw new GatewayError('BROWSER_FILES_DISABLED');
+    const names = [...new Set(request.files ?? [])];
+    if (!request.snapshot || !request.ref || !names.length) throw new GatewayError('INVALID_BROWSER_TARGET');
+    this.count(ownerId);
+    const info = await this.call<{ url: string; labels: string[]; upload?: boolean; multiple?: boolean }>(
+      'describe',
+      { owner, tab: request.tab, snapshot: request.snapshot, refs: [request.ref] },
+    );
+    if (!info.upload) throw new GatewayError('BROWSER_NOT_UPLOAD');
+    const site = new URL(info.url);
+    if (site.protocol !== 'https:' && !(this.options.allowHttpUploads && site.protocol === 'http:'))
+      throw new GatewayError('UPLOAD_NEEDS_HTTPS');
+    if (names.length > 1 && !info.multiple) throw new GatewayError('BROWSER_ONE_FILE_ONLY');
+    const loaded: { name: string; bytes: Buffer }[] = [];
+    let total = 0;
+    for (const name of names) {
+      if (!BROWSER_FILE_TYPES.has(extname(name).toLowerCase()))
+        throw new GatewayError('UPLOAD_TYPE_UNSUPPORTED');
+      const bytes = await this.options.files!.read(ownerId, workspaceId, name, BROWSER_FILE_LIMITS.fileBytes);
+      total += bytes.length;
+      if (total > BROWSER_FILE_LIMITS.uploadBytes) throw new GatewayError('UPLOAD_TOO_LARGE');
+      loaded.push({ name, bytes });
+    }
+    const looksPersonal = (text: string) => {
+      if (!this.options.privacy) return false;
+      const review = this.options.privacy(text);
+      return review.action !== 'pass' || review.redactedText !== text;
+    };
+    const personal = loaded.filter(
+      (f) =>
+        looksPersonal(f.name) ||
+        (TEXT_TYPES.has(extname(f.name).toLowerCase()) && looksPersonal(f.bytes.toString('utf8'))),
+    );
+    const unchecked = loaded.some((f) => !TEXT_TYPES.has(extname(f.name).toLowerCase()));
+    await ask(
+      `ให้ผู้ช่วยแนบไฟล์ไปที่เว็บไซต์นี้?\n${short(decodeURI(info.url), 300)}\nช่อง “${short(info.labels[0] || '')}”\n` +
+        loaded.map((f) => `• ${short(f.name, 120)} (${megabytes(f.bytes.length)})`).join('\n') +
+        '\nเว็บไซต์นี้ได้เนื้อหาไฟล์ทันทีที่แนบ แม้ยังไม่กดส่ง' +
+        (personal.length
+          ? '\nอาจมีข้อมูลส่วนบุคคลใน: ' + personal.map((f) => short(f.name, 60)).join(', ')
+          : '') +
+        (unchecked
+          ? '\nไฟล์ PDF, Word, Excel, PowerPoint และรูป ระบบยังตรวจข้างในไม่ได้ ดูให้แน่ใจก่อนอนุญาต'
+          : ''),
+      'แนบไฟล์',
+      {
+        action: 'upload',
+        tab: request.tab,
+        snapshot: request.snapshot,
+        ref: request.ref,
+        files: loaded.map((f) => [f.name, createHash('sha256').update(f.bytes).digest('hex')]),
+      },
+    );
+    await this.call(
+      'upload',
+      {
+        owner,
+        tab: request.tab,
+        snapshot: request.snapshot,
+        ref: request.ref,
+        files: loaded.map((f) => ({ name: f.name, data: f.bytes.toString('base64') })),
+      },
+      false,
+      FILE_TIMEOUT_MS,
+    );
+    // The AI hears how many went in, not the names (a name it was shown as a reference stays one).
+    return { performed: true, action: 'upload', attached: loaded.length, readAgain: true };
+  }
+
+  /**
+   * Clicks a link or button and keeps the file it downloads in this Workspace (a new name, never over a file). The
+   * file is from the web: the AI treats what it reads in it as untrusted, as any page. A final-step button still asks.
+   */
+  private async download(
+    ownerId: string,
+    workspaceId: string,
+    request: BrowserHostCall,
+    owner: string,
+    ask: (question: string, approveValue: string, digest: unknown) => Promise<void>,
+  ) {
+    if (!this.filesFor(ownerId)) throw new GatewayError('BROWSER_FILES_DISABLED');
+    if (!request.snapshot || !request.ref) throw new GatewayError('INVALID_BROWSER_TARGET');
+    this.count(ownerId);
+    const info = await this.call<{ url: string; labels: string[]; final: boolean; upload?: boolean }>(
+      'describe',
+      {
+        owner,
+        tab: request.tab,
+        snapshot: request.snapshot,
+        refs: [request.ref],
+      },
+    );
+    if (info.upload) throw new GatewayError('BROWSER_USE_UPLOAD');
+    if (info.final) {
+      await ask(
+        `ให้ผู้ช่วยกดขั้นสุดท้ายนี้?\n${short(info.url, 300)}\n“${short(info.labels[0] || '')}”\n` +
+          'นี่คือการส่งหรือยืนยันรายการบนเว็บ ตรวจข้อมูลในแผงเว็บให้ครบก่อนอนุญาต',
+        'กดเลย',
+        { action: 'download', tab: request.tab, snapshot: request.snapshot, ref: request.ref },
+      );
+    }
+    const got = await this.call<{ name: string; data: string }>(
+      'download',
+      {
+        owner,
+        tab: request.tab,
+        snapshot: request.snapshot,
+        ref: request.ref,
+        maxBytes: BROWSER_FILE_LIMITS.downloadBytes,
+      },
+      false,
+      FILE_TIMEOUT_MS,
+    );
+    const name = typeof got?.name === 'string' && got.name ? got.name : 'download';
+    if (!BROWSER_FILE_TYPES.has(extname(name).toLowerCase()))
+      throw new GatewayError('DOWNLOAD_TYPE_UNSUPPORTED');
+    const saved = await this.options.files!.save(
+      ownerId,
+      workspaceId,
+      name,
+      Buffer.from(String(got.data || ''), 'base64'),
+    );
+    return {
+      performed: true,
+      action: 'download',
+      saved: saved.name,
+      bytes: saved.bytes,
+      provenance: 'external-untrusted',
+      readAgain: true,
+    };
   }
 
   /** The conversation's open tabs, for its web panel, with the Vault form waiting for the employee, if any. */

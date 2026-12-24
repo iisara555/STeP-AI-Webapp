@@ -132,6 +132,7 @@ const engine = await createEngine({
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl,
           browserHost: (params) => hostCall('browser', params),
+          browserFiles: () => grant?.browserFiles === true,
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {

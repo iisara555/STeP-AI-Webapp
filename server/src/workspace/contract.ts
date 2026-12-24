@@ -96,6 +96,8 @@ export const ProviderGrant = EndpointGrant.extend({
   webSearchToken: z.string().max(512).optional(),
   /** The task browser (click, fill, sign-in by the employee) is on for this person (gateway/browser-actions.ts). */
   browserActions: z.boolean().optional(),
+  /** The task browser may also attach this person's Workspace files to forms and keep downloads (STEP_BROWSER_FILES). */
+  browserFiles: z.boolean().optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
