@@ -323,6 +323,15 @@ export class RunService {
     return run && !run.scheduled && !run.continuation ? runId : undefined;
   }
 
+  /** The active run of this conversation, scheduled ones too: the Python tool's run (it touches only this Workspace). */
+  toolRun(actor: string, workspaceId: string, sessionId: string) {
+    const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));
+    const run = runId ? this.runs.get(runId) : undefined;
+    return run && run.status === 'running' && run.ownerId === actor && run.workspaceId === workspaceId
+      ? run.id
+      : undefined;
+  }
+
   /** The active run of this conversation that someone is there to approve for: the task browser's run (never scheduled). */
   browserRun(actor: string, workspaceId: string, sessionId: string) {
     const runId = this.active.get(this.sessionKey(actor, workspaceId, sessionId));

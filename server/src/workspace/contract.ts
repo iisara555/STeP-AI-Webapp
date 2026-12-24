@@ -96,6 +96,8 @@ export const ProviderGrant = EndpointGrant.extend({
   webSearchToken: z.string().max(512).optional(),
   /** The task browser (click, fill, sign-in by the employee) is on for this person (gateway/browser-actions.ts). */
   browserActions: z.boolean().optional(),
+  /** The Gateway runs the AI's Python in a closed box for this person (gateway/python-sandbox.ts). */
+  python: z.boolean().optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
@@ -456,6 +458,16 @@ export type RuntimeCalls = {
   chatNotesSave: { params: ChatNotesSave; result: ChatNotebook };
 };
 
+/** Limits of host call `python` (gateway/python-sandbox.ts checks them again). */
+export const PYTHON_MAX_CODE = 40_000;
+export const PYTHON_MAX_INPUT_FILES = 10;
+export const PYTHON_MAX_INPUT_BYTES = 20 * 1024 * 1024;
+const PythonInputName = z
+  .string()
+  .min(1)
+  .max(160)
+  .refine((name) => !name.startsWith('.') && !/[\0/\\]/.test(name) && name !== '..');
+
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */
 export const HostCalls = {
   googleRead: z.object({
@@ -495,6 +507,21 @@ export const HostCalls = {
       .array(z.object({ ref: z.string().max(8), value: z.string().max(4000) }))
       .max(12)
       .optional(),
+  }),
+  /** The AI's Python: code and up to 10 Workspace files as base64, by base name; the Gateway runs it in a closed box. */
+  python: z.object({
+    sessionId: z.string().min(1).max(200),
+    code: z.string().min(1).max(PYTHON_MAX_CODE),
+    files: z
+      .array(
+        z.object({
+          name: PythonInputName,
+          data: z.string().max(Math.ceil(PYTHON_MAX_INPUT_BYTES / 3) * 4 + 4),
+        }),
+      )
+      .max(PYTHON_MAX_INPUT_FILES)
+      .default([]),
+    timeoutSeconds: z.number().int().min(5).max(300).optional(),
   }),
 };
 export type HostCall = {

@@ -35,6 +35,7 @@ import { auditEntriesToCsv, readAuditEntries, type Audit } from './audit.ts';
 import type { Authenticator, Identity } from './auth.ts';
 import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } from './runs.ts';
 import type { BrowserActions } from './browser-actions.ts';
+import type { PythonSandbox } from './python-sandbox.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
@@ -156,6 +157,8 @@ export type GatewayOptions = {
   adminPolicy?: AdminPolicyStore;
   /** The task browser (docs/browser-actions.md); without it a runtime's browser request is refused. */
   browserActions?: BrowserActions;
+  /** The AI's Python in a closed box (python-sandbox.ts); unset = the tool is not offered. */
+  pythonSandbox?: PythonSandbox;
   /** Each person's saved web sign-ins, locked by their own PIN (docs/browser-actions.md); none: no Vault. */
   vault?: WebVault;
   auditRoot?: string;
@@ -508,6 +511,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     system,
     adminPolicy,
     browserActions,
+    pythonSandbox,
     auditRoot,
     feedback,
     feedbackStore,
@@ -584,6 +588,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     if (method === 'browser') {
       if (!browserActions) throw new GatewayError('TOOL_UNAVAILABLE');
       return browserActions.host(ownerId, workspaceId, params);
+    }
+    if (method === 'python') {
+      if (!pythonSandbox) throw new GatewayError('TOOL_UNAVAILABLE');
+      return pythonSandbox.host(ownerId, workspaceId, params);
     }
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);
@@ -1382,7 +1390,9 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const cur = adminPolicy?.readSync();
         return {
           editable: Boolean(adminPolicy),
-          tools: cur?.tools ?? { webBrowser: true, googleWrite: true, receiptVision: true },
+          tools: cur?.tools ?? { webBrowser: true, googleWrite: true, receiptVision: true, python: true },
+          /** Tools this server has set up; a switch for one that is not would do nothing. */
+          available: { python: Boolean(pythonSandbox) },
           updatedAt: cur?.updatedAt,
           updatedBy: cur?.updatedBy,
         };
@@ -1400,6 +1410,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
               webBrowser: z.boolean().optional(),
               googleWrite: z.boolean().optional(),
               receiptVision: z.boolean().optional(),
+              python: z.boolean().optional(),
             })
             .strict(),
           await readJson(req),

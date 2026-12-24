@@ -1463,7 +1463,9 @@ function OrgCalendarEditor({ host }: { host: Host }) {
 
 type AdminPolicyState = {
   editable: boolean;
-  tools: { webBrowser: boolean; googleWrite: boolean; receiptVision: boolean };
+  tools: { webBrowser: boolean; googleWrite: boolean; receiptVision: boolean; python?: boolean };
+  /** Tools this server has set up; the switch of one that is not is hidden. */
+  available?: { python?: boolean };
   updatedAt?: string;
   updatedBy?: string;
 };
@@ -1962,7 +1964,12 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
 
 function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
   const [policy, setPolicy] = useState<AdminPolicyState | null>(null);
-  const [draftTools, setDraftTools] = useState({ webBrowser: true, googleWrite: true, receiptVision: true });
+  const [draftTools, setDraftTools] = useState({
+    webBrowser: true,
+    googleWrite: true,
+    receiptVision: true,
+    python: true,
+  });
   const [routing, setRouting] = useState<RoutingState | null>(null);
   const [chatModel, setChatModel] = useState('');
   const [docModel, setDocModel] = useState('');
@@ -1979,7 +1986,7 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
         host.call<RoutingState>('cloud.adminRouting').catch(() => ({ configured: false }) as const),
       ]);
       setPolicy(p);
-      setDraftTools(p.tools);
+      setDraftTools({ ...p.tools, python: p.tools.python ?? true });
       setRouting(r);
       if (r.configured) {
         setChatModel(r.chatModel ?? '');
@@ -2003,7 +2010,7 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
       if (confirmKind === 'policy') {
         const saved = await host.call<AdminPolicyState>('cloud.adminPolicy.save', { tools: draftTools });
         setPolicy(saved);
-        setDraftTools(saved.tools);
+        setDraftTools({ ...saved.tools, python: saved.tools.python ?? true });
         setStatus('บันทึกนโยบายเครื่องมือแล้ว (มีผลทันทีไม่ต้อง restart)');
       } else if (confirmKind === 'routing') {
         await host.call('cloud.adminRouting.save', {
@@ -2034,7 +2041,8 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
     policy !== null &&
     (draftTools.webBrowser !== policy.tools.webBrowser ||
       draftTools.googleWrite !== policy.tools.googleWrite ||
-      draftTools.receiptVision !== policy.tools.receiptVision);
+      draftTools.receiptVision !== policy.tools.receiptVision ||
+      (policy.available?.python === true && draftTools.python !== (policy.tools.python ?? true)));
   const routingDirty = Boolean(
     routing &&
     routing.configured &&
@@ -2061,7 +2069,10 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
               type="checkbox"
               role="switch"
               checked={draftTools.webBrowser}
-              onChange={(e) => setDraftTools((t) => ({ ...t, webBrowser: e.currentTarget.checked }))}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                setDraftTools((t) => ({ ...t, webBrowser: on }));
+              }}
             />
             <span>
               <strong>เปิดใช้ Web Browser และค้นเว็บ</strong>
@@ -2073,7 +2084,10 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
               type="checkbox"
               role="switch"
               checked={draftTools.googleWrite}
-              onChange={(e) => setDraftTools((t) => ({ ...t, googleWrite: e.currentTarget.checked }))}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                setDraftTools((t) => ({ ...t, googleWrite: on }));
+              }}
             />
             <span>
               <strong>อนุญาต Google Workspace เขียน/แก้ไข</strong>
@@ -2085,13 +2099,33 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
               type="checkbox"
               role="switch"
               checked={draftTools.receiptVision}
-              onChange={(e) => setDraftTools((t) => ({ ...t, receiptVision: e.currentTarget.checked }))}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                setDraftTools((t) => ({ ...t, receiptVision: on }));
+              }}
             />
             <span>
               <strong>ใช้ AI Vision อ่านภาพใบเสร็จ</strong>
               <small>ถ้าปิดจะสลับไปใช้ Typhoon OCR อ่านข้อความจากภาพแทน</small>
             </span>
           </label>
+          {policy?.available?.python ? (
+            <label className="admin-toggle-row">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={draftTools.python}
+                onChange={(e) => {
+                  const on = e.currentTarget.checked;
+                  setDraftTools((t) => ({ ...t, python: on }));
+                }}
+              />
+              <span>
+                <strong>ให้ AI รัน Python</strong>
+                <small>คำนวณ วิเคราะห์ Excel และทำกราฟในกล่องปิดบนเซิร์ฟเวอร์ ไม่มีอินเทอร์เน็ต</small>
+              </span>
+            </label>
+          ) : null}
         </div>
         {confirmKind === 'policy' ? (
           <div className="admin-confirm" role="alertdialog" aria-label="ยืนยันการเปลี่ยนนโยบาย">

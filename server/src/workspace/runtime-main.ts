@@ -132,6 +132,9 @@ const engine = await createEngine({
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl,
           browserHost: (params) => hostCall('browser', params),
+          // The AI's Python: the Gateway runs it in a closed box for this person when it is set up there.
+          python: () => grant?.python === true && !syntheticBaseUrl,
+          pythonHost: (params) => hostCall('python', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
