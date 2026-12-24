@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { realpathSync } from 'node:fs';
+import { accessSync, constants, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { createEngine, serverPolicy } from '../src/engine.ts';
 import type { AuditEntry } from '../src/gateway/audit.ts';
 import {
   DEFAULT_PYTHON_LIMITS,
+  isolationCheck,
   parseChannel,
   pythonLaunch,
   pythonSandboxArgs,
@@ -413,3 +414,48 @@ test('sandbox tool: Workspace files go in by name, saved results come back as Wo
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const homeWritable = (() => {
+  try {
+    accessSync('/home', constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test(
+  'python sandbox isolation check (real Bubblewrap): an install under /home is expected, anything else there is a leak',
+  { skip: !homeWritable && 'needs a writable /home' },
+  async () => {
+    const parent = await mkdtemp('/home/step-python-probe-test-');
+    const home = join(parent, 'step-python-sandbox');
+    await mkdir(join(home, 'venv', 'bin'), { recursive: true });
+    await symlink(realpathSync('/usr/bin/python3'), join(home, 'venv', 'bin', 'python'));
+    await writeFile(join(parent, 'secret.txt'), 'synthetic');
+    const marker = join(tmpdir(), 'step-python-probe-absent.txt');
+    const check = (allowed: string[]) =>
+      runPython('bwrap', {
+        home,
+        limits: DEFAULT_PYTHON_LIMITS,
+        files: [],
+        code: `import os\n${isolationCheck(marker, allowed)}\nprint('LEAK' if host_files_seen() else 'CLEAN')`,
+      });
+    try {
+      const own = await check([home]);
+      assert.equal(own.exitCode, 0, own.stderr);
+      assert.match(own.stdout, /CLEAN/, 'the install folder and the folders on the way to it are expected');
+      const none = await check([]);
+      assert.equal(none.exitCode, 0, none.stderr);
+      assert.match(
+        none.stdout,
+        /LEAK/,
+        'with nothing given, the install folder under /home counts as a leak',
+      );
+      const wider = await check([join(parent, 'elsewhere')]);
+      assert.match(wider.stdout, /LEAK/, 'a folder on the way is not a licence to see what it holds');
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);
