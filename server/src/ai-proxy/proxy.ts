@@ -16,6 +16,7 @@ import {
   userCapUsd,
   defaultModel,
   defaultImageModel,
+  defaultSpeechModel,
   inputModalities,
   readerFor,
   openTo,
@@ -23,6 +24,7 @@ import {
   type AiGatewayConfig,
   type AiImageModel,
   type AiModel,
+  type AiSpeechModel,
 } from './config.ts';
 import type { InternalIdentity } from './internal-token.ts';
 import { CatalogReasoning, modelReasoning, reasoningFor, type ModelReasoning } from './reasoning.ts';
@@ -91,6 +93,28 @@ const IMAGE_OPTIONS = [
   'output_format',
   'seed',
 ] as const;
+/** Pictures a request may hand the picture model to edit or work from (OpenRouter `input_references`). */
+const MAX_IMAGE_REFERENCES = 3;
+/** One picture to edit, as the web sends it: never a web address, which the provider would fetch itself. */
+const IMAGE_REFERENCE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Longest text read aloud in one request (a few minutes of Thai speech). */
+const SPEECH_INPUT_LIMIT = 4_000;
+/** One speech answer as MP3 (four minutes at 128 kbit/s is under 4 MB). */
+const SPEECH_RESPONSE_LIMIT = 16 * 1024 * 1024;
+
+/** The pictures of an image request checked, or undefined when it names none. */
+export function imageReferences(value: unknown) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.length || value.length > MAX_IMAGE_REFERENCES)
+    throw new ProxyError(400, 'invalid_request', `แนบรูปต้นฉบับได้ 1–${MAX_IMAGE_REFERENCES} รูป`);
+  return value.map((item) => {
+    const url = item?.type === 'image_url' ? item?.image_url?.url : undefined;
+    if (typeof url !== 'string' || !IMAGE_REFERENCE.test(url))
+      throw new ProxyError(400, 'invalid_request', 'รูปต้นฉบับต้องเป็น PNG, JPEG หรือ WebP');
+    return { type: 'image_url', image_url: { url } };
+  });
+}
+
 /** Fields a client may set; everything else (provider routing, plugins, transforms, models fallback) is ours. */
 const PASS_THROUGH = [
   'messages',
@@ -779,6 +803,8 @@ export function createAiProxy(options: AiProxyOptions) {
       throw new ProxyError(429, 'quota_exceeded', 'โควตาสร้างรูปของคุณเดือนนี้หมดแล้ว');
     const body: Record<string, unknown> = { model: model.upstream, prompt: input.prompt };
     for (const field of IMAGE_OPTIONS) if (input[field] !== undefined) body[field] = input[field];
+    const references = imageReferences(input.input_references);
+    if (references) body.input_references = references;
     body.n = 1;
     body.response_format = 'b64_json';
     // Zero Data Retention on every picture request too. The Images API documents `zdr` but not every model takes
@@ -855,6 +881,125 @@ export function createAiProxy(options: AiProxyOptions) {
           },
         ],
       });
+    } finally {
+      res.off('close', onClose);
+      const left = (active.get(who.userId) ?? 1) - 1;
+      if (left > 0) active.set(who.userId, left);
+      else active.delete(who.userId);
+    }
+  }
+
+  /**
+   * Text read aloud through OpenRouter's speech API, always with Zero Data Retention. The answer is MP3 bytes, so the
+   * cost is estimated from the configured price per 1,000 characters; a monthly character count caps each person.
+   */
+  async function speech(req: IncomingMessage, res: ServerResponse, who: Who) {
+    const config = await settings();
+    const input = await readJson(req, 64 * 1024);
+    if (!config.speechModels.length)
+      throw new ProxyError(403, 'speech_disabled', 'องค์กรยังไม่เปิดการทำเสียงพูด แจ้งผู้ดูแล');
+    const model: AiSpeechModel | undefined =
+      input.model === undefined
+        ? defaultSpeechModel(config)
+        : config.speechModels.find((m) => m.id === input.model);
+    if (!model) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
+    const text = typeof input.input === 'string' ? input.input.trim() : '';
+    if (!text || text.length > SPEECH_INPUT_LIMIT)
+      throw new ProxyError(400, 'invalid_request', `ข้อความต้องยาว 1–${SPEECH_INPUT_LIMIT} ตัวอักษร`);
+    const voice =
+      input.voice === undefined
+        ? model.voice
+        : typeof input.voice === 'string' &&
+            (input.voice === model.voice || model.voices?.includes(input.voice))
+          ? input.voice
+          : null;
+    if (voice === null) throw new ProxyError(400, 'invalid_request', 'องค์กรไม่ได้เปิดเสียงนี้');
+    if (
+      input.instructions !== undefined &&
+      (typeof input.instructions !== 'string' || input.instructions.length > 500)
+    )
+      throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
+    const key = await openRouterKey();
+    const department = await admit(config, who);
+    const used = (await options.ledger.totals(monthOf(now()))).users.get(who.userId)?.speechChars ?? 0;
+    if (used + text.length > config.budget.userMonthlySpeechChars)
+      throw new ProxyError(429, 'quota_exceeded', 'โควตาทำเสียงพูดของคุณเดือนนี้หมดแล้ว');
+    const providers = model.providers ?? config.providers;
+    const body: Record<string, unknown> = {
+      model: model.upstream,
+      input: text,
+      response_format: 'mp3',
+      ...(voice ? { voice } : {}),
+      ...(typeof input.instructions === 'string' && input.instructions.trim()
+        ? { instructions: input.instructions.trim() }
+        : {}),
+      provider: { zdr: true, data_collection: 'deny', ...(providers?.length ? { only: providers } : {}) },
+      user: createHash('sha256').update(`step:${who.userId}`).digest('hex').slice(0, 32),
+    };
+    const record = recorder(who, department, model, { feature: 'speech' });
+    active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
+    const abort = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abort.abort();
+    };
+    res.on('close', onClose);
+    try {
+      let response: Response;
+      try {
+        response = await request(`${upstream}/audio/speech`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${key}`,
+            'content-type': 'application/json',
+            'x-title': 'STeP AI',
+          },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180_000)]),
+        });
+      } catch {
+        if (abort.signal.aborted) return void (await record('cancelled', NO_COST));
+        throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการ AI ไม่ได้ ลองใหม่อีกครั้ง');
+      }
+      if (!response.ok) {
+        const reason = await upstreamError(response);
+        console.error('ai upstream', response.status, reason.code, model.id);
+        await record('error', NO_COST);
+        if (response.status === 404)
+          throw new ProxyError(
+            502,
+            'speech_unavailable',
+            'ไม่มีผู้ให้บริการเสียงพูดนี้ที่ไม่เก็บข้อมูล แจ้งผู้ดูแล',
+          );
+        throw mapUpstream(response, false);
+      }
+      const type = response.headers.get('content-type') ?? '';
+      if (/json|text\//i.test(type)) {
+        await response.body?.cancel().catch(() => {});
+        await record('error', NO_COST);
+        throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
+      }
+      const audio = await readLimitedBytes(response, SPEECH_RESPONSE_LIMIT);
+      if (!audio.length) {
+        await record('error', NO_COST);
+        throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
+      }
+      await record('ok', {
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        costUsd: usd((text.length / 1000) * model.pricePer1kCharsUsd),
+        costSource: 'price',
+        speechChars: text.length,
+      });
+      res.writeHead(200, {
+        'content-type': 'audio/mpeg',
+        'content-length': String(audio.length),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-step-model': model.id,
+      });
+      res.end(audio);
     } finally {
       res.off('close', onClose);
       const left = (active.get(who.userId) ?? 1) - 1;
@@ -1048,6 +1193,7 @@ export function createAiProxy(options: AiProxyOptions) {
           outputTokens: 0,
           cachedTokens: 0,
           images: 0,
+          speechChars: 0,
           toolSteps: 0,
         };
         sum.usd += f.usd;
@@ -1056,6 +1202,7 @@ export function createAiProxy(options: AiProxyOptions) {
         sum.outputTokens += f.outputTokens;
         sum.cachedTokens += f.cachedTokens;
         sum.images += f.images;
+        sum.speechChars += f.speechChars;
         sum.toolSteps += f.toolSteps;
         merged.features.set(feature, sum);
       }
@@ -1082,6 +1229,7 @@ export function createAiProxy(options: AiProxyOptions) {
           outputTokens: 0,
           cachedTokens: 0,
           images: 0,
+          speechChars: 0,
           toolSteps: 0,
         };
         sum.usd += f.usd;
@@ -1090,6 +1238,7 @@ export function createAiProxy(options: AiProxyOptions) {
         sum.outputTokens += f.outputTokens;
         sum.cachedTokens += f.cachedTokens;
         sum.images += f.images;
+        sum.speechChars += f.speechChars;
         sum.toolSteps += f.toolSteps;
         team.features.set(feature, sum);
       }
@@ -1240,6 +1389,22 @@ export function createAiProxy(options: AiProxyOptions) {
         });
       }
       if (req.method === 'POST' && path === '/v1/images') return await image(req, res, who);
+      if (req.method === 'GET' && path === '/v1/audio/models') {
+        const config = await settings();
+        const first = defaultSpeechModel(config);
+        const models = first ? [first, ...config.speechModels.filter((m) => m !== first)] : [];
+        return send(res, 200, {
+          object: 'list',
+          data: models.map((m) => ({
+            id: m.id,
+            name: m.label,
+            object: 'model',
+            owned_by: 'step',
+            voices: [...new Set([m.voice, ...(m.voices ?? [])].filter(Boolean))],
+          })),
+        });
+      }
+      if (req.method === 'POST' && path === '/v1/audio/speech') return await speech(req, res, who);
       if (req.method === 'GET' && path === '/v1/usage')
         return send(res, 200, await usageOf(await settings(), who));
       if (req.method === 'POST' && path === '/v1/admin/openrouter/free-trial')
@@ -1571,7 +1736,7 @@ function streamErrorPlan(
 
 type Cost = Pick<
   UsageEntry,
-  'inputTokens' | 'outputTokens' | 'cachedTokens' | 'costUsd' | 'costSource' | 'images'
+  'inputTokens' | 'outputTokens' | 'cachedTokens' | 'costUsd' | 'costSource' | 'images' | 'speechChars'
 > &
   Partial<Pick<UsageEntry, 'cacheWriteTokens' | 'cacheSavedUsd'>>;
 const NO_COST: Cost = {
@@ -1662,8 +1827,12 @@ async function upstreamError(response: Response) {
 }
 
 async function readLimited(response: Response, limit: number) {
+  return (await readLimitedBytes(response, limit)).toString('utf8');
+}
+
+async function readLimitedBytes(response: Response, limit: number) {
   const reader = response.body?.getReader();
-  if (!reader) return '';
+  if (!reader) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
@@ -1677,7 +1846,7 @@ async function readLimited(response: Response, limit: number) {
   } finally {
     await reader.cancel().catch(() => {});
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
 
 async function readJson(req: IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {

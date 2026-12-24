@@ -77,9 +77,16 @@ export type EngineOptions = {
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
     generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
+    makeSpeech?: import('./workspace-tools.ts').WorkspaceToolsOptions['makeSpeech'];
+    media?: import('./workspace-tools.ts').WorkspaceToolsOptions['media'];
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
+    python?: import('./workspace-tools.ts').WorkspaceToolsOptions['python'];
+    pythonHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['pythonHost'];
+    browserFiles?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserFiles'];
+    connectors?: import('./workspace-tools.ts').WorkspaceToolsOptions['connectors'];
+    mcpHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['mcpHost'];
     /** What administrators changed in the Skills from the web, as of the latest run. */
     orgSkills?: () => OrgSkillChanges | undefined;
   };
@@ -218,7 +225,11 @@ export async function createEngine({
               workspaceInstructions(workspaceTools.filesDir, scanText, {
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
+                mediaEnabled: Boolean(workspaceTools.makeSpeech || workspaceTools.media),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
+                python: Boolean(workspaceTools.pythonHost && workspaceTools.python?.()),
+                browserFiles: Boolean(workspaceTools.browserFiles?.()),
+                connectors: workspaceTools.mcpHost ? (workspaceTools.connectors?.() ?? []) : [],
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
@@ -234,8 +245,20 @@ export async function createEngine({
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
+                ...(workspaceTools.makeSpeech ? { makeSpeech: workspaceTools.makeSpeech } : {}),
+                ...(workspaceTools.media ? { media: workspaceTools.media } : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
-                  ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
+                  ? {
+                      browserActions: workspaceTools.browserActions,
+                      browserHost: workspaceTools.browserHost,
+                      ...(workspaceTools.browserFiles ? { browserFiles: workspaceTools.browserFiles } : {}),
+                    }
+                  : {}),
+                ...(workspaceTools.python && workspaceTools.pythonHost
+                  ? { python: workspaceTools.python, pythonHost: workspaceTools.pythonHost }
+                  : {}),
+                ...(workspaceTools.connectors && workspaceTools.mcpHost
+                  ? { connectors: workspaceTools.connectors, mcpHost: workspaceTools.mcpHost }
                   : {}),
                 skillText: editedSkillText,
                 ...(workspaceTools.readPicture && policy.features.vision

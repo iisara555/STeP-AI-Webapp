@@ -19,7 +19,12 @@ test('AdminPolicyStore persists atomically (0600), enforces bounds, and override
   const dir = await mkdtemp(join(tmpdir(), 'step-admin-policy-'));
   try {
     const store = new AdminPolicyStore(dir);
-    assert.deepEqual(store.readSync().tools, { webBrowser: true, googleWrite: true, receiptVision: true });
+    assert.deepEqual(store.readSync().tools, {
+      webBrowser: true,
+      googleWrite: true,
+      receiptVision: true,
+      python: true,
+    });
 
     await store.updateTools({ webBrowser: false, receiptVision: false }, 'Root@Step.Cmu.Ac.Th');
     await store.setUserQuota(
@@ -192,11 +197,13 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
       },
     ],
     imageModels: [],
+    speechModels: [],
     routes: { images: 'step-read' },
     budget: {
       orgMonthlyUsd: 100,
       userMonthlyUsd: 10,
       userMonthlyImages: 10,
+      userMonthlySpeechChars: 20_000,
       userConcurrency: 3,
       thbPerUsd: 34,
     },

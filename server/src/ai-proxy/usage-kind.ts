@@ -8,6 +8,7 @@ export const FEATURES = {
   document: 'ร่างเอกสาร',
   file: 'อ่านรูป/ใบเสร็จ/PDF',
   image: 'สร้างรูป',
+  speech: 'เสียงพูด',
   trial: 'ทดลองโมเดล',
   unknown: 'ก่อนเริ่มแยกประเภท',
 } as const;

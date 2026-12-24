@@ -5,13 +5,17 @@
 // the page and take over (a click, typing, a key) to sign in or solve a CAPTCHA. Nothing is written to disk.
 // Approvals are not made here: the Gateway asks the employee before it calls an action (gateway/browser-actions.ts).
 import { randomUUID } from 'node:crypto';
-import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Browser, BrowserContext, CDPSession, Download, Page } from 'playwright-core';
 import {
   clickScript,
   describeScript,
   fillScript,
   settleScript,
   snapshotScript,
+  uploadTargetScript,
   type FillField,
   type PageSnapshot,
 } from './page-scripts.ts';
@@ -29,6 +33,10 @@ const TAB = /^[0-9a-f-]{36}$/;
 const REF = /^e\d{1,3}$/;
 const SCRIPT_TIMEOUT_MS = 10_000;
 const NAV_TIMEOUT_MS = 20_000;
+/** One upload: files the Gateway read from the employee's Workspace after they approved it. */
+export const UPLOAD_LIMITS = { files: 5, bytes: 20 * 1024 * 1024, perTab: 40 * 1024 * 1024 } as const;
+export const DOWNLOAD_LIMITS = { bytes: 20 * 1024 * 1024, startMs: 20_000, doneMs: 90_000 } as const;
+export type UploadFile = { name: string; data: string };
 /** Keys the employee may press while they take over; text goes in as typed text, never as key codes. */
 export const TAKEOVER_KEYS = new Set([
   'Enter',
@@ -61,6 +69,20 @@ type Tab = {
   generation: number;
   /** A saved password was typed here: the AI may not click or type on this page until it moves on. */
   vaultSensitive?: boolean;
+  /** Folders holding files attached to this page's file boxes (Chromium reads them when the form is sent). */
+  uploads: { dir: string; bytes: number }[];
+  /** Set only while the AI's download click waits: any other download the page starts is cancelled. */
+  onDownload?: (download: Download) => void;
+};
+/** What an action would touch, for the Gateway's approval card. */
+export type Described = {
+  url: string;
+  labels: string[];
+  final: boolean;
+  editable: boolean[];
+  /** A file box: only upload may use it. */
+  upload?: boolean;
+  multiple?: boolean;
 };
 export type VaultTarget = { origin: string; url: string; generation: number; fingerprint: string };
 type Owner = { context: BrowserContext; tabs: Map<string, Tab>; usedAt: number };
@@ -83,7 +105,25 @@ export type BrowserSessionsOptions = {
   now?: () => number;
   /** Tests only (a local http page): the Vault types into https pages alone, and main.ts never sets this. */
   allowHttpVault?: boolean;
+  /**
+   * The folder Chromium was launched to download into (launch option downloadsPath). Unset: downloads stay off, as
+   * before. Set: a download the AI asked for (download action) is kept; any other is cancelled at once.
+   */
+  downloadsDir?: string;
 };
+
+const safeName = (name: string) =>
+  name
+    .replace(/[\\/\u0000-\u001f]/g, '_')
+    .replace(/^\.+/, '_')
+    .slice(0, 200) || 'file';
+
+async function folderBytes(dir: string) {
+  let total = 0;
+  for (const name of await readdir(dir).catch(() => [] as string[]))
+    total += (await stat(join(dir, name)).catch(() => undefined))?.size ?? 0;
+  return total;
+}
 
 const fail = (code: string): never => {
   throw new Error(code);
@@ -96,6 +136,8 @@ export class BrowserSessions {
   private readonly idleMs: number;
   private readonly now: () => number;
   private sweeper?: ReturnType<typeof setInterval>;
+  /** One download at a time on this machine, so the download folder's growth is that one download. */
+  private downloading = false;
 
   constructor(private options: BrowserSessionsOptions) {
     this.maxOwners = options.maxOwners ?? 8;
@@ -161,7 +203,7 @@ export class BrowserSessions {
       locale: 'th-TH',
       timezoneId: 'Asia/Bangkok',
       userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
-      acceptDownloads: false,
+      acceptDownloads: Boolean(this.options.downloadsDir),
       serviceWorkers: 'block',
       permissions: [],
     });
@@ -273,10 +315,24 @@ export class BrowserSessions {
       busy: true,
       usedAt: this.now(),
       generation: 0,
+      uploads: [],
     };
     state.tabs.set(id, tab);
     page.on('close', () => {
       state.tabs.delete(id);
+      for (const { dir } of tab.uploads) void rm(dir, { recursive: true, force: true }).catch(() => {});
+      tab.uploads = [];
+    });
+    page.on('download', (download) => {
+      const take = tab.onDownload;
+      tab.onDownload = undefined;
+      if (take) take(download);
+      // Cancel stops a file still arriving; delete removes one that already arrived.
+      else
+        void download
+          .cancel()
+          .then(() => download.delete())
+          .catch(() => {});
     });
     page.on('popup', (popup) => void popup.close().catch(() => {}));
     page.on('dialog', (dialog) => void dialog.dismiss().catch(() => {}));
@@ -292,10 +348,13 @@ export class BrowserSessions {
         return route.continue();
       try {
         // A tab stays on the site it opened (Desktop: a different site needs a new open and its approval).
+        // While the AI's download waits, the file may come from another site (a file server): download() puts the
+        // tab back on its own site if that address turned out to be a page.
         if (
           request.isNavigationRequest() &&
           request.frame() === page.mainFrame() &&
-          new URL(next).origin !== tab.origin
+          new URL(next).origin !== tab.origin &&
+          !tab.onDownload
         )
           throw new Error('BROWSER_ORIGIN_CHANGED');
         await this.options.assertDestination(next);
@@ -325,11 +384,9 @@ export class BrowserSessions {
     if (!refs.length || refs.length > 12 || refs.some((r) => !REF.test(r))) fail('INVALID_BROWSER_TARGET');
     const tab = this.tab(owner, id);
     return this.locked(tab, async () => {
-      const info = await this.script<
-        { error: string } | { url: string; labels: string[]; final: boolean; editable: boolean[] }
-      >(tab, describeScript(snapshot, refs));
+      const info = await this.script<{ error: string } | Described>(tab, describeScript(snapshot, refs));
       if ('error' in info) fail(info.error);
-      return info as { url: string; labels: string[]; final: boolean; editable: boolean[] };
+      return info as Described;
     });
   }
 
@@ -372,6 +429,155 @@ export class BrowserSessions {
       if (typeof result?.error === 'string') fail(result.error);
       return result;
     });
+  }
+
+  /**
+   * Attaches files to a file box from the latest snapshot. The Gateway has already asked the employee and read the
+   * files from their Workspace; here they are written to a private folder of this tab (Chromium reads a file box's
+   * files from disk) and set through DevTools, as a person choosing them would. The form is not sent.
+   */
+  async upload(owner: string, id: string, snapshot: string, ref: string, files: UploadFile[]) {
+    if (!REF.test(ref) || !Array.isArray(files) || !files.length || files.length > UPLOAD_LIMITS.files)
+      fail('INVALID_INPUT');
+    const decoded = files.map((f) => {
+      if (typeof f?.name !== 'string' || !f.name || typeof f.data !== 'string') fail('INVALID_INPUT');
+      return { name: safeName(f.name), bytes: Buffer.from(f.data, 'base64') };
+    });
+    if (new Set(decoded.map((f) => f.name)).size !== decoded.length) fail('INVALID_INPUT');
+    const total = decoded.reduce((sum, f) => sum + f.bytes.length, 0);
+    if (!total || decoded.some((f) => !f.bytes.length) || total > UPLOAD_LIMITS.bytes)
+      fail('UPLOAD_TOO_LARGE');
+    const tab = this.tab(owner, id);
+    return this.locked(tab, async () => {
+      await this.guardVault(tab);
+      if (tab.uploads.reduce((sum, u) => sum + u.bytes, 0) + total > UPLOAD_LIMITS.perTab)
+        fail('UPLOAD_LIMIT');
+      const contextId = await this.world(tab);
+      const found = await tab.cdp.send('Runtime.evaluate', {
+        expression: uploadTargetScript(snapshot, ref, decoded.length),
+        contextId,
+        returnByValue: false,
+      });
+      if (found.exceptionDetails || !found.result.objectId) fail('BROWSER_PAGE_CHANGED');
+      if (found.result.subtype !== 'node') {
+        const { result } = await tab.cdp.send('Runtime.callFunctionOn', {
+          objectId: found.result.objectId,
+          functionDeclaration: 'function () { return this; }',
+          returnByValue: true,
+        });
+        fail(typeof result.value?.error === 'string' ? result.value.error : 'BROWSER_PAGE_CHANGED');
+      }
+      const dir = await mkdtemp(join(tmpdir(), 'step-upload-'));
+      tab.uploads.push({ dir, bytes: total });
+      const paths: string[] = [];
+      for (const file of decoded) {
+        const path = join(dir, file.name);
+        await writeFile(path, file.bytes, { mode: 0o600, flag: 'wx' });
+        paths.push(path);
+      }
+      try {
+        await tab.cdp.send('DOM.setFileInputFiles', { files: paths, objectId: found.result.objectId });
+      } catch {
+        fail('BROWSER_PAGE_CHANGED');
+      }
+      // Chromium drops a file it cannot read (a Thai name under a non-UTF-8 locale) without an error: check the box.
+      const { result: attached } = await tab.cdp.send('Runtime.callFunctionOn', {
+        objectId: found.result.objectId,
+        functionDeclaration: 'function () { return Array.from(this.files || []).map(f => f.name); }',
+        returnByValue: true,
+      });
+      if (!Array.isArray(attached.value) || attached.value.length !== decoded.length) fail('UPLOAD_FAILED');
+      return {
+        performed: true,
+        action: 'upload',
+        files: decoded.map((f) => f.name),
+        readAgain: true,
+      };
+    });
+  }
+
+  /**
+   * Clicks a link or button from the latest snapshot and keeps the file it downloads (at most 20 MB, checked while it
+   * arrives). Downloads are off unless Chromium was launched with a download folder; one runs at a time.
+   */
+  async download(
+    owner: string,
+    id: string,
+    snapshot: string,
+    ref: string,
+    maxBytes: number = DOWNLOAD_LIMITS.bytes,
+  ) {
+    const dir = this.options.downloadsDir;
+    if (!dir) fail('DOWNLOADS_DISABLED');
+    if (!REF.test(ref)) fail('INVALID_BROWSER_TARGET');
+    const limit = Math.min(Math.max(1, Number(maxBytes) || 0), DOWNLOAD_LIMITS.bytes);
+    const tab = this.tab(owner, id);
+    return this.locked(tab, async () => {
+      await this.guardVault(tab);
+      if (this.downloading) fail('BROWSER_BUSY');
+      this.downloading = true;
+      const before = tab.page.url();
+      let download: Download | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const baseline = await folderBytes(dir!);
+        const started = new Promise<Download | undefined>((resolve) => {
+          tab.onDownload = resolve;
+          timer = setTimeout(() => resolve(undefined), DOWNLOAD_LIMITS.startMs);
+        });
+        const clicked = await this.script<{ error?: string }>(tab, clickScript(snapshot, ref));
+        if (typeof clicked?.error === 'string') fail(clicked.error);
+        download = await started;
+        clearTimeout(timer);
+        if (!download) fail('BROWSER_NO_DOWNLOAD');
+        const deadline = this.now() + DOWNLOAD_LIMITS.doneMs;
+        let finished = false;
+        const done = download!.path().then(
+          (path) => ((finished = true), path),
+          () => ((finished = true), null),
+        );
+        while (!finished) {
+          if ((await folderBytes(dir!)) - baseline > limit) {
+            await download!.cancel().catch(() => {});
+            fail('DOWNLOAD_TOO_LARGE');
+          }
+          if (this.now() > deadline) {
+            await download!.cancel().catch(() => {});
+            fail('DOWNLOAD_TIMEOUT');
+          }
+          await Promise.race([done, new Promise((wait) => setTimeout(wait, 200))]);
+        }
+        const path = await done;
+        if (!path || (await download!.failure())) fail('DOWNLOAD_FAILED');
+        const size = (await stat(path!)).size;
+        if (!size) fail('DOWNLOAD_FAILED');
+        if (size > limit) fail('DOWNLOAD_TOO_LARGE');
+        const bytes = await readFile(path!);
+        return {
+          performed: true,
+          action: 'download',
+          name: safeName(download!.suggestedFilename()),
+          bytes: size,
+          data: bytes.toString('base64'),
+          readAgain: true,
+        };
+      } finally {
+        clearTimeout(timer);
+        tab.onDownload = undefined;
+        this.downloading = false;
+        await download?.delete().catch(() => {});
+        await this.backOnSite(tab, before);
+      }
+    });
+  }
+
+  /** After a download the tab must still be on its own site; a file link that was a page elsewhere is undone. */
+  private async backOnSite(tab: Tab, before: string) {
+    if (tab.page.isClosed()) return;
+    await tab.page.waitForLoadState('domcontentloaded', { timeout: 3_000 }).catch(() => {});
+    if (new URL(tab.page.url()).origin === tab.origin) return;
+    await tab.page.goto(before, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS }).catch(() => {});
+    if (new URL(tab.page.url()).origin !== tab.origin) await tab.page.close().catch(() => {});
   }
 
   private secure(url: URL) {

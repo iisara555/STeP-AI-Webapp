@@ -8,7 +8,7 @@ import { link, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import { isolatedFilePreview, type SafeFilePreview } from './office-preview-safe.ts';
 import { GatewayError } from './runs.ts';
@@ -49,8 +49,12 @@ export const MIME_TYPES: Record<string, string> = {
 
 const UPLOAD_PREFIX = '.upload-';
 
+/** Kinds only the AI makes in a Workspace (media_create); they cannot be uploaded. */
+const MADE_TYPES: Record<string, string> = { '.mp3': 'audio/mpeg', '.mp4': 'video/mp4' };
+
 export function mimeOf(name: string) {
-  return MIME_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
+  const ext = extname(name).toLowerCase();
+  return MIME_TYPES[ext] ?? MADE_TYPES[ext] ?? 'application/octet-stream';
 }
 
 const asciiSlice = (b: Uint8Array, from: number, to: number) =>
@@ -270,6 +274,14 @@ export class FileStore {
       }
       await rm(temp, { force: true });
     }
+  }
+
+  /** As save, for bytes the Gateway already holds (a file the task browser downloaded): same checks and limits. */
+  async saveBytes(actor: string, workspaceId: string, rawName: string, bytes: Buffer): Promise<StoredFile> {
+    const body = Object.assign(Readable.from([bytes]), {
+      headers: { 'content-length': String(bytes.length) },
+    }) as unknown as IncomingMessage;
+    return this.save(actor, workspaceId, rawName, body);
   }
 
   /** The file to send, or FILE_NOT_FOUND for anything that is not a plain file of this Workspace. */

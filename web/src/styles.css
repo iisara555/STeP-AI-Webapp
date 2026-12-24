@@ -3606,12 +3606,69 @@ summary {
 .workspace-image-card.compact img {
   max-height: 220px;
 }
+.workspace-media-card {
+  margin: var(--space-3) 0;
+  max-width: min(460px, 100%);
+}
+.workspace-media-card video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius-md, 8px);
+  background: #000;
+}
+.workspace-media-card audio {
+  display: block;
+  width: 100%;
+}
+.workspace-media-card figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-1-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.workspace-media-card figcaption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .workspace-image-loading {
   padding: var(--space-6);
   border-radius: var(--radius-md, 8px);
   background: var(--paper);
   display: flex;
   justify-content: center;
+}
+.workspace-file-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-3);
+  max-width: min(460px, 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--paper);
+}
+.workspace-file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--accent-ink);
+}
+.workspace-file-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.workspace-file-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
 }
 .image-lightbox-img {
   display: block;

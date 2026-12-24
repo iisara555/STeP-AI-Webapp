@@ -18,6 +18,7 @@ import { FeedbackService } from './feedback.ts';
 import { FeedbackStore } from './feedback-store.ts';
 import { QuotaStore } from './quota-store.ts';
 import { DEFAULT_SESSION_TTL_DAYS, SessionStore } from './sessions.ts';
+import { ResearchLimits, researchLimitsFromEnv } from './research-limits.ts';
 import { DEFAULT_QUOTAS, RunService } from './runs.ts';
 import { RunStore } from './run-store.ts';
 import { skillLibrary } from './skills.ts';
@@ -48,6 +49,8 @@ import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
 import { bangkokDay } from './thai-time.ts';
+import { probePythonSandbox, PythonSandbox, pythonSandboxConfig } from './python-sandbox.ts';
+import { loadConnectorConfig, McpConnectors } from './mcp-connectors.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -85,6 +88,14 @@ const browserActionsMode = (() => {
   return value as 'off' | 'admins' | 'all';
 })();
 const browserActionsToken = browserActionsMode === 'off' ? undefined : browserActionToken(process.env);
+const browserFilesOn = (() => {
+  const value = (process.env.STEP_BROWSER_FILES ?? 'off').trim().toLowerCase();
+  if (!['off', 'on'].includes(value)) {
+    console.error('STEP_BROWSER_FILES ต้องเป็น off หรือ on');
+    process.exit(2);
+  }
+  return value === 'on';
+})();
 if (browserActionsMode !== 'off' && (!browserActionsToken || !process.env.STEP_BROWSER_URL?.trim())) {
   console.error('STEP_BROWSER_ACTIONS เปิดได้เมื่อตั้ง STEP_BROWSER_URL และ STEP_BROWSER_ACTION_TOKEN');
   process.exit(2);
@@ -151,6 +162,9 @@ const grant = (ownerId: string) => ({
   ...(browserToken ? { browserToken } : {}),
   ...(webSearchToken ? { webSearchToken } : {}),
   ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
+  ...(pythonSandbox?.enabled() ? { python: true } : {}),
+  ...(browserActions?.filesFor(ownerId) ? { browserFiles: true } : {}),
+  ...(mcpConnectors ? { connectors: mcpConnectors.list() } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -185,6 +199,31 @@ if (runtimeSandbox.sandbox === 'none') {
     process.exit(2);
   }
   console.log(`Runtime sandbox: ${runtimeSandbox.sandbox} (${JSON.stringify(runtimeSandbox.limits)})`);
+}
+// The AI's Python in a closed box (docs/python-sandbox.md). Off unless STEP_PYTHON_SANDBOX is set. A box that cannot
+// start or leaks keeps the tool off and says why; the Gateway itself still starts.
+const pythonConfig = (() => {
+  try {
+    const config = pythonSandboxConfig(process.env);
+    if (config.mode === 'bwrap' && process.env.STEP_REQUIRE_RUNTIME_SANDBOX === '1')
+      throw new Error('STEP_PYTHON_SANDBOX=bwrap ไม่มีเพดานหน่วยความจำ ใช้ systemd บนเครื่องจริง');
+    return config;
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+let pythonReady = false;
+if (pythonConfig.mode !== 'off') {
+  const probe = await probePythonSandbox(pythonConfig.mode, pythonConfig.home, pythonConfig.limits);
+  if (probe.ok) {
+    pythonReady = true;
+    console.log(`Python sandbox: ${pythonConfig.mode} (Thai font: ${probe.thaiFont ?? 'none'})`);
+  } else {
+    console.error(
+      `STEP_PYTHON_SANDBOX=${pythonConfig.mode} เปิดไม่ได้ จึงปิดเครื่องมือ Python ไว้: ${probe.detail}`,
+    );
+  }
 }
 const manager = new RuntimeManager({
   dataRoot,
@@ -294,9 +333,32 @@ const browserActions = browserActionsToken
       isAdmin: (ownerId) => admins.has(emails.get(ownerId) ?? ''),
       policyAllows: () => adminPolicy.readSync().tools.webBrowser,
       actionsPerDay: number('STEP_BROWSER_ACTIONS_PER_DAY', 400),
+      // Attaching Workspace files to web forms and keeping downloads: off unless STEP_BROWSER_FILES=on.
+      fileActions: browserFilesOn,
+      files: {
+        read: (ownerId, workspaceId, name, limit) => files.read(ownerId, workspaceId, name, limit),
+        save: (ownerId, workspaceId, name, bytes) => files.saveBytes(ownerId, workspaceId, name, bytes),
+      },
+      privacy: (text) => privacy.evaluatePrivacyGate(text),
     })
   : undefined;
-if (browserActions) console.log(`Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}`);
+const pythonSandbox =
+  pythonReady && pythonConfig.mode !== 'off'
+    ? new PythonSandbox({
+        mode: pythonConfig.mode,
+        home: pythonConfig.home,
+        limits: pythonConfig.limits,
+        maxRunning: pythonConfig.maxRunning,
+        runsPerDay: pythonConfig.runsPerDay,
+        audit,
+        activeRun: (ownerId, workspaceId, sessionId) => runs.toolRun(ownerId, workspaceId, sessionId),
+        policyAllows: () => adminPolicy.readSync().tools.python,
+      })
+    : undefined;
+if (browserActions)
+  console.log(
+    `Task browser: ${browserActionsMode}${vault ? ' (Vault on)' : ''}${browserFilesOn ? ' (files on)' : ''}`,
+  );
 const profiles = new ProfileStore(dataRoot);
 const push = new PushService({
   dataRoot,
@@ -307,6 +369,15 @@ const push = new PushService({
   enabled: process.env.STEP_PUSH !== 'off',
 });
 runs.setNotifier((userId, kind) => void push.notify(userId, kind));
+// Deep Research (docs/deep-research.md) searches through the organization's own search front; none means not offered.
+const research = process.env.STEP_WEB_SEARCH_URL?.trim()
+  ? new ResearchLimits(researchLimitsFromEnv())
+  : undefined;
+if (research) {
+  runs.setResearchLimits(research);
+  const { perDay } = research.status('');
+  console.log(perDay ? `Deep Research: ${perDay} a day per person` : 'Deep Research: off');
+}
 const memories = new MemoryStore(dataRoot);
 const learning = new LearningStore(dataRoot);
 // Desktop's privacy gate, from the same Harness checkout the runtimes use (engine.ts HARNESS_ROOT).
@@ -420,8 +491,42 @@ const search = new SearchService({
     return members;
   },
 });
+// Apps outside Google (docs/mcp-connectors.md): the administrator's list of MCP servers, in a file outside the
+// repository. Unset = no apps. A wrong file or a missing secret stops the Gateway with the reason.
+const mcpConnectors = (() => {
+  const path = process.env.STEP_MCP_CONNECTORS;
+  if (!path) return undefined;
+  try {
+    const connectors = loadConnectorConfig(path);
+    const keyText = process.env.STEP_MCP_TOKEN_KEY;
+    const tokenKey = keyText ? Buffer.from(keyText, 'base64') : undefined;
+    if (connectors.some((c) => c.auth.type === 'oauth') && tokenKey?.length !== 32)
+      throw new Error('STEP_MCP_TOKEN_KEY ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
+    const service = new McpConnectors({
+      connectors,
+      dataRoot,
+      redirectUri:
+        process.env.STEP_MCP_REDIRECT_URI || `${env('STEP_APP_ORIGIN')}/gateway/api/connectors/callback`,
+      ...(tokenKey ? { tokenKey } : {}),
+      audit,
+      privacy: (text) => privacy.evaluatePrivacyGate(text),
+      activeRun: (ownerId, workspaceId, sessionId) => runs.browserRun(ownerId, workspaceId, sessionId),
+      confirm: (ownerId, workspaceId, sessionId, runId, input) =>
+        runs.confirmHostAction(ownerId, workspaceId, sessionId, runId, input),
+      journal: runStore,
+    });
+    console.log(`Apps outside Google: ${connectors.map((c) => c.id).join(', ') || 'none'}`);
+    return service;
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
 const server = createGateway({
+  ...(research ? { research } : {}),
   ...(browserActions ? { browserActions } : {}),
+  ...(pythonSandbox ? { pythonSandbox } : {}),
+  ...(mcpConnectors ? { mcpConnectors } : {}),
   ...(vault ? { vault } : {}),
   externalActionJournal: runStore,
   manager,

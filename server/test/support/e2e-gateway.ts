@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
 import { createGateway } from '../../src/gateway/http.ts';
 import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
+import { ResearchLimits } from '../../src/gateway/research-limits.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { SkillPublisher } from '../../src/gateway/skill-publisher.ts';
 import { FileStore } from '../../src/gateway/files.ts';
@@ -103,7 +104,7 @@ function scriptedDriver(): RuntimeDriver {
   const running = new Map<string, () => void>();
   let next = 0;
   return {
-    async start({ workspaceId }) {
+    async start({ workspaceId, filesDir }) {
       // Keep each workspace's conversations available after its runtime restarts.
       const conversations =
         workspaceConversations.get(workspaceId) ?? new Map<string, ScriptedConversation>();
@@ -344,6 +345,14 @@ function scriptedDriver(): RuntimeDriver {
               conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
             }
+            // A file the AI made in the Workspace (doc_create/slides_create): the answer links it as a card.
+            if (String(params.text || '').includes('__E2E_OFFICE_FILE__')) {
+              await writeFile(join(filesDir, 'synthetic-report.docx'), 'synthetic office file');
+              const answer = `ทำไฟล์ Word ให้แล้ว\n\n[synthetic-report.docx](step-file://${encodeURIComponent('synthetic-report.docx')})`;
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
               const abort = new AbortController();
               running.set(params.sessionId, () => abort.abort());
@@ -412,6 +421,47 @@ function scriptedDriver(): RuntimeDriver {
               conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
               emit({ sessionId: params.sessionId, type: 'delta', text: answer });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
+            // Deep Research ("ค้นลึก"): progress lines while the web is searched, then a report with sources.
+            if (params.workflow === 'research') {
+              const steps = [
+                'วางแผนการค้นคว้า',
+                'ค้นรอบ 1: 4 คำค้น',
+                'อ่าน 5 หน้า',
+                'เขียนรายงานจาก 5 แหล่ง',
+              ];
+              return new Promise<AskResult>((done) => {
+                let index = 0;
+                emit({ sessionId: params.sessionId, type: 'activity', text: steps[index++] });
+                const timer = setInterval(() => {
+                  if (index < steps.length) {
+                    emit({ sessionId: params.sessionId, type: 'activity', text: steps[index++] });
+                    return;
+                  }
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  const answer = [
+                    '## สรุป',
+                    'แนวทางลดขยะในงานอบรมเริ่มจากงดภาชนะใช้ครั้งเดียว [1] และแยกขยะตามประเภท [2] (รายงานสังเคราะห์)',
+                    '',
+                    '## แหล่งอ้างอิง',
+                    '[1] [คู่มือสังเคราะห์](https://example.org/a)',
+                    '[2] [ประกาศสังเคราะห์](https://example.go.th/b)',
+                  ].join('\n');
+                  emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: answer,
+                    at: new Date().toISOString(),
+                  });
+                  done({ sessionId: params.sessionId, status: 'review', answer, sources: [] });
+                }, 600);
+                running.set(params.sessionId, () => {
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  done({ sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] });
+                });
+              });
             }
             if (String(params.text || '').includes('__E2E_ACTIVITY_TIMELINE__')) {
               const steps = [
@@ -564,6 +614,14 @@ const authenticate: Authenticator = async (header) => {
     await onboarding.seeSetup(userId, 1000);
     return { userId, email: 'e2e@step.example', admin: false };
   }
+  // A fresh person each for Deep Research (test/e2e/deep-research.spec.ts), past setup and tour, with a full day.
+  const researchActor = /^e2e-research-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
+  if (researchActor) {
+    const userId = `g9research-${researchActor}`;
+    await onboarding.seeSetup(userId, 1000);
+    await onboarding.seeTour(userId, 1000);
+    return { userId, email: 'e2e@step.example', admin: false };
+  }
   // A brand-new person each, for the first-time setup wizard (starts with both setup=0 and tour=0).
   const setupActor = /^e2e-setup-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
   if (setupActor) return { userId: `g9setup-${setupActor}`, email: 'e2e@step.example', admin: false };
@@ -649,6 +707,8 @@ const ai = createAiProxy({
 await new Promise<void>((done) => ai.listen(0, '127.0.0.1', done));
 const audit = () => {};
 const runs = new RunService(manager, audit, { ...DEFAULT_QUOTAS, activeRunsPerUser: 10 });
+const research = new ResearchLimits({ perDay: 3, maxRunning: 2 });
+runs.setResearchLimits(research);
 // Desktop's own privacy gate from the pinned harness, as main.ts loads it.
 const privacy = await import('../../../harness/src/modules/privacy/index.js');
 const schedules = new ScheduleService({
@@ -734,6 +794,7 @@ createGateway({
   },
   manager,
   runs,
+  research,
   schedules,
   authenticate,
   audit,

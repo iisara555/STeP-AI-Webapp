@@ -96,6 +96,22 @@ export const ProviderGrant = EndpointGrant.extend({
   webSearchToken: z.string().max(512).optional(),
   /** The task browser (click, fill, sign-in by the employee) is on for this person (gateway/browser-actions.ts). */
   browserActions: z.boolean().optional(),
+  /** The Gateway runs the AI's Python in a closed box for this person (gateway/python-sandbox.ts). */
+  python: z.boolean().optional(),
+  /** The task browser may also attach this person's Workspace files to forms and keep downloads (STEP_BROWSER_FILES). */
+  browserFiles: z.boolean().optional(),
+  /** Apps outside Google the administrator set up (gateway/mcp-connectors.ts): names only, never a token. */
+  connectors: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+        label: z.string().max(60),
+        description: z.string().max(300).optional(),
+        shared: z.boolean().optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
@@ -261,8 +277,11 @@ export const AskInput = z.object({
    * works through the open tasks as Desktop's "ลงมือทำตามแผน" does, within the same round, token and time budget.
    */
   continuePlan: z.boolean().optional(),
-  /** Explicit native workflow for this turn: `plan` creates/revises an unapproved draft plan before execution. */
-  workflow: z.enum(['plan', 'execute']).optional(),
+  /**
+   * Explicit native workflow for this turn: `plan` creates/revises an unapproved draft plan before execution;
+   * `research` searches the public web in rounds first and answers with a report (workspace/deep-research.ts).
+   */
+  workflow: z.enum(['plan', 'execute', 'research']).optional(),
   /** Admin tool policy switch for public web search & headless browser (default true). */
   allowWeb: z.boolean().optional(),
 });
@@ -456,6 +475,16 @@ export type RuntimeCalls = {
   chatNotesSave: { params: ChatNotesSave; result: ChatNotebook };
 };
 
+/** Limits of host call `python` (gateway/python-sandbox.ts checks them again). */
+export const PYTHON_MAX_CODE = 40_000;
+export const PYTHON_MAX_INPUT_FILES = 10;
+export const PYTHON_MAX_INPUT_BYTES = 20 * 1024 * 1024;
+const PythonInputName = z
+  .string()
+  .min(1)
+  .max(160)
+  .refine((name) => !name.startsWith('.') && !/[\0/\\]/.test(name) && name !== '..');
+
 /** Requests a runtime makes of the Manager during a run, over the same private channel. */
 export const HostCalls = {
   googleRead: z.object({
@@ -495,6 +524,30 @@ export const HostCalls = {
       .array(z.object({ ref: z.string().max(8), value: z.string().max(4000) }))
       .max(12)
       .optional(),
+  }),
+  /** The AI's Python: code and up to 10 Workspace files as base64, by base name; the Gateway runs it in a closed box. */
+  python: z.object({
+    sessionId: z.string().min(1).max(200),
+    code: z.string().min(1).max(PYTHON_MAX_CODE),
+    files: z
+      .array(
+        z.object({
+          name: PythonInputName,
+          data: z.string().max(Math.ceil(PYTHON_MAX_INPUT_BYTES / 3) * 4 + 4),
+        }),
+      )
+      .max(PYTHON_MAX_INPUT_FILES)
+      .default([]),
+    timeoutSeconds: z.number().int().min(5).max(300).optional(),
+  }),
+  /** Apps outside Google (MCP): list, search one app's tools, or call one; the Gateway checks and asks again. */
+  mcp: z.object({
+    sessionId: z.string().min(1).max(200),
+    action: z.enum(['list', 'search', 'call']),
+    server: z.string().max(31).optional(),
+    query: z.string().max(500).optional(),
+    name: z.string().max(120).optional(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
   }),
 };
 export type HostCall = {

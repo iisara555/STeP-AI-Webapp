@@ -11,6 +11,8 @@ export const AdminToolPolicy = z.object({
   webBrowser: z.boolean().default(true),
   googleWrite: z.boolean().default(true),
   receiptVision: z.boolean().default(true),
+  /** The AI's Python in a closed box (python-sandbox.ts); only offered where the server has it set up. */
+  python: z.boolean().default(true),
 });
 
 export const UserQuotaOverride = z
@@ -69,7 +71,7 @@ const Announcement = z.object({
 export type Announcement = z.infer<typeof Announcement>;
 
 export const AdminPolicySchema = z.object({
-  tools: AdminToolPolicy.default({ webBrowser: true, googleWrite: true, receiptVision: true }),
+  tools: AdminToolPolicy.default({ webBrowser: true, googleWrite: true, receiptVision: true, python: true }),
   quotas: z
     .object({
       userOverrides: z.record(z.string(), UserQuotaOverride).default({}),
@@ -100,7 +102,7 @@ const Email = z.string().trim().toLowerCase().email().max(254);
 
 function defaults(): AdminPolicy {
   return {
-    tools: { webBrowser: true, googleWrite: true, receiptVision: true },
+    tools: { webBrowser: true, googleWrite: true, receiptVision: true, python: true },
     quotas: { userOverrides: {} },
     asr: { model: null },
     announcement: null,

@@ -1333,6 +1333,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             });
           case 'google.control':
             return request('PUT', '/api/google', { state: input.state });
+          case 'connectors.state':
+            return request('GET', '/api/connectors');
+          case 'connectors.connect':
+            return request<{ url: string }>(
+              'POST',
+              `/api/connectors/${encodeURIComponent(String(input.id ?? ''))}/connect`,
+            );
+          case 'connectors.disconnect':
+            return request('DELETE', `/api/connectors/${encodeURIComponent(String(input.id ?? ''))}`);
           case 'assistant.state':
             return request('GET', '/api/assistant');
           case 'assistant.setEnabled':
@@ -1483,6 +1492,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             if (!(input.file instanceof Blob)) throw new ApiError('FILE_UNSUPPORTED');
             return (await gatewayFetch('POST', '/api/ai-notes/extract', { file: input.file }, 210000)).json();
           }
+          case 'research.status':
+            return request<{ available: boolean; leftToday: number }>('GET', '/api/research/status');
           case 'meeting.status':
             return request<{ available: boolean; minutesLeft: number }>('GET', '/api/meeting-audio/status');
           case 'meeting.start': {
@@ -1927,7 +1938,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 ...(typeof input.googleConsent === 'boolean' ? { useGoogle: input.googleConsent } : {}),
                 ...(pictures ? { images: input.images } : {}),
                 ...(input.continuePlan === true ? { continuePlan: true } : {}),
-                ...(input.workflow === 'plan' || input.workflow === 'execute'
+                ...(input.workflow === 'plan' || input.workflow === 'execute' || input.workflow === 'research'
                   ? { workflow: input.workflow }
                   : {}),
               },

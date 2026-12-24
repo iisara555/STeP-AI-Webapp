@@ -56,6 +56,9 @@ import { wantsInteractiveBrowser } from '../workspace-tools.ts';
 import { normalizingToolAdapter } from '../tool-format.ts';
 import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
 import { readPicture } from './picture-reader.ts';
+import { researchDeps, researchTurn } from './deep-research.ts';
+import { makeSpeech } from './media-client.ts';
+import { findFfmpeg, findThaiFont } from './slideshow.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -109,6 +112,8 @@ const sendPlan = (sessionId: string, plan: PlanView | null) => {
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const runAllowWeb = new AsyncLocalStorage<boolean>();
 const runPlanWorkflow = new AsyncLocalStorage<boolean>();
+/** Conversations whose Deep Research is still searching (before the engine's own run starts), to cancel them. */
+const researching = new Map<string, AbortController>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
 // Web stays a client. STEP_WORKSPACE_TOOLS=0 turns it off without a deploy of new code.
@@ -116,6 +121,7 @@ const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
 // The organization's own web search on this machine (docs/web-search.md); unset means no web search, as before.
 const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
 const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
+const mediaFfmpeg = findFfmpeg();
 const engine = await createEngine({
   dataDir: dir,
   policy: serverPolicy({ workspaceTools: tools }),
@@ -132,6 +138,14 @@ const engine = await createEngine({
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl,
           browserHost: (params) => hostCall('browser', params),
+          // The AI's Python: the Gateway runs it in a closed box for this person when it is set up there.
+          python: () => grant?.python === true && !syntheticBaseUrl,
+          pythonHost: (params) => hostCall('python', params),
+          browserFiles: () => grant?.browserFiles === true,
+          // Apps outside Google: the Gateway holds every token and asks the employee (gateway/mcp-connectors.ts).
+          connectors: () =>
+            runSource.getStore() !== 'local' && !syntheticBaseUrl ? (grant?.connectors ?? []) : [],
+          mcpHost: (params) => hostCall('mcp', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
@@ -148,6 +162,9 @@ const engine = await createEngine({
                 prompt: req.prompt,
                 ...(req.model ? { model: req.model } : {}),
                 ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+                ...(req.images?.length
+                  ? { input_references: req.images.map((url) => ({ type: 'image_url', image_url: { url } })) }
+                  : {}),
                 n: 1,
               }),
               redirect: 'error',
@@ -173,12 +190,20 @@ const engine = await createEngine({
               b64_json: b64,
             };
           },
+          // Speech goes through the organization AI gateway (Zero Data Retention there); a local model has none.
+          makeSpeech: (req, signal) => {
+            if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token)
+              return Promise.reject(new Error('SPEECH_DISABLED'));
+            return makeSpeech(grant, req, signal);
+          },
+          // Videos are made here with the system ffmpeg; without one (STEP_FFMPEG=off) the AI is told there is none.
+          ...(mediaFfmpeg ? { media: { ffmpeg: mediaFfmpeg, ...findThaiFont() } } : {}),
           // A Workspace picture goes to the organization's picture reader like one attached in the chat; a local
           // model cannot read pictures (VISION_LOCAL_UNSUPPORTED on the chat side).
-          readPicture: (bytes, signal) => {
+          readPicture: (bytes, signal, question) => {
             if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token)
               return Promise.reject(new Error('PICTURE_READ_UNAVAILABLE'));
-            return readPicture(grant, bytes, signal);
+            return readPicture(grant, bytes, signal, fetch, question);
           },
           allowWeb: () =>
             runAllowWeb.getStore() !== false &&
@@ -534,6 +559,13 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
     if (images && scheduled) throw new Error('INVALID_INPUT');
     if (workflow === 'plan' && (continuePlan || scheduled)) throw new Error('INVALID_INPUT');
+    if (workflow === 'research') {
+      if (continuePlan || scheduled || images || documentTool || claimPacketId)
+        throw new Error('INVALID_INPUT');
+      // Searching needs the organization's own search and AI; the Local LLM and a switched-off web cannot do it.
+      if (aiSource === 'local' || !allowWeb || !webSearchUrl || syntheticBaseUrl)
+        throw new Error('RESEARCH_UNAVAILABLE');
+    }
     const connectionId = aiSource === 'local' ? 'local' : 'central';
     // This Workspace belongs to one person; their current profile replaces what the last run was given, so a
     // cleared name or a new tone takes effect at once. The engine reads it exactly as Desktop's settings.
@@ -542,7 +574,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     engine.store.put('settings', 'main', { ...settings, ...(preferences ?? {}) });
     const id = sessionId ?? engine.store.create(connectionId, 'cc').id;
     if (!engine.store.get('session', id)) throw new Error('CONVERSATION_NOT_FOUND');
-    if (engine.work.isActive(id)) throw new Error('RUN_ALREADY_ACTIVE');
+    if (engine.work.isActive(id) || researching.has(id)) throw new Error('RUN_ALREADY_ACTIVE');
     const current = engine.store.session(id);
     if (continuePlan && (!current.workPlan?.approvedAt || !continuableTasks(current) || scheduled || images))
       throw new Error('PLAN_REQUIRED');
@@ -641,42 +673,72 @@ const methods: Record<string, (params: unknown) => unknown> = {
         )
           await carryOutPlan();
       };
+      const research = async () => {
+        const controller = new AbortController();
+        researching.set(id, controller);
+        try {
+          await researchTurn({
+            engine,
+            sessionId: id,
+            text,
+            skill,
+            // High and above search one more round and read more pages.
+            depth: sessionEffort === 'high' ? 'deep' : 'standard',
+            signal: controller.signal,
+            deps: researchDeps({
+              baseUrl: grant!.baseUrl,
+              model: grant!.model,
+              token: grant!.token,
+              searchUrl: webSearchUrl!,
+              searchToken: grant!.webSearchToken,
+              proxyUrl: engine.policy.network?.proxyUrl,
+              privacy: (value) => engine.harness.privacy(value),
+              progress: (line) =>
+                reply({ type: 'event', event: { sessionId: id, type: 'activity', text: line } }),
+            }),
+          });
+        } finally {
+          researching.delete(id);
+        }
+      };
       const run = async () =>
         continuePlan
           ? carryOutPlan()
-          : workflow === 'plan'
-            ? runPlanWorkflow.run(true, () =>
-                engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], {
-                  workflow: 'plan',
-                  ...(images ? { images } : {}),
-                }),
-              )
-            : scheduled
-              ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
-                engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
-                  draftOnly: true,
-                  allowKnowledge: true,
-                })
-              : drafting
-                ? engine.work.run(
-                    id,
-                    text,
-                    sourceText,
-                    true,
-                    resumeDocument ? undefined : skill,
-                    'draft',
-                    undefined,
-                    [],
-                    {
-                      fromConversation: true,
-                      ...(documentTool && !resumeDocument ? { documentTool, documentVariant } : {}),
-                      ...(images ? { images } : {}),
-                    },
-                  )
-                : images
-                  ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
-                    engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
-                  : engine.work.run(id, text, sourceText, true, skill, 'chat');
+          : workflow === 'research'
+            ? research()
+            : workflow === 'plan'
+              ? runPlanWorkflow.run(true, () =>
+                  engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], {
+                    workflow: 'plan',
+                    ...(images ? { images } : {}),
+                  }),
+                )
+              : scheduled
+                ? // Desktop's scheduled tasks draft text only and may use organization documents (electron/main.ts).
+                  engine.work.run(id, text, '', true, undefined, 'draft', undefined, [], {
+                    draftOnly: true,
+                    allowKnowledge: true,
+                  })
+                : drafting
+                  ? engine.work.run(
+                      id,
+                      text,
+                      sourceText,
+                      true,
+                      resumeDocument ? undefined : skill,
+                      'draft',
+                      undefined,
+                      [],
+                      {
+                        fromConversation: true,
+                        ...(documentTool && !resumeDocument ? { documentTool, documentVariant } : {}),
+                        ...(images ? { images } : {}),
+                      },
+                    )
+                  : images
+                    ? // Pictures go to the AI as image parts, as Desktop sends an attached photo or scanned PDF's pages.
+                      engine.work.run(id, text, sourceText, true, skill, 'chat', undefined, [], { images })
+                    : engine.work.run(id, text, sourceText, true, skill, 'chat');
       const answerThenPlan = async () => {
         await run();
         runPersonalSkills.delete(id);
@@ -694,7 +756,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
         (!google || inferIntentFromText(text) !== 'google-workspace');
       await runWithEffort(runEffort, () =>
         runAllowWeb.run(allowWeb, async () => {
-          if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
+          if (publicQuestion && workflow !== 'plan' && workflow !== 'research') await runWebFirst(run);
           else if (google)
             await withGoogle(
               google,
@@ -791,6 +853,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
   cancel(params) {
     const { sessionId } = SessionRef.parse(params);
     if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    researching.get(sessionId)?.abort();
     engine.work.cancel(sessionId);
     return { ok: true };
   },

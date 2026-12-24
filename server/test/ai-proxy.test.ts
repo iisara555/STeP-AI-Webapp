@@ -1831,3 +1831,139 @@ test('cache reads, writes and the estimated saving are kept in the ledger and th
     await t.close();
   }
 });
+
+test('a picture to edit goes upstream as input_references; web addresses and other kinds are refused', async () => {
+  const t = await setup(pictureReply(), { settings: WITH_IMAGES });
+  try {
+    const source = `data:image/png;base64,${PICTURE}`;
+    const ok = await t.call('/v1/images', 'staff', {
+      prompt: 'เปลี่ยนพื้นหลังเป็นสีฟ้า',
+      input_references: [{ type: 'image_url', image_url: { url: source } }],
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(t.upstream.seen[0].body.input_references, [
+      { type: 'image_url', image_url: { url: source } },
+    ]);
+    assert.deepEqual(t.upstream.seen[0].body.provider, { zdr: true, only: ['openai'] });
+    for (const input_references of [
+      [{ type: 'image_url', image_url: { url: 'https://example.org/a.png' } }],
+      [{ type: 'image_url', image_url: { url: 'data:image/svg+xml;base64,PHN2Zz4=' } }],
+      [],
+      Array(4).fill({ type: 'image_url', image_url: { url: source } }),
+      'data:image/png;base64,AAAA',
+    ])
+      assert.equal(
+        (await t.call('/v1/images', 'staff', { prompt: 'แก้รูป', input_references })).status,
+        400,
+        JSON.stringify(input_references).slice(0, 80),
+      );
+    assert.equal(t.upstream.seen.length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+const WITH_SPEECH = {
+  ...SETTINGS,
+  speechModels: [
+    {
+      id: 'step-speech',
+      label: 'เสียงพูด',
+      upstream: 'inworld/inworld-tts-2',
+      voice: 'th-voice-a',
+      voices: ['th-voice-b'],
+      pricePer1kCharsUsd: 0.02,
+      default: true,
+      providers: ['inworld'],
+    },
+  ],
+  budget: { ...SETTINGS.budget, userMonthlySpeechChars: 30 },
+};
+const MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(200)]);
+const speechReply = (_seen: Seen, res: import('node:http').ServerResponse) => {
+  res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': String(MP3.length) });
+  return res.end(MP3);
+};
+
+test('speech goes to the speech API with ZDR, the STeP voice list and a price per character; the month caps characters', async () => {
+  const t = await setup(speechReply, { settings: WITH_SPEECH });
+  try {
+    const models = (await (await t.call('/v1/audio/models', 'staff')).json()) as any;
+    assert.deepEqual(models.data, [
+      {
+        id: 'step-speech',
+        name: 'เสียงพูด',
+        object: 'model',
+        owned_by: 'step',
+        voices: ['th-voice-a', 'th-voice-b'],
+      },
+    ]);
+    const text = 'ขอเชิญประชุมประจำเดือนธันวาคม';
+    const response = await t.call('/v1/audio/speech', 'staff', { input: text, voice: 'th-voice-b' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(response.headers.get('x-step-model'), 'step-speech');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), MP3);
+    const sent = t.upstream.seen[0];
+    assert.equal(sent.path, '/audio/speech');
+    assert.equal(sent.authorization, `Bearer ${KEY}`);
+    assert.equal(sent.body.model, 'inworld/inworld-tts-2');
+    assert.equal(sent.body.voice, 'th-voice-b');
+    assert.equal(sent.body.response_format, 'mp3');
+    assert.deepEqual(sent.body.provider, { zdr: true, data_collection: 'deny', only: ['inworld'] });
+    const totals = await t.ledger.totals(monthOf(NOW));
+    assert.equal(totals.users.get(STAFF.userId)?.speechChars, text.length);
+    assert.equal(totals.users.get(STAFF.userId)?.usd, Math.round(text.length * 20) / 1_000_000);
+    assert.equal(totals.features.get('speech')?.requests, 1);
+    const over = await t.call('/v1/audio/speech', 'staff', { input: 'อีกสามคำ' });
+    assert.equal(over.status, 429);
+    assert.equal(((await over.json()) as any).error.code, 'quota_exceeded');
+    for (const body of [
+      { input: '' },
+      { input: 'ก'.repeat(4001) },
+      { input: 'สวัสดี', voice: 'someone-else' },
+      { input: 'สวัสดี', model: 'step-chat' },
+    ])
+      assert.equal(
+        (await t.call('/v1/audio/speech', 'other', body)).status,
+        400,
+        JSON.stringify(body).slice(0, 60),
+      );
+    assert.equal(t.upstream.seen.length, 1);
+  } finally {
+    await t.close();
+  }
+  const off = await setup(speechReply);
+  try {
+    const response = await off.call('/v1/audio/speech', 'staff', { input: 'สวัสดี' });
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as any).error.code, 'speech_disabled');
+  } finally {
+    await off.close();
+  }
+});
+
+test('speech with no Zero Data Retention provider says so; a JSON answer is not kept as sound and costs nothing', async () => {
+  for (const [status, type, code] of [
+    [404, 'application/json', 'speech_unavailable'],
+    [200, 'application/json', 'upstream_invalid'],
+  ] as const) {
+    const t = await setup(
+      (_seen, res) => {
+        res.writeHead(status, { 'content-type': type });
+        return res.end(JSON.stringify({ error: { code: status, message: 'No endpoint found' } }));
+      },
+      { settings: WITH_SPEECH },
+    );
+    try {
+      const response = await t.call('/v1/audio/speech', 'staff', { input: 'สวัสดี' });
+      assert.equal(response.status, 502);
+      assert.equal(((await response.json()) as any).error.code, code);
+      const totals = await t.ledger.totals(monthOf(NOW));
+      assert.equal(totals.users.get(STAFF.userId)?.usd, 0);
+      assert.equal(totals.users.get(STAFF.userId)?.speechChars, 0);
+    } finally {
+      await t.close();
+    }
+  }
+});
