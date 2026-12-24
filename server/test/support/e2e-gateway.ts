@@ -17,6 +17,7 @@ import { skillLibrary } from '../../src/gateway/skills.ts';
 import { SkillPublisher } from '../../src/gateway/skill-publisher.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
+import { MemoryTool } from '../../src/gateway/memory-tool.ts';
 import { AiNotes } from '../../src/gateway/ai-notes.ts';
 import { LearningStore } from '../../src/gateway/learning.ts';
 import { ProfileStore } from '../../src/gateway/profiles.ts';
@@ -766,6 +767,12 @@ createGateway({
     },
   }),
   memories,
+  memoryTool: new MemoryTool({
+    memories,
+    dataRoot,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    defaultOn: true,
+  }),
   learning,
   aiNotes: new AiNotes({
     dataRoot,

@@ -28,6 +28,7 @@ import { PushSettings } from './PushSettings.tsx';
 import { cloudMode } from './gateway.ts';
 import { MorningBriefSettings } from './MorningBrief.tsx';
 import { StartHeadlineSwitch } from './start-headline.tsx';
+import { MemoryAutoSwitch } from './MemoryNotices.tsx';
 import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
 import { KnowledgeSection } from './KnowledgeSection.tsx';
 import { VaultSettings } from './VaultSettings.tsx';
@@ -597,6 +598,7 @@ export function SettingsView({
                         ? 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ใช้กับงานของเจ้าของที่เกี่ยวข้อง'
                         : 'เจ้าของเท่านั้นที่เปิดอ่านผ่านแอปได้ ไม่ใช้ในบทสนทนาที่แชร์โดยอัตโนมัติ'}
                     </p>
+                    {cloud && !host.demo && <MemoryAutoSwitch host={host} onError={fail} />}
                     {cloud && !host.demo && <StartHeadlineSwitch host={host} onError={fail} />}
                   </li>
                   <li>

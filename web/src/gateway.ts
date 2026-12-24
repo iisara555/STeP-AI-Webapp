@@ -670,6 +670,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         ...(typeof data.status === 'string' ? { status: data.status } : {}),
         ...(typeof data.code === 'string' ? { code: data.code } : {}),
         ...(type === 'plan' && data.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+        ...(type === 'memory' && data.change && typeof data.change === 'object'
+          ? { memory: data.change }
+          : {}),
       }),
     );
   }
@@ -1408,6 +1411,20 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/greeting');
           case 'greeting.consent':
             return request('GET', '/api/greeting/consent');
+          // The AI's own memory changes (docs/memory-tool.md): the switch, a conversation's changes, and undo.
+          case 'memory.auto':
+            return request('GET', '/api/memories/auto');
+          case 'memory.autoSet':
+            return request('PUT', '/api/memories/auto', { on: input.on === true });
+          case 'memory.changes': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return request('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/memory-changes`);
+          }
+          case 'memory.undo':
+            return request(
+              'POST',
+              `/api/memories/changes/${encodeURIComponent(String(input.id ?? ''))}/undo`,
+            );
           case 'greeting.answer':
             return request('PUT', '/api/greeting', { on: input.on === true });
           case 'brief.state':

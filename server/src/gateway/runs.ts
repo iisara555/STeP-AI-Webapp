@@ -32,7 +32,8 @@ type OwnedRun = Run & {
 
 export type FeedEvent = {
   id: number;
-  type: 'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close' | 'plan';
+  type:
+    'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close' | 'plan' | 'memory';
   data: unknown;
 };
 
@@ -200,6 +201,7 @@ export class RunService {
       | 'continuePlan'
       | 'workflow'
       | 'allowWeb'
+      | 'memoryTool'
     > & { actorEmail?: string },
   ): Promise<Run> {
     if (this.draining) throw new GatewayError('GATEWAY_DRAINING');
@@ -274,6 +276,7 @@ export class RunService {
           ...(input.continuePlan ? { continuePlan: true } : {}),
           ...(input.workflow ? { workflow: input.workflow } : {}),
           ...(input.allowWeb !== undefined ? { allowWeb: input.allowWeb } : {}),
+          ...(input.memoryTool ? { memoryTool: true } : {}),
         },
         dispatched,
       )
@@ -334,6 +337,15 @@ export class RunService {
       !run.scheduled
       ? run.id
       : undefined;
+  }
+
+  /** Tells the person's open chats that the AI changed one of their memories (memory-tool.ts), title only. */
+  async memoryNotice(
+    actor: string,
+    workspaceId: string,
+    data: { runId: string; sessionId: string; change: unknown },
+  ) {
+    (await this.feed(actor, workspaceId)).push('memory', data);
   }
 
   get(actor: string, workspaceId: string, runId: string): Run {

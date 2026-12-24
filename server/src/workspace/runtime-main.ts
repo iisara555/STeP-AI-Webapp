@@ -108,6 +108,8 @@ const sendPlan = (sessionId: string, plan: PlanView | null) => {
 };
 const runSource = new AsyncLocalStorage<'organization' | 'local'>();
 const runAllowWeb = new AsyncLocalStorage<boolean>();
+/** The Gateway allowed this run to keep the person's memories (their switch is on); it decides each change again. */
+const runMemoryTool = new AsyncLocalStorage<boolean>();
 const runPlanWorkflow = new AsyncLocalStorage<boolean>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
 // The tool loop runs here, on the server, with read-only tools (Skills, STeP documents, this Workspace's files); the
@@ -132,6 +134,8 @@ const engine = await createEngine({
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl,
           browserHost: (params) => hostCall('browser', params),
+          memoryTool: () => runMemoryTool.getStore() === true,
+          memoryHost: (params) => hostCall('memory', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
@@ -527,6 +531,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       continuePlan,
       workflow,
       allowWeb = true,
+      memoryTool = false,
       orgSkills: latestSkills,
     } = AskInput.parse(params);
     orgSkills = latestSkills;
@@ -692,26 +697,29 @@ const methods: Record<string, (params: unknown) => unknown> = {
         !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
-      await runWithEffort(runEffort, () =>
-        runAllowWeb.run(allowWeb, async () => {
-          if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
-          else if (google)
-            await withGoogle(
-              google,
-              {
-                read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-                ...(scheduled || continuePlan || workflow === 'plan'
-                  ? {}
-                  : {
-                      gatewayConfirmed: true,
-                      write: (operation, params, body) =>
-                        hostCall('googleWrite', { sessionId: id, operation, params, body }),
-                    }),
-              },
-              () => runSource.run(aiSource, answerThenPlan),
-            );
-          else await runSource.run(aiSource, answerThenPlan);
-        }),
+      // Memory changes are kept for the whole run (and the plan it carries out), never for a scheduled task.
+      await runMemoryTool.run(memoryTool && !scheduled, () =>
+        runWithEffort(runEffort, () =>
+          runAllowWeb.run(allowWeb, async () => {
+            if (publicQuestion && workflow !== 'plan') await runWebFirst(run);
+            else if (google)
+              await withGoogle(
+                google,
+                {
+                  read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+                  ...(scheduled || continuePlan || workflow === 'plan'
+                    ? {}
+                    : {
+                        gatewayConfirmed: true,
+                        write: (operation, params, body) =>
+                          hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                      }),
+                },
+                () => runSource.run(aiSource, answerThenPlan),
+              );
+            else await runSource.run(aiSource, answerThenPlan);
+          }),
+        ),
       );
     } finally {
       runMemories.delete(id);

@@ -76,6 +76,8 @@ export type EngineOptions = {
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
+    memoryTool?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryTool'];
+    memoryHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryHost'];
     generateImage?: import('./workspace-tools.ts').WorkspaceToolsOptions['generateImage'];
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
@@ -218,6 +220,7 @@ export async function createEngine({
               workspaceInstructions(workspaceTools.filesDir, scanText, {
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
+                memory: Boolean(workspaceTools.memoryHost && workspaceTools.memoryTool?.()),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
               }),
             tools: async (scope) =>
@@ -234,6 +237,9 @@ export async function createEngine({
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
+                ...(workspaceTools.memoryTool && workspaceTools.memoryHost
+                  ? { memoryTool: workspaceTools.memoryTool, memoryHost: workspaceTools.memoryHost }
+                  : {}),
                 ...(workspaceTools.browserActions && workspaceTools.browserHost
                   ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
                   : {}),
