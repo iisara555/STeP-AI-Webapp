@@ -3,6 +3,7 @@ import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { ScheduleCall } from './schedule-tool.ts';
 
 /** Starts with a letter or digit, so `.`, `..` and hidden names can never become a folder. */
 export const UserId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i);
@@ -560,6 +561,8 @@ export const HostCalls = {
     name: z.string().max(120).optional(),
     arguments: z.record(z.string(), z.unknown()).optional(),
   }),
+  /** The AI's scheduled tasks (workspace/schedule-tool.ts); the Gateway asks the employee and saves. */
+  schedule: ScheduleCall,
 };
 export type HostCall = {
   [M in keyof typeof HostCalls]: { method: M; params: z.infer<(typeof HostCalls)[M]> };

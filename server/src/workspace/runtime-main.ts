@@ -150,6 +150,8 @@ const engine = await createEngine({
           mcpHost: (params) => hostCall('mcp', params),
           memoryTool: () => runMemoryTool.getStore() === true,
           memoryHost: (params) => hostCall('memory', params),
+          // The employee's scheduled tasks: the Gateway asks them on a card and saves (gateway/schedule-host.ts).
+          scheduleHost: (params) => hostCall('schedule', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
