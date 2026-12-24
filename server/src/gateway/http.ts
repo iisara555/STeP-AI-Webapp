@@ -51,6 +51,7 @@ import type { SkillLibrary } from './skills.ts';
 import { SKILL_LIMITS, type SkillPublisher } from './skill-publisher.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
+import { scheduleHost } from './schedule-host.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 import {
@@ -575,6 +576,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       audit({ actor: actorId, action: 'invite.revoke_cascade', outcome: 'done' });
     }
   };
+  // The AI's scheduled tasks from chat: checked, confirmed on the employee's own card, then saved (schedule-host.ts).
+  const scheduleHostCall = schedules
+    ? scheduleHost({ schedules, runs, audit, email: (userId) => knownEmailByUserId.get(userId) })
+    : undefined;
   // Every run gets the Skills as administrators last left them on the web (schedules included).
   if (skills?.changes) manager.orgSkills = () => skills.changes!();
   // A runtime's Google read or write during a run: only for its owner's run that was allowed Google, made here
@@ -584,6 +589,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     if (method === 'browser') {
       if (!browserActions) throw new GatewayError('TOOL_UNAVAILABLE');
       return browserActions.host(ownerId, workspaceId, params);
+    }
+    if (method === 'schedule') {
+      if (!scheduleHostCall) throw new GatewayError('TOOL_UNAVAILABLE');
+      return scheduleHostCall(ownerId, workspaceId, params);
     }
     if (method !== 'googleRead') throw new GatewayError('TOOL_UNAVAILABLE');
     const read = HostCalls.googleRead.safeParse(params);

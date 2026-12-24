@@ -80,6 +80,7 @@ export type EngineOptions = {
     readPicture?: import('./workspace-tools.ts').WorkspaceToolsOptions['readPicture'];
     browserActions?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserActions'];
     browserHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserHost'];
+    scheduleHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['scheduleHost'];
     /** What administrators changed in the Skills from the web, as of the latest run. */
     orgSkills?: () => OrgSkillChanges | undefined;
   };
@@ -219,6 +220,7 @@ export async function createEngine({
                 webEnabled: workspaceTools.allowWeb ? workspaceTools.allowWeb() : true,
                 imagesEnabled: Boolean(workspaceTools.generateImage),
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
+                schedules: Boolean(workspaceTools.scheduleHost),
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
@@ -238,6 +240,7 @@ export async function createEngine({
                   ? { browserActions: workspaceTools.browserActions, browserHost: workspaceTools.browserHost }
                   : {}),
                 skillText: editedSkillText,
+                ...(workspaceTools.scheduleHost ? { scheduleHost: workspaceTools.scheduleHost } : {}),
                 ...(workspaceTools.readPicture && policy.features.vision
                   ? { readPicture: workspaceTools.readPicture }
                   : {}),

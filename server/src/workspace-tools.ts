@@ -47,6 +47,7 @@ import {
 import { decodeBase64Image } from './image-magic.ts';
 import { verifyWorkbookStructure } from './workbook-verification.ts';
 import { PICTURE_EXTENSIONS, PICTURE_MAX_BYTES } from './workspace/picture-reader.ts';
+import { MAX_SCHEDULE_CHANGES, SCHEDULE_INSTRUCTIONS, scheduleParams } from './workspace/schedule-tool.ts';
 import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
@@ -104,6 +105,8 @@ export type WorkspaceToolsOptions = {
    */
   browserActions?: () => boolean;
   browserHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+  /** The employee's scheduled tasks (tool `schedule`): the Gateway confirms and saves (gateway/schedule-host.ts). */
+  scheduleHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
 };
 
 /** Desktop's browser guide (tool-loop.ts BROWSER_RULES) for the web, with its Vault part and without vision. */
@@ -181,6 +184,7 @@ export const WORKSPACE_TOOLS = [
   'artifact_save',
   'artifact_read',
   'image_generate',
+  'schedule',
 ] as const;
 
 export const WORKSPACE_INSTRUCTIONS = `Tools in this Cloud Workspace:
@@ -214,7 +218,7 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
 export function workspaceInstructions(
   filesDir: string,
   privacy: (text: string) => PrivacyResult,
-  options: { webEnabled?: boolean; imagesEnabled?: boolean; taskBrowser?: boolean } = {},
+  options: { webEnabled?: boolean; imagesEnabled?: boolean; taskBrowser?: boolean; schedules?: boolean } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
   const google = runGoogle();
@@ -227,6 +231,7 @@ export function workspaceInstructions(
     (options.imagesEnabled
       ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
       : '\nImage generation (image_generate) is currently disabled in this environment.') +
+    (options.schedules ? SCHEDULE_INSTRUCTIONS : '') +
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
@@ -446,6 +451,7 @@ export function workspaceToolsHost(
   let saves = 0;
   let imagesMade = 0;
   let picturesRead = 0;
+  let scheduleChanges = 0;
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
   const scopeOfWeb = options.webScope ?? webScope(webScopeFromEnv());
@@ -637,6 +643,7 @@ export function workspaceToolsHost(
         return false;
       if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
+      if (request.tool === 'schedule') return (request.args?.action ?? 'list') === 'list';
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
       }
@@ -651,6 +658,7 @@ export function workspaceToolsHost(
       const allowContent =
         request.tool === 'artifact_save' ||
         request.tool === 'plan_update' ||
+        request.tool === 'schedule' ||
         (taskBrowser && request.args?.action === 'fill');
       if (
         !(
@@ -1552,6 +1560,14 @@ export function workspaceToolsHost(
             markdown: `![ภาพที่สร้างขึ้น](step-file://${encodeURIComponent(saved)})`,
           };
         }
+        case 'schedule': {
+          if (!options.scheduleHost) throw new Error('TOOL_UNAVAILABLE');
+          const params = scheduleParams(request, scope.sessionId);
+          if (params.action !== 'list' && ++scheduleChanges > MAX_SCHEDULE_CHANGES)
+            throw new Error('TOOL_OUTPUT_LIMIT');
+          await check();
+          return options.scheduleHost(params, signal);
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -1607,7 +1623,9 @@ export function workspaceToolsHost(
                                   ? 'กำลังบันทึกไฟล์'
                                   : tool === 'image_generate'
                                     ? 'กำลังสร้างภาพ'
-                                    : 'กำลังอ่านไฟล์ใน Workspace',
+                                    : tool === 'schedule'
+                                      ? 'กำลังตั้งงานตั้งเวลา'
+                                      : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

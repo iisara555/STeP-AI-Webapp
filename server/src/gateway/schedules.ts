@@ -166,7 +166,11 @@ export class ScheduleService {
     return { tasks: stored.tasks.map((task) => this.view(task)), runs: stored.runs };
   }
 
-  async save(userId: string, email: string, input: SaveTask): Promise<ScheduledTask> {
+  /**
+   * Every check save makes before it writes (Workspace, privacy, time, the 50-task limit), so the AI's schedule tool
+   * can ask the employee to confirm only a task that would then be saved. Returns the task and its first time.
+   */
+  async check(userId: string, input: SaveTask) {
     const task = SaveTask.parse(input);
     await this.options.workspace(userId, task.workspaceId);
     const text = task.name + '\n' + task.query;
@@ -179,6 +183,15 @@ export class ScheduleService {
     } catch {
       throw new GatewayError('CRON_INVALID');
     }
+    const stored = await this.file.read(userId);
+    if (task.id && !stored.tasks.some((t) => t.id === task.id)) throw new GatewayError('SCHEDULE_NOT_FOUND');
+    if (task.id && this.running.has(task.id)) throw new GatewayError('RUN_ALREADY_ACTIVE');
+    if (!task.id && stored.tasks.length >= SCHEDULE_LIMIT) throw new GatewayError('SCHEDULE_LIMIT');
+    return { task, nextAt };
+  }
+
+  async save(userId: string, email: string, input: SaveTask): Promise<ScheduledTask> {
+    const { task, nextAt } = await this.check(userId, input);
     const saved = await this.file.change(userId, (stored) => {
       const existing = task.id ? stored.tasks.find((t) => t.id === task.id) : undefined;
       if (task.id && !existing) throw new GatewayError('SCHEDULE_NOT_FOUND');
