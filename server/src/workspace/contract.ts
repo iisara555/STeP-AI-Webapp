@@ -96,6 +96,18 @@ export const ProviderGrant = EndpointGrant.extend({
   webSearchToken: z.string().max(512).optional(),
   /** The task browser (click, fill, sign-in by the employee) is on for this person (gateway/browser-actions.ts). */
   browserActions: z.boolean().optional(),
+  /** Apps outside Google the administrator set up (gateway/mcp-connectors.ts): names only, never a token. */
+  connectors: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+        label: z.string().max(60),
+        description: z.string().max(300).optional(),
+        shared: z.boolean().optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 export type ProviderGrant = z.input<typeof ProviderGrant>;
 
@@ -495,6 +507,15 @@ export const HostCalls = {
       .array(z.object({ ref: z.string().max(8), value: z.string().max(4000) }))
       .max(12)
       .optional(),
+  }),
+  /** Apps outside Google (MCP): list, search one app's tools, or call one; the Gateway checks and asks again. */
+  mcp: z.object({
+    sessionId: z.string().min(1).max(200),
+    action: z.enum(['list', 'search', 'call']),
+    server: z.string().max(31).optional(),
+    query: z.string().max(500).optional(),
+    name: z.string().max(120).optional(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
   }),
 };
 export type HostCall = {

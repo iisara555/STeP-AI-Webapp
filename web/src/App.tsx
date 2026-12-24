@@ -136,7 +136,11 @@ export function App() {
     [demo],
   );
   const [settingsTab, setSettingsTab] = useState(
-    new URLSearchParams(location.search).has('google') ? 'google' : 'profile',
+    new URLSearchParams(location.search).has('google')
+      ? 'google'
+      : new URLSearchParams(location.search).has('connector')
+        ? 'apps'
+        : 'profile',
   );
   const [switchingAccount, setSwitchingAccount] = useState(false);
   const [signedIn, setSignedIn] = useState(demo),

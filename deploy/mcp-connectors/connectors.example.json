@@ -1,0 +1,34 @@
+{
+  "connectors": [
+    {
+      "id": "notion",
+      "label": "Notion",
+      "description": "หน้าและฐานข้อมูลใน Notion ของทีม",
+      "url": "https://mcp.notion.com/mcp",
+      "auth": { "type": "oauth" },
+      "readTools": ["notion-search", "notion-fetch"]
+    },
+    {
+      "id": "slack",
+      "label": "Slack",
+      "description": "ข้อความและช่องใน Slack ขององค์กร",
+      "url": "https://mcp.slack.com/mcp",
+      "auth": {
+        "type": "oauth",
+        "clientId": "<Slack app client id>",
+        "clientSecretEnv": "STEP_MCP_SLACK_CLIENT_SECRET",
+        "scopes": ["search:read.public", "channels:history", "users:read"]
+      },
+      "allowTools": ["slack_search_public", "slack_read_channel", "slack_read_thread"],
+      "readTools": ["slack_search_public", "slack_read_channel", "slack_read_thread"]
+    },
+    {
+      "id": "step-org",
+      "label": "ข้อมูลองค์กร STeP",
+      "description": "เลขที่เอกสาร ISO, เกณฑ์หมวด AFP และรายการเอกสาร",
+      "url": "http://127.0.0.1:8790/mcp",
+      "auth": { "type": "token", "tokenEnv": "STEP_MCP_ORG_TOKEN" },
+      "readTools": ["step_mis_lookup", "step_afp_check_category", "step_doc_catalog"]
+    }
+  ]
+}

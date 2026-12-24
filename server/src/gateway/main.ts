@@ -48,6 +48,7 @@ import { systemStatus } from './system-status.ts';
 import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
 import { bangkokDay } from './thai-time.ts';
+import { loadConnectorConfig, McpConnectors } from './mcp-connectors.ts';
 
 const env = (name: string, fallback?: string) => {
   const value = process.env[name] ?? fallback;
@@ -151,6 +152,7 @@ const grant = (ownerId: string) => ({
   ...(browserToken ? { browserToken } : {}),
   ...(webSearchToken ? { webSearchToken } : {}),
   ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
+  ...(mcpConnectors ? { connectors: mcpConnectors.list() } : {}),
   ...runtimeToken(ownerId),
 });
 const localUrl = process.env.STEP_LOCAL_AI_BASE_URL;
@@ -420,8 +422,40 @@ const search = new SearchService({
     return members;
   },
 });
+// Apps outside Google (docs/mcp-connectors.md): the administrator's list of MCP servers, in a file outside the
+// repository. Unset = no apps. A wrong file or a missing secret stops the Gateway with the reason.
+const mcpConnectors = (() => {
+  const path = process.env.STEP_MCP_CONNECTORS;
+  if (!path) return undefined;
+  try {
+    const connectors = loadConnectorConfig(path);
+    const keyText = process.env.STEP_MCP_TOKEN_KEY;
+    const tokenKey = keyText ? Buffer.from(keyText, 'base64') : undefined;
+    if (connectors.some((c) => c.auth.type === 'oauth') && tokenKey?.length !== 32)
+      throw new Error('STEP_MCP_TOKEN_KEY ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
+    const service = new McpConnectors({
+      connectors,
+      dataRoot,
+      redirectUri:
+        process.env.STEP_MCP_REDIRECT_URI || `${env('STEP_APP_ORIGIN')}/gateway/api/connectors/callback`,
+      ...(tokenKey ? { tokenKey } : {}),
+      audit,
+      privacy: (text) => privacy.evaluatePrivacyGate(text),
+      activeRun: (ownerId, workspaceId, sessionId) => runs.browserRun(ownerId, workspaceId, sessionId),
+      confirm: (ownerId, workspaceId, sessionId, runId, input) =>
+        runs.confirmHostAction(ownerId, workspaceId, sessionId, runId, input),
+      journal: runStore,
+    });
+    console.log(`Apps outside Google: ${connectors.map((c) => c.id).join(', ') || 'none'}`);
+    return service;
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
 const server = createGateway({
   ...(browserActions ? { browserActions } : {}),
+  ...(mcpConnectors ? { mcpConnectors } : {}),
   ...(vault ? { vault } : {}),
   externalActionJournal: runStore,
   manager,

@@ -55,6 +55,7 @@ import {
   googleOperations,
   runGoogle,
 } from './google-tool.ts';
+import { mcpInstructions, runMcpTool, type ConnectorInfo, type McpHost } from './workspace/mcp-tool.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
 export type BrowserRenderFn = (
@@ -104,6 +105,9 @@ export type WorkspaceToolsOptions = {
    */
   browserActions?: () => boolean;
   browserHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+  /** Apps outside Google (workspace/mcp-tool.ts): what the administrator set up, and the Gateway that reaches them. */
+  connectors?: () => ConnectorInfo[];
+  mcpHost?: McpHost;
 };
 
 /** Desktop's browser guide (tool-loop.ts BROWSER_RULES) for the web, with its Vault part and without vision. */
@@ -214,7 +218,12 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
 export function workspaceInstructions(
   filesDir: string,
   privacy: (text: string) => PrivacyResult,
-  options: { webEnabled?: boolean; imagesEnabled?: boolean; taskBrowser?: boolean } = {},
+  options: {
+    webEnabled?: boolean;
+    imagesEnabled?: boolean;
+    taskBrowser?: boolean;
+    connectors?: ConnectorInfo[];
+  } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
   const google = runGoogle();
@@ -230,6 +239,7 @@ export function workspaceInstructions(
     (google
       ? googleInstructions(google.grant, Date.now(), !google.write)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
+    mcpInstructions(options.connectors ?? []) +
     (names.length
       ? `\nFiles in this Workspace (read them with files): ${names.join(', ')}.`
       : '\nThis Workspace has no files yet.')
@@ -446,6 +456,8 @@ export function workspaceToolsHost(
   let saves = 0;
   let imagesMade = 0;
   let picturesRead = 0;
+  const mcpCounts = { calls: 0, searches: 0 };
+  const connectors = () => (options.mcpHost ? (options.connectors?.() ?? []) : []);
   /** Each picture is read once per run; paging with args.offset reuses that reading. */
   const pictureReadings = new Map<string, Promise<{ text: string; model?: string }>>();
   const scopeOfWeb = options.webScope ?? webScope(webScopeFromEnv());
@@ -636,6 +648,7 @@ export function workspaceToolsHost(
       )
         return false;
       if (request.tool === 'browser_vault') return String(request.args?.action || '') === 'list';
+      if (request.tool === 'mcp_search') return true;
       if (READ_ONLY_WORKSPACE_TOOLS.has(request.tool)) return true;
       if (request.tool === 'google_workspace') {
         return request.args?.action === 'list' || Object.hasOwn(GOOGLE_READS, request.input.trim());
@@ -655,7 +668,8 @@ export function workspaceToolsHost(
       if (
         !(
           (WORKSPACE_TOOLS as readonly string[]).includes(request.tool) ||
-          (google && request.tool === 'google_workspace')
+          (google && request.tool === 'google_workspace') ||
+          ((request.tool === 'mcp_search' || request.tool === 'mcp_call') && connectors().length > 0)
         ) ||
         (!allowContent && request.content !== undefined)
       )
@@ -1552,6 +1566,23 @@ export function workspaceToolsHost(
             markdown: `![ภาพที่สร้างขึ้น](step-file://${encodeURIComponent(saved)})`,
           };
         }
+        case 'mcp_search':
+        case 'mcp_call': {
+          await check();
+          const result = await runMcpTool(
+            request,
+            {
+              sessionId: scope.sessionId,
+              connectors: connectors(),
+              host: options.mcpHost!,
+              privacy: options.privacy,
+              counts: mcpCounts,
+            },
+            signal,
+          );
+          await check();
+          return sanitizePublicWebValue(result);
+        }
         case 'ask_user': {
           const optionsList = Array.isArray(a.options) ? a.options : [];
           if (
@@ -1584,30 +1615,32 @@ export function workspaceToolsHost(
               ? 'รอคำตอบจากคุณ'
               : tool === 'google_workspace'
                 ? 'กำลังทำงานกับ Google Workspace'
-                : tool === 'web_search'
-                  ? 'กำลังค้นเว็บ'
-                  : tool === 'browser_vault'
-                    ? 'กำลังเข้าสู่ระบบด้วย Vault'
-                    : tool === 'web_fetch' ||
-                        tool === 'browser' ||
-                        tool === 'browser_control' ||
-                        tool === 'web_extract'
-                      ? 'กำลังอ่านเว็บ'
-                      : tool === 'search_files'
-                        ? 'กำลังค้นไฟล์'
-                        : tool === 'sheet_read'
-                          ? 'กำลังอ่านตาราง'
-                          : tool === 'session_search'
-                            ? 'กำลังค้นงานเก่า'
-                            : tool === 'plan' || tool === 'plan_update'
-                              ? 'กำลังวางแผน'
-                              : tool === 'sheet_create'
-                                ? 'กำลังสร้างไฟล์ Excel'
-                                : tool === 'artifact_save'
-                                  ? 'กำลังบันทึกไฟล์'
-                                  : tool === 'image_generate'
-                                    ? 'กำลังสร้างภาพ'
-                                    : 'กำลังอ่านไฟล์ใน Workspace',
+                : tool === 'mcp_search' || tool === 'mcp_call'
+                  ? 'กำลังทำงานกับแอปที่เชื่อมไว้'
+                  : tool === 'web_search'
+                    ? 'กำลังค้นเว็บ'
+                    : tool === 'browser_vault'
+                      ? 'กำลังเข้าสู่ระบบด้วย Vault'
+                      : tool === 'web_fetch' ||
+                          tool === 'browser' ||
+                          tool === 'browser_control' ||
+                          tool === 'web_extract'
+                        ? 'กำลังอ่านเว็บ'
+                        : tool === 'search_files'
+                          ? 'กำลังค้นไฟล์'
+                          : tool === 'sheet_read'
+                            ? 'กำลังอ่านตาราง'
+                            : tool === 'session_search'
+                              ? 'กำลังค้นงานเก่า'
+                              : tool === 'plan' || tool === 'plan_update'
+                                ? 'กำลังวางแผน'
+                                : tool === 'sheet_create'
+                                  ? 'กำลังสร้างไฟล์ Excel'
+                                  : tool === 'artifact_save'
+                                    ? 'กำลังบันทึกไฟล์'
+                                    : tool === 'image_generate'
+                                      ? 'กำลังสร้างภาพ'
+                                      : 'กำลังอ่านไฟล์ใน Workspace',
       ),
   };
 }

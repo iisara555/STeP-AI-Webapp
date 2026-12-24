@@ -132,6 +132,10 @@ const engine = await createEngine({
             runSource.getStore() !== 'local' &&
             !syntheticBaseUrl,
           browserHost: (params) => hostCall('browser', params),
+          // Apps outside Google: the Gateway holds every token and asks the employee (gateway/mcp-connectors.ts).
+          connectors: () =>
+            runSource.getStore() !== 'local' && !syntheticBaseUrl ? (grant?.connectors ?? []) : [],
+          mcpHost: (params) => hostCall('mcp', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {

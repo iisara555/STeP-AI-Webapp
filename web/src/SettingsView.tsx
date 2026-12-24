@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Blocks,
   BookOpen,
   Brain,
   ChevronRight,
@@ -31,10 +32,11 @@ import { StartHeadlineSwitch } from './start-headline.tsx';
 import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
 import { KnowledgeSection } from './KnowledgeSection.tsx';
 import { VaultSettings } from './VaultSettings.tsx';
+import { ConnectorsSettings, type ConnectorsState } from './ConnectorsSettings.tsx';
 
 /** Cloud Workspace has the person's own settings; AI, Google, usage and members are managed for the organization. */
 const cloud = cloudMode();
-const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'privacy', 'usage', 'team']);
+const CLOUD_TABS = new Set(['profile', 'knowledge', 'account', 'google', 'apps', 'privacy', 'usage', 'team']);
 type GoogleState = { status: string; services: string[]; configured?: boolean };
 /** Google Workspace permissions a Cloud Workspace person can grant (writes always ask per-action confirmation). */
 const CLOUD_GOOGLE: [string, string][] = [
@@ -86,6 +88,8 @@ export function SettingsView({
     ),
     [query, setQuery] = useState(''),
     [google, setGoogle] = useState<GoogleState | null>(null),
+    /** Apps outside Google (ConnectorsSettings.tsx): the tab shows only where the administrator set some up. */
+    [apps, setApps] = useState<ConnectorsState | null>(null),
     [usage, setUsage] = useState<Usage | null>(null),
     [members, setMembers] = useState<Membership[]>([]),
     [invites, setInvites] = useState<{ email: string; accepted_at: string | null }[]>([]),
@@ -108,6 +112,11 @@ export function SettingsView({
     if (cloud) {
       const next = await host.call<GoogleState>('google.state');
       setGoogle(next);
+      if (!host.demo)
+        void host
+          .call<ConnectorsState>('connectors.state')
+          .then(setApps)
+          .catch(() => setApps(null));
       // Connecting again asks for what was allowed before.
       if (next.services?.length) setChosen(next.services);
       return;
@@ -193,6 +202,12 @@ export function SettingsView({
       terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive',
     },
     {
+      key: 'apps',
+      title: 'แอปอื่น',
+      icon: Blocks,
+      terms: 'แอป เชื่อมต่อ Notion Slack MCP connector',
+    },
+    {
       key: 'privacy',
       title: 'ความเป็นส่วนตัว',
       icon: ShieldCheck,
@@ -218,7 +233,11 @@ export function SettingsView({
           },
         ]
       : []),
-  ].filter((item) => !cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured)));
+  ].filter(
+    (item) =>
+      (item.key !== 'apps' || Boolean(apps?.configured && apps.apps.length)) &&
+      (!cloud || (CLOUD_TABS.has(item.key) && (item.key !== 'google' || google?.configured))),
+  );
   const term = query.trim().toLowerCase();
   const matches = tabs.filter((item) => (item.title + ' ' + item.terms).toLowerCase().includes(term));
   const selectTab = (key: string) => {
@@ -582,6 +601,12 @@ export function SettingsView({
                 {busy && <Busy label="กำลังตรวจการเชื่อมต่อ" />}
               </div>
               {cloud && google?.status === 'ready' && <MorningBriefSettings host={host} onError={fail} />}
+            </>
+          )}
+          {tab === 'apps' && apps && (
+            <>
+              <h2 className="sr-only">แอปอื่น</h2>
+              <ConnectorsSettings host={host} state={apps} onChange={setApps} onError={fail} />
             </>
           )}
           {tab === 'privacy' && (
