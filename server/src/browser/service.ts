@@ -50,6 +50,16 @@ const MAX_UPLOAD_BODY = Math.ceil((UPLOAD_LIMITS.bytes * 4) / 3) + 65_536;
 const MAX_WAIT_MS = 3_000;
 const NAV_TIMEOUT_MS = 15_000;
 const MAX_CONCURRENT = 2;
+/** A printed document's HTML carries its Thai fonts as data: URLs (about 1.5 MB); nothing else may be fetched. */
+const MAX_PDF_BODY = 8_000_000;
+const MAX_PDF_TEMPLATE = 400_000;
+/** Desktop's printToPDF margins (harness/desktop/electron/export.ts PDF_MARGINS), in inches. */
+const PDF_MARGINS = { top: 2.5 / 2.54, bottom: 2 / 2.54, left: 3 / 2.54, right: 2 / 2.54 };
+
+export type PdfPrintRequest = {
+  html: string;
+  settings?: { displayHeaderFooter: boolean; headerTemplate: string; footerTemplate: string };
+};
 
 export type BrowserServerOptions = {
   /** Test seam replacing Playwright Chromium navigation. */
@@ -68,7 +78,35 @@ export type BrowserServerOptions = {
   actionToken?: string;
   /** Test seam: the task browsers, instead of ones on this sidecar's Chromium. */
   sessions?: BrowserSessions;
+  /** Test seam replacing Chromium printing for /pdf. */
+  printPdf?: (req: PdfPrintRequest, signal: AbortSignal) => Promise<Uint8Array>;
 };
+
+/** The page settings of a /pdf request, or undefined; anything malformed is refused, not repaired. */
+export function pdfRequest(body: Record<string, unknown>): PdfPrintRequest {
+  if (typeof body.html !== 'string' || !body.html.trim() || body.html.includes('\0'))
+    throw new Error('INVALID_INPUT');
+  const settings = body.settings as Record<string, unknown> | undefined;
+  if (settings === undefined) return { html: body.html };
+  if (
+    !settings ||
+    typeof settings !== 'object' ||
+    typeof settings.displayHeaderFooter !== 'boolean' ||
+    typeof settings.headerTemplate !== 'string' ||
+    typeof settings.footerTemplate !== 'string' ||
+    settings.headerTemplate.length > MAX_PDF_TEMPLATE ||
+    settings.footerTemplate.length > MAX_PDF_TEMPLATE
+  )
+    throw new Error('INVALID_INPUT');
+  return {
+    html: body.html,
+    settings: {
+      displayHeaderFooter: settings.displayHeaderFooter,
+      headerTemplate: settings.headerTemplate,
+      footerTemplate: settings.footerTemplate,
+    },
+  };
+}
 
 /** The page a Vault step checked, as the Gateway hands it back. */
 function vaultExpected(value: unknown): VaultTarget {
@@ -225,6 +263,49 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
   };
 
   const renderFn = options.renderPage ?? defaultRender;
+
+  /**
+   * Prints a document page as Desktop's export does (printToPDF, JavaScript off, A4, its margins). The page is the
+   * Workspace's own exporter output; it still gets no network: every request but a data: URL is refused and the
+   * context is offline, so a crafted page cannot reach the proxy, the intranet or loopback.
+   */
+  const defaultPrint = async (req: PdfPrintRequest, signal: AbortSignal) => {
+    const browser = await getBrowser();
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      offline: true,
+      acceptDownloads: false,
+      serviceWorkers: 'block',
+      locale: 'th-TH',
+    });
+    try {
+      await context.route('**/*', async (route) => {
+        const url = route.request().url();
+        if (url.startsWith('data:') || url === 'about:blank') await route.continue();
+        else await route.abort('blockedbyclient');
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(NAV_TIMEOUT_MS);
+      if (signal.aborted) throw new Error('CANCELLED');
+      await page.setContent(req.html, { waitUntil: 'load', timeout: NAV_TIMEOUT_MS });
+      if (signal.aborted) throw new Error('CANCELLED');
+      return await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: {
+          top: `${PDF_MARGINS.top}in`,
+          bottom: `${PDF_MARGINS.bottom}in`,
+          left: `${PDF_MARGINS.left}in`,
+          right: `${PDF_MARGINS.right}in`,
+        },
+        ...(req.settings ?? {}),
+      });
+    } finally {
+      await context.close().catch(() => {});
+    }
+  };
+  const printFn = options.printPdf ?? defaultPrint;
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
     const raw = JSON.stringify(body);
@@ -404,6 +485,28 @@ export function createBrowserServer(options: BrowserServerOptions = {}) {
             ctrl.signal,
           );
           json(res, 200, rendered);
+        } finally {
+          active--;
+        }
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/pdf') {
+        if (options.authToken && !matchesBearer(req.headers.authorization, options.authToken)) {
+          json(res, 401, { error: 'UNAUTHENTICATED' });
+          return;
+        }
+        if (active >= MAX_CONCURRENT) {
+          json(res, 429, { error: 'BROWSER_BUSY' });
+          return;
+        }
+        active++;
+        try {
+          const request = pdfRequest(await readJson(req, MAX_PDF_BODY));
+          const ctrl = new AbortController();
+          res.on('close', () => ctrl.abort());
+          const pdf = await printFn(request, ctrl.signal);
+          res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' });
+          res.end(Buffer.from(pdf));
         } finally {
           active--;
         }
