@@ -129,29 +129,35 @@ test('receipt flow keeps the original, asks before OCR and saves an edited revie
   await page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ', exact: true }).click();
   await expect(page.getByRole('dialog').getByText(/Google Gemini API/)).toBeVisible();
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
-  await expect(page.locator('.receipt-review-status')).toContainText('REVIEW', { timeout: 15000 });
-  await expect(page.getByLabel('แก้ไข วันที่', { exact: true })).toBeHidden();
-  await page.getByRole('button', { name: 'ขยายใบเสร็จต้นฉบับ' }).click();
+  const card = page.getByRole('region', { name: 'ผลตรวจใบเสร็จ' });
+  const row = (name: string) => card.locator('.receipt-row').filter({ hasText: name });
+  const save = page.getByRole('button', { name: 'เทียบต้นฉบับแล้ว บันทึก', exact: true });
+  // Four of the six rows have nothing read in this sample, and the page says so instead of passing them.
+  await expect(card.locator('.receipt-chip')).toHaveText('ต้องดู 4 เรื่อง', { timeout: 15000 });
+  await expect(page.getByText('ไม่ใช่การอนุมัติเบิกจ่าย')).toBeVisible();
+  await page
+    .locator('.receipt-source')
+    .getByRole('button', { name: /ขยายใบเสร็จต้นฉบับ|ดูต้นฉบับ/ })
+    .click();
   await expect(page.getByRole('dialog').getByRole('img')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'ดาวน์โหลดต้นฉบับ' })).toBeVisible();
   await page.getByRole('button', { name: 'ปิด', exact: true }).click();
-  await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
-  await page.locator('.receipt-question').filter({ hasText: 'ลายเซ็นผู้รับเงิน' }).click();
-  await page.getByRole('dialog').getByRole('textbox').fill('ตรวจจากภาพตัวอย่าง');
-  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
-  await expect(page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ })).not.toBeChecked();
-  await expect(page.locator('.receipt-review-status')).toContainText('REVIEW');
-  await expect(page.locator('.receipt-question')).toContainText('ตรวจจากภาพตัวอย่าง');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.receipt-all-fields > summary').click();
-  await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible({ timeout: 15000 });
-  await expect(page.getByRole('button', { name: 'ดาวน์โหลดต้นฉบับ' })).toBeVisible();
+  await save.click();
+  await expect(card.locator('.receipt-chip')).toContainText('บันทึกแล้ว');
+  await expect(save).toHaveCount(0);
+  // Any edit needs a new comparison with the original.
+  await row('ลายเซ็นผู้รับเงิน').click();
+  await card.getByRole('combobox', { name: 'ลายเซ็นผู้รับเงิน' }).selectOption('present');
+  await expect(card.locator('.receipt-chip')).toHaveText('ต้องดู 3 เรื่อง');
+  await expect(save).toBeEnabled();
+  await row('วันที่').click();
+  await expect(card.getByRole('combobox', { name: 'ลายเซ็นผู้รับเงิน' })).toHaveCount(0);
   await page.getByLabel('แก้ไข วันที่', { exact: true }).fill('21/10/2026');
-  await expect(page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true })).toBeDisabled();
-  await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
-  await page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'บันทึกผลตรวจแล้ว' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await save.click();
+  await expect(card.locator('.receipt-chip')).toHaveText('บันทึกแล้ว · เหลือ 3 เรื่อง');
   await page.locator('.receipt-history button').first().click();
-  await expect(page.getByLabel('แก้ไข วันที่', { exact: true })).toHaveValue('21/10/2026');
+  await expect(row('วันที่')).toContainText('21/10/2026');
 });
 test('on a phone, receipts are photographed one after another and checked in one go', async ({
   page,
@@ -197,14 +203,12 @@ test('on a phone, receipts are photographed one after another and checked in one
   await start.click();
   await expect(page.getByRole('dialog')).toContainText('ใบเสร็จ 2 ใบ');
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
-  await page.locator('.receipt-all-fields > summary').click({ timeout: 15000 });
-  await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible({ timeout: 15000 });
-  await page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ }).check();
-  await page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true }).click();
+  const save = page.getByRole('button', { name: 'เทียบต้นฉบับแล้ว บันทึก', exact: true });
+  await save.click({ timeout: 15000 });
   await expect(thumbs.first()).toHaveClass(/saved/);
   await page.getByRole('button', { name: 'ใบถัดไป' }).click({ timeout: 15000 });
   await expect(thumbs.nth(1)).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ })).not.toBeChecked();
+  await expect(save).toBeEnabled();
 });
 test('private memory can be edited and deleted without exposing JSON', async ({ page }) => {
   await page.goto('/?demo=1');
@@ -360,8 +364,9 @@ test('dark theme keeps task, notice and receipt states readable', async ({ page 
   });
   await page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ', exact: true }).click();
   await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
-  await page.locator('.receipt-all-fields > summary').click({ timeout: 15000 });
-  await expect(page.locator('.check-status.found').first()).toBeVisible({ timeout: 15000 });
+  const card = page.getByRole('region', { name: 'ผลตรวจใบเสร็จ' });
+  await card.locator('li.look .receipt-row').first().click({ timeout: 15000 });
+  await expect(card.locator('li.ok').first()).toBeVisible();
   expect(await axe()).toEqual([]);
 });
 test('profile, assistant and answer style follow Desktop and are disclosed before AI use', async ({

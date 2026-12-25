@@ -213,8 +213,7 @@ test('receipt status polling recovers from a network failure without starting OC
   await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
   await expect(page.getByRole('combobox', { name: 'เลือกใบเสร็จที่เก็บไว้' })).toBeDisabled();
   await page.evaluate(() => (window as AuditWindow).auditRegression.complete!());
-  await page.locator('.receipt-all-fields > summary').click();
-  await expect(page.getByRole('heading', { name: 'ใบเสร็จประเภทไหน' })).toBeVisible();
+  await expect(page.locator('.receipt-chip')).toBeVisible();
   await page.clock.fastForward(15_000);
   expect(
     await page.evaluate(() => {
@@ -225,35 +224,44 @@ test('receipt status polling recovers from a network failure without starting OC
   verifyLocal();
 });
 
-test('receipt overview stays in review when an edit races a save', async ({ page }) => {
+test('a receipt stays unsaved when an edit races a save', async ({ page }) => {
   const verifyLocal = await mountAudit(page, 'receipt');
   await startReceipt(page);
   await page.clock.fastForward(15_000);
   await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
   await page.evaluate(() => (window as AuditWindow).auditRegression.complete!());
-  const summary = page.locator('.receipt-overview');
-  await expect(summary).toContainText('ร้านทดสอบ');
-  await expect(summary).toContainText('123.45');
-  await expect(summary.locator('.receipt-question')).toHaveCount(1);
-  const save = page.getByRole('button', { name: 'บันทึกผลตรวจ', exact: true });
-  const confirm = page.getByRole('checkbox', { name: /ตรวจข้อมูลที่แสดงกับต้นฉบับ/ });
-  await confirm.check();
+  const card = page.locator('.receipt-card');
+  await expect(card).toContainText('ร้านทดสอบ');
+  await expect(card).toContainText('123.45');
+  await expect(card).toContainText('ไม่พบที่อยู่ผู้ขาย');
+  const save = page.getByRole('button', { name: 'เทียบต้นฉบับแล้ว บันทึก', exact: true });
   await save.click();
   await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.saves.length)).toBe(1);
-  await summary.locator('.receipt-question').click();
-  await page.getByRole('dialog').getByRole('textbox').fill('ข้อมูลสมมติ');
-  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
-  await expect(confirm).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'กำลังบันทึก', exact: true })).toBeDisabled();
+  await card.locator('[data-row=seller] .receipt-row').click();
+  await card.getByRole('textbox', { name: 'แก้ไข ที่อยู่ผู้ขาย' }).fill('ข้อมูลสมมติ');
+  await expect(save).toBeEnabled();
   await page.evaluate(() => (window as AuditWindow).auditRegression.finishReview!());
   await page.clock.fastForward(1_000);
-  await expect(save).toBeDisabled();
-  await expect(summary).toContainText('REVIEW');
-  await expect(summary).toContainText('ข้อมูลสมมติ');
+  await expect(save).toBeEnabled();
+  await expect(card.locator('.receipt-chip')).not.toContainText('บันทึกแล้ว');
+  await expect(card.getByRole('textbox', { name: 'แก้ไข ที่อยู่ผู้ขาย' })).toHaveValue('ข้อมูลสมมติ');
   verifyLocal();
 });
 
 test('receipt with complete extraction offers a local Finance draft, never approval', async ({ page }) => {
   const verifyLocal = await mountAudit(page, 'receipt');
+  // The original and the card keep their places from before the check to after it.
+  const places = async () => {
+    const card = (await page.locator('.receipt-form').boundingBox())!;
+    const source = (await page.locator('.receipt-source').boundingBox())!;
+    if ((page.viewportSize()?.width || 0) > 980) expect(source.x + source.width).toBeLessThanOrEqual(card.x);
+    else expect(source.y + source.height).toBeLessThanOrEqual(card.y);
+    return card.x;
+  };
+  const labels = page.locator('.receipt-rows strong');
+  const before = { x: await places(), rows: await labels.allTextContents() };
+  expect(before.rows).toHaveLength(6);
   await startReceipt(page);
   await page.clock.fastForward(15000);
   await expect.poll(() => page.evaluate(() => (window as AuditWindow).auditRegression.reads)).toBe(2);
@@ -270,15 +278,13 @@ test('receipt with complete extraction offers a local Finance draft, never appro
       ],
     }),
   );
-  const summary = page.locator('.receipt-overview');
-  await expect(summary.locator('.receipt-verdict')).toContainText('REVIEW');
-  await expect(summary.locator('.receipt-outcome')).toHaveText('ยังยืนยันสิทธิ์เบิกไม่ได้');
-  const form = await page.locator('.receipt-form').boundingBox();
-  const source = await page.locator('.receipt-source').boundingBox();
-  if (!form || !source) throw new Error('Missing receipt panes');
-  if ((page.viewportSize()?.width || 0) > 980) expect(form.x + form.width).toBeLessThanOrEqual(source.x);
-  else expect(form.y + form.height).toBeLessThanOrEqual(source.y);
-  await summary.getByRole('button', { name: 'ร่างคำถามถึงการเงิน' }).click();
+  const card = page.locator('.receipt-card');
+  // A complete reading is still only a reading: the buyer and the date were not read, and nothing says approved.
+  await expect(card.locator('.receipt-chip')).toHaveText('ต้องดู 2 เรื่อง');
+  await expect(page.getByText('ไม่ใช่การอนุมัติเบิกจ่าย')).toBeVisible();
+  await expect(page.getByText(/(?<!การ)อนุมัติแล้ว|เบิกได้แล้ว|ผ่านการอนุมัติ/)).toHaveCount(0);
+  expect({ x: await places(), rows: await labels.allTextContents() }).toEqual(before);
+  await card.getByRole('button', { name: 'ร่างคำถามถึงการเงิน' }).click();
   const draft = page.getByRole('dialog').getByRole('textbox');
   await expect(draft).toHaveValue(/ร้านตัวอย่าง.*1,290\.00/);
   await draft.fill('ตัวอย่างคำถาม');
@@ -288,7 +294,7 @@ test('receipt with complete extraction offers a local Finance draft, never appro
   verifyLocal();
 });
 
-test('receipt flags a mismatch first, retains evidence and focuses the next item after an edit', async ({
+test('receipt shows what does not match, keeps the evidence and clears the flag after an edit', async ({
   page,
 }) => {
   const verifyLocal = await mountAudit(page, 'receipt');
@@ -308,17 +314,19 @@ test('receipt flags a mismatch first, retains evidence and focuses the next item
       ],
     }),
   );
-  const summary = page.locator('.receipt-overview');
-  await expect(summary.locator('.receipt-outcome')).toHaveText('ข้อมูลไม่ตรงกัน');
-  await summary.locator('.receipt-evidence summary').click();
-  await expect(summary.locator('blockquote')).toContainText('ยอดจากต้นฉบับตัวอย่าง');
-  await summary.locator('.receipt-next').click();
-  await page.getByRole('dialog').getByRole('textbox').fill('1290');
-  await page.getByRole('button', { name: 'ยืนยันข้อมูล' }).click();
-  await expect(summary.locator('.receipt-outcome')).toHaveText('วันที่อ่านไม่ชัด');
-  await expect(summary.locator('.receipt-verdict')).toContainText('REVIEW');
-  await summary.locator('.receipt-questions summary').click();
-  await expect(summary.locator('.receipt-questions')).toContainText('แก้ไขแล้ว');
+  const card = page.locator('.receipt-card');
+  const items = card.locator('[data-row=items]');
+  await expect(items).toHaveClass(/wrong/);
+  await expect(items).toContainText('ยอดรวมไม่ตรง');
+  await expect(card.locator('[data-row=date]')).toContainText('ไม่พบวันที่');
+  await items.locator('.receipt-row').click();
+  await expect(items).toContainText('ยอดจากต้นฉบับตัวอย่าง');
+  await items.getByRole('textbox', { name: 'แก้ไข ยอดรวม' }).fill('1290');
+  await expect(items).toHaveClass(/ok/);
+  await expect(card.locator('.receipt-card-total')).toContainText('1290');
+  // What the reader said stays beside the field it belongs to.
+  await expect(items).toContainText('ยอดจากต้นฉบับตัวอย่าง');
+  await expect(card.locator('[data-row=date]')).toHaveClass(/look/);
   verifyLocal();
 });
 

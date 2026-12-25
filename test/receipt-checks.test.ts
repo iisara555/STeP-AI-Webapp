@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { ReceiptResult } from '../packages/harness-core/src/contracts.ts';
+import { RECEIPT_BUYER } from '../packages/harness-core/src/index.ts';
+import { RECEIPT_ROWS, receiptFacts, receiptRowOf, receiptRows } from '../web/src/receipt-checks.ts';
+
+type Checks = ReceiptResult['checks'];
+const reading = (checks: Checks, more: Partial<ReceiptResult> = {}): ReceiptResult => ({
+  document_type: 'general_receipt',
+  complete: 'uncertain',
+  signature: 'present',
+  checks,
+  next_steps: [],
+  warnings: [],
+  ...more,
+});
+const found = (field: string, value: string): Checks[number] => ({
+  field,
+  value,
+  status: 'found',
+  evidence: null,
+});
+const rowOf = (result: ReceiptResult, id: string, original?: ReceiptResult, compared?: boolean) =>
+  receiptRows(result, original, compared).find((row) => row.id === id)!;
+
+test('every field the reader is asked for lands in its own row', () => {
+  const expected: Record<string, string> = {
+    เลขที่เอกสาร: 'type',
+    ชื่อผู้ซื้อ: 'buyer',
+    ที่อยู่ผู้ซื้อ: 'buyer',
+    เลขภาษีผู้ซื้อ: 'buyer',
+    ชื่อผู้ขาย: 'seller',
+    ที่อยู่ผู้ขาย: 'seller',
+    เลขภาษีผู้ขาย: 'seller',
+    เลขประจำตัวผู้เสียภาษี: 'seller',
+    วันที่: 'date',
+    'รายการสินค้า/บริการ': 'items',
+    ยอดรวม: 'items',
+    ภาษีมูลค่าเพิ่ม: 'items',
+    ลายเซ็นผู้รับเงิน: 'signature',
+  };
+  for (const [field, row] of Object.entries(expected)) assert.equal(receiptRowOf(field), row, field);
+});
+
+test('no field is ever dropped, and an unknown flagged field still raises a row', () => {
+  const result = reading([
+    found('ชื่อผู้ขาย', 'ร้านตัวอย่าง'),
+    { field: 'ตราประทับ', value: null, status: 'missing', evidence: null },
+  ]);
+  const rows = receiptRows(result);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    RECEIPT_ROWS.map((row) => row.id),
+  );
+  assert.deepEqual(rows.flatMap((row) => row.checks).sort(), [0, 1]);
+  assert.equal(rows[0].state, 'wrong');
+  assert.match(rows[0].text, /ไม่พบตราประทับ/);
+});
+
+test('a row nobody read asks for a look instead of passing', () => {
+  const rows = receiptRows(reading([], { signature: 'uncertain' }));
+  assert.deepEqual(
+    rows.map((row) => row.state),
+    ['ok', 'look', 'look', 'look', 'look', 'look'],
+  );
+});
+
+test('a wrong buyer names the buyer it must be, and only that name clears it', () => {
+  const original = reading([
+    { field: 'ชื่อผู้ซื้อ', value: 'สำนักงานตัวอย่าง', status: 'mismatch', evidence: null },
+  ]);
+  const row = rowOf(original, 'buyer');
+  assert.equal(row.state, 'wrong');
+  assert.ok(row.text.includes('สำนักงานตัวอย่าง') && row.text.includes(RECEIPT_BUYER.name));
+  const edit = (value: string) => reading([{ ...original.checks[0], value }]);
+  assert.equal(rowOf(edit('บริษัทอื่น'), 'buyer', original).state, 'wrong');
+  assert.equal(rowOf(edit(RECEIPT_BUYER.name), 'buyer', original).state, 'ok');
+  // Comparing with the original does not make a wrong buyer right.
+  assert.equal(rowOf(original, 'buyer', original, true).state, 'wrong');
+});
+
+test('an unclear value is settled by comparing it with the original; an empty one is not', () => {
+  const unclear = reading([{ field: 'วันที่', value: '12/12/2569', status: 'uncertain', evidence: null }]);
+  assert.equal(rowOf(unclear, 'date', unclear).state, 'look');
+  assert.equal(rowOf(unclear, 'date', unclear, true).state, 'ok');
+  const empty = reading([{ field: 'วันที่', value: null, status: 'uncertain', evidence: null }]);
+  assert.equal(rowOf(empty, 'date', empty, true).state, 'look');
+});
+
+test('facts come from the right side of the receipt', () => {
+  const facts = receiptFacts(
+    reading([
+      found('ชื่อผู้ซื้อ', RECEIPT_BUYER.name),
+      found('ชื่อผู้ขาย', 'ร้านตัวอย่าง'),
+      found('เลขที่เอกสาร', 'INV-1'),
+      found('วันที่', '1/1/2569'),
+      found('รายการสินค้า/บริการ', 'กระดาษ'),
+      found('ยอดรวมก่อนภาษี', '100.00'),
+      found('ยอดรวม', '107.00'),
+    ]),
+  );
+  assert.deepEqual(facts, {
+    merchant: 'ร้านตัวอย่าง',
+    number: 'INV-1',
+    date: '1/1/2569',
+    items: 'กระดาษ',
+    total: '107.00',
+  });
+});
