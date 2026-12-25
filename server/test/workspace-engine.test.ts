@@ -30,7 +30,28 @@ async function syntheticProvider() {
   let hold: Promise<void> | undefined;
   /** A test may answer for the AI, e.g. with a tool request; undefined falls back to the fixed answers. */
   let script: ((system: string, prompt: string) => string | undefined) | undefined;
+  /** GET /v1/status calls (the AI gateway's live status, ai-status.ts), with what each asked for. */
+  const statusRequests: { authorization?: string; url: string }[] = [];
   const server = createServer(async (req: IncomingMessage, res) => {
+    if (req.method === 'GET' && req.url?.startsWith('/v1/status')) {
+      statusRequests.push({ authorization: req.headers.authorization, url: req.url });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          model: {
+            id: 'synthetic',
+            label: 'งานทั่วไป',
+            name: 'Synthetic: Model 1 Flash',
+            upstream: 'synthetic/model-1-flash',
+            maxOutputTokens: 32000,
+          },
+          pictures: { name: 'Synthetic: Reader', upstream: 'synthetic/reader' },
+          fallback: null,
+          thinking: { levels: ['low', 'medium', 'high'] },
+          usage: { month: '2026-12', spentUsd: 0.12, capUsd: 3, requests: 7, thbPerUsd: 33, spentThb: 4 },
+        }),
+      );
+    }
     let body = '';
     for await (const chunk of req) body += chunk;
     const parsed = JSON.parse(body);
@@ -80,6 +101,7 @@ async function syntheticProvider() {
   const { port } = server.address() as AddressInfo;
   return {
     requests,
+    statusRequests,
     baseUrl: `http://127.0.0.1:${port}/v1`,
     hold(until: Promise<void>) {
       hold = until;
@@ -630,6 +652,28 @@ test('memories the Gateway chose reach the AI for that run only, as untrusted co
     await manager.ask('alice', w.id, { text: 'ขออีกสามชื่อ', sessionId: first.sessionId });
     const next = provider.requests.at(-1)!;
     assert.doesNotMatch(next.prompt + next.system, /ไม่เกินห้าข้อ/, 'the next run did not ask for memories');
+  });
+});
+
+test('a question about the AI itself gets what answers it now beside that request only', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const w = await manager.create('alice', { name: 'A' });
+    const first = await manager.ask('alice', w.id, { text: 'ตอนนี้เราใช้โมเดลอะไรอยู่' });
+    assert.equal(first.status, 'review', String(first.code));
+    assert.equal(provider.statusRequests.length, 1);
+    assert.equal(provider.statusRequests[0].authorization, `Bearer ${TOKEN}`);
+    assert.match(provider.statusRequests[0].url, /model=synthetic$/);
+    const sent = provider.requests.at(-1)!;
+    assert.match(
+      sent.prompt,
+      /<ai_status>[\s\S]*Synthetic: Model 1 Flash[\s\S]*Synthetic: Reader[\s\S]*<\/ai_status>/,
+    );
+    assert.match(sent.prompt, /"requests":7/);
+    assert.doesNotMatch(sent.system, /ai_status/, 'the system prompt stays the same for the prompt cache');
+
+    await manager.ask('alice', w.id, { text: 'ช่วยคิดชื่องานสัมมนาให้หน่อย', sessionId: first.sessionId });
+    assert.equal(provider.statusRequests.length, 1, 'another question does not ask the gateway');
+    assert.doesNotMatch(provider.requests.at(-1)!.prompt, /<ai_status>/);
   });
 });
 

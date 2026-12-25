@@ -47,7 +47,8 @@ import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
 import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
-import { effortFetch, engineEffort, runWithEffort } from './run-effort.ts';
+import { currentEffort, effortFetch, engineEffort, runWithEffort } from './run-effort.ts';
+import { aboutTheAi, aiStatusBlock, fetchAiStatus } from './ai-status.ts';
 import { buildRuntimePersonaSection } from './persona.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
@@ -282,14 +283,17 @@ const runPersonalSkills = new Map<string, NonNullable<z.input<typeof AskInput>['
 const runPreferences = new Map<string, NonNullable<z.input<typeof AskInput>['preferences']>>();
 const runLessons = new Map<string, NonNullable<z.input<typeof AskInput>['lessons']>>();
 // As Desktop's extraContext: memories, approved lessons, and active persona preferences go beside the request.
-engine.harness.extraContext = async (id) => {
+engine.harness.extraContext = async (id, query, _connection, signal) => {
   const chosen = runMemories.get(id);
   const personal = runPersonalSkills.get(id);
   const lessons = runLessons.get(id);
   const persona = buildRuntimePersonaSection(runPreferences.get(id));
-  if (!chosen?.length && !personal && !lessons?.length && !persona) return undefined as never;
+  const status = aboutTheAi(query) ? await aiStatus(id, signal) : '';
+  if (!chosen?.length && !personal && !lessons?.length && !persona && !status) return undefined as never;
   return {
     text: [
+      // A question about the AI itself gets what answers it now (ai-status.ts); every other turn goes without.
+      ...(status ? [status] : []),
       ...(chosen?.length
         ? [
             section(
@@ -324,6 +328,21 @@ engine.harness.extraContext = async (id) => {
     loaded: [],
   };
 };
+
+/** The live status block for a question about the AI itself: model, picture reader, thinking level, own AI use. */
+async function aiStatus(id: string, signal: AbortSignal) {
+  const local = runSource.getStore() === 'local';
+  const model = engine.store.session(id).model || grant?.model || '';
+  const gateway =
+    !local && !syntheticBaseUrl && grant?.baseUrl && grant.token && model
+      ? await fetchAiStatus(grant, model, signal)
+      : undefined;
+  return aiStatusBlock({
+    gateway,
+    ...(local && grant?.local?.model ? { localModel: grant.local.model } : {}),
+    ...(local ? {} : { effort: currentEffort() }),
+  });
+}
 
 /** The draft as `draft` returns its text: the structured document when there is one, else the plain draft. */
 const draftText = (session: any): string =>
@@ -762,6 +781,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
         !syntheticBaseUrl &&
         !(browserUrl && wantsInteractiveBrowser(text)) &&
         needsPublicWebSearch(text) &&
+        // "ตอนนี้ใช้โมเดลอะไร" is about this app, not the public web.
+        !aboutTheAi(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
       // Memory changes are kept for the whole run (and the plan it carries out), never for a scheduled task.
       await runMemoryTool.run(memoryTool && !scheduled, () =>
