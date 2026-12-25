@@ -15,7 +15,7 @@ export type WebReleaseNote = {
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
     n: 8,
-    date: '2026-12-25',
+    date: '2026-12-26',
     items: [
       'คำตอบเรื่อง STeP มีผลตรวจกับเอกสารอยู่ใต้คำตอบ ถ้ามีข้อความที่ไม่พบในเอกสารจะเตือนให้ตรวจก่อนใช้',
     ],
