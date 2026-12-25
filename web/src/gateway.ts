@@ -1407,6 +1407,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/onboarding/setup');
           case 'onboarding.setup.seen':
             return request('PUT', '/api/onboarding/setup', { setup: input.setup });
+          case 'whatsNew.state':
+            return request('GET', '/api/onboarding/whats-new');
+          case 'whatsNew.seen':
+            return request('PUT', '/api/onboarding/whats-new', { whatsNew: input.whatsNew });
           case 'announcement.state':
             return request('GET', '/api/announcement');
           case 'announcement.dismiss':

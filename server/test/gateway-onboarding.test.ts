@@ -136,3 +136,39 @@ test('first-time setup wizard status is isolated per user, monotonic, and valida
     assert.match(stored.setup.at, /^\d{4}-\d\d-\d\dT/);
   });
 });
+
+test('"มีอะไรใหม่" remembers the newest note each person saw: per user, monotonic, validated', async () => {
+  await withGateway(async (call, dataRoot) => {
+    assert.deepEqual(await (await call('alice', '/api/onboarding/whats-new')).json(), { whatsNew: 0 });
+    assert.equal((await call('nobody', '/api/onboarding/whats-new')).status, 401);
+
+    const saved = await call('alice', '/api/onboarding/whats-new', put({ whatsNew: 3 }));
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { whatsNew: 3 });
+    assert.deepEqual(await (await call('bob', '/api/onboarding/whats-new')).json(), { whatsNew: 0 });
+    // An old tab that still holds fewer notes never takes the dot back.
+    assert.deepEqual(await (await call('alice', '/api/onboarding/whats-new', put({ whatsNew: 2 }))).json(), {
+      whatsNew: 3,
+    });
+    // The tour and setup records are untouched.
+    assert.deepEqual(await (await call('alice', '/api/onboarding')).json(), { tour: 0 });
+    assert.deepEqual(await (await call('alice', '/api/onboarding/setup')).json(), { setup: 0 });
+
+    for (const bad of [{}, { whatsNew: 0 }, { whatsNew: 1.5 }, { whatsNew: '1' }, { whatsNew: 1, x: 1 }]) {
+      assert.equal(
+        (await call('alice', '/api/onboarding/whats-new', put(bad))).status,
+        400,
+        JSON.stringify(bad),
+      );
+    }
+    const stored = JSON.parse(await readFile(join(dataRoot, 'users', 'alice', 'onboarding.json'), 'utf8'));
+    assert.equal(stored.whatsNew.version, 3);
+  });
+});
+
+test('a Gateway that keeps no "มีอะไรใหม่" record says so', async () => {
+  await withGateway(async (call) => {
+    assert.deepEqual(await (await call('alice', '/api/onboarding/whats-new')).json(), { whatsNew: null });
+    assert.equal((await call('alice', '/api/onboarding/whats-new', put({ whatsNew: 1 }))).status, 404);
+  }, false);
+});

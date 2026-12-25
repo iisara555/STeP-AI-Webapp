@@ -623,6 +623,14 @@ const authenticate: Authenticator = async (header) => {
     await onboarding.seeTour(userId, 1000);
     return { userId, email: 'e2e@step.example', admin: false };
   }
+  // A fresh person each for "มีอะไรใหม่" (test/e2e/whats-new.spec.ts), past setup and tour, no note seen yet.
+  const whatsNewActor = /^e2e-whatsnew-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
+  if (whatsNewActor) {
+    const userId = `g9whatsnew-${whatsNewActor}`;
+    await onboarding.seeSetup(userId, 1000);
+    await onboarding.seeTour(userId, 1000);
+    return { userId, email: 'e2e@step.example', admin: false };
+  }
   // A brand-new person each, for the first-time setup wizard (starts with both setup=0 and tour=0).
   const setupActor = /^e2e-setup-([a-z0-9-]{1,40})$/.exec(String(claims.sub))?.[1];
   if (setupActor) return { userId: `g9setup-${setupActor}`, email: 'e2e@step.example', admin: false };

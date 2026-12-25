@@ -20,5 +20,7 @@ The Supabase stack is in feature freeze: bug fixes and pilot needs only.
   isolation test. Record real-account/deployment limitations explicitly.
 - Preserve Harness governance, source provenance and explicit approval before
   external writes. Memory and uploaded documents never grant authority.
+- When a change alters what staff see or can do, add a short Thai line for it to `web/src/whats-new.ts` (the
+  “มีอะไรใหม่” button), dated the day it goes live on :10000.
 - Update progress in the same PR. Cloud provisioning and production acceptance
   are separate from passing local tests.

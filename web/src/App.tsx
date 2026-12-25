@@ -77,6 +77,7 @@ import { computeKeyboardViewport } from './keyboard-viewport.ts';
 import { pageLoaders, prefetchCommonPages } from './page-loaders.ts';
 import { Tour, TOUR_VERSION } from './Tour.tsx';
 import { AnnouncementPopup } from './announcement-card.tsx';
+import { useWhatsNew } from './WhatsNew.tsx';
 import { SetupWizard, SETUP_VERSION } from './SetupWizard.tsx';
 // Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
 const Documents = lazy(pageLoaders.documents);
@@ -311,6 +312,7 @@ export function App() {
   const hasUnsaved = useSyncExternalStore(drafts.subscribe, drafts.hasUnsaved);
   useEffect(() => () => drafts.clear(), [drafts]);
   useEffect(() => () => chatCache.clear(), [chatCache]);
+  const whatsNew = useWhatsNew(host, data?.user.id, Boolean(gateway) && !demo);
   // Desktop's "แจ้งปัญหา / เสนอแนะ" goes to the administrators' intake; it shows only when the Gateway has one.
   useEffect(() => {
     if (!gateway || !data?.user.id) return;
@@ -1119,6 +1121,8 @@ export function App() {
         onBack={goBack}
         onForward={goForward}
         onFeedback={intake ? () => setReport({}) : undefined}
+        onWhatsNew={whatsNew.open}
+        whatsNewUnseen={whatsNew.unseen}
         presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
@@ -1510,6 +1514,7 @@ export function App() {
           }
         />
       )}
+      {whatsNew.dialog}
       {tour && (
         <Tour
           context={{
@@ -1531,6 +1536,7 @@ export function App() {
           onNew={newTask}
           onTheme={setTheme}
           onTour={gateway && !demo ? startTour : undefined}
+          onWhatsNew={whatsNew.open}
           onOpenDocument={(doc) => setKnowledgeDoc(doc)}
           onAskPrompt={(prompt) => {
             void prepareWork({ title: 'ค้นข้อมูล STeP', draft: '', message: prompt }).catch(fail);

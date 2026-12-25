@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Share2,
+  Sparkles,
   Users,
 } from './icons.tsx';
 import type { PresenceMember, Workspace } from '../../packages/harness-core/src/contracts.ts';
@@ -39,6 +40,8 @@ export function TitleBar({
   onCreateWorkspace,
   onShare,
   onFeedback,
+  onWhatsNew,
+  whatsNewUnseen = false,
   presence,
   canBack = false,
   canForward = false,
@@ -60,6 +63,9 @@ export function TitleBar({
   onShare?: () => void;
   /** Desktop's "แจ้งปัญหา / เสนอแนะ" icon, where the deployment offers it. */
   onFeedback?: () => void;
+  /** "มีอะไรใหม่": what changed on the web; a dot marks a note the person has not opened yet. */
+  onWhatsNew?: () => void;
+  whatsNewUnseen?: boolean;
   presence?: { people?: PresenceMember[] };
   canBack?: boolean;
   canForward?: boolean;
@@ -104,6 +110,20 @@ export function TitleBar({
   const extraActions = (
     <div className="titlebar-end">
       {presence && <OnlineMembers people={presence.people} />}
+      {onWhatsNew && (
+        <button
+          className="titlebar-icon whats-new-button"
+          aria-label={whatsNewUnseen ? 'มีอะไรใหม่ (มีรายการที่ยังไม่ได้ดู)' : 'มีอะไรใหม่'}
+          title="มีอะไรใหม่"
+          onClick={() => {
+            setOpen(false);
+            onWhatsNew();
+          }}
+        >
+          <Sparkles size={15} />
+          {whatsNewUnseen && <span className="unseen-dot" aria-hidden="true" />}
+        </button>
+      )}
       {onFeedback && (
         <button
           className="titlebar-icon"
@@ -179,7 +199,11 @@ export function TitleBar({
             onClick={() => setOpen(!open)}
           >
             {compact ? (
-              <Ellipsis size={21} />
+              <>
+                <Ellipsis size={21} />
+                {/* On a phone "มีอะไรใหม่" sits in this menu, so its dot shows here too. */}
+                {onWhatsNew && whatsNewUnseen && <span className="unseen-dot" aria-hidden="true" />}
+              </>
             ) : (
               <>
                 <span className="titlebar-mark" aria-hidden="true">
