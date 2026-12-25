@@ -25,6 +25,9 @@
 /* Base */
 html {
   background: var(--titlebar-surface);
+  /* iPhone enlarges text on its own in landscape and can keep it large after turning back; 100% keeps pinch zoom. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 * {
   box-sizing: border-box;
