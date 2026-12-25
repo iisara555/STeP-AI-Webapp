@@ -596,6 +596,10 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
+  // The claims page: each test counts its own claims, so each has its own person.
+  const claimActor = ['e2e-claim-by-hand', 'e2e-claim-from-receipt'].indexOf(claims.sub);
+  if (claimActor >= 0)
+    return { userId: `g9000000000000000006${claimActor}`, email: 'e2e@step.example', admin: false };
   // The chat's web panel (test/e2e/browser-panel.spec.ts), one person per viewport.
   const browserActor = ['e2e-browser-desktop', 'e2e-browser-mobile'].indexOf(claims.sub);
   if (browserActor >= 0)

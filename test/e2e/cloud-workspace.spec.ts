@@ -2018,7 +2018,7 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
 test('a claim goes from three answers to its papers to one PDF', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  await signInCloud(page, 'claim-by-hand');
+  await signInCloud(page, 'e2e-claim-by-hand');
   await page.goto(APP + '/receipt');
   await page.getByRole('button', { name: 'เรื่องเบิก' }).click();
   const claims = page.locator('.claims');
@@ -2144,7 +2144,7 @@ test('a claim goes from three answers to its papers to one PDF', async ({ page }
 test('a checked receipt starts a claim with its amount and date, and the AI answers about that claim', async ({
   page,
 }) => {
-  await signInCloud(page, 'claim-from-receipt');
+  await signInCloud(page, 'e2e-claim-from-receipt');
   const id = 'rcpt_' + 'a'.repeat(32);
   const found = (field: string, value: string) => ({ field, value, status: 'found', evidence: value });
   let file = '';
