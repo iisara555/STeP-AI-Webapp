@@ -48,6 +48,7 @@ import { answeredStatus, planCompletionCode } from './ask-outcome.ts';
 import { chatNotebook, keepChatNotes } from './chat-notebook.ts';
 import { documentModelForRun } from './document-model.ts';
 import { currentEffort, effortFetch, engineEffort, runWithEffort } from './run-effort.ts';
+import { keepRunStats } from './run-stats.ts';
 import { aboutTheAi, aiStatusBlock, fetchAiStatus } from './ai-status.ts';
 import { buildRuntimePersonaSection } from './persona.ts';
 import { savedThinking } from '../../../harness/desktop/src/thinking.ts';
@@ -255,6 +256,8 @@ const engine = await createEngine({
   },
   // Only the answer as it streams and short progress lines go to the Manager, for the Workspace's owner.
   emit: (event) => {
+    // The answer check ends after the run's call has answered; the saved copy takes its result here.
+    if (event.type === 'changed' && event.sessionId) void writeHistory(event.sessionId);
     if (!FORWARDED.has(event.type) || !event.sessionId) return;
     const forwarded: RuntimeEvent = { sessionId: event.sessionId, type: event.type as RuntimeEvent['type'] };
     if (typeof event.text === 'string') forwarded.text = event.text;
@@ -500,6 +503,12 @@ function messagesOf(sessionId: string): ConversationMessage[] {
             ...(m.role === 'assistant' && savedThinking(m.thinking)
               ? { thinking: savedThinking(m.thinking) }
               : {}),
+            // The check of the answer against the STeP documents runs after the answer and lands on it later.
+            ...(m.role === 'assistant' && m.check
+              ? { check: { unsupported: m.check.unsupported } }
+              : m.role === 'assistant' && m.checkPending
+                ? { checkPending: m.checkPending }
+                : {}),
           },
         ]
       : [],
@@ -607,6 +616,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (continuePlan && (!current.workPlan?.approvedAt || !continuableTasks(current) || scheduled || images))
       throw new Error('PLAN_REQUIRED');
     const planApprovedBefore = current.workPlan?.approvedAt;
+    const earlierRuns = new Set((current.runs ?? []).map((r) => r.id));
     if (claimPacketId && !current.claimPacketId) {
       current.claimPacketId = claimPacketId;
       engine.store.put('session', id, current);
@@ -814,6 +824,10 @@ const methods: Record<string, (params: unknown) => unknown> = {
       runPreferences.delete(id);
       runLessons.delete(id);
       sendPlan(id, planView(engine.store.session(id)));
+      await keepRunStats(
+        dir,
+        (engine.store.session(id).runs ?? []).filter((r) => !earlierRuns.has(r.id)),
+      );
       if (runModel) {
         const session = engine.store.session(id);
         if (session.model === runModel) {

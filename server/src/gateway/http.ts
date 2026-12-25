@@ -1698,6 +1698,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           month?: string;
           org?: unknown;
           eval?: unknown;
+          testing?: unknown;
           departments?: unknown[];
           features?: unknown[];
           tools?: unknown[];
@@ -1710,6 +1711,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           month: report.month ?? month,
           org: report.org ?? null,
           eval: report.eval ?? null,
+          testing: report.testing ?? null,
           departments: report.departments ?? [],
           features: report.features ?? [],
           tools: report.tools ?? [],

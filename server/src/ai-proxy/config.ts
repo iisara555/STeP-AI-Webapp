@@ -201,6 +201,15 @@ export const AiGatewayConfig = z
         userMonthlyImages: z.number().int().min(0).max(10_000).default(20),
         /** Characters one person may have read aloud a month (about 15 minutes of Thai speech by default). */
         userMonthlySpeechChars: z.number().int().min(0).max(10_000_000).default(20_000),
+        /**
+         * Test and evaluation accounts with a monthly cap of their own, shared by all of them. What they spend is not
+         * counted in the organization's cap, so tests never use up the staff's money (and a full staff budget does
+         * not stop them). The OpenRouter key's own limit must cover both caps.
+         */
+        testing: z
+          .object({ monthlyUsd: Usd, users: z.array(Email).min(1).max(50) })
+          .strict()
+          .optional(),
         /** Only for showing baht in reports. */
         thbPerUsd: z.number().positive().max(1_000).optional(),
       })
@@ -264,6 +273,22 @@ export function departmentOf(config: AiGatewayConfig, email: string) {
 
 export function userCapUsd(config: AiGatewayConfig, email: string) {
   return departmentOf(config, email)?.userMonthlyUsd ?? config.budget.userMonthlyUsd;
+}
+
+/** Whether this account is one of the test accounts, which spend from budget.testing instead of the staff budget. */
+export function isTestUser(config: Pick<AiGatewayConfig, 'budget'>, email: string) {
+  return Boolean(config.budget.testing?.users.includes(email.trim().toLowerCase()));
+}
+
+/** A month's spending split between the staff budget and the test budget, by who is a test account now. */
+export function budgetSpend(
+  config: Pick<AiGatewayConfig, 'budget'>,
+  totals: { org: { usd: number }; users: Map<string, { usd: number; email: string }> },
+) {
+  let testUsd = 0;
+  if (config.budget.testing)
+    for (const user of totals.users.values()) if (isTestUser(config, user.email)) testUsd += user.usd;
+  return { staffUsd: Math.max(0, totals.org.usd - testUsd), testUsd };
 }
 
 /** Whether this person may see and use the model (a model without `allowUsers` is open to everyone invited). */

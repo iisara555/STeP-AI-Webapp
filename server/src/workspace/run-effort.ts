@@ -1,7 +1,7 @@
 // How hard the AI thinks for one run, when the employee picked a level in the composer. The engine already sends a
 // chosen level as `reasoning_effort`, but the organization's AI gateway takes OpenRouter's own `reasoning` field only
-// and drops the other. Only the employee's choice is translated, so a run without one sends exactly what it did before
-// (including the engine's own light level for shortening a long conversation, which the gateway leaves out).
+// and drops the other. A level the engine picks itself, the light one for its small calls (choosing a Skill, checking an
+// answer, shortening a long conversation), is translated the same way; an answer with no picked level carries none.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RunEffort } from './contract.ts';
 
@@ -13,14 +13,14 @@ export const engineEffort = (effort: RunEffort) => (effort === 'xhigh' || effort
 export const runWithEffort = <T>(effort: RunEffort | undefined, fn: () => Promise<T>) =>
   effort ? chosen.run(effort, fn) : fn();
 
-/** A fetch for the engine's provider calls that sends the chosen level in the field the AI gateway passes on. */
+/** A fetch for the engine's provider calls that sends their level in the field the AI gateway passes on. */
 export function effortFetch(inner: typeof fetch = fetch): typeof fetch {
   return (input, init) => {
-    const effort = chosen.getStore();
-    if (!effort || typeof init?.body !== 'string') return inner(input, init);
-    const body = JSON.parse(init.body) as Record<string, unknown>;
-    if (body.reasoning_effort !== engineEffort(effort)) return inner(input, init);
-    delete body.reasoning_effort;
+    if (typeof init?.body !== 'string') return inner(input, init);
+    const { reasoning_effort: sent, ...body } = JSON.parse(init.body) as Record<string, unknown>;
+    if (typeof sent !== 'string') return inner(input, init);
+    const picked = chosen.getStore();
+    const effort = picked && sent === engineEffort(picked) ? picked : sent;
     return inner(input, { ...init, body: JSON.stringify({ ...body, reasoning: { effort } }) });
   };
 }

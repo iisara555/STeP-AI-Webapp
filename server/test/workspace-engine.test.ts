@@ -192,6 +192,39 @@ test('the staff-question corpus reaches the right document through a Workspace r
   });
 });
 
+test('the check of an answer reaches the web, also from a stopped Workspace, and the run leaves its numbers', async () => {
+  await withWorkspaces(async (manager, provider, dataRoot) => {
+    provider.script((system) =>
+      system.startsWith('You check an AI answer')
+        ? JSON.stringify({ unsupported: [{ claim: 'ลาได้ 99 วัน', reason: 'เอกสารไม่ได้ระบุ' }] })
+        : undefined,
+    );
+    const w = await manager.create('alice', { name: 'A' });
+    const { sessionId } = await manager.ask('alice', w.id, { text: 'ติดต่อฝ่ายบุคคลช่องทางไหน' });
+    const checked = async () => (await manager.messages('alice', w.id, sessionId)).at(-1)!;
+    let answer = await checked();
+    for (let n = 0; n < 100 && !answer.check; n++) {
+      assert.ok(answer.checkPending, 'a check under way says so');
+      await new Promise((done) => setTimeout(done, 50));
+      answer = await checked();
+    }
+    const expected = { unsupported: [{ claim: 'ลาได้ 99 วัน', reason: 'เอกสารไม่ได้ระบุ' }] };
+    assert.deepEqual(answer.check, expected);
+    assert.equal(answer.checkPending, undefined);
+    await manager.stop('alice', w.id);
+    assert.deepEqual((await checked()).check, expected, 'read from the saved history');
+
+    const { dir } = workspacePaths(dataRoot, 'alice', w.id);
+    const text = await readFile(join(dir, 'run-stats.jsonl'), 'utf8');
+    const [line, ...more] = text.trim().split('\n');
+    assert.equal(more.length, 0);
+    const stats = JSON.parse(line);
+    assert.equal(stats.outcome, 'review');
+    assert.ok(stats.ms >= 0 && stats.calls.some((c: any) => c.kind === 'answer'));
+    assert.ok(!text.includes('ฝ่ายบุคคล') && !text.includes(sessionId), 'no text and no conversation id');
+  });
+});
+
 test('a conversation survives a stop and continues after resume; the token never reaches disk', async () => {
   await withWorkspaces(async (manager, provider, dataRoot) => {
     const w = await manager.create('alice', { name: 'A' });

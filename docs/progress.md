@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-25 · ทำตามแผนจากการตรวจระบบแชต (ฝั่งเว็บและ AI gateway)
+
+- **ที่มา:** เจ้าของขอตรวจระบบแชตเชิงลึก (ความไว ความถูกต้อง ทรัพยากร) แล้วสั่งทำตามแผน ส่วนของ engine อยู่ที่ [STeP-AI-Harness #564](https://github.com/iisara555/STeP-AI-Harness/pull/564) และขึ้นเว็บได้หลังออก Desktop รุ่นใหม่แล้วขยับ pin
+- **ผลตรวจคำตอบ:** engine ตรวจคำตอบเรื่อง STeP กับเอกสารอยู่แล้ว (6–21k token ต่อครั้ง) แต่เว็บทิ้งผล ตอนนี้ `messagesOf` ส่ง `check`/`checkPending` และหน้าแชตแสดงใต้คำตอบแบบ Desktop (`web/src/AnswerCheck.tsx`) ผลมาหลังคำตอบ หน้าเว็บจึงอ่านแชตซ้ำเอง 5 ครั้งในราว 2 นาที และ runtime บันทึกประวัติซ้ำเมื่อผลมาถึง
+- **งบทดสอบแยก:** `budget.testing` ใน `ai-gateway.json` (ดู `docs/ai-gateway.md`) ไม่ตั้ง = เหมือนเดิม
+- **stream เงียบ:** gateway ถือว่าขาดหลังเงียบ 2 นาที (5 นาทีก่อน event แรก) แล้วถามซ้ำ เดิมรอได้ถึง 30 นาที
+- **ระดับการคิดของงานเสริม:** `effortFetch` แปลง `reasoning_effort` ที่ engine เลือกเองเป็น `reasoning` ด้วย เดิม gateway ทิ้ง คำตอบหลักที่พนักงานไม่ได้เลือกระดับยังไม่ส่งอะไรเหมือนเดิม
+- **ตัวเลขที่อยู่ต่อหลังลบแชต:** `run-stats.jsonl` ในโฟลเดอร์ Workspace หนึ่งบรรทัดต่อ run: เวลา token รอบของ native loop เครื่องมือที่ล้ม ไม่มีข้อความ ชื่อไฟล์ หรือรหัสแชต ไม่เกินราว 1 MB (`server/src/workspace/run-stats.ts`)
+- **ทดสอบ:** `server/test/ai-proxy.test.ts`, `server/test/run-stats.test.ts`, `server/test/run-effort.test.ts`, `server/test/workspace-engine.test.ts`, `test/e2e/answer-check.spec.ts` ทั้งหมดใช้ AI จำลอง ยังไม่ได้เรียก AI จริง
+- **ยังไม่พบสาเหตุ:** คำเตือน FileHandle ปิดไม่ครบ 4 ครั้งใน log อ่านทุกจุดที่เปิดไฟล์ในเว็บและ engine แล้วปิดครบ และจำลองการดาวน์โหลดที่ถูกตัดแล้วไม่รั่ว ต้องเปิด `--trace-warnings` บนเครื่องจริงเพื่อหาจุด
+- **ตอน deploy:** ขึ้นทั้งเว็บและ AI gateway, ใส่ `budget.testing`, `deploy/ai-gateway/memory.conf` (จำกัด RAM ของ AI gateway), อัปเดต submodule harness ของ AI gateway ให้ตรง pin, แก้วันที่ n=8 ใน `web/src/whats-new.ts` ให้ตรงวันขึ้นจริง และให้เจ้าของวาง management key ของ OpenRouter ให้ตัวเฝ้าระบบ native tool loop เปิดใช้กับ step-chat บน :10000 แล้วตั้งแต่ 2026-12-24
+
 ## 2026-12-25 · หน้า “เรื่องเบิก” แทนชุดเอกสารเบิกจ่าย
 
 - **ที่มา:** เจ้าของขอให้รื้อโครงสร้าง UI และ logic การเบิกของ STeP เห็นภาพแบบ 4 ขั้นแล้วสั่งทำ

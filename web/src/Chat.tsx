@@ -58,6 +58,7 @@ import { ChatAnswer, preloadChatAnswer } from './ChatAnswer.tsx';
 import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
+import { checkRunning } from './AnswerCheck.tsx';
 import { ChatTranscript, documentParts } from './ChatTranscript.tsx';
 import { MemoryNotices } from './MemoryNotices.tsx';
 import { LearningSuggestionCard } from './LearningSuggestionCard.tsx';
@@ -126,6 +127,8 @@ const PLAN_STOP_CODES = new Set(['PLAN_INCOMPLETE', 'PLAN_BLOCKED', 'LONG_TASK_B
 
 const cloud = cloudMode();
 const UPLOADS_AT_ONCE = 3;
+/** Waits between looks for the result of an answer's check, which takes some seconds after the answer. */
+const CHECK_READS_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
 type AttachedFile = {
   id: string;
   name: string;
@@ -1059,6 +1062,34 @@ export function Chat({
       stop();
     };
   }, [session?.id, tenant, host, receiveConversation, active, busy]);
+  // The check of an answer against the STeP documents ends some seconds after the run: read the task again for it.
+  const checkedAnswer = messages.at(-1);
+  const checkPending = checkRunning(checkedAnswer) ? checkedAnswer?.checkPending : undefined;
+  useEffect(() => {
+    const id = session?.id;
+    if (!cloud || !id || !checkPending || busy || active) return;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const waits = [...CHECK_READS_MS];
+    const next = () => {
+      const wait = waits.shift();
+      if (wait === undefined) return;
+      timer = setTimeout(async () => {
+        const result = await host
+          .call<ChatSessionRead>('session.read', { tenant, id })
+          .catch(() => undefined);
+        if (closed || currentSession.current !== id) return;
+        if (!result || checkRunning(result.messages.at(-1))) return next();
+        cache.sessions.set(id, result);
+        setMessages(result.messages);
+      }, wait);
+    };
+    next();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [checkPending, cloud, host, session?.id, tenant, active, busy, cache]);
   useEffect(() => setNotebook(null), [session?.id]);
   useEffect(() => {
     if (!cloud || !session?.id || active) return;

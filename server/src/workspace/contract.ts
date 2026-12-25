@@ -394,6 +394,10 @@ export type ConversationMessage = {
   /** How long the answer took, from the request to the finished reply. */
   ms?: number;
   thinking?: MessageThinking;
+  /** Desktop's answer check: statements about STeP the documents did not support (none listed = all supported). */
+  check?: { unsupported: { claim: string; reason: string }[] };
+  /** When the background check of this answer started; gone once its result is saved. */
+  checkPending?: string;
 };
 
 /** Task-list changes Desktop offers on a task's row: its name and whether it is pinned. */
