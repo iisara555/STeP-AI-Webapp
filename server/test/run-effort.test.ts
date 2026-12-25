@@ -86,7 +86,11 @@ test('a real runtime sends the picked level for that turn only', async () => {
       const text = 'ช่วยเขียนประโยคอธิบายการทบทวนตารางงานของทีม';
       const result = await handle.call('ask', { sessionId, text, ...extra });
       assert.equal(result.status, 'review');
-      return [...new Set(seen.map((body) => JSON.stringify(body.reasoning ?? null)))];
+      // The answer itself: the engine's small calls, such as choosing a Skill, may carry a light level of their own.
+      const answers = seen.filter((body) =>
+        body.messages[0].content.startsWith('You are the STeP assistant'),
+      );
+      return [...new Set(answers.map((body) => JSON.stringify(body.reasoning ?? null)))];
     };
     assert.ok((await ask({ effort: 'max' })).includes('{"effort":"max"}'));
     assert.deepEqual(await ask({}), ['null'], 'the next turn is back at the default');
