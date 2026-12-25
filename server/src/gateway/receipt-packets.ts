@@ -49,6 +49,20 @@ import {
   type ReviewedReceipt,
 } from '../../../harness/desktop/src/receipt-packet.ts';
 import { expenseCodeLabel } from '../../../harness/desktop/src/receipt-workflow.ts';
+import {
+  CLAIM_MONEY,
+  CLAIM_USES,
+  claimCode,
+  claimDeadline,
+  claimGroupLabel,
+  claimListItem,
+  claimProgress,
+  claimRows,
+  parseClaim,
+  type ClaimListItem,
+  type ClaimPacket,
+} from '../../../packages/harness-core/src/claim-rules.ts';
+import { thaiDate } from '../../../harness/desktop/src/receipt-compliance.ts';
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');
 import { parse, UserId } from '../workspace/contract.ts';
 import { GatewayError } from './runs.ts';
@@ -211,8 +225,38 @@ async function createPdfWithSarabun() {
   return { doc, writer: new PdfWriter(doc, regFont, boldFont) };
 }
 
+/** The claim's own papers on the cover, the same rows the page shows. */
+function writeClaimChecklist(writer: PdfWriter, packet: ClaimPacket) {
+  const claim = packet.claim!;
+  const code = claimCode(claim.code)!;
+  writer.subheading('เอกสารของเรื่องนี้');
+  writer.line(
+    [
+      `${claimGroupLabel(code)} ${code.name}`,
+      code.asksUse && claim.use ? CLAIM_USES[claim.use] : '',
+      claim.money ? CLAIM_MONEY[packet.mode][claim.money] : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  );
+  const deadline = claimDeadline(packet);
+  if (deadline?.due)
+    writer.line(`รายงานขอความเห็นชอบ ภายใน ${thaiDate(deadline.due)} (ยังไม่หักวันหยุดราชการ)`);
+  for (const row of claimRows(packet)) {
+    if (!row.done && (row.optional || row.skipped)) {
+      if (row.skipped) writer.line(`• ${row.label} — ผู้จัดทำระบุว่าไม่ต้องใช้`, { size: 12, indent: 8 });
+      continue;
+    }
+    const checked = row.sources.every((doc) => doc.pages.every((page) => !page.included || page.checked));
+    writer.line(`• ${row.label} — ${!row.done ? 'ยังไม่มี' : checked ? 'มีแล้ว' : 'มีแล้ว รอตรวจเทียบ'}`, {
+      size: 12,
+      indent: 8,
+    });
+  }
+}
+
 async function renderCoverPdf(
-  packet: ReceiptPacket,
+  packet: ClaimPacket,
   coverPages: number,
   voucherPages: number,
   disbursementPages: number,
@@ -225,6 +269,13 @@ async function renderCoverPdf(
   const context = inferActivity(packet);
   const checklist = evidenceChecklist(packet);
   const totals = packetCategoryTotals(packet);
+  const claimed = Boolean(claimCode(packet.claim?.code ?? ''));
+  // A claim made on the web page is complete when its own papers are, not when the Desktop form's fields are.
+  const prepared = claimed
+    ? packet.claim!.finished &&
+      !claimProgress(packet).missing.length &&
+      !assessment.missing.some((item) => item === 'voucher-review' || item === 'disbursement-review')
+    : assessment.status === 'prepared-for-afp';
 
   writer.heading('สรุปชุดเอกสารเบิกจ่าย');
   writer.line(`เรื่อง: ${packet.title}`);
@@ -235,9 +286,7 @@ async function renderCoverPdf(
   );
   writer.line(
     `ผลตรวจข้อมูล: ${
-      assessment.status === 'prepared-for-afp'
-        ? 'ข้อมูลที่ระบุได้รับการตรวจเทียบแล้ว — รอ AFP ตรวจ'
-        : 'ร่าง — ยังมีข้อมูลหรือหลักฐานรอตรวจ'
+      prepared ? 'ข้อมูลที่ระบุได้รับการตรวจเทียบแล้ว — รอ AFP ตรวจ' : 'ร่าง — ยังมีข้อมูลหรือหลักฐานรอตรวจ'
     }`,
     { bold: true },
   );
@@ -246,7 +295,8 @@ async function renderCoverPdf(
     { size: 11.5, muted: true },
   );
 
-  if (
+  if (claimed) writeClaimChecklist(writer, packet);
+  else if (
     context.activity ||
     guidance.finance !== 'unknown' ||
     guidance.category !== 'unsure' ||
@@ -535,12 +585,21 @@ export class ReceiptPacketService {
   private storeFor(actor: string) {
     const owner = parse(UserId, actor, 'INVALID_ID');
     const base = join(this.dataRoot, 'users', owner, 'receipt-packets');
-    return new ReceiptPackets(userPacketRecords(join(base, 'store.json')), join(base, 'files'));
+    const records = userPacketRecords(join(base, 'store.json'));
+    return { packets: new ReceiptPackets(records, join(base, 'files')), records };
   }
 
-  private runSerialized<T>(actor: string, fn: (packets: ReceiptPackets) => T | Promise<T>): Promise<T> {
+  private runSerialized<T>(
+    actor: string,
+    fn: (packets: ReceiptPackets, records: ReturnType<typeof userPacketRecords>) => T | Promise<T>,
+  ): Promise<T> {
     const prev = this.queues.get(actor) ?? Promise.resolve();
-    const next = prev.catch(() => {}).then(() => fn(this.storeFor(actor)));
+    const next = prev
+      .catch(() => {})
+      .then(() => {
+        const { packets, records } = this.storeFor(actor);
+        return fn(packets, records);
+      });
     this.queues.set(actor, next);
     next
       .finally(() => {
@@ -550,8 +609,11 @@ export class ReceiptPacketService {
     return next;
   }
 
-  list(actor: string): Promise<PacketListItem[]> {
-    return this.runSerialized(actor, (packets) => packets.list());
+  /** Each case with what its row on the claims page says: code, total, papers still missing. */
+  list(actor: string): Promise<(PacketListItem & { claim: ClaimListItem })[]> {
+    return this.runSerialized(actor, (packets) =>
+      packets.list().map((item) => ({ ...item, claim: claimListItem(packets.get(item.id)) })),
+    );
   }
 
   create(actor: string): Promise<ReceiptPacket> {
@@ -562,8 +624,31 @@ export class ReceiptPacketService {
     return this.runSerialized(actor, (packets) => packets.get(id));
   }
 
-  save(actor: string, packet: ReceiptPacket): Promise<ReceiptPacket> {
-    return this.runSerialized(actor, (packets) => packets.save(packet));
+  /** The Harness checks and keeps the packet; the claim's answers are checked here and kept beside it. */
+  save(actor: string, packet: ClaimPacket): Promise<ClaimPacket> {
+    return this.runSerialized(actor, (packets, records) => {
+      const claim =
+        packet.claim === undefined ? undefined : parseClaim(packet.claim, packets.get(packet.id).documents);
+      const saved = packets.save(packet);
+      if (!claim) return saved;
+      const next: ClaimPacket = { ...saved, claim };
+      records.put('receipt-packet', next.id, next);
+      return next;
+    });
+  }
+
+  /** One of the packet's own files, to look at again or keep. */
+  source(actor: string, id: unknown, sourceId: unknown) {
+    return this.runSerialized(actor, async (packets) => {
+      const packet = packets.get(id);
+      const source = packet.documents.find((doc) => doc.id === sourceId);
+      if (!source) throw new GatewayError('PACKET_SOURCE_NOT_FOUND');
+      return {
+        bytes: await packets.sourceBytes(packet, source),
+        name: source.name,
+        mime: { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg' }[source.extension],
+      };
+    });
   }
 
   importDisbursement(actor: string, id: unknown, revision: unknown): Promise<ReceiptPacket> {

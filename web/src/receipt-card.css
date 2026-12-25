@@ -235,15 +235,6 @@
   font-size: var(--text-xs);
   text-align: center;
 }
-.receipt-handover {
-  margin: 0 0 var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--success-soft);
-  color: var(--success);
-  font-size: var(--text-sm);
-}
-
 /* The original: the whole picture on wide screens, a slim strip on phones once there is a result. */
 .receipt-source .receipt-zoom {
   display: block;

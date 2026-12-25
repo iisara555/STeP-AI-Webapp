@@ -1598,10 +1598,15 @@ test('each request is tagged with its kind of work, the tools its answer asked f
       () => t.ledger.totals(monthOf(NOW)),
       (v) => v.org.requests === 4,
     );
-    const lines = (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
+    // The totals count a request just before its line reaches the file.
+    const lines = await until(
+      async () =>
+        (await readFile(join(t.dir, 'ai-usage', `${monthOf(NOW)}.jsonl`), 'utf8'))
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
+      (v) => v.length === 4,
+    );
     assert.deepEqual(lines.map((l) => [l.feature, l.source, l.toolStep ?? false, l.tools ?? []]).sort(), [
       ['chat', 'desktop', false, ['web_search']],
       ['chat', 'web', true, ['web_search']],
