@@ -5139,6 +5139,10 @@ summary {
   font-weight: 600;
   border-bottom-color: var(--accent);
 }
+/* The web has no "attach for the AI only" in a case chat; evidence is added with its own button. */
+.receipt-packet-bridge .case-composer-tools > button.icon:first-child {
+  display: none;
+}
 .packet-toast {
   margin-bottom: var(--space-3);
 }

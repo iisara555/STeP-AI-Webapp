@@ -5,6 +5,11 @@ import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.t
 import type { Connection, Session } from '../../harness/desktop/src/types.ts';
 import type { Host } from './host.ts';
 
+type PickedFile = { name: string; bytes: Uint8Array };
+
+/** The page's own buttons that add evidence. Their tap opens the file picker (see `openPicker`). */
+const ADD_BUTTONS = new Set(['แนบหลักฐานในเครื่อง', 'เพิ่มเอกสาร']);
+
 type PacketEvent = { type: string; text?: string; sessionId?: string };
 
 export function ReceiptPacketBridge({
@@ -27,7 +32,8 @@ export function ReceiptPacketBridge({
   const [sessions, setSessions] = useState<Session[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: string } | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
-  const pickerResolve = useRef<((files: { name: string; bytes: Uint8Array }[] | null) => void) | null>(null);
+  const pickerResolve = useRef<((files: PickedFile[] | null) => void) | null>(null);
+  const picking = useRef<Promise<PickedFile[] | null> | null>(null);
   const listeners = useRef(new Set<(event: PacketEvent) => void>());
 
   const refreshSessions = useCallback(async () => {
@@ -59,11 +65,39 @@ export function ReceiptPacketBridge({
     }, 4500);
   }, []);
 
-  const pickFiles = () =>
-    new Promise<{ name: string; bytes: Uint8Array }[] | null>((resolve) => {
+  const settlePicker = useCallback((files: PickedFile[] | null) => {
+    const resolve = pickerResolve.current;
+    pickerResolve.current = null;
+    resolve?.(files);
+  }, []);
+
+  /**
+   * Opens the file picker inside the tap itself. The page saves the case before it asks for files, and iPhone
+   * ignores a picker opened after that wait: the page then waited for files that never came, with every control
+   * locked.
+   */
+  const openPicker = useCallback(() => {
+    settlePicker(null);
+    picking.current = new Promise((resolve) => {
       pickerResolve.current = resolve;
       filePicker.current?.click();
     });
+    return picking.current;
+  }, [settlePicker]);
+
+  useEffect(() => {
+    const input = filePicker.current;
+    // Closing the picker without a file ends the wait. A tap on the page also does: it can only happen once the
+    // picker is gone, and covers browsers that never say it was closed.
+    const closed = () => settlePicker(null);
+    input?.addEventListener('cancel', closed);
+    window.addEventListener('pointerdown', closed, true);
+    return () => {
+      input?.removeEventListener('cancel', closed);
+      window.removeEventListener('pointerdown', closed, true);
+      closed();
+    };
+  }, [settlePicker]);
 
   const call = useCallback(
     async (method: string, input: any = {}) => {
@@ -72,7 +106,9 @@ export function ReceiptPacketBridge({
           if (Array.isArray(input?.files)) {
             return host.call('receiptPacketAdd', input);
           }
-          const picked = await pickFiles();
+          const waiting = picking.current ?? openPicker();
+          const picked = await waiting;
+          if (picking.current === waiting) picking.current = null;
           if (!picked?.length) return null;
           return host.call('receiptPacketAdd', {
             id: input.id,
@@ -106,7 +142,7 @@ export function ReceiptPacketBridge({
           return host.call(method, input);
       }
     },
-    [host, reviewedDocumentId, onError],
+    [host, reviewedDocumentId, onError, openPicker],
   );
 
   const onEvent = useCallback((callback: (event: PacketEvent) => void) => {
@@ -161,7 +197,14 @@ export function ReceiptPacketBridge({
   };
 
   return (
-    <div className="receipt-packet-bridge">
+    <div
+      className="receipt-packet-bridge"
+      onClickCapture={(event) => {
+        const button = (event.target as Element).closest('button');
+        if (button && !button.disabled && ADD_BUTTONS.has(button.textContent?.trim() ?? ''))
+          void openPicker();
+      }}
+    >
       {toast && (
         <div
           className={`packet-toast ${toast.tone === 'error' ? 'error-note' : 'success-notice'}`}
@@ -178,18 +221,19 @@ export function ReceiptPacketBridge({
         accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
         aria-label="เลือกไฟล์เพิ่มในชุดเอกสาร"
         onChange={(event) => {
-          const resolve = pickerResolve.current;
-          pickerResolve.current = null;
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
-          if (!resolve) return;
-          if (!files.length) return resolve(null);
+          if (!files.length) return settlePicker(null);
+          if (!pickerResolve.current) return notify('ยังไม่ได้เพิ่มไฟล์ กดแนบอีกครั้ง', 'error');
           void Promise.all(
             files.map(async (file) => ({
               name: file.name,
               bytes: new Uint8Array(await file.arrayBuffer()),
             })),
-          ).then(resolve, () => resolve(null));
+          ).then(settlePicker, () => {
+            settlePicker(null);
+            notify('เปิดไฟล์นี้ไม่ได้ ลองเลือกใหม่', 'error');
+          });
         }}
       />
       <ReceiptPacketApp
