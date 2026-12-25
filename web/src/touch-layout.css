@@ -46,7 +46,7 @@
     height: auto;
     padding-top: max(var(--space-3), env(safe-area-inset-top));
     padding-left: max(var(--space-3), env(safe-area-inset-left));
-    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+    padding-bottom: 0;
     overflow-y: auto;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
@@ -63,6 +63,19 @@
     flex: 1 0 auto;
     min-height: 0;
     overflow: visible;
+  }
+  /*
+   * The drawer scrolls as one, but the profile and its settings gear stay pinned to its foot, as on a wide screen.
+   * The drawer's bottom padding moves onto the row, which also reaches over the side padding, so tasks scrolling under it never show beside or below it.
+   */
+  .sidebar .profile {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-inline: calc(-1 * max(var(--space-3), env(safe-area-inset-left))) calc(-1 * var(--space-4));
+    padding: var(--space-4) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom))
+      max(var(--space-3), env(safe-area-inset-left));
+    background: inherit;
   }
   .artifact-pane {
     top: calc(env(safe-area-inset-top) + 52px);
