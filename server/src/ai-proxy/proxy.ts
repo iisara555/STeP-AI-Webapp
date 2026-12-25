@@ -445,6 +445,50 @@ export function createAiProxy(options: AiProxyOptions) {
       : undefined;
   }
 
+  /**
+   * What answers this person now, for the AI's own answer to "ตอนนี้ใช้โมเดลอะไร": the model the routing picks for a
+   * text request to `askedId` (the administrator's Workspace or document model included), what reads a picture, the
+   * stand-in tried when its providers are down, the thinking levels it takes, and this person's own month so far. The
+   * real model name comes from the OpenRouter catalog when it loads; otherwise its OpenRouter id stands in.
+   */
+  async function statusOf(config: AiGatewayConfig, who: Who, askedId: string | null) {
+    const asked = config.models.find((m) => m.id === askedId && openTo(m, who.email)) ?? defaultModel(config);
+    const key = await keyOf().catch(() => undefined);
+    const routing = await readRouting();
+    const text = await textModel(config, asked, who, key).catch(() => asked);
+    let pictures: AiModel | undefined;
+    if (routing.visionModel) {
+      const picked = await resolveRoutingModel(config, routing.visionModel, key).catch(() => undefined);
+      if (picked && openTo(picked, who.email)) pictures = picked;
+    }
+    pictures ??= readerFor(config, asked);
+    const fallback = config.models.find((m) => m.id === text.fallback && openTo(m, who.email));
+    const live = await openRouterCatalog(key).catch(() => null);
+    const named = (m: AiModel) => ({
+      name: m.endpoint ? m.upstream : (live?.get(m.upstream)?.label ?? m.upstream),
+      upstream: m.upstream,
+      ...(m.endpoint ? { ownServer: true } : {}),
+    });
+    const levels = text.endpoint ? undefined : reasoningOf.get(text.upstream);
+    return {
+      model: {
+        id: asked.id,
+        label: asked.label,
+        ...named(text),
+        maxOutputTokens: text.maxOutputTokens,
+        ...((text.contextWindow ?? asked.contextWindow)
+          ? { contextWindow: text.contextWindow ?? asked.contextWindow }
+          : {}),
+      },
+      pictures: pictures && pictures.upstream !== text.upstream ? named(pictures) : null,
+      fallback: fallback ? named(fallback) : null,
+      thinking: levels?.efforts.length
+        ? { levels: levels.efforts, ...(levels.default ? { default: levels.default } : {}) }
+        : null,
+      usage: await usageOf(config, who),
+    };
+  }
+
   async function cloudSettings(config: AiGatewayConfig) {
     const [management, runtimeKey] = await Promise.all([
       options.managementKey?.().catch(() => undefined),
@@ -1413,6 +1457,8 @@ export function createAiProxy(options: AiProxyOptions) {
       if (req.method === 'POST' && path === '/v1/audio/speech') return await speech(req, res, who);
       if (req.method === 'GET' && path === '/v1/usage')
         return send(res, 200, await usageOf(await settings(), who));
+      if (req.method === 'GET' && path === '/v1/status')
+        return send(res, 200, await statusOf(await settings(), who, url.searchParams.get('model')));
       if (req.method === 'POST' && path === '/v1/admin/openrouter/free-trial')
         return await freeTrial(req, res, who);
       if (path === '/v1/admin/openrouter' && (req.method === 'GET' || req.method === 'PUT')) {

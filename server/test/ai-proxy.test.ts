@@ -2014,3 +2014,92 @@ test('speech with no Zero Data Retention provider says so; a JSON answer is not 
     }
   }
 });
+
+test('a person sees what answers them now: real model name, picture reader, stand-in, levels and own month', async () => {
+  const settings = {
+    ...SETTINGS,
+    models: [
+      { ...SETTINGS.models[0] },
+      { ...SETTINGS.models[1], fallback: 'step-long', vision: false },
+      {
+        id: 'step-read',
+        label: 'อ่านรูป',
+        upstream: 'google/gemini-3.5-flash',
+        price: { input: 0.3, output: 2.5 },
+        vision: true,
+      },
+    ],
+    routes: { images: 'step-read' },
+  };
+  const catalog = (id: string, name: string, reasoning?: unknown) => ({
+    id,
+    name,
+    pricing: { prompt: '0.0000001', completion: '0.0000005' },
+    architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
+    ...(reasoning ? { reasoning } : {}),
+  });
+  const t = await setup(
+    (seen, res) => {
+      if (seen.path === '/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(
+          JSON.stringify({
+            data: [
+              catalog('anthropic/claude-haiku-5.5', 'Anthropic: Claude Haiku 5.5', {
+                supported_efforts: ['low', 'medium', 'high'],
+                default_effort: 'medium',
+              }),
+              catalog('anthropic/claude-sonnet-5.5', 'Anthropic: Claude Sonnet 5.5'),
+              catalog('google/gemini-3.5-flash', 'Google: Gemini 3.5 Flash'),
+              catalog('deepseek/deepseek-v4.1-flash', 'DeepSeek: DeepSeek V4.1 Flash'),
+            ],
+          }),
+        );
+      }
+      return streamReply()(seen, res);
+    },
+    { settings, internalSecret: 'synthetic-cloud-runtime-token-secret' },
+  );
+  try {
+    const mine = (await (await t.call('/v1/status?model=step-chat', 'staff')).json()) as any;
+    assert.deepEqual(mine.model, {
+      id: 'step-chat',
+      label: 'งานทั่วไป',
+      name: 'Anthropic: Claude Haiku 5.5',
+      upstream: 'anthropic/claude-haiku-5.5',
+      maxOutputTokens: 8192,
+      contextWindow: 128_000,
+    });
+    assert.deepEqual(mine.pictures, {
+      name: 'Google: Gemini 3.5 Flash',
+      upstream: 'google/gemini-3.5-flash',
+    });
+    assert.deepEqual(mine.fallback, {
+      name: 'Anthropic: Claude Sonnet 5.5',
+      upstream: 'anthropic/claude-sonnet-5.5',
+    });
+    assert.deepEqual(mine.thinking, { levels: ['low', 'medium', 'high'], default: 'medium' });
+    assert.equal(mine.usage.capUsd, 5);
+    assert.equal(mine.usage.month, '2026-11');
+
+    // The document model answers for itself; an unknown name falls back to the organization's default.
+    const long = (await (await t.call('/v1/status?model=step-long', 'staff')).json()) as any;
+    assert.equal(long.model.name, 'Anthropic: Claude Sonnet 5.5');
+    assert.equal(long.fallback, null);
+    const unknown = (await (await t.call('/v1/status?model=nope', 'staff')).json()) as any;
+    assert.equal(unknown.model.id, 'step-chat');
+
+    // An administrator's Workspace model (a catalog pick) is what a Workspace person is told answers them.
+    await writeFile(
+      join(t.dir, 'ai-routing.json'),
+      JSON.stringify({ chatModel: 'deepseek/deepseek-v4.1-flash', documentModel: null, visionModel: null }),
+    );
+    const cloud = t.internal!.sign(STAFF);
+    const routed = (await (await t.call('/v1/status?model=step-chat', cloud)).json()) as any;
+    assert.equal(routed.model.name, 'DeepSeek: DeepSeek V4.1 Flash');
+    assert.equal(routed.model.id, 'step-chat');
+    assert.equal((await t.call('/v1/status', undefined)).status, 401);
+  } finally {
+    await t.close();
+  }
+});

@@ -24,3 +24,6 @@ export function effortFetch(inner: typeof fetch = fetch): typeof fetch {
     return inner(input, { ...init, body: JSON.stringify({ ...body, reasoning: { effort } }) });
   };
 }
+
+/** The level the employee picked for the run in progress; undefined = the engine picks one (or none) itself. */
+export const currentEffort = (): RunEffort | undefined => chosen.getStore();
