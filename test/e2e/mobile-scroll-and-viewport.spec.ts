@@ -136,4 +136,34 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
       await page.screenshot({ path: `${CAPTURE_DIR}/mobile-home-recovered.png` });
     }
   });
+
+  test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Phone rotation');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?demo=1');
+    const box = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(box).toBeVisible({ timeout: 20_000 });
+    const sizes = () =>
+      page.evaluate(() => {
+        const root = getComputedStyle(document.documentElement) as CSSStyleDeclaration & {
+          webkitTextSizeAdjust?: string;
+        };
+        const composer = document.querySelector('.composer');
+        return {
+          adjust: root.webkitTextSizeAdjust || root.getPropertyValue('-webkit-text-size-adjust'),
+          composerAdjust: composer
+            ? getComputedStyle(composer).getPropertyValue('-webkit-text-size-adjust')
+            : 'missing',
+          body: getComputedStyle(document.body).fontSize,
+          box: getComputedStyle(document.querySelector('.composer textarea')!).fontSize,
+        };
+      });
+    const upright = await sizes();
+    // iPhone's own text enlarging is off everywhere, fixed bars included (WebKit bug 219824).
+    expect(upright.adjust).toBe('100%');
+    expect(upright.composerAdjust).toBe('100%');
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await sizes()).toEqual(upright);
+  });
 });
