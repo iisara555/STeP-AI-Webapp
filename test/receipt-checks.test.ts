@@ -2,7 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ReceiptResult } from '../packages/harness-core/src/contracts.ts';
 import { RECEIPT_BUYER } from '../packages/harness-core/src/index.ts';
-import { RECEIPT_ROWS, receiptFacts, receiptRowOf, receiptRows } from '../web/src/receipt-checks.ts';
+import {
+  billNeedsPayeeProof,
+  RECEIPT_ROWS,
+  receiptFacts,
+  receiptRowOf,
+  receiptRows,
+} from '../web/src/receipt-checks.ts';
 
 type Checks = ReceiptResult['checks'];
 const reading = (checks: Checks, more: Partial<ReceiptResult> = {}): ReceiptResult => ({
@@ -163,4 +169,20 @@ test('a cash bill needs no tax numbers but still needs the buyer name and the si
   );
   const incomplete = bill(absent('ชื่อผู้ซื้อ'), 'absent');
   assert.deepEqual([incomplete.buyer, incomplete.signature], ['wrong', 'wrong']);
+});
+
+test('a plain receipt must carry the seller tax number and its own number, in VAT or not', () => {
+  const buyer = found('ชื่อผู้ซื้อ', RECEIPT_BUYER.name);
+  const good = [...shop(found('เลขภาษีผู้ขาย', '0000000000000')), found('เลขที่เอกสาร', 'R-1'), buyer];
+  assert.deepEqual(new Set(Object.values(stateOf(reading(good)))), new Set(['ok']));
+  const bare = stateOf(reading([...shop(absent('เลขภาษีผู้ขาย')), absent('เลขที่เอกสาร'), buyer]));
+  assert.deepEqual([bare.type, bare.seller], ['wrong', 'wrong']);
+});
+
+test('only a cash bill without the seller tax number suggests more proof of the payee', () => {
+  const missing = shop(absent('เลขภาษีผู้ขาย'));
+  assert.equal(billNeedsPayeeProof(reading(missing, { document_type: 'cash_bill' })), true);
+  assert.equal(billNeedsPayeeProof(reading(missing)), false);
+  const numbered = shop(found('เลขภาษีผู้ขาย', '0000000000000'));
+  assert.equal(billNeedsPayeeProof(reading(numbered, { document_type: 'cash_bill' })), false);
 });

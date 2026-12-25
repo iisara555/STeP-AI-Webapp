@@ -60,15 +60,16 @@ function buyerMatches(field: string, value: string) {
 
 /**
  * Fields this kind of receipt may leave out. A till slip (abbreviated tax invoice) names no buyer, and a cash bill
- * or plain receipt from a shop outside VAT has no tax numbers; AFP takes both as proof of payment
- * (harness/docs/knowledge/afp-category-a.md, A1). Something printed but wrong is still flagged.
+ * often has no tax number or running number; AFP takes both as proof of payment for food
+ * (harness/docs/knowledge/afp-category-a.md, A1). A receipt must carry the seller's tax number and its own number
+ * whether or not the shop is in VAT (Revenue Code section 105 bis). Something printed but wrong is still flagged.
  */
 function mayBeLeftOut(type: ReceiptResult['document_type'], field: string) {
   if (type === 'full_tax_invoice' || type === 'unknown') return false;
   const row = receiptRowOf(field);
   if (/ภาษีมูลค่าเพิ่ม|vat/i.test(field)) return true;
   if (row === 'buyer') return type === 'abbreviated_tax_invoice' || !/ชื่อ|name/i.test(field);
-  return type !== 'abbreviated_tax_invoice' && /เลข.*ภาษี|tax id|เลขที่(?:เอกสาร|ใบ)/i.test(field);
+  return type === 'cash_bill' && /เลข.*ภาษี|tax id|เลขที่(?:เอกสาร|ใบ)/i.test(field);
 }
 
 function checkState(
@@ -141,6 +142,13 @@ export function receiptRows(result: ReceiptResult, original?: ReceiptResult, com
     return { id, state, text: text || 'ยังไม่มีข้อมูล', checks };
   });
 }
+
+/** A cash bill that does not say who was paid by number: Finance may want more proof of the payee. */
+export const billNeedsPayeeProof = (result: ReceiptResult) =>
+  result.document_type === 'cash_bill' &&
+  !result.checks.some(
+    (c) => receiptRowOf(c.field) === 'seller' && /เลข.*ภาษี|tax id/i.test(c.field) && filled(c),
+  );
 
 /** What the heading, the Finance question and the claim packet need, by meaning rather than by exact field name. */
 export function receiptFacts(result: ReceiptResult) {

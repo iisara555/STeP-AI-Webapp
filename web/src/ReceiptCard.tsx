@@ -8,6 +8,7 @@ import {
   RECEIPT_ROWS,
   RECEIPT_SIGNATURES,
   RECEIPT_TYPES,
+  billNeedsPayeeProof,
   receiptFacts,
   receiptRows,
   type ReceiptRowId,
@@ -242,6 +243,9 @@ export function ReceiptCard({
           )}
           {result.document_type === 'abbreviated_tax_invoice' && (
             <p>กระดาษความร้อนจางได้ ถ่ายสำเนาแนบทุกครั้ง</p>
+          )}
+          {billNeedsPayeeProof(result) && (
+            <p>บิลไม่มีเลขภาษีร้าน ถามการเงินว่าต้องแนบใบสำคัญรับเงิน (FM-AF-014) เพิ่มไหม</p>
           )}
           {result.warnings.map((warning, i) => (
             <p key={i}>{warning}</p>
