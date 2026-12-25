@@ -1440,6 +1440,71 @@ summary {
   overflow-wrap: anywhere;
 }
 /* Shown as a popup once per announcement when the web opens. */
+/* "มีอะไรใหม่": a small STeP-yellow dot on the ✨ button (and on a phone's ⋯ menu) until the newest note is opened. */
+.whats-new-button,
+.titlebar-app {
+  position: relative;
+}
+.unseen-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 55%, transparent),
+    0 0 0 2px var(--titlebar-surface);
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .unseen-dot {
+    top: 9px;
+    right: 9px;
+  }
+}
+.whats-new .whats-new-note + .whats-new-note,
+.whats-new .whats-new-older {
+  margin-top: var(--space-4);
+}
+.whats-new h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.whats-new ul {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1-5);
+}
+.whats-new li {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.whats-new-older {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.whats-new-older summary {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+.whats-new-older[open] summary {
+  margin-bottom: var(--space-2);
+}
+@media (pointer: coarse) {
+  /* A 44px touch target with its words in the middle, not on top of empty room. */
+  .whats-new-older summary {
+    line-height: 28px;
+    padding-block: var(--space-2);
+  }
+}
 .announcement-popup {
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);

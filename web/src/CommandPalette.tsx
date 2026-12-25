@@ -106,6 +106,7 @@ export function CommandPalette({
   onTheme,
   onSearchAll,
   onTour,
+  onWhatsNew,
   onPage,
   onSkill,
   onSession,
@@ -123,6 +124,7 @@ export function CommandPalette({
   onSearchAll: (query: string) => void;
   /** Replays the first-time tour, where this app keeps one (Desktop: "ดูทัวร์แนะนำอีกครั้ง"). */
   onTour?: () => void;
+  onWhatsNew?: () => void;
   onPage: (page: string) => void;
   onSkill: (skill: Skill) => void;
   onSession: (session: Conversation) => void;
@@ -231,6 +233,17 @@ export function CommandPalette({
             },
           ]
         : []),
+      ...(onWhatsNew
+        ? [
+            {
+              id: 'whats-new',
+              category: 'commands' as const,
+              group: 'คำสั่ง',
+              label: 'มีอะไรใหม่',
+              run: onWhatsNew,
+            },
+          ]
+        : []),
       ...(
         [
           ['system', 'ธีมตามระบบ'],
@@ -255,7 +268,7 @@ export function CommandPalette({
       ...recent.slice(5, 50).map(task('งาน')),
     ];
     return localList;
-  }, [sessions, visibleSkills, onNew, onPage, onTour, onTheme, onSkill, onSession]);
+  }, [sessions, visibleSkills, onNew, onPage, onTour, onWhatsNew, onTheme, onSkill, onSession]);
 
   const remoteItems = useMemo(() => {
     if (!remote) return [] as Item[];

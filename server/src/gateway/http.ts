@@ -48,7 +48,13 @@ import { NOTE_BYTES, NOTE_CHARS, noteMode, noteBody } from '../../../packages/ha
 import { extractLearningCandidate, LEARNING_KINDS, LearningStore } from './learning.ts';
 import { chosenTeams, runPreferences, type ChosenTeam, type ProfileStore } from './profiles.ts';
 import { DEFAULT_PUSH_PREFERENCES, type PushService } from './push.ts';
-import { DismissAnnouncement, SeenSetup, SeenTour, type OnboardingStore } from './onboarding.ts';
+import {
+  DismissAnnouncement,
+  SeenSetup,
+  SeenTour,
+  SeenWhatsNew,
+  type OnboardingStore,
+} from './onboarding.ts';
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import { OrgCalendarInput, type OrgCalendar } from './org-calendar.ts';
 import type { SkillLibrary } from './skills.ts';
@@ -3067,6 +3073,20 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ req, who }) => {
         if (!onboarding) throw new GatewayError('NOT_FOUND');
         return onboarding.seeSetup(who.userId, parseBody(SeenSetup, await readJson(req)).setup);
+      },
+    ],
+    // whatsNew: null tells the web this server keeps no record, so the web keeps it in the browser instead.
+    [
+      'GET',
+      /^\/api\/onboarding\/whats-new$/,
+      async ({ who }) => (onboarding ? await onboarding.whatsNewState(who.userId) : { whatsNew: null }),
+    ],
+    [
+      'PUT',
+      /^\/api\/onboarding\/whats-new$/,
+      async ({ req, who }) => {
+        if (!onboarding) throw new GatewayError('NOT_FOUND');
+        return onboarding.seeWhatsNew(who.userId, parseBody(SeenWhatsNew, await readJson(req)).whatsNew);
       },
     ],
     // announcement: null when there is none today or this person closed it.

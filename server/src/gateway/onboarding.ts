@@ -10,6 +10,8 @@ const Stored = z.object({
   setup: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
   /** The staff announcement the person closed, and when. Only the newest one is kept. */
   announcement: z.object({ id: z.string(), at: z.string() }).optional(),
+  /** The newest "มีอะไรใหม่" note the person opened, and when (web/src/whats-new.ts numbers them). */
+  whatsNew: z.object({ version: z.number().int().min(1), at: z.string() }).optional(),
 });
 type Stored = z.infer<typeof Stored>;
 
@@ -20,7 +22,11 @@ export const DismissAnnouncement = z.object({ id: z.string().regex(/^[a-f0-9]{32
 /** Body of PUT /api/onboarding/setup: the setup wizard version the person has finished or skipped. */
 export const SeenSetup = z.object({ setup: z.number().int().min(1).max(1000) }).strict();
 
+/** Body of PUT /api/onboarding/whats-new: the newest "มีอะไรใหม่" note the person has now seen. */
+export const SeenWhatsNew = z.object({ whatsNew: z.number().int().min(1).max(100_000) }).strict();
+
 export type OnboardingState = { tour: number };
+export type WhatsNewState = { whatsNew: number };
 export type SetupState = { setup: number };
 
 export class OnboardingStore {
@@ -64,6 +70,20 @@ export class OnboardingStore {
         stored.setup = { version, at: new Date(this.now()).toISOString() };
     });
     return this.setupState(userId);
+  }
+
+  /** 0 means the person has never opened "มีอะไรใหม่". */
+  async whatsNewState(userId: string): Promise<WhatsNewState> {
+    return { whatsNew: (await this.file.read(userId)).whatsNew?.version ?? 0 };
+  }
+
+  /** Records the newest note the person has seen; an older number never replaces a newer one. */
+  async seeWhatsNew(userId: string, version: number): Promise<WhatsNewState> {
+    await this.file.change(userId, (stored) => {
+      if ((stored.whatsNew?.version ?? 0) < version)
+        stored.whatsNew = { version, at: new Date(this.now()).toISOString() };
+    });
+    return this.whatsNewState(userId);
   }
 
   /** The id of the announcement the person closed last, if any. */
