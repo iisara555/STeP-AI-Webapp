@@ -132,6 +132,10 @@
 .todo .receipt-mark {
   border: 1.5px dashed var(--line-strong, var(--line));
 }
+.none .receipt-mark {
+  color: var(--muted);
+  background: var(--selected);
+}
 .ok .receipt-mark {
   color: var(--success);
   background: var(--success-soft);

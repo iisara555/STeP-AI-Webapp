@@ -107,3 +107,60 @@ test('facts come from the right side of the receipt', () => {
     total: '107.00',
   });
 });
+
+const absent = (field: string): Checks[number] => ({ field, value: null, status: 'missing', evidence: null });
+const stateOf = (result: ReceiptResult) =>
+  Object.fromEntries(receiptRows(result).map((row) => [row.id, row.state]));
+const shop = (sellerTaxId: Checks[number]) => [
+  found('ชื่อผู้ขาย', 'ร้านตัวอย่าง'),
+  found('ที่อยู่ผู้ขาย', 'เชียงใหม่'),
+  sellerTaxId,
+  found('วันที่', '1/12/2569'),
+  found('รายการสินค้า/บริการ', 'น้ำดื่ม'),
+  found('ยอดรวม', '70.00'),
+  absent('ภาษีมูลค่าเพิ่ม'),
+  absent('ที่อยู่ผู้ซื้อ'),
+  absent('เลขภาษีผู้ซื้อ'),
+];
+
+test('a convenience-store slip is not marked wrong for the buyer and signature it never carries', () => {
+  const slip = (buyer: Checks[number], more: Partial<ReceiptResult> = {}) =>
+    reading([...shop(found('เลขภาษีผู้ขาย', '0000000000000')), buyer], {
+      document_type: 'abbreviated_tax_invoice',
+      signature: 'absent',
+      ...more,
+    });
+  const plain = slip(absent('ชื่อผู้ซื้อ'));
+  assert.deepEqual(stateOf(plain), {
+    type: 'ok',
+    buyer: 'none',
+    seller: 'ok',
+    date: 'ok',
+    items: 'ok',
+    signature: 'none',
+  });
+  // Its seller tax number is still needed, and a buyer that is printed must be the right one.
+  const noTaxId = reading(shop(absent('เลขภาษีผู้ขาย')), { document_type: 'abbreviated_tax_invoice' });
+  assert.equal(stateOf(noTaxId).seller, 'wrong');
+  const other = slip({ field: 'ชื่อผู้ซื้อ', value: 'คนอื่น', status: 'mismatch', evidence: null });
+  assert.equal(stateOf(other).buyer, 'wrong');
+  // Saying it is a full tax invoice brings every requirement back.
+  const full = stateOf({ ...plain, document_type: 'full_tax_invoice' });
+  assert.deepEqual([full.buyer, full.items, full.signature], ['wrong', 'wrong', 'wrong']);
+});
+
+test('a cash bill needs no tax numbers but still needs the buyer name and the signature', () => {
+  const bill = (buyer: Checks[number], signature: ReceiptResult['signature']) =>
+    stateOf(
+      reading([...shop(absent('เลขภาษีผู้ขาย')), absent('เลขที่เอกสาร'), buyer], {
+        document_type: 'cash_bill',
+        signature,
+      }),
+    );
+  assert.deepEqual(
+    new Set(Object.values(bill(found('ชื่อผู้ซื้อ', RECEIPT_BUYER.name), 'present'))),
+    new Set(['ok']),
+  );
+  const incomplete = bill(absent('ชื่อผู้ซื้อ'), 'absent');
+  assert.deepEqual([incomplete.buyer, incomplete.signature], ['wrong', 'wrong']);
+});

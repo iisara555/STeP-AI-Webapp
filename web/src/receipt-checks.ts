@@ -5,7 +5,8 @@ import { RECEIPT_BUYER } from '../../packages/harness-core/src/index.ts';
 // more free-form fields; this sorts them into the rows. Nothing here decides whether a receipt can be claimed.
 
 export type ReceiptRowId = 'type' | 'buyer' | 'seller' | 'date' | 'items' | 'signature';
-export type ReceiptRowState = 'ok' | 'look' | 'wrong';
+/** `none`: this kind of receipt does not carry it, so its absence is neither a pass nor something to fix. */
+export type ReceiptRowState = 'ok' | 'look' | 'wrong' | 'none';
 export type ReceiptRow = {
   id: ReceiptRowId;
   state: ReceiptRowState;
@@ -57,8 +58,27 @@ function buyerMatches(field: string, value: string) {
   return value.includes('อุทยานวิทยาศาสตร์') && /เชียงใหม่|มช/.test(value);
 }
 
-function checkState(check: Check, before: Check | undefined, compared: boolean): ReceiptRowState {
+/**
+ * Fields this kind of receipt may leave out. A till slip (abbreviated tax invoice) names no buyer, and a cash bill
+ * or plain receipt from a shop outside VAT has no tax numbers; AFP takes both as proof of payment
+ * (harness/docs/knowledge/afp-category-a.md, A1). Something printed but wrong is still flagged.
+ */
+function mayBeLeftOut(type: ReceiptResult['document_type'], field: string) {
+  if (type === 'full_tax_invoice' || type === 'unknown') return false;
+  const row = receiptRowOf(field);
+  if (/ภาษีมูลค่าเพิ่ม|vat/i.test(field)) return true;
+  if (row === 'buyer') return type === 'abbreviated_tax_invoice' || !/ชื่อ|name/i.test(field);
+  return type !== 'abbreviated_tax_invoice' && /เลข.*ภาษี|tax id|เลขที่(?:เอกสาร|ใบ)/i.test(field);
+}
+
+function checkState(
+  type: ReceiptResult['document_type'],
+  check: Check,
+  before: Check | undefined,
+  compared: boolean,
+): ReceiptRowState {
   const value = filled(check);
+  if (!value && check.status !== 'mismatch' && mayBeLeftOut(type, check.field)) return 'ok';
   // A person's correction settles a flag, except a buyer that still is not STeP.
   if (value && before && before.field === check.field && filled(before) !== value)
     return receiptRowOf(check.field) === 'buyer' && !buyerMatches(check.field, value) ? 'wrong' : 'ok';
@@ -74,6 +94,7 @@ const problem = (check: Check) =>
       ? `${check.field}อ่านไม่ชัด`
       : `ไม่พบ${check.field}`;
 
+const checkIsBlank = (check: Check) => !filled(check) && check.status !== 'mismatch';
 const isName = (check: Check) => /ชื่อ|name|^(ผู้ซื้อ|ผู้ขาย|ร้านค้า)$/i.test(check.field);
 
 /**
@@ -81,8 +102,13 @@ const isName = (check: Check) => /ชื่อ|name|^(ผู้ซื้อ|ผ�
  * `compared` is true once the person has compared the receipt with its original and saved.
  */
 export function receiptRows(result: ReceiptResult, original?: ReceiptResult, compared = false): ReceiptRow[] {
+  const slip = result.document_type === 'abbreviated_tax_invoice';
   return RECEIPT_ROWS.map(({ id }) => {
     const checks = result.checks.flatMap((check, i) => (receiptRowOf(check.field) === id ? [i] : []));
+    if (slip && id === 'signature' && result.signature !== 'present')
+      return { id, checks, state: 'none', text: 'ใบอย่างย่อไม่มีช่องลายเซ็น' };
+    if (slip && id === 'buyer' && checks.every((i) => checkIsBlank(result.checks[i])))
+      return { id, checks, state: 'none', text: 'ใบอย่างย่อไม่มีชื่อผู้ซื้อ' };
     if (id === 'signature')
       return {
         id,
@@ -91,7 +117,9 @@ export function receiptRows(result: ReceiptResult, original?: ReceiptResult, com
         text: RECEIPT_SIGNATURES[result.signature],
       };
 
-    const states = checks.map((i) => checkState(result.checks[i], original?.checks[i], compared));
+    const states = checks.map((i) =>
+      checkState(result.document_type, result.checks[i], original?.checks[i], compared),
+    );
     const flagged = checks.filter((_, n) => states[n] !== 'ok').map((i) => result.checks[i]);
     const known = checks.map((i) => result.checks[i]).filter(filled);
     const main =

@@ -46,7 +46,7 @@ export function ReceiptCard({
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const rows = result ? receiptRows(result, original, saved) : null;
   const facts = result ? receiptFacts(result) : null;
-  const flagged = rows?.filter((row) => row.state !== 'ok') || [];
+  const flagged = rows?.filter((row) => row.state === 'look' || row.state === 'wrong') || [];
   const labelOf = (id: ReceiptRowId) => RECEIPT_ROWS.find((row) => row.id === id)!.label;
 
   const ask = () => {
@@ -198,8 +198,10 @@ export function ReceiptCard({
                   <Check size={14} />
                 ) : state === 'wrong' ? (
                   <X size={14} />
+                ) : state === 'look' ? (
+                  '!'
                 ) : (
-                  state === 'look' && '!'
+                  state === 'none' && '–'
                 )}
               </span>
               <span className="receipt-row-text">
@@ -237,6 +239,9 @@ export function ReceiptCard({
                 <li key={i}>{step}</li>
               ))}
             </ol>
+          )}
+          {result.document_type === 'abbreviated_tax_invoice' && (
+            <p>กระดาษความร้อนจางได้ ถ่ายสำเนาแนบทุกครั้ง</p>
           )}
           {result.warnings.map((warning, i) => (
             <p key={i}>{warning}</p>
