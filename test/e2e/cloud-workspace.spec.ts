@@ -2014,6 +2014,44 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   await packets.locator('.case-list-head').getByRole('button', { name: 'เรื่องใหม่' }).click();
   await expect(packets.locator('.case-list li')).toHaveCount(1, { timeout: 10000 });
 
+  // The attach button opens the picker in the tap itself, not after the case is saved (iPhone ignores a late
+  // picker), and closing the picker without a file gives the page back.
+  let releaseSave = () => {};
+  const held = new Promise<void>((resolve) => (releaseSave = resolve));
+  await page.route('**/api/receipt-packets/*', async (route) => {
+    if (route.request().method() === 'PUT') await held;
+    await route.continue();
+  });
+  await packets.getByLabel('ชื่อเรื่องเบิก').fill('ค่าอาหารประชุม (ตัวอย่างสังเคราะห์)');
+  const attach = packets.getByRole('button', { name: 'แนบหลักฐานในเครื่อง' });
+  const composer = packets.getByLabel('พิมพ์ในแชตเรื่องนี้');
+  await expect(packets.getByRole('button', { name: 'แนบไฟล์ให้ AI อ่าน' })).toBeHidden();
+  const [cancelled] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }),
+    attach.click(),
+  ]);
+  releaseSave();
+  await expect(composer).toBeDisabled();
+  await cancelled.element().dispatchEvent('cancel');
+  await expect(composer).toBeEnabled({ timeout: 10000 });
+  await page.unroute('**/api/receipt-packets/*');
+  // A browser that never says the picker was closed: the next tap on the page ends the wait.
+  await Promise.all([page.waitForEvent('filechooser'), attach.click()]);
+  await expect(composer).toBeDisabled();
+  await packets.locator('.case-head').click({ position: { x: 2, y: 2 } });
+  await expect(composer).toBeEnabled({ timeout: 10000 });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), attach.click()]);
+  await chooser.setFiles({
+    name: 'ใบเสร็จตัวอย่าง.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  });
+  await expect(composer).toBeEnabled({ timeout: 15000 });
+  await expect(packets.locator('.case-reading')).toContainText('ใบเสร็จตัวอย่าง.png', { timeout: 15000 });
+
   expect(pageErrors).toEqual([]);
 });
 
