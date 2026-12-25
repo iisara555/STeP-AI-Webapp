@@ -24,10 +24,9 @@ import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
 import { ApiError, saveBlob } from './host.ts';
 import { cloudMode } from './gateway.ts';
 import { pdfPreview } from './pdf-preview.ts';
+import type { CheckedReceipt } from './ClaimCases.tsx';
 import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.ts';
-const ReceiptPacketBridge = lazy(() =>
-  import('./ReceiptPacketBridge.tsx').then((m) => ({ default: m.ReceiptPacketBridge })),
-);
+const ClaimCases = lazy(() => import('./ClaimCases.tsx').then((m) => ({ default: m.ClaimCases })));
 
 /**
  * Picture types the camera may hand over. Listing them (not image/*) makes iOS Safari convert a HEIC photo to JPEG,
@@ -114,8 +113,8 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     [sourceToken, setSourceToken] = useState(''),
     [viewing, setViewing] = useState(false),
     [enlarged, setEnlarged] = useState(false),
-    // Set by the button that takes a saved receipt to the claim packets; says what to press there.
-    [handedOver, setHandedOver] = useState('');
+    // The saved receipt on its way into a claim; the claims tab asks which one, or starts a new one.
+    [handedOver, setHandedOver] = useState<CheckedReceipt | null>(null);
   const cloud = cloudMode();
   const touch = useMemo(isTouch, []);
   const fileInput = useRef<HTMLInputElement>(null),
@@ -609,12 +608,17 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             className="primary"
             disabled={!reviewedForPacket}
             onClick={() => {
-              setHandedOver(receiptFacts(result).merchant || current.name);
+              if (!reviewedForPacket) return;
+              setHandedOver({
+                review: reviewedForPacket,
+                documentId: document.object_path || document.id,
+                name: receiptFacts(result).merchant || current.name,
+              });
               setPacketOpened(true);
               setReceiptMode('packet');
             }}
           >
-            เพิ่มเข้าชุดเอกสารเบิกจ่าย
+            ทำเรื่องเบิกต่อ
           </button>
         </>
       );
@@ -699,19 +703,16 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     <div className="receipt-app-shell">
       <div className="page-heading">
         <div>
-          <h1>{receiptMode === 'packet' ? 'ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย' : 'ผู้ช่วยเบิกจ่าย'}</h1>
-          {receiptMode === 'packet' && (
-            <p>จัดชุดเอกสารเบิกจ่าย ตรวจความสอดคล้อง ร่างใบสำคัญรับเงิน (FM-AF-014) และใบสำคัญจ่าย AFP</p>
-          )}
+          <h1>ผู้ช่วยเบิกจ่าย</h1>
         </div>
       </div>
       {cloud && (
-        <nav className="receipt-modes" aria-label="งานใบเสร็จและชุดเอกสาร">
+        <nav className="receipt-modes" aria-label="งานใบเสร็จและเรื่องเบิก">
           <button
             type="button"
             aria-pressed={receiptMode === 'review'}
             onClick={() => {
-              setHandedOver('');
+              setHandedOver(null);
               setReceiptMode('review');
             }}
           >
@@ -725,26 +726,24 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
               setReceiptMode('packet');
             }}
           >
-            ชุดเอกสารเบิกจ่าย
+            เรื่องเบิก
           </button>
         </nav>
       )}
       {cloud && packetOpened && (
         <div hidden={receiptMode !== 'packet'} className="receipt-app">
-          {handedOver && reviewedForPacket && (
-            <p className="receipt-handover" role="status">
-              “{handedOver}” พร้อมแล้ว เปิดเรื่องเบิก แล้วกด “เพิ่มใบเสร็จที่ตรวจแล้ว”
-            </p>
-          )}
-          <Suspense fallback={<Busy label="กำลังเปิดชุดเอกสารเบิกจ่าย" />}>
-            <ReceiptPacketBridge
+          <Suspense fallback={<Busy label="กำลังเปิดเรื่องเบิก" />}>
+            <ClaimCases
               active={receiptMode === 'packet'}
               host={host}
-              review={reviewedForPacket}
-              reviewedDocumentId={document?.object_path || document?.id}
               aiName={data.ai?.displayName || 'AI ขององค์กร'}
-              onOpenAiSettings={() => {}}
-              onError={fail}
+              incoming={handedOver ?? undefined}
+              onTaken={() => setHandedOver(null)}
+              onCheckReceipt={() => {
+                setHandedOver(null);
+                setReceiptMode('review');
+                fileInput.current?.click();
+              }}
             />
           </Suspense>
         </div>

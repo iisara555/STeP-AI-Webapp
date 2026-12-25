@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
 import { Document, Packer, Paragraph } from 'docx';
 import ExcelJS from 'exceljs';
@@ -1943,7 +1944,7 @@ test('administrators view answer ratings and manage feedback without breaking an
   }
 });
 
-test('desktop parity: white top bar, looped font, official icon, STeP knowledge base, workspace file preview, rich answers/ask_user, and receipt packets', async ({
+test('desktop parity: white top bar, looped font, official icon, STeP knowledge base, workspace file preview, rich answers/ask_user, and claims', async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -2006,53 +2007,225 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
   await expect(assistantMessage.locator('.katex').first()).toBeVisible();
   await expect(assistantMessage.locator('figure.chat-diagram svg')).toBeVisible({ timeout: 15000 });
 
-  // Item 1: Receipt Packet workspace ("ชุดเอกสารเบิกจ่าย").
+  // Item 1: claims ("เรื่องเบิก"), the web's own page over Desktop's packets. Its steps have their own test below.
   await page.goto(APP + '/receipt');
-  await page.getByRole('button', { name: 'ชุดเอกสารเบิกจ่าย' }).click();
-  const packets = page.locator('section.receipt-packets');
-  await expect(packets).toBeVisible({ timeout: 15000 });
-  await packets.locator('.case-list-head').getByRole('button', { name: 'เรื่องใหม่' }).click();
-  await expect(packets.locator('.case-list li')).toHaveCount(1, { timeout: 10000 });
-
-  // The attach button opens the picker in the tap itself, not after the case is saved (iPhone ignores a late
-  // picker), and closing the picker without a file gives the page back.
-  let releaseSave = () => {};
-  const held = new Promise<void>((resolve) => (releaseSave = resolve));
-  await page.route('**/api/receipt-packets/*', async (route) => {
-    if (route.request().method() === 'PUT') await held;
-    await route.continue();
-  });
-  await packets.getByLabel('ชื่อเรื่องเบิก').fill('ค่าอาหารประชุม (ตัวอย่างสังเคราะห์)');
-  const attach = packets.getByRole('button', { name: 'แนบหลักฐานในเครื่อง' });
-  const composer = packets.getByLabel('พิมพ์ในแชตเรื่องนี้');
-  await expect(packets.getByRole('button', { name: 'แนบไฟล์ให้ AI อ่าน' })).toBeHidden();
-  const [cancelled] = await Promise.all([
-    page.waitForEvent('filechooser', { timeout: 3000 }),
-    attach.click(),
-  ]);
-  releaseSave();
-  await expect(composer).toBeDisabled();
-  await cancelled.element().dispatchEvent('cancel');
-  await expect(composer).toBeEnabled({ timeout: 10000 });
-  await page.unroute('**/api/receipt-packets/*');
-  // A browser that never says the picker was closed: the next tap on the page ends the wait.
-  await Promise.all([page.waitForEvent('filechooser'), attach.click()]);
-  await expect(composer).toBeDisabled();
-  await packets.locator('.case-head').click({ position: { x: 2, y: 2 } });
-  await expect(composer).toBeEnabled({ timeout: 10000 });
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), attach.click()]);
-  await chooser.setFiles({
-    name: 'ใบเสร็จตัวอย่าง.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-      'base64',
-    ),
-  });
-  await expect(composer).toBeEnabled({ timeout: 15000 });
-  await expect(packets.locator('.case-reading')).toContainText('ใบเสร็จตัวอย่าง.png', { timeout: 15000 });
+  await page.getByRole('button', { name: 'เรื่องเบิก' }).click();
+  await expect(page.getByRole('heading', { name: 'เริ่มเรื่องเบิก' })).toBeVisible({ timeout: 15000 });
 
   expect(pageErrors).toEqual([]);
+});
+
+test('a claim goes from three answers to its papers to one PDF', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await signInCloud(page, 'claim-by-hand');
+  await page.goto(APP + '/receipt');
+  await page.getByRole('button', { name: 'เรื่องเบิก' }).click();
+  const claims = page.locator('.claims');
+
+  // "Paid" goes to the receipt check with its picker already open: in the tap itself, or iPhone ignores it.
+  await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }),
+    claims.getByRole('button', { name: /จ่ายแล้ว มีใบเสร็จ/ }).click(),
+  ]);
+  await expect(page.getByRole('button', { name: 'ตรวจใบเสร็จ', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: 'เรื่องเบิก' }).click();
+
+  const accessible = async () =>
+    expect(
+      (await new AxeBuilder({ page }).include('.claims').withTags(['wcag2a', 'wcag2aa']).analyze())
+        .violations,
+    ).toEqual([]);
+  await accessible();
+
+  // Three answers. The date is typed the way staff write it, without dots.
+  await claims.getByRole('button', { name: /ขอกรอกเอง/ }).click();
+  const next = claims.getByRole('button', { name: 'ดูเอกสารที่ต้องใช้' });
+  await expect(next).toBeDisabled();
+  await claims.getByLabel('ร้านหรือผู้รับเงิน').fill('ร้านป้ายตัวอย่าง');
+  await claims.getByLabel('วันที่', { exact: true }).fill('1 ธค 2568');
+  await claims.getByLabel('ยอดเงิน (บาท)').fill('12,000');
+  await claims.getByRole('button', { name: /เลือกค่าใช้จ่าย/ }).click();
+  await page.getByLabel('ค้นค่าใช้จ่าย').fill('ป้าย');
+  await page.getByRole('button', { name: /หมวด B1 / }).click();
+  await claims.getByRole('button', { name: 'อบรม', exact: true }).click();
+  await claims.getByRole('button', { name: 'ยืมเงินมา' }).click();
+  await expect(claims.getByRole('heading', { name: 'ค่าจัดงานอบรม' })).toBeVisible();
+  await expect(claims.getByText(/ยอดเกินเพดาน 10,000 บาทของหมวด B1/)).toBeVisible();
+  await accessible();
+  await next.click();
+
+  // The papers, and a deadline that says it has passed.
+  await expect(claims.getByText('มีแล้ว 0 จาก 5')).toBeVisible();
+  await expect(claims.getByText('รายงานขอความเห็นชอบ เลยกำหนด 4 ธ.ค. 2568 แล้ว')).toBeVisible();
+
+  await accessible();
+
+  // Answers survive a reload, and closing the picker without a file never locks the page.
+  await page.reload();
+  await expect(claims.getByText('มีแล้ว 0 จาก 5')).toBeVisible({ timeout: 15000 });
+  const [closed] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }),
+    claims.getByRole('button', { name: 'แนบ ใบขอเบิก FM-AF-002' }).click(),
+  ]);
+  await closed.element().dispatchEvent('cancel');
+  await expect(claims.getByRole('button', { name: 'แนบ ใบขอเบิก FM-AF-002' })).toBeEnabled();
+
+  const picture = (shade: number) =>
+    page.evaluate(async (value) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 });
+      const ink = canvas.getContext('2d')!;
+      ink.fillStyle = `rgb(${value},${value},${value})`;
+      ink.fillRect(0, 0, 8, 8);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, shade);
+  const png = async (name: string, shade: number) => ({
+    name,
+    mimeType: 'image/png',
+    buffer: Buffer.from(await picture(shade), 'base64'),
+  });
+  // One button takes several files; names that say what they are go to their rows, the rest wait for an answer.
+  const [several] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    claims.getByRole('button', { name: 'แนบเอกสารที่ขาด' }).click(),
+  ]);
+  await several.setFiles([
+    await png('ใบเสร็จ.png', 10),
+    await png('FM-AF-002.png', 20),
+    await png('รายงานขอความเห็นชอบ.png', 30),
+    await png('scan01.png', 40),
+  ]);
+  await expect(claims.getByText('มีแล้ว 3 จาก 5')).toBeVisible({ timeout: 15000 });
+  await expect(claims.getByText(/เลยกำหนด/)).toHaveCount(0);
+  await claims.getByLabel('scan01.png คือเอกสารอะไร').selectOption({ label: 'ชุดยืมเงินเดิม' });
+  await expect(claims.getByText('มีแล้ว 4 จาก 5')).toBeVisible();
+  const [one] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    claims.getByRole('button', { name: 'แนบ ใบเซ็นชื่อ FM-AF-015' }).click(),
+  ]);
+  await one.setFiles(await png('scan02.png', 50));
+  await expect(claims.getByText('มีแล้ว 5 จาก 5')).toBeVisible({ timeout: 15000 });
+
+  // A file can be looked at again, and taken out.
+  await claims.getByRole('button', { name: /ใบเซ็นชื่อ FM-AF-015/ }).click();
+  await page.getByRole('button', { name: 'เปิดดู' }).click();
+  await expect(page.getByAltText('หน้าแรกของ scan02.png')).toBeVisible();
+  await page.getByRole('dialog', { name: 'scan02.png' }).getByRole('button', { name: 'ปิด' }).click();
+  await page
+    .getByRole('dialog', { name: 'ใบเซ็นชื่อ FM-AF-015' })
+    .getByRole('button', { name: 'ปิด' })
+    .last()
+    .click();
+
+  await claims.getByRole('button', { name: 'เทียบต้นฉบับแล้ว เอกสารครบ' }).click();
+  await expect(claims.getByText('ครบ 5 จาก 5')).toBeVisible();
+  await expect(claims.getByText('จัดเอกสารให้ครบ ไม่ใช่การอนุมัติเบิกจ่าย')).toBeVisible();
+  await accessible();
+  const [pdf] = await Promise.all([
+    page.waitForEvent('download'),
+    claims.getByRole('button', { name: 'ดาวน์โหลด PDF รวม' }).click(),
+  ]);
+  expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
+
+  // The list says it is complete; deleting asks twice.
+  await claims.getByRole('button', { name: 'เรื่องทั้งหมด' }).click();
+  await claims.getByRole('button', { name: /ค่าจัดงานอบรม.*ครบแล้ว/ }).click();
+  await claims.getByRole('button', { name: 'จัดการเรื่องนี้' }).click();
+  await page.getByRole('button', { name: 'ลบเรื่องนี้' }).click();
+  await page.getByRole('button', { name: /กดอีกครั้งเพื่อลบ/ }).click();
+  await expect(claims.getByRole('heading', { name: 'เริ่มเรื่องเบิก' })).toBeVisible();
+  await expect(claims.getByText('ค่าจัดงานอบรม')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a checked receipt starts a claim with its amount and date, and the AI answers about that claim', async ({
+  page,
+}) => {
+  await signInCloud(page, 'claim-from-receipt');
+  const id = 'rcpt_' + 'a'.repeat(32);
+  const found = (field: string, value: string) => ({ field, value, status: 'found', evidence: value });
+  let file = '';
+  const check = () => ({
+    id,
+    workspaceId: 'ws_' + '0'.repeat(32),
+    file,
+    status: 'done',
+    startedAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+    reading: { model: 'step-read' },
+    result: {
+      document_type: 'general_receipt',
+      complete: 'complete',
+      signature: 'present',
+      checks: [
+        found('ชื่อร้านค้า', 'ร้านป้ายตัวอย่าง'),
+        found('วันที่', '1 ธ.ค. 2568'),
+        found('รายการ', 'ป้ายไวนิล 2 ผืน'),
+        found('ยอดรวม', '1,200.00'),
+      ],
+      next_steps: [],
+      warnings: [],
+    },
+  });
+  // Only the reading is made up: the file, the claim and its chat go to the real Gateway.
+  await page.route('**/api/receipts/status', (route) =>
+    route.fulfill({ json: { available: true, pictures: true } }),
+  );
+  await page.route('**/api/receipts', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/workspaces/*/receipts?file=*', (route) => {
+    file = new URL(route.request().url()).searchParams.get('file') ?? '';
+    return route.fulfill({ json: check() });
+  });
+  await page.route(`**/api/receipts/${id}`, (route) => route.fulfill({ json: check() }));
+  await page.route(`**/api/receipts/${id}/review`, (route) => route.fulfill({ json: { ok: true } }));
+
+  await page.goto(APP + '/receipt');
+  const image = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 9, height: 9 });
+    canvas.getContext('2d')!.fillRect(0, 0, 9, 9);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.getByLabel('เลือกไฟล์อัปโหลด').setInputFiles({
+    name: 'ใบเสร็จค่าป้าย.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(image, 'base64'),
+  });
+  await page.getByRole('button', { name: 'เริ่มตรวจใบเสร็จ' }).click();
+  await page.getByRole('button', { name: 'ยืนยันและเริ่มตรวจ' }).click();
+  await page.getByRole('button', { name: /เทียบต้นฉบับแล้ว บันทึก/ }).click({ timeout: 15000 });
+  await page.getByRole('button', { name: 'ทำเรื่องเบิกต่อ' }).click();
+
+  // The receipt's own facts are in the claim, its category is suggested, and the file already fills its row.
+  const claims = page.locator('.claims');
+  await expect(claims.getByText(/ร้านป้ายตัวอย่าง · 1 ธ.ค. 2568 · 1,200.00 บาท/)).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(claims.getByText('หมวด B1 · เสนอจากรายการในใบเสร็จ')).toBeVisible();
+  await claims.getByRole('button', { name: 'กิจกรรม', exact: true }).click();
+  await claims.getByRole('button', { name: 'จ่ายเองไปก่อน' }).click();
+  await claims.getByRole('button', { name: 'ดูเอกสารที่ต้องใช้' }).click();
+  await expect(claims.getByText(/มีแล้ว 1 จาก/)).toBeVisible();
+  await expect(
+    claims.getByRole('button', { name: /ใบเสร็จรับเงิน ร้านป้ายตัวอย่าง · ตรวจแล้ว/ }),
+  ).toBeVisible();
+
+  await claims.getByRole('button', { name: 'ถามเรื่องนี้กับ AI' }).click();
+  const chat = page.getByRole('dialog', { name: 'ถามเรื่องนี้กับ AI' });
+  const sent = page.waitForRequest(
+    (request) => request.method() === 'POST' && (request.postData() ?? '').includes('ขาดเอกสารอะไร'),
+  );
+  await chat.getByLabel('คำถามถึง AI').fill('ขาดเอกสารอะไร');
+  await chat.getByRole('button', { name: 'ส่งคำถาม' }).click();
+  // The AI gets the answers with the question, without the seller's name.
+  const body = (await sent).postData()!;
+  expect(body).toContain('ไม่ต้องถามซ้ำ');
+  expect(body).not.toContain('ร้านป้ายตัวอย่าง');
+  await expect(chat.locator('.claim-said')).toHaveText(['ขาดเอกสารอะไร']);
+  await expect(chat.getByText(/คำตอบสังเคราะห์/)).toBeVisible({ timeout: 20000 });
+  await expect(chat.getByRole('alert')).toHaveCount(0);
 });
 
 test('an administrator adds, edits and restores organization knowledge from the web', async ({ page }) => {

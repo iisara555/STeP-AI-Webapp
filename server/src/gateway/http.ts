@@ -3668,6 +3668,23 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       },
     ],
     [
+      'GET',
+      new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}$`),
+      async ({ res, who, params }) => {
+        const source = await packetService().source(who.userId, params[0], params[1]);
+        // Always a download: a file someone uploaded is never opened as a page of this site.
+        res.writeHead(200, {
+          'Content-Type': source.mime,
+          'Content-Length': String(source.bytes.length),
+          'Content-Disposition': `attachment; filename="${sanitizeDownloadFilename(source.name)}"; filename*=UTF-8''${encodeURIComponent(source.name)}`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        });
+        res.end(source.bytes);
+        return undefined;
+      },
+    ],
+    [
       'POST',
       new RegExp(`^/api/receipt-packets/${TASK}/sources/${TASK}/read$`),
       async ({ who, params }) => packetService().readSource(who.userId, params[0], params[1]),

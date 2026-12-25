@@ -1764,6 +1764,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               'DELETE',
               `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}?revision=${Number(input.revision)}`,
             );
+          case 'receiptPacketSource': {
+            const response = await gatewayFetch(
+              'GET',
+              `/api/receipt-packets/${encodeURIComponent(String(input.id ?? ''))}/sources/${encodeURIComponent(String(input.sourceId ?? ''))}`,
+              undefined,
+              120_000,
+            );
+            return response.blob();
+          }
           case 'receiptPacketRead':
             return request(
               'POST',

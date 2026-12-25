@@ -13,6 +13,12 @@ import { createGateway } from '../src/gateway/http.ts';
 import { FileStore } from '../src/gateway/files.ts';
 import { KnowledgeService } from '../src/gateway/knowledge.ts';
 import { ReceiptPacketService } from '../src/gateway/receipt-packets.ts';
+import {
+  blankClaim,
+  withClaim,
+  type ClaimListItem,
+  type ClaimPacket,
+} from '../../packages/harness-core/src/claim-rules.ts';
 import { DEFAULT_QUOTAS, RunService } from '../src/gateway/runs.ts';
 import type { Authenticator, Identity } from '../src/gateway/auth.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
@@ -20,6 +26,7 @@ import { heldDriver } from './support/held-driver.ts';
 
 const PEOPLE: Record<string, Identity> = {
   staff: { userId: 'alice', email: 'alice@step.example', admin: false },
+  other: { userId: 'bob', email: 'bob@step.example', admin: false },
   admin: { userId: 'admin1', email: 'admin@step.example', admin: true },
 };
 const authenticate: Authenticator = async (header) => PEOPLE[header?.replace(/^Bearer /, '') ?? ''] ?? null;
@@ -308,6 +315,79 @@ test('ReceiptPacketService creates packets, imports sources/disbursement, export
     assert.equal(exportRes.status, 200);
     const expBytes = Buffer.from(await exportRes.arrayBuffer());
     assert.equal(expBytes.subarray(0, 2).toString('utf8'), 'PK');
+  } finally {
+    gw.closeAllConnections();
+    await new Promise((done) => gw.close(done));
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('a claim keeps its checked answers beside the packet, and its files stay with their owner', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-claims-'));
+  const manager = new RuntimeManager({ dataRoot, driver: heldDriver().driver });
+  const gw = createGateway({
+    authenticate,
+    manager,
+    runs: new RunService(manager, () => {}, DEFAULT_QUOTAS),
+    files: new FileStore(manager),
+    receiptPackets: new ReceiptPacketService({ dataRoot }),
+    audit: () => {},
+  });
+  await new Promise<void>((done) => gw.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${(gw.address() as AddressInfo).port}/api/receipt-packets`;
+  const call = (path: string, who: string, method = 'GET', body?: unknown) =>
+    fetch(`${base}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${who}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const service = new ReceiptPacketService({ dataRoot });
+    const created = await service.create('alice');
+    const { packet } = await service.addSources('alice', created.id, created.revision, [
+      { name: 'ใบเสร็จ.png', bytes: VALID_PNG },
+    ]);
+    const source = packet.documents[0].id;
+    const claim = {
+      ...blankClaim(),
+      code: 'B1',
+      use: 'training' as const,
+      money: 'loan' as const,
+      confirmed: true,
+      receipt: { seller: 'ร้านตัวอย่าง', date: '1 ธค 2568', total: '1,200' },
+      files: { receipt: [source, 'someone-elses-file'] },
+    };
+    const saved = await call(`/${packet.id}`, 'staff', 'PUT', { packet: withClaim(packet, claim) });
+    assert.equal(saved.status, 200);
+
+    const stored = (await (await call(`/${packet.id}`, 'staff')).json()) as ClaimPacket;
+    assert.deepEqual(stored.claim!.files, { receipt: [source] });
+    assert.equal(stored.claim!.receipt.seller, 'ร้านตัวอย่าง');
+    const [item] = (await (await call('', 'staff')).json()) as { claim: ClaimListItem }[];
+    assert.equal(item.claim.code, 'B1');
+    assert.equal(item.claim.step, 'papers');
+    assert.equal(item.claim.late, true);
+
+    // An unknown code is refused and changes nothing.
+    const refused = await call(`/${packet.id}`, 'staff', 'PUT', {
+      packet: { ...stored, claim: { ...stored.claim, code: 'Z9' } },
+    });
+    assert.ok(refused.status >= 400 && refused.status < 500, String(refused.status));
+    assert.equal(((await (await call(`/${packet.id}`, 'staff')).json()) as ClaimPacket).claim!.code, 'B1');
+
+    const file = await call(`/${packet.id}/sources/${source}`, 'staff');
+    assert.equal(file.status, 200);
+    assert.match(file.headers.get('content-disposition') ?? '', /^attachment/);
+    assert.equal(file.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), VALID_PNG);
+    for (const path of [`/${packet.id}`, `/${packet.id}/sources/${source}`]) {
+      const denied = await call(path, 'other');
+      assert.ok(denied.status >= 400 && denied.status < 500, `${path} ${denied.status}`);
+    }
+    assert.equal((await call(`/${packet.id}/sources/missing-source`, 'staff')).ok, false);
+
+    const pdf = await service.exportPacket('alice', stored.id, stored.revision, 'packet-pdf');
+    assert.ok((await loadPacketPdf(pdf.bytes)).getPageCount() >= 2);
   } finally {
     gw.closeAllConnections();
     await new Promise((done) => gw.close(done));
