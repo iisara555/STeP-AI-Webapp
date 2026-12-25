@@ -971,7 +971,8 @@ test(
       .locator('.receipt-history')
       .getByRole('button', { name: /ดูผลตรวจ/ })
       .click();
-    const details = page.getByText(/อ่านด้วย Typhoon OCR/);
+    const details = page.locator('.receipt-read-by');
+    await expect(details).toContainText('อ่านด้วย Typhoon OCR');
     await expect(details).toContainText('ตรวจความสามารถของโมเดลไม่ได้');
     await expect(details).toContainText('synthetic/text');
     await expect(details).toContainText('ใช้เวลา 72 วินาที');
