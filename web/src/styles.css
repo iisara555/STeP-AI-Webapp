@@ -2661,31 +2661,21 @@ summary {
   padding: var(--space-1-5) var(--space-2);
 }
 
-/* Receipt: source on the left, review sections on the right. */
+/* Receipt: the original on the left and its six checks on the right, before and after the check. */
 .receipt-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 0.85fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(220px, 0.9fr) minmax(320px, 1fr);
+  /* The card keeps its own height; whatever the original needs more goes under the action. */
+  grid-template-rows: auto 1fr;
   gap: var(--space-7);
   margin-top: var(--space-5);
   align-items: start;
 }
 .receipt-source {
+  grid-row: 1 / span 2;
   min-width: 0;
   position: sticky;
   top: 0;
-}
-.receipt-source > header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2-5);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.receipt-source > header span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .receipt-empty {
   width: 100%;
@@ -2709,9 +2699,6 @@ summary {
   font-size: var(--text-base);
   max-width: 30ch;
   margin: 0;
-}
-.receipt-pick {
-  margin-top: var(--space-3);
 }
 .receipt-support {
   font-size: var(--text-xs);
@@ -2758,84 +2745,6 @@ summary {
 .receipt-form {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.receipt-review-section + .receipt-review-section {
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
-.receipt-review-section h2 {
-  margin: 0 0 var(--space-3);
-}
-.receipt-review-section p {
-  line-height: 1.75;
-}
-.receipt-review-section ol,
-.receipt-review-section ul {
-  padding-left: var(--space-5);
-  line-height: 1.9;
-  margin: var(--space-2) 0 var(--space-3-5);
-}
-.receipt-review-section select {
-  width: 100%;
-}
-.result-summary {
-  font-size: var(--text-md);
-  font-weight: 500;
-}
-.receipt-value-row {
-  display: grid;
-  grid-template-columns: minmax(115px, 0.8fr) minmax(0, 1.3fr);
-  gap: var(--space-1) var(--space-2-5);
-  align-items: center;
-  padding: var(--space-1-5) 0;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-sm);
-}
-.receipt-value-row > div {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
-.receipt-value-row input {
-  font-size: var(--text-sm);
-  padding: var(--space-1-5) var(--space-2);
-}
-.receipt-value-row.uncertain input {
-  background: var(--accent-soft);
-}
-.receipt-value-row small {
-  grid-column: 2;
-  color: var(--muted);
-}
-.check-status {
-  font-size: var(--text-xs);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--selected);
-  color: var(--muted);
-}
-.check-status.found {
-  color: var(--success);
-  background: var(--success-soft);
-}
-.check-status.mismatch,
-.check-status.missing {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
-.check-status.uncertain {
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-}
-.receipt-confirm {
-  margin-top: var(--space-4);
-}
-.receipt-confirm > .checkbox-row {
-  font-size: var(--text-sm);
-  margin-bottom: var(--space-3-5);
 }
 .receipt-history {
   margin-top: var(--space-8);
@@ -2980,16 +2889,6 @@ summary {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.receipt-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.receipt-section-head .text-button {
-  padding: 0;
-  font-size: var(--text-sm);
-}
 /* The page's one main action stays at the bottom edge while the receipt and its fields scroll. */
 .receipt-actionbar {
   grid-column: 2;
@@ -3007,18 +2906,6 @@ summary {
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 97%, transparent);
   backdrop-filter: blur(8px);
-}
-.receipt-actionbar > .checkbox-row {
-  flex: 1 1 260px;
-  margin: 0;
-  font-size: var(--text-sm);
-}
-.receipt-saved {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--success);
-  font-size: var(--text-sm);
 }
 .receipt-history-more {
   border: 0;
@@ -4066,6 +3953,7 @@ summary {
     grid-template-columns: minmax(0, 1fr);
   }
   .receipt-source {
+    grid-row: auto;
     position: static;
   }
   .receipt-preview-frame {
@@ -4082,7 +3970,6 @@ summary {
     margin-bottom: 0;
   }
   .receipt-app-shell .page-heading p,
-  .receipt-intro,
   .receipt-filename {
     display: none;
   }
@@ -4096,9 +3983,6 @@ summary {
   .receipt-grid {
     margin-top: var(--space-3);
     gap: var(--space-4);
-  }
-  .receipt-source > header {
-    display: none;
   }
   .receipt-empty {
     min-height: 0;
@@ -4131,13 +4015,7 @@ summary {
     width: 56px;
     height: 70px;
   }
-  .receipt-review-section + .receipt-review-section {
-    margin-top: var(--space-4);
-    padding-top: var(--space-4);
-  }
   /* 16px fields: iOS Safari zooms the page into anything smaller. */
-  .receipt-value-row input,
-  .receipt-review-section select,
   .existing-file select {
     font-size: 16px;
     min-height: 44px;
@@ -4149,9 +4027,6 @@ summary {
     bottom: calc(-1 * var(--space-7));
     margin-bottom: calc(-1 * var(--space-7));
     padding: var(--space-3) var(--space-4) calc(var(--space-3) + var(--space-7));
-  }
-  .receipt-actionbar > .checkbox-row {
-    flex: none;
   }
   .receipt-actionbar > button.primary {
     width: 100%;
@@ -4343,12 +4218,6 @@ summary {
   .welcome h1 {
     font-size: var(--text-xl);
   }
-  .receipt-value-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .receipt-value-row small {
-    grid-column: 1;
-  }
   .modal {
     padding: var(--space-4);
   }
@@ -4488,9 +4357,6 @@ summary {
   margin: var(--space-4) 0 var(--space-1);
   font-size: var(--text-sm);
   font-weight: 500;
-}
-.receipt-note {
-  margin-top: var(--space-3);
 }
 .draft-sources {
   padding: var(--space-1-5) var(--space-5);

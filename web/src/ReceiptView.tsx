@@ -2,12 +2,10 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
-  CheckCircle2,
   ChevronRight,
   Download,
   FileImage,
   Image as ImageIcon,
-  ListChecks,
   Receipt,
   RotateCw,
   ScanText,
@@ -15,10 +13,11 @@ import {
   X,
 } from './icons.tsx';
 import type { DocumentRecord, ReceiptResult, Run } from '../../packages/harness-core/src/contracts.ts';
-import { RECEIPT_BUYER, errorView } from '../../packages/harness-core/src/index.ts';
+import { errorView } from '../../packages/harness-core/src/index.ts';
 import type { ViewProps } from './App.tsx';
-import { ReceiptOverview, receiptStatuses as statuses } from './ReceiptOverview.tsx';
-import './receipt-overview.css';
+import { ReceiptCard } from './ReceiptCard.tsx';
+import { receiptFacts } from './receipt-checks.ts';
+import './receipt-card.css';
 import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
 import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
@@ -29,13 +28,6 @@ import type { ReviewedReceipt } from '../../harness/desktop/src/receipt-packet.t
 const ReceiptPacketBridge = lazy(() =>
   import('./ReceiptPacketBridge.tsx').then((m) => ({ default: m.ReceiptPacketBridge })),
 );
-const types: Record<ReceiptResult['document_type'], string> = {
-  full_tax_invoice: 'ใบเสร็จรับเงิน/ใบกำกับภาษีแบบเต็มรูป',
-  abbreviated_tax_invoice: 'ใบเสร็จรับเงิน/ใบกำกับภาษีอย่างย่อ',
-  cash_bill: 'บิลเงินสด',
-  general_receipt: 'ใบเสร็จรับเงินทั่วไป',
-  unknown: 'ยังระบุประเภทไม่ได้',
-};
 
 /**
  * Picture types the camera may hand over. Listing them (not image/*) makes iOS Safari convert a HEIC photo to JPEG,
@@ -65,6 +57,7 @@ type Item = {
   warnings: string[];
   run: Run | null;
   result: ReceiptResult | null;
+  /** The person pressed save: they compared it with the original. Any later edit clears both. */
   confirmed: boolean;
   saved: boolean;
   error?: string;
@@ -118,7 +111,11 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     // Coming back to this page reopens the claim packets where the person left them, case chat included.
     [receiptMode, setReceiptModeState] = useState<'review' | 'packet'>(() => storedReceiptMode()),
     [packetOpened, setPacketOpened] = useState(() => storedReceiptMode() === 'packet'),
-    [sourceToken, setSourceToken] = useState('');
+    [sourceToken, setSourceToken] = useState(''),
+    [viewing, setViewing] = useState(false),
+    [enlarged, setEnlarged] = useState(false),
+    // Set by the button that takes a saved receipt to the claim packets; says what to press there.
+    [handedOver, setHandedOver] = useState('');
   const cloud = cloudMode();
   const touch = useMemo(isTouch, []);
   const fileInput = useRef<HTMLInputElement>(null),
@@ -152,13 +149,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const document = current?.document || null;
   const result = current?.result || null;
   const reviewing = current?.phase === 'done' && Boolean(result);
-  const allFields = useRef<HTMLDetailsElement>(null);
-  const showFields = () => {
-    if (!allFields.current) return;
-    allFields.current.open = true;
-    allFields.current.querySelector('summary')?.focus({ preventScroll: true });
-    allFields.current.scrollIntoView({ block: 'start' });
-  };
   const downloadOriginal = document?.object_path
     ? () =>
         void host
@@ -166,10 +156,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           .then((blob) => saveBlob(blob, document.name))
           .catch(fail)
     : undefined;
-  const editField = (index: number, value: string) => {
-    if (result)
-      editResult({ ...result, checks: result.checks.map((c, n) => (n === index ? { ...c, value } : c)) });
-  };
   const readingInfo = (current?.run?.result as { receiptReading?: ReceiptReading } | null)?.receiptReading;
   const uploading = items.some((item) => item.phase === 'uploading');
   const waiting = items.filter((item) => item.document && ['ready', 'failed'].includes(item.phase));
@@ -468,21 +454,25 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     setItems((prev) => prev.map((i) => (keys.includes(i.key) && i.document ? { ...i, phase: 'queued' } : i)));
     void readAll(keys, providerConsent);
   };
+  /** One press says "I compared it with the original" and saves that. */
   const save = async () => {
-    if (!current?.document || !current.run || !current.result || !current.confirmed) return;
-    const key = current.key;
+    if (!current?.document || !current.run || !current.result) return;
+    const { key, result: reviewed } = current;
+    patch(key, { confirmed: true });
     try {
       await host.call('receipt.review', {
         tenant,
         id: current.run.id,
         document: current.document.id,
-        result: current.result,
+        result: reviewed,
         sourceConfirmed: true,
       });
       // Editing while a save is in flight must not mark the newer revision as confirmed.
       const latest = itemsRef.current.find((item) => item.key === key);
-      if (latest?.confirmed && latest.result === current.result) patch(key, { saved: true });
+      if (latest?.confirmed && latest.result === reviewed) patch(key, { saved: true });
     } catch (e) {
+      if (itemsRef.current.find((item) => item.key === key)?.result === reviewed)
+        patch(key, { confirmed: false });
       fail(e);
     }
   };
@@ -553,8 +543,6 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   const editResult = (next: ReceiptResult) =>
     current && patch(current.key, { result: next, confirmed: false, saved: false });
 
-  const fieldValue = (needle: string) =>
-    result?.checks.find((c) => c.field.includes(needle))?.value?.trim() || '';
   const mappedKind: ReviewedReceipt['kind'] =
     result?.document_type === 'full_tax_invoice'
       ? 'tax_invoice'
@@ -566,23 +554,19 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             ? 'receipt'
             : '';
   const reviewedForPacket: ReviewedReceipt | undefined =
-    cloud && current?.confirmed && result && document && sourceToken
+    cloud && current?.saved && result && document && sourceToken
       ? {
           sourceToken,
           checked: true,
-          recipient: fieldValue('ผู้รับ') || fieldValue('ร้าน') || fieldValue('ผู้ออก'),
-          date: fieldValue('วันที่'),
-          description:
-            result.checks
-              .map((c) => c.value)
-              .filter(Boolean)
-              .slice(0, 2)
-              .join(' · ') || document.name,
-          total: fieldValue('ยอดรวม') || fieldValue('จำนวนเงิน'),
+          recipient: receiptFacts(result).merchant,
+          date: receiptFacts(result).date,
+          description: receiptFacts(result).items || document.name,
+          total: receiptFacts(result).total,
           kind: mappedKind,
         }
       : undefined;
 
+  const busy = Boolean(current && ['uploading', 'queued', 'reading'].includes(current.phase));
   const cannotRead = Boolean(data.ai?.textOnly) || !ocrReady;
   const pickFiles = () => fileInput.current?.click();
   const takePhoto = () => cameraInput.current?.click();
@@ -600,33 +584,37 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 ? 'บันทึกแล้ว'
                 : 'รอตรวจผล'
               : 'ยังไม่ได้อ่าน';
-  const readingLabel =
-    current?.run?.status === 'queued'
-      ? 'กำลังรอคิวตรวจใบเสร็จ'
-      : current?.phase === 'reading'
-        ? cloud
-          ? 'กำลังตรวจใบเสร็จ'
-          : 'กำลังอ่านข้อความและจัดกลุ่มข้อมูล'
-        : current?.phase === 'queued'
-          ? 'รอคิวอ่าน'
-          : 'กำลังเตรียมภาพ';
-
   /** The one main action of the page right now, kept in reach at the bottom of the screen. */
   const action = (() => {
     if (current?.phase === 'done' && result && !current.saved)
       return (
+        <button className="primary" disabled={!document || current.confirmed} onClick={() => void save()}>
+          <Check size={16} />
+          {current.confirmed ? 'กำลังบันทึก' : 'เทียบต้นฉบับแล้ว บันทึก'}
+        </button>
+      );
+    const next =
+      nextUnsaved &&
+      ((className?: string) => (
+        <button className={className} onClick={() => select(nextUnsaved.key)}>
+          ใบถัดไป
+          <ChevronRight size={16} />
+        </button>
+      ));
+    if (cloud && document && result && current?.saved)
+      return (
         <>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={current.confirmed}
-              onChange={(e) => patch(current.key, { confirmed: e.target.checked, saved: false })}
-            />
-            ตรวจข้อมูลที่แสดงกับต้นฉบับ และแก้ส่วนที่อ่านผิดแล้ว
-          </label>
-          <button className="primary" disabled={!current.confirmed} onClick={() => void save()}>
-            <Check size={16} />
-            บันทึกผลตรวจ
+          {next?.()}
+          <button
+            className="primary"
+            disabled={!reviewedForPacket}
+            onClick={() => {
+              setHandedOver(receiptFacts(result).merchant || current.name);
+              setPacketOpened(true);
+              setReceiptMode('packet');
+            }}
+          >
+            เพิ่มเข้าชุดเอกสารเบิกจ่าย
           </button>
         </>
       );
@@ -653,30 +641,68 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           }
         />
       );
-    if (nextUnsaved)
-      return (
-        <>
-          {current?.saved && <SavedNote />}
-          <button className="primary" onClick={() => select(nextUnsaved.key)}>
-            ใบถัดไป
-            <ChevronRight size={16} />
-          </button>
-        </>
-      );
-    if (current?.saved) return <SavedNote />;
+    if (next) return next('primary');
     return null;
   })();
+
+  const tools = current && (
+    <div className="receipt-preview-tools">
+      {document?.object_path && (
+        <button
+          className="icon-button"
+          aria-label="ดาวน์โหลดต้นฉบับ"
+          title="ดาวน์โหลดต้นฉบับ"
+          onClick={downloadOriginal}
+        >
+          <Download size={16} />
+        </button>
+      )}
+      {current.file?.type.startsWith('image/') && current.document && (
+        <button
+          className="icon-button"
+          aria-label="หมุนภาพ"
+          title="หมุนภาพ"
+          disabled={busy}
+          onClick={() => void rotate()}
+        >
+          <RotateCw size={16} />
+        </button>
+      )}
+      <button
+        className="icon-button"
+        aria-label="เอาใบนี้ออก"
+        title="เอาใบนี้ออก"
+        disabled={busy}
+        onClick={() => {
+          setViewing(false);
+          remove(current.key);
+        }}
+      >
+        <X size={16} />
+      </button>
+    </div>
+  );
+  const picture = preview && current && (
+    <img
+      src={preview}
+      alt={previewPages ? 'หน้าแรกของ PDF ต้นฉบับ' : 'ต้นฉบับใบเสร็จ'}
+      style={{ transform: `rotate(${current.rotation}deg)` }}
+    />
+  );
+  const morePages = previewPages > 1 && (
+    <p className="receipt-preview-pages small muted">
+      หน้า 1 จาก {previewPages} · หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
+    </p>
+  );
 
   return (
     <div className="receipt-app-shell">
       <div className="page-heading">
         <div>
           <h1>{receiptMode === 'packet' ? 'ผู้ช่วยเบิกจ่าย · ชุดเอกสารเบิกจ่าย' : 'ผู้ช่วยเบิกจ่าย'}</h1>
-          <p>
-            {receiptMode === 'packet'
-              ? 'จัดชุดเอกสารเบิกจ่าย ตรวจความสอดคล้อง ร่างใบสำคัญรับเงิน (FM-AF-014) และใบสำคัญจ่าย AFP'
-              : 'ดูต้นฉบับ แก้ข้อมูลที่อ่านผิด แล้วตรวจยืนยันก่อนใช้ต่อ'}
-          </p>
+          {receiptMode === 'packet' && (
+            <p>จัดชุดเอกสารเบิกจ่าย ตรวจความสอดคล้อง ร่างใบสำคัญรับเงิน (FM-AF-014) และใบสำคัญจ่าย AFP</p>
+          )}
         </div>
       </div>
       {cloud && (
@@ -684,7 +710,10 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           <button
             type="button"
             aria-pressed={receiptMode === 'review'}
-            onClick={() => setReceiptMode('review')}
+            onClick={() => {
+              setHandedOver('');
+              setReceiptMode('review');
+            }}
           >
             ตรวจใบเสร็จ
           </button>
@@ -702,6 +731,11 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       )}
       {cloud && packetOpened && (
         <div hidden={receiptMode !== 'packet'} className="receipt-app">
+          {handedOver && reviewedForPacket && (
+            <p className="receipt-handover" role="status">
+              “{handedOver}” พร้อมแล้ว เปิดเรื่องเบิก แล้วกด “เพิ่มใบเสร็จที่ตรวจแล้ว”
+            </p>
+          )}
           <Suspense fallback={<Busy label="กำลังเปิดชุดเอกสารเบิกจ่าย" />}>
             <ReceiptPacketBridge
               active={receiptMode === 'packet'}
@@ -741,77 +775,73 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
           e.target.value = '';
         }}
       />
+      {receiptMode !== 'packet' && items.length > 0 && (
+        <ol className="receipt-queue" aria-label="ใบเสร็จที่เพิ่มไว้">
+          {items.map((item, i) => (
+            <li key={item.key}>
+              <button
+                type="button"
+                className={'receipt-thumb ' + item.phase + (item.saved ? ' saved' : '')}
+                aria-pressed={item.key === currentKey}
+                aria-label={`ใบที่ ${i + 1} ${item.name} · ${phaseLabel(item)}`}
+                title={item.name}
+                onClick={() => select(item.key)}
+              >
+                {item.thumb ? (
+                  <img src={item.thumb} alt="" style={{ transform: `rotate(${item.rotation}deg)` }} />
+                ) : (
+                  <FileImage size={20} />
+                )}
+                <span className="receipt-thumb-mark" aria-hidden="true">
+                  {item.saved ? <Check size={12} /> : null}
+                </span>
+              </button>
+            </li>
+          ))}
+          <li className="receipt-queue-add">
+            {touch && (
+              <button type="button" aria-label="ถ่ายใบถัดไป" title="ถ่ายใบถัดไป" onClick={takePhoto}>
+                <Camera size={20} />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
+              title={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
+              onClick={pickFiles}
+            >
+              {touch ? <ImageIcon size={20} /> : <Upload size={18} />}
+            </button>
+          </li>
+        </ol>
+      )}
       <div
-        className={
-          reviewing ? 'receipt-grid receipt-inspect' + (preview ? ' has-picture' : '') : 'receipt-grid'
-        }
+        className={reviewing ? 'receipt-grid receipt-inspect' : 'receipt-grid'}
         style={receiptMode === 'packet' ? { display: 'none' } : undefined}
       >
         <section className="receipt-source" aria-label="ใบเสร็จต้นฉบับ">
-          <header>
-            <ScanText size={16} />
-            <span>{items.length > 1 ? `ใบเสร็จ ${items.length} ใบ` : 'ใบเสร็จต้นฉบับ'}</span>
-          </header>
-          {items.length > 0 && (
-            <ol className="receipt-queue" aria-label="ใบเสร็จที่เพิ่มไว้">
-              {items.map((item, i) => (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    className={'receipt-thumb ' + item.phase + (item.saved ? ' saved' : '')}
-                    aria-pressed={item.key === currentKey}
-                    aria-label={`ใบที่ ${i + 1} ${item.name} · ${phaseLabel(item)}`}
-                    title={item.name}
-                    onClick={() => select(item.key)}
-                  >
-                    {item.thumb ? (
-                      <img src={item.thumb} alt="" style={{ transform: `rotate(${item.rotation}deg)` }} />
-                    ) : (
-                      <FileImage size={20} />
-                    )}
-                    <span className="receipt-thumb-mark" aria-hidden="true">
-                      {item.saved ? <Check size={12} /> : null}
-                    </span>
-                  </button>
-                </li>
-              ))}
-              <li className="receipt-queue-add">
-                {touch && (
-                  <button type="button" aria-label="ถ่ายใบถัดไป" title="ถ่ายใบถัดไป" onClick={takePhoto}>
-                    <Camera size={20} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
-                  title={touch ? 'เลือกรูปหรือ PDF' : 'เพิ่มใบเสร็จ'}
-                  onClick={pickFiles}
-                >
-                  {touch ? <ImageIcon size={20} /> : <Upload size={18} />}
-                </button>
-              </li>
-            </ol>
-          )}
           {current ? (
             <>
-              <div
-                className="receipt-preview-frame"
-                tabIndex={0}
-                role="region"
-                aria-label="ภาพต้นฉบับ เลื่อนดูได้"
-              >
-                {preview ? (
+              <button type="button" className="receipt-strip" onClick={() => setViewing(true)}>
+                {picture || <FileImage size={24} />}
+                <span>
+                  <strong>ดูต้นฉบับ</strong>
+                  <small>{current.name}</small>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+              <div className="receipt-preview-frame">
+                {picture ? (
                   <>
-                    <img
-                      src={preview}
-                      alt={previewPages ? 'หน้าแรกของ PDF ต้นฉบับ' : 'ต้นฉบับใบเสร็จ'}
-                      style={{ transform: `rotate(${current.rotation}deg)` }}
-                    />
-                    {previewPages > 1 && (
-                      <p className="receipt-preview-pages small muted">
-                        หน้า 1 จาก {previewPages} · หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
-                      </p>
-                    )}
+                    <button
+                      type="button"
+                      className="receipt-zoom"
+                      aria-label="ขยายใบเสร็จต้นฉบับ"
+                      onClick={() => setViewing(true)}
+                    >
+                      {picture}
+                    </button>
+                    {morePages}
                   </>
                 ) : (
                   <div className="receipt-placeholder">
@@ -819,46 +849,19 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                     <p>
                       {current.phase === 'uploading'
                         ? 'กำลังเตรียมภาพ'
-                        : current.name.toLowerCase().endsWith('.pdf')
-                          ? 'กำลังแสดงหน้าแรกของ PDF · ถ้าไม่ขึ้น เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'
-                          : 'เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'}
+                        : 'ถ้าภาพไม่ขึ้น เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ'}
                     </p>
                   </div>
                 )}
-                <div className="receipt-preview-tools">
-                  {document?.object_path && (
-                    <button
-                      className="icon-button"
-                      aria-label="ดาวน์โหลดต้นฉบับ"
-                      title="ดาวน์โหลดต้นฉบับ"
-                      onClick={downloadOriginal}
-                    >
-                      <Download size={16} />
-                    </button>
-                  )}
-                  {current.file?.type.startsWith('image/') && current.document && (
-                    <button
-                      className="icon-button"
-                      aria-label="หมุนภาพ"
-                      title="หมุนภาพ"
-                      disabled={['uploading', 'queued', 'reading'].includes(current.phase)}
-                      onClick={() => void rotate()}
-                    >
-                      <RotateCw size={16} />
-                    </button>
-                  )}
-                  <button
-                    className="icon-button"
-                    aria-label="เอาใบนี้ออก"
-                    title="เอาใบนี้ออก"
-                    disabled={['uploading', 'queued', 'reading'].includes(current.phase)}
-                    onClick={() => remove(current.key)}
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
+                {tools}
               </div>
               <p className="receipt-filename">{current.name}</p>
+              {!reviewing &&
+                current.warnings.map((w) => (
+                  <p className="warning-note" key={w}>
+                    {w}
+                  </p>
+                ))}
             </>
           ) : (
             <div className="receipt-empty">
@@ -879,175 +882,63 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
               <p className="receipt-support">PDF, JPG, PNG, WebP · ไม่เกิน 10 MB</p>
             </div>
           )}
-          {receipts.length > 0 && (
-            <label className="existing-file">
-              หรือเลือกไฟล์ที่เก็บไว้
-              <select
-                aria-label="เลือกใบเสร็จที่เก็บไว้"
-                value={!current?.run && document ? document.id : ''}
-                disabled={reading || uploading}
-                onChange={(e) => pickStored(e.target.value)}
-              >
-                <option value="">เลือกเอกสาร</option>
-                {receipts.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {current?.warnings.map((w) => (
-            <p className="warning-note" key={w}>
-              {w}
-            </p>
-          ))}
         </section>
-        <div key={current?.key} className="receipt-form">
-          {current && ['uploading', 'queued', 'reading'].includes(current.phase) ? (
-            <section className="receipt-review-section">
-              <Busy label={readingLabel} />
-              <p className="muted">ต้นฉบับยังเก็บไว้ ผลที่อ่านได้จะให้คุณตรวจอีกครั้ง</p>
-            </section>
-          ) : current?.phase === 'failed' && !result ? (
-            <section className="receipt-review-section">
-              <h2>อ่านใบนี้ไม่สำเร็จ</h2>
-              <p className="muted">{errorView(current.error || 'RUN_INTERRUPTED').title}</p>
-            </section>
-          ) : result && current ? (
-            <>
-              <ReceiptOverview
-                name={current.name}
-                preview={preview}
-                rotation={current.rotation}
-                result={result}
-                original={(current.run?.result as { receipt?: ReceiptResult } | null)?.receipt}
-                onEdit={editField}
-                onShowFields={showFields}
-                onDownload={downloadOriginal}
-              />
-              {result.warnings.map((warning, i) => (
-                <p className="warning-note" key={i}>
-                  {warning}
-                </p>
-              ))}
-              <details ref={allFields} className="receipt-fold receipt-all-fields">
-                <summary>
-                  <ListChecks size={18} />
-                  ดูข้อมูลทั้งหมด<small>{result.checks.length + 1} รายการ</small>
-                </summary>
-                <section className="receipt-review-section">
-                  <div className="receipt-section-head">
-                    <h2>ใบเสร็จประเภทไหน</h2>
-                    <button
-                      className="text-button"
-                      disabled={cannotRead || reading || !current.document}
-                      onClick={() => askConsent([current.key])}
-                    >
-                      {cloud ? 'ตรวจอีกครั้ง' : 'ตรวจจากภาพอีกครั้ง'}
-                    </button>
-                  </div>
-
-                  {readingInfo && <p className="muted small">{receiptReadingLabel(readingInfo)}</p>}
-                  <select
-                    aria-label="ประเภทใบเสร็จ"
-                    value={result.document_type}
-                    onChange={(e) =>
-                      editResult({
-                        ...result,
-                        document_type: e.target.value as ReceiptResult['document_type'],
-                      })
-                    }
+        <div className="receipt-form">
+          <ReceiptCard
+            key={current?.key || 'none'}
+            name={current?.name || ''}
+            reading={current?.phase === 'queued' || current?.phase === 'reading'}
+            error={
+              current?.phase === 'failed' && !result
+                ? errorView(current.error || 'RUN_INTERRUPTED').title
+                : undefined
+            }
+            result={reviewing ? result : null}
+            original={(current?.run?.result as { receipt?: ReceiptResult } | null)?.receipt}
+            saved={Boolean(current?.saved)}
+            onEdit={editResult}
+            onShowImage={() => setViewing(true)}
+            footer={
+              reviewing &&
+              current && (
+                <p className="receipt-read-by">
+                  {readingInfo && <span>{receiptReadingLabel(readingInfo)}</span>}
+                  <button
+                    className="text-button"
+                    disabled={cannotRead || reading || !current.document}
+                    onClick={() => askConsent([current.key])}
                   >
-                    {Object.entries(types).map(([key, title]) => (
-                      <option key={key} value={key}>
-                        {title}
-                      </option>
-                    ))}
-                  </select>
-                </section>
-                <section className="receipt-review-section">
-                  <h2>องค์ประกอบครบหรือไม่</h2>
-                  <p className="result-summary">
-                    {result.complete === 'complete'
-                      ? 'พบข้อมูลหลักครบ · รอตรวจเทียบต้นฉบับ'
-                      : result.complete === 'incomplete'
-                        ? 'มีข้อมูลที่ยังขาดหรือไม่ตรง'
-                        : 'ยังต้องตรวจข้อมูลบางจุด'}
-                  </p>
-                  <p className="muted small">
-                    ลายเซ็นผู้รับเงิน:{' '}
-                    {result.signature === 'present'
-                      ? 'พบรอยลายเซ็น'
-                      : result.signature === 'absent'
-                        ? 'ไม่พบ'
-                        : 'ยังระบุไม่ได้'}
-                  </p>
-                  {result.checks.map((check, i) => (
-                    <div key={i} className={'receipt-value-row ' + check.status}>
-                      <div>
-                        <strong>{check.field}</strong>
-                        <span className={'check-status ' + check.status}>{statuses[check.status]}</span>
-                      </div>
-                      <input
-                        aria-label={'แก้ไข ' + check.field}
-                        value={check.value || ''}
-                        enterKeyHint="next"
-                        placeholder={
-                          check.status === 'uncertain' ? 'ตรวจจากต้นฉบับแล้วกรอก' : 'ยังไม่มีข้อมูล'
-                        }
-                        onChange={(e) => editField(i, e.target.value)}
-                      />
-                      {check.evidence && <small>อ่านได้ว่า: {check.evidence}</small>}
-                    </div>
-                  ))}
-                </section>
-              </details>
-              <details className="receipt-fold receipt-guidance">
-                <summary>ทำอะไรต่อ</summary>
-                <ul>
-                  {result.next_steps.map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ul>
-
-                <p className="small muted">
-                  ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่ายหรือรับรองลายเซ็น
+                    ตรวจอีกครั้ง
+                  </button>
                 </p>
-              </details>
-            </>
-          ) : (
-            <section className="receipt-review-section receipt-intro">
-              <h2>ตรวจเฉพาะสิ่งที่ต้องรู้ก่อนเบิก</h2>
-              <ol>
-                <li>ใบเสร็จประเภทไหน</li>
-                <li>ข้อมูลหลักครบตามเอกสารหรือไม่</li>
-                <li>ต้องแก้ไขหรือเตรียมอะไรเพิ่ม</li>
-              </ol>
-              <p className="small muted receipt-note">
-                ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่าย เก็บต้นฉบับและยืนยันเงื่อนไขกับ AFP
-              </p>
-            </section>
-          )}
+              )
+            }
+          />
           {!ocrReady && (
             <p className="warning-note">ตัวอ่านใบเสร็จภาษาไทยยังไม่เปิดบนเซิร์ฟเวอร์นี้ แจ้งผู้ดูแลระบบ</p>
           )}
-          <section className="receipt-review-section receipt-buyer">
-            <details>
-              <summary>ข้อมูลผู้ซื้อที่ใช้ตรวจเทียบ</summary>
-              <p className="muted">
-                {RECEIPT_BUYER.name}
-                <br />
-                {RECEIPT_BUYER.address}
-                <br />
-                เลขประจำตัวผู้เสียภาษี 0-9940-00423-17-9
-              </p>
-            </details>
-          </section>
-          {reviewing && action && <div className="receipt-actionbar">{action}</div>}
+          <p className="receipt-disclaimer">ผลตรวจช่วยเตรียมเอกสาร ไม่ใช่การอนุมัติเบิกจ่าย</p>
         </div>
-        {!reviewing && action && <div className="receipt-actionbar">{action}</div>}
+        {action && <div className="receipt-actionbar">{action}</div>}
       </div>
+      {receipts.length > 0 && receiptMode !== 'packet' && (
+        <label className="existing-file">
+          หรือเลือกไฟล์ที่เก็บไว้
+          <select
+            aria-label="เลือกใบเสร็จที่เก็บไว้"
+            value={!current?.run && document ? document.id : ''}
+            disabled={reading || uploading}
+            onChange={(e) => pickStored(e.target.value)}
+          >
+            <option value="">เลือกเอกสาร</option>
+            {receipts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {history.length > 0 && receiptMode !== 'packet' && (
         <section className="receipt-history">
           <h2>ผลตรวจล่าสุด</h2>
@@ -1066,6 +957,29 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
             </button>
           )}
         </section>
+      )}
+      {viewing && current && (
+        <Modal title="ใบเสร็จต้นฉบับ" onClose={() => setViewing(false)} className="receipt-image-dialog">
+          <div className="receipt-image-scroll">
+            {picture ? (
+              <button
+                type="button"
+                className={enlarged ? 'enlarged' : undefined}
+                aria-label={enlarged ? 'ย่อภาพ' : 'ขยายภาพ'}
+                onClick={() => setEnlarged(!enlarged)}
+              >
+                {picture}
+              </button>
+            ) : (
+              <div className="receipt-placeholder">
+                <FileImage size={36} />
+                <p>เปิดต้นฉบับจากปุ่มดาวน์โหลดเพื่อตรวจเทียบ</p>
+              </div>
+            )}
+            {morePages}
+          </div>
+          {tools}
+        </Modal>
       )}
       {consent && consent.keys.length > 0 && (
         <ConsentDialog
@@ -1105,15 +1019,6 @@ function receiptReadingLabel(info: ReceiptReading) {
     .join(' · ');
 }
 
-function SavedNote() {
-  return (
-    <span className="receipt-saved" role="status">
-      <CheckCircle2 size={16} />
-      บันทึกผลตรวจแล้ว
-    </span>
-  );
-}
-
 function ConsentDialog({
   cloud,
   names,
@@ -1140,8 +1045,8 @@ function ConsentDialog({
             ให้ AI ขององค์กรตรวจ {what} {count}
           </p>
           <p className="muted">
-            ถ้าโมเดลรองรับ ระบบจะส่งภาพให้ AI อ่านโดยตรง หากอ่านภาพไม่ได้ Typhoon OCR
-            จะอ่านบนเซิร์ฟเวอร์ขององค์กร แล้วส่งเฉพาะข้อความให้ AI ตรวจ เทียบผลและลายเซ็นกับต้นฉบับก่อนนำไปใช้
+            ส่งภาพให้ AI อ่าน ถ้าอ่านภาพไม่ได้ Typhoon OCR จะถอดข้อความบนเซิร์ฟเวอร์ขององค์กร
+            แล้วส่งเฉพาะข้อความให้ AI
           </p>
         </>
       ) : (
