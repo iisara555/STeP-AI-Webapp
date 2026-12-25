@@ -3,7 +3,7 @@
 // Shows the organization, what the AI was used for, each department and each person (email, requests, spend). No
 // prompt or answer exists to show.
 import { resolve } from 'node:path';
-import { configFile, UNASSIGNED, userCapUsd } from './config.ts';
+import { budgetSpend, configFile, isTestUser, UNASSIGNED, userCapUsd } from './config.ts';
 import { monthOf, UsageLedger } from './ledger.ts';
 import { readTeams, withTeams } from './teams.ts';
 import { featureName } from './usage-kind.ts';
@@ -32,10 +32,14 @@ const money = (usd: number) =>
 const name = (id: string) =>
   config.departments.find((d) => d.id === id)?.name ?? (id === UNASSIGNED.id ? UNASSIGNED.name : id);
 
+const spent = budgetSpend(config, totals);
+const testing = config.budget.testing;
+
 console.log(`การใช้ AI ขององค์กร เดือน ${month}`);
 console.log(
-  `ทั้งองค์กร ${money(totals.org.usd)} จากงบ ${money(config.budget.orgMonthlyUsd)} · ${totals.org.requests} คำขอ`,
+  `${testing ? 'พนักงาน' : 'ทั้งองค์กร'} ${money(spent.staffUsd)} จากงบ ${money(config.budget.orgMonthlyUsd)} · ${totals.org.requests} คำขอ`,
 );
+if (testing) console.log(`บัญชีทดสอบ ${money(spent.testUsd)} จากงบ ${money(testing.monthlyUsd)}`);
 if (totals.org.inputTokens > 0)
   console.log(
     `Cache: ใช้ซ้ำ ${Math.round((totals.org.cachedTokens / totals.org.inputTokens) * 100)}% ของ token ขาเข้า` +
@@ -65,5 +69,5 @@ for (const [id, t] of [...totals.departments].sort((a, b) => b[1].usd - a[1].usd
 console.log('\nรายคน');
 for (const u of [...totals.users.values()].sort((a, b) => b.usd - a.usd))
   console.log(
-    `  ${u.email} (${name(u.department)}): ${money(u.usd)} / ${money(userCapUsd(config, u.email))} · ${u.requests} คำขอ${u.images ? ` · ${u.images} รูป` : ''}`,
+    `  ${u.email} (${name(u.department)}): ${money(u.usd)} / ${testing && isTestUser(config, u.email) ? `งบทดสอบ ${money(testing.monthlyUsd)}` : money(userCapUsd(config, u.email))} · ${u.requests} คำขอ${u.images ? ` · ${u.images} รูป` : ''}`,
   );

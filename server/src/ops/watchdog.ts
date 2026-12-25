@@ -396,17 +396,19 @@ async function moneyChecks(env: Env, now: number): Promise<{ checks: Check[]; fa
     }
   }
   if (env.STEP_WATCH_AI_DATA_ROOT && env.STEP_WATCH_AI_CONFIG) {
-    const { configFile } = await import('../ai-proxy/config.ts');
+    const { budgetSpend, configFile } = await import('../ai-proxy/config.ts');
     const { monthOf, UsageLedger } = await import('../ai-proxy/ledger.ts');
     const config = await configFile(resolve(env.STEP_WATCH_AI_CONFIG))();
     const totals = await new UsageLedger(resolve(env.STEP_WATCH_AI_DATA_ROOT)).totals(monthOf(now));
     const budget = config.budget.orgMonthlyUsd;
-    const share = budget ? totals.org.usd / budget : 0;
+    // Test accounts have a cap of their own (budget.testing); the alert is about the staff's money.
+    const spent = budgetSpend(config, totals).staffUsd;
+    const share = budget ? spent / budget : 0;
     const limit = num(env.STEP_WATCH_BUDGET_PCT, 80) / 100;
     const thb = config.budget.thbPerUsd
-      ? ` ≈${Math.round(totals.org.usd * config.budget.thbPerUsd).toLocaleString('th-TH')} บาท`
+      ? ` ≈${Math.round(spent * config.budget.thbPerUsd).toLocaleString('th-TH')} บาท`
       : '';
-    const line = `งบ AI เดือนนี้ใช้ $${totals.org.usd.toFixed(2)}${thb} จาก $${budget.toFixed(2)} (${pct(share)})`;
+    const line = `งบ AI เดือนนี้ใช้ $${spent.toFixed(2)}${thb} จาก $${budget.toFixed(2)} (${pct(share)})`;
     checks.push({ key: 'money:budget', ok: share < limit, text: share < limit ? line : `ใกล้ชนงบ: ${line}` });
     facts.push(line);
   }

@@ -708,6 +708,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         feedback?: 'good' | 'fix';
         ms?: number;
         thinking?: unknown;
+        check?: ChatMessage['check'];
+        checkPending?: string;
       }[]
     >('GET', `/api/workspaces/${workspaceId}/conversations/${sessionId}/messages`);
     return rows.map((m, position) => ({
@@ -725,6 +727,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       ...(m.feedback ? { feedback: m.feedback } : {}),
       ...(typeof m.ms === 'number' ? { ms: m.ms } : {}),
       ...(m.thinking ? { thinking: m.thinking } : {}),
+      ...(m.check ? { check: m.check } : {}),
+      ...(m.checkPending ? { checkPending: m.checkPending } : {}),
     }));
   }
 

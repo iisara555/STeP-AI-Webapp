@@ -108,6 +108,7 @@ async function setup(
     internalSecret?: string;
     key?: () => Promise<string | undefined>;
     freeTrialKey?: () => Promise<string | undefined>;
+    streamQuietMs?: { firstMs: number; nextMs: number };
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'ai-proxy-'));
@@ -131,6 +132,7 @@ async function setup(
     upstream: upstream.url,
     now: () => NOW,
     settleDelaysMs: [10],
+    ...(options.streamQuietMs ? { streamQuietMs: options.streamQuietMs } : {}),
     ...(internal ? { internal } : {}),
   });
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
@@ -537,6 +539,57 @@ test('monthly caps stop a person, then a department, then the organization, with
     assert.equal(org.status, 429);
     assert.match((await org.json()).error.message, /องค์กร/);
     assert.equal(t.upstream.seen.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('test accounts spend from their own budget, and neither budget stops the other', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.budget.orgMonthlyUsd = 5;
+  settings.budget.testing = { monthlyUsd: 4, users: ['Other@STeP.example'] };
+  const t = await setup(streamReply(0), { settings });
+  try {
+    const record = (userId: string, email: string, costUsd: number) =>
+      t.ledger.record({
+        at: new Date(NOW).toISOString(),
+        userId,
+        email,
+        department: 'unassigned',
+        model: 'step-chat',
+        upstream: 'x/y',
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        costUsd,
+        costSource: 'provider',
+        outcome: 'ok',
+      });
+    const status = async (who: string) => {
+      const response = await t.call('/v1/chat/completions', who, ask());
+      return { code: response.status, text: await response.text() };
+    };
+    // More than one person's $3 cap and most of the organization's $5, all of it by tests.
+    await record('g1002', 'other@step.example', 3.9);
+    assert.equal((await status('other')).code, 200, 'the test budget replaces the per-person cap');
+    await record('g1001', 'staff@step.example', 2);
+    assert.equal((await status('staff')).code, 200, 'test spending is not counted against staff');
+
+    const report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    assert.equal(report.org.spentUsd, 2);
+    assert.deepEqual(report.testing, { spentUsd: 3.9, spentThb: 129, capUsd: 4 });
+    assert.equal(report.users.find((u: any) => u.email === 'other@step.example').capUsd, 4);
+    const mine = await (await t.call('/v1/usage', 'other')).json();
+    assert.deepEqual([mine.spentUsd, mine.capUsd], [3.9, 4]);
+
+    await record('g1002', 'other@step.example', 0.2);
+    const stopped = await status('other');
+    assert.equal(stopped.code, 429);
+    assert.match(stopped.text, /งบทดสอบ/);
+    assert.equal((await status('staff')).code, 200);
+
+    await record('g1003', 'admin@step.example', 3);
+    assert.match((await status('staff')).text, /งบ AI ขององค์กร/);
   } finally {
     await t.close();
   }
@@ -1544,6 +1597,48 @@ test('a provider error after the answer has started is passed on, not retried', 
     assert.equal(t.upstream.seen.filter((s) => s.path === '/chat/completions').length, 1);
     assert.match(text, /"error":\{/);
     assert.doesNotMatch(text, /5 กม\./);
+  } finally {
+    await t.close();
+  }
+});
+
+/** A provider that stops sending but keeps the connection open, with only OpenRouter's comment lines still coming. */
+const goesSilent = (failing: number, afterText: boolean) => {
+  let chats = 0;
+  return (seen: Seen, res: import('node:http').ServerResponse) => {
+    if (seen.path.startsWith('/generation')) {
+      res.writeHead(404);
+      return res.end();
+    }
+    if (chats++ >= failing) return streamReply()(seen, res);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(
+      `data: ${JSON.stringify({ choices: [{ delta: afterText ? { content: 'ระยะ' } : { reasoning: 'คิดอยู่' } }] })}\n\n`,
+    );
+    const alive = setInterval(() => res.write(': OPENROUTER PROCESSING\n\n'), 20);
+    res.on('close', () => clearInterval(alive));
+  };
+};
+
+test('a provider that goes silent before the answer is asked again behind the same stream', async () => {
+  const t = await setup(goesSilent(1, false), { streamQuietMs: { firstMs: 1_000, nextMs: 150 } });
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask())).text();
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/chat/completions').length, 2);
+    assert.match(text, /สวัส/);
+    assert.equal(text.match(/\[DONE\]/g)?.length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test('a provider that goes silent in the middle of an answer ends the stream unfinished, for the engine to retry', async () => {
+  const t = await setup(goesSilent(1, true), { streamQuietMs: { firstMs: 1_000, nextMs: 150 } });
+  try {
+    const text = await (await t.call('/v1/chat/completions', 'staff', ask())).text();
+    assert.equal(t.upstream.seen.filter((s) => s.path === '/chat/completions').length, 1);
+    assert.match(text, /ระยะ/);
+    assert.doesNotMatch(text, /\[DONE\]/);
   } finally {
     await t.close();
   }

@@ -139,6 +139,10 @@ export interface ChatMessage {
   ms?: number;
   /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
   thinking?: unknown;
+  /** Cloud Workspace: statements about STeP the documents did not support (none listed = all were supported). */
+  check?: { unsupported: { claim: string; reason: string }[] };
+  /** Cloud Workspace: when the check of this answer started; gone once it has a result. */
+  checkPending?: string;
 }
 /** The inference source for a Cloud Workspace chat request. */
 export type AiSource = 'organization' | 'local';

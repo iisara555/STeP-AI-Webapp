@@ -11,8 +11,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { assertSafeText } from '../../../packages/harness-core/src/index.ts';
 import type { Authenticator, Identity } from '../gateway/auth.ts';
 import {
+  budgetSpend,
   departmentOf,
   UNASSIGNED,
+  isTestUser,
   userCapUsd,
   defaultModel,
   defaultImageModel,
@@ -154,6 +156,8 @@ export type AiProxyOptions = {
   /** Delays before asking OpenRouter for the cost of a request whose stream ended early (tests shorten them). */
   admins?: Set<string>;
   settleDelaysMs?: number[];
+  /** How long a stream may stay silent before its first event and between events (tests shorten these). */
+  streamQuietMs?: { firstMs: number; nextMs: number };
   /** Web-edited organization knowledge for Desktop (knowledge-feed.ts); unset = no knowledge feed here. */
   knowledge?: (path: string) => Promise<KnowledgeFeedFile | undefined>;
 };
@@ -192,6 +196,8 @@ export function createAiProxy(options: AiProxyOptions) {
   const request = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const settleDelays = options.settleDelaysMs ?? [3_000, 10_000, 30_000];
+  // Shorter than the engine's own limits (10 and 3 minutes), so the retry happens here, behind the same answer.
+  const quiet = options.streamQuietMs ?? { firstMs: 300_000, nextMs: 120_000 };
   const active = new Map<string, number>();
   let trialInFlight = false;
   const keyOf = typeof options.key === 'string' ? async () => options.key as string : options.key;
@@ -527,14 +533,20 @@ export function createAiProxy(options: AiProxyOptions) {
   async function admit(config: AiGatewayConfig, who: Who) {
     const totals = await options.ledger.totals(monthOf(now()));
     const department = departmentOf(config, who.email);
-    if (totals.org.usd >= config.budget.orgMonthlyUsd)
+    const testing = isTestUser(config, who.email) ? config.budget.testing : undefined;
+    const spent = budgetSpend(config, totals);
+    if (testing) {
+      if (spent.testUsd >= testing.monthlyUsd)
+        throw new ProxyError(429, 'quota_exceeded', 'งบทดสอบ AI เดือนนี้หมดแล้ว แจ้งผู้ดูแล');
+    } else if (spent.staffUsd >= config.budget.orgMonthlyUsd)
       throw new ProxyError(429, 'quota_exceeded', 'งบ AI ขององค์กรเดือนนี้หมดแล้ว แจ้งผู้ดูแล');
     if (
+      !testing &&
       department?.monthlyUsd !== undefined &&
       (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd
     )
       throw new ProxyError(429, 'quota_exceeded', `งบ AI ของ${department.name}เดือนนี้หมดแล้ว`);
-    if ((totals.users.get(who.userId)?.usd ?? 0) >= userCapUsd(config, who.email))
+    if (!testing && (totals.users.get(who.userId)?.usd ?? 0) >= userCapUsd(config, who.email))
       throw new ProxyError(429, 'quota_exceeded', 'โควตา AI ของคุณเดือนนี้หมดแล้ว');
     if ((active.get(who.userId) ?? 0) >= config.budget.userConcurrency)
       throw new ProxyError(429, 'too_many_requests', 'มีงานที่กำลังทำอยู่หลายงาน รอสักครู่', 5);
@@ -761,6 +773,7 @@ export function createAiProxy(options: AiProxyOptions) {
             estimateTokens,
             settle,
             false,
+            quiet,
           );
           // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
           // reasoning off, then on the model's emptyAnswerFallback. A provider error inside the stream before any
@@ -794,6 +807,7 @@ export function createAiProxy(options: AiProxyOptions) {
               estimateAgain,
               settle,
               true,
+              quiet,
             );
           }
           // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
@@ -1164,10 +1178,13 @@ export function createAiProxy(options: AiProxyOptions) {
     const month = monthOf(now());
     const totals = await options.ledger.totals(month);
     const mine = totals.users.get(who.userId);
-    const cap = userCapUsd(config, who.email);
+    // Test accounts share one cap, so each sees the shared figure.
+    const testing = isTestUser(config, who.email) ? config.budget.testing : undefined;
+    const cap = testing?.monthlyUsd ?? userCapUsd(config, who.email);
+    const spent = testing ? budgetSpend(config, totals).testUsd : (mine?.usd ?? 0);
     return {
       month,
-      spentUsd: usd(mine?.usd ?? 0),
+      spentUsd: usd(spent),
       capUsd: cap,
       requests: mine?.requests ?? 0,
       images: mine?.images ?? 0,
@@ -1175,7 +1192,7 @@ export function createAiProxy(options: AiProxyOptions) {
       ...(config.budget.thbPerUsd
         ? {
             thbPerUsd: config.budget.thbPerUsd,
-            spentThb: Math.round((mine?.usd ?? 0) * config.budget.thbPerUsd),
+            spentThb: Math.round(spent * config.budget.thbPerUsd),
           }
         : {}),
     };
@@ -1293,12 +1310,23 @@ export function createAiProxy(options: AiProxyOptions) {
       return { requests: t?.requests ?? 0, spentUsd: usd(t?.usd ?? 0), spentThb: thb(t?.usd ?? 0) };
     };
     const saved = await teamsSaved();
+    // With a test budget the organization's figure is what its cap is checked against: staff only.
+    const spent = budgetSpend(config, totals);
     return {
       month,
+      ...(config.budget.testing
+        ? {
+            testing: {
+              spentUsd: usd(spent.testUsd),
+              spentThb: thb(spent.testUsd),
+              capUsd: config.budget.testing.monthlyUsd,
+            },
+          }
+        : {}),
       org: {
-        spentUsd: usd(totals.org.usd),
+        spentUsd: usd(spent.staffUsd),
         capUsd: config.budget.orgMonthlyUsd,
-        spentThb: thb(totals.org.usd),
+        spentThb: thb(spent.staffUsd),
         requests: totals.org.requests,
         // Prompt cache this month: input tokens read from / written to the cache and the estimated saving.
         cache: {
@@ -1339,7 +1367,10 @@ export function createAiProxy(options: AiProxyOptions) {
           department: names.get(teamOf(u.email)) ?? teamOf(u.email),
           spentUsd: usd(u.usd),
           spentThb: thb(u.usd),
-          capUsd: userCapUsd(config, u.email),
+          capUsd:
+            config.budget.testing && isTestUser(config, u.email)
+              ? config.budget.testing.monthlyUsd
+              : userCapUsd(config, u.email),
           requests: u.requests,
           inputTokens: u.inputTokens,
           outputTokens: u.outputTokens,
@@ -1585,7 +1616,8 @@ export function createAiProxy(options: AiProxyOptions) {
  * When the stream ends normally with no answer text and no tool call, its end (the finish event and [DONE]) is held
  * back and returned, so the caller can ask again behind the same response. A provider error event that arrives before
  * any answer text or tool call is held back the same way (`failed`); one after the answer has started goes through, as
- * the client has already shown part of it. The caller ends the response.
+ * the client has already shown part of it. A provider that goes silent (`quiet`) counts as such an error. The caller
+ * ends the response.
  */
 async function stream(
   response: Response,
@@ -1596,6 +1628,7 @@ async function stream(
   estimateTokens: number,
   settle: (id: string | undefined, model: AiModel, estimate: number) => Promise<Cost>,
   started: boolean,
+  quiet: { firstMs: number; nextMs: number },
 ): Promise<{ empty: boolean; failed: boolean; tail: string[] }> {
   if (!started)
     res.writeHead(200, {
@@ -1620,6 +1653,27 @@ async function stream(
   let pending = '';
   const decoder = new TextDecoder();
   const reader = response.body!.getReader();
+  // A provider that goes silent without closing holds the person's answer until the upstream limit (30 minutes). Only
+  // real events count as life: OpenRouter's ": PROCESSING" comment lines keep coming while nothing is written.
+  let quietSince = Date.now();
+  let speaking = false;
+  let silent = false;
+  // The clock runs only while waiting for the provider, so a slow client is not taken for a silent provider.
+  const nextChunk = async () => {
+    const limit = speaking ? quiet.nextMs : quiet.firstMs;
+    const timer = setTimeout(
+      () => {
+        silent = true;
+        void reader.cancel().catch(() => {});
+      },
+      Math.max(0, quietSince + limit - Date.now()),
+    );
+    try {
+      return await reader.read();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const write = async (event: string) => {
     if (holding) {
       tail.push(event);
@@ -1632,6 +1686,7 @@ async function stream(
     for (const line of event.split('\n')) {
       const trimmed = line.trim();
       if (!trimmed.startsWith('data:')) continue;
+      speaking = true;
       const data = trimmed.slice(5).trim();
       if (data === '[DONE]') {
         ended = true;
@@ -1668,11 +1723,12 @@ async function stream(
     }
     if (!holding && (finishReason === 'stop' || ended) && !answerChars && !toolCalls) holding = true;
     await write(event);
+    if (/^data:/m.test(event)) quietSince = Date.now();
   };
   let finished = false;
   try {
     for (;;) {
-      const chunk = await reader.read();
+      const chunk = await nextChunk();
       if (chunk.done) break;
       pending += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
       let boundary: number;
@@ -1694,6 +1750,9 @@ async function stream(
   } finally {
     await reader.cancel().catch(() => {});
   }
+  // With [DONE] seen, everything arrived and only the connection stayed open: a complete answer, not a failure.
+  if (silent && !ended && !streamError)
+    streamError = { code: 'silent', afterAnswer: answerChars > 0 || toolCalls };
   // Recording happens after the stream has ended so a slow cost lookup never holds the client.
   const outcome = signal.aborted ? 'cancelled' : finished && !streamError ? 'ok' : 'error';
   const failed = !signal.aborted && !!streamError && !streamError.afterAnswer;

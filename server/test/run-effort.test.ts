@@ -10,7 +10,7 @@ import { AskInput } from '../src/workspace/contract.ts';
 import { processDriver } from '../src/workspace/process-driver.ts';
 import { effortFetch, runWithEffort } from '../src/workspace/run-effort.ts';
 
-test('only the level the employee picked is sent, in the field the AI gateway passes on', async () => {
+test('the picked level and the engine’s own light one are sent in the field the AI gateway passes on', async () => {
   const sent: any[] = [];
   const send = effortFetch((async (_url: unknown, init?: RequestInit) => {
     sent.push(JSON.parse(String(init?.body)));
@@ -19,15 +19,15 @@ test('only the level the employee picked is sent, in the field the AI gateway pa
   const post = (body: object) => send('http://127.0.0.1/', { method: 'POST', body: JSON.stringify(body) });
   await runWithEffort(undefined, () => post({ model: 'm', reasoning_effort: 'low' }));
   await runWithEffort('high', () => post({ model: 'm', reasoning_effort: 'high' }));
-  // The engine's own light level (shortening a long conversation) is left as it was during a careful run.
+  // The engine's own light level (shortening a long conversation) stays light during a careful run.
   await runWithEffort('high', () => post({ model: 'm', reasoning_effort: 'low' }));
   await runWithEffort('high', () => post({ model: 'm' }));
   // The engine knows three levels; the two above reach it as high and leave as picked.
   await runWithEffort('max', () => post({ model: 'm', reasoning_effort: 'high' }));
   assert.deepEqual(sent, [
-    { model: 'm', reasoning_effort: 'low' },
+    { model: 'm', reasoning: { effort: 'low' } },
     { model: 'm', reasoning: { effort: 'high' } },
-    { model: 'm', reasoning_effort: 'low' },
+    { model: 'm', reasoning: { effort: 'low' } },
     { model: 'm' },
     { model: 'm', reasoning: { effort: 'max' } },
   ]);
@@ -86,7 +86,11 @@ test('a real runtime sends the picked level for that turn only', async () => {
       const text = 'ช่วยเขียนประโยคอธิบายการทบทวนตารางงานของทีม';
       const result = await handle.call('ask', { sessionId, text, ...extra });
       assert.equal(result.status, 'review');
-      return [...new Set(seen.map((body) => JSON.stringify(body.reasoning ?? null)))];
+      // The answer itself: the engine's small calls, such as choosing a Skill, may carry a light level of their own.
+      const answers = seen.filter((body) =>
+        body.messages[0].content.startsWith('You are the STeP assistant'),
+      );
+      return [...new Set(answers.map((body) => JSON.stringify(body.reasoning ?? null)))];
     };
     assert.ok((await ask({ effort: 'max' })).includes('{"effort":"max"}'));
     assert.deepEqual(await ask({}), ['null'], 'the next turn is back at the default');

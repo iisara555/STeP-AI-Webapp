@@ -2,6 +2,7 @@ import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } fr
 import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harness-core/src/contracts.ts';
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import { AnswerCheck } from './AnswerCheck.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import { userMessageCopyText, type ActivityStep } from './chat-activity.ts';
@@ -204,6 +205,7 @@ export const ChatTranscript = memo(function ChatTranscript({
               documents={documents}
               onPreviewFile={onPreviewFile}
             />
+            <AnswerCheck message={m} />
           </>
         ) : (
           (() => {

@@ -1262,6 +1262,8 @@ type AdminUsageReport = {
     };
   } | null;
   eval?: { requests: number; spentUsd: number; spentThb?: number } | null;
+  /** The test accounts' own budget, left out of `org` (only when the AI gateway has one). */
+  testing?: { spentUsd: number; capUsd: number; spentThb?: number } | null;
   departments: {
     id: string;
     name: string;
@@ -1685,6 +1687,13 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                   </strong>
                   <small>
                     จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ AI
+                    {data.testing && (
+                      <>
+                        {' '}
+                        · งบทดสอบแยก {dollars.format(data.testing.spentUsd)} จาก{' '}
+                        {dollars.format(data.testing.capUsd)}
+                      </>
+                    )}
                     {data.eval && data.eval.requests > 0 && (
                       <>
                         {' '}
