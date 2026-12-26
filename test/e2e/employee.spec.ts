@@ -30,7 +30,7 @@ test('login clearly separates unconfigured access from the synthetic preview', a
   await expect(page.getByRole('heading', { name: /พื้นที่ทำงานของคุณ/ })).toBeVisible();
   await expect(page.getByText('ระบบยังไม่เปิดให้เข้าใช้งานจริง')).toBeVisible();
   await page.getByRole('button', { name: 'ดูตัวอย่างหน้าจอ' }).click();
-  await expect(page.getByText('ตัวอย่าง · ไม่ใช่ข้อมูลจริง')).toBeVisible();
+  await expect(page.getByText('ตัวอย่าง ไม่ใช่ข้อมูลจริง')).toBeVisible();
 });
 test('home puts the composer between the greeting and the first tasks, and the app has one search', async ({
   page,
@@ -81,7 +81,7 @@ test('employee can create a private conversation, review consent and receive a r
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
   const consent = page.getByRole('dialog');
   await expect(consent.getByRole('heading', { name: 'ข้อมูลที่จะให้ AI อ่าน' })).toBeVisible();
-  await expect(consent.getByText('ความจำ · รูปแบบคำตอบ')).toBeVisible();
+  await expect(consent.getByText('ความจำ: รูปแบบคำตอบ')).toBeVisible();
   await consent.getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
   await expect(page.getByText('นี่คือคำตอบตัวอย่างสำหรับตรวจหน้าจอครับ', { exact: false })).toBeVisible({
     timeout: 15000,
@@ -90,7 +90,7 @@ test('employee can create a private conversation, review consent and receive a r
   await page.getByRole('button', { name: 'เปิดในผลงาน' }).click();
   await expect(page.getByRole('textbox', { name: 'ร่างเอกสาร' })).toContainText('นี่คือคำตอบตัวอย่าง');
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(page.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   const downloaded = page.waitForEvent('download');
   await expect(page.getByLabel('รูปแบบไฟล์', { exact: true })).toHaveValue('docx');
   await page.getByRole('button', { name: 'ส่งออก', exact: true }).click();
@@ -155,7 +155,7 @@ test('receipt flow keeps the original, asks before OCR and saves an edited revie
   await page.getByLabel('แก้ไข วันที่', { exact: true }).fill('21/10/2026');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await save.click();
-  await expect(card.locator('.receipt-chip')).toHaveText('บันทึกแล้ว · เหลือ 3 เรื่อง');
+  await expect(card.locator('.receipt-chip')).toHaveText('บันทึกแล้ว เหลือ 3 เรื่อง');
   await page.locator('.receipt-history button').first().click();
   await expect(row('วันที่')).toContainText('21/10/2026');
 });
@@ -231,7 +231,7 @@ test('upload is private and does not immediately send a document to AI', async (
     buffer: Buffer.from('ข้อมูลสังเคราะห์สำหรับทดสอบเท่านั้น'),
   });
   await expect(page.getByRole('heading', { name: 'synthetic-notes.txt' })).toBeVisible();
-  await expect(page.getByText('เก็บไฟล์แล้ว · ยังไม่ได้ส่งให้ AI')).toBeVisible();
+  await expect(page.getByText('เก็บไฟล์แล้ว ยังไม่ได้ส่งให้ AI')).toBeVisible();
   await page.getByRole('button', { name: 'เตรียมให้ AI ค้น' }).click();
   await expect(page.getByRole('dialog').getByText(/ใช้วงเงิน AI ขององค์กร/)).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'ยืนยันและเริ่มอ่าน' }).click();
@@ -265,7 +265,7 @@ test('admin can review a free model trial, consent once and clear its temporary 
   await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).click();
   await page.getByRole('tab', { name: 'เชื่อมต่อ AI', exact: true }).click();
   const trial = page.getByRole('region', { name: 'ทดลอง OpenRouter Free สำหรับผู้ดูแล' });
-  await expect(trial.getByText('ตัวอย่างหน้าจอเท่านั้น · ไม่ได้เรียก OpenRouter จริง')).toBeVisible();
+  await expect(trial.getByText('ตัวอย่างหน้าจอเท่านั้น ไม่ได้เรียก OpenRouter จริง')).toBeVisible();
   const send = trial.getByRole('button', { name: 'ส่งทดลองโมเดลฟรี', exact: true });
   await expect(send).toBeDisabled();
   await trial.getByRole('button', { name: 'โหลดรายการโมเดลฟรี', exact: true }).click();
@@ -394,10 +394,10 @@ test('profile, assistant and answer style follow Desktop and are disclosed befor
   await expect(page.getByText('บันทึกโปรไฟล์และผู้ช่วยแล้ว')).toBeVisible();
   if (await open.isVisible()) await open.click();
   const sidebar = page.getByRole('complementary', { name: 'แถบงาน' });
-  await expect(sidebar.getByText('ผู้ช่วย ตุ๊ดตู่ · ทีม AFP')).toBeVisible();
+  await expect(sidebar.getByText('ผู้ช่วย ตุ๊ดตู่ ทีม AFP')).toBeVisible();
   await expect(sidebar.locator('.profile .avatar-badge img')).toBeVisible();
   await page.getByRole('button', { name: 'เริ่มงานใหม่', exact: true }).first().click();
-  await expect(page.getByText('สวัสดีครับ คุณต้น · บัญชี การเงิน และจัดซื้อ')).toBeVisible();
+  await expect(page.getByText('สวัสดีครับ คุณต้น ทีม บัญชี การเงิน และจัดซื้อ')).toBeVisible();
   if (isMobile) await page.getByRole('button', { name: 'ตัวช่วยเริ่มงาน' }).tap();
   else await page.getByText('ตัวช่วยเริ่มงาน', { exact: true }).click();
   await expect(page.getByText('ลองงานแรกของทีม บัญชี การเงิน และจัดซื้อ')).toBeVisible();
@@ -417,5 +417,6 @@ test('memories record their Desktop type and lifetime', async ({ page }) => {
   await page.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
   const card = page.locator('.memory-card', { hasText: 'โครงการตัวอย่าง' });
   await expect(card.getByText('บริบทโครงการ')).toBeVisible();
-  await expect(card.getByText('พิมพ์เอง · ใช้ได้อีก 30 วัน')).toBeVisible();
+  await expect(card.getByText('พิมพ์เอง', { exact: true })).toBeVisible();
+  await expect(card.getByText('ใช้ได้อีก 30 วัน', { exact: true })).toBeVisible();
 });

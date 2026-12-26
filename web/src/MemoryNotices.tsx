@@ -52,7 +52,7 @@ export function MemoryNotices({
         <li key={c.id} className={c.undone ? 'undone' : undefined}>
           <Brain size={14} aria-hidden="true" />
           <button type="button" className="memory-notice-action" onClick={onOpenMemories}>
-            {c.undone ? 'เลิกทำแล้ว' : VERB[c.action]} · {c.title}
+            {c.undone ? 'เลิกทำแล้ว' : VERB[c.action]}: {c.title}
           </button>
           {!c.undone && (
             <button

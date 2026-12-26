@@ -1,4 +1,5 @@
 import { preferredFormat, recommendWork, type Note, type WorkItem } from './assistant-work.ts';
+import { Meta } from './components.tsx';
 export type WorkContext = { tasks: WorkItem[]; notes: Note[]; scope: string; openTask: (id: string) => void };
 export function WorkAdvice({
   work,
@@ -74,12 +75,11 @@ export function WorkAdvice({
         {mail && (
           <details key={'mail-' + mail.subject}>
             <summary>
-              {'อีเมลที่อาจเกี่ยวข้อง'} · {mail.subject}
+              {'อีเมลที่อาจเกี่ยวข้อง:'} {mail.subject}
             </summary>
             <small>{'เทียบจากชื่องานกับหัวข้อหรือข้อความบางส่วนในอีเมล'}</small>
             <p>
-              {mail.from}
-              {mail.snippet && ' · ' + mail.snippet}
+              <Meta items={[mail.from, mail.snippet]} />
             </p>
           </details>
         )}
@@ -92,7 +92,7 @@ export function WorkAdvice({
         {note && (
           <details key={'memory-' + note.title}>
             <summary>
-              {'ความจำที่เกี่ยวข้อง'} · {note.title}
+              {'ความจำที่เกี่ยวข้อง:'} {note.title}
             </summary>
             <p>{note.body}</p>
           </details>

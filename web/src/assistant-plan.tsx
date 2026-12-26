@@ -11,6 +11,7 @@ import {
   type Priority,
 } from './assistant-priorities.ts';
 import { CalendarClock, ChevronDown, ListChecks, Mail } from './icons.tsx';
+import { Meta } from './components.tsx';
 
 function Step({
   row,
@@ -24,7 +25,7 @@ function Step({
   now: number;
 }) {
   const [open, setOpen] = useState(false);
-  let label: string, title: string, tip: string, extra: ReactNode;
+  let label: string[], title: string, tip: string, extra: ReactNode;
   const Icon = row.source === 'calendar' ? CalendarClock : row.source === 'tasks' ? ListChecks : Mail;
   if (row.source === 'calendar') {
     const { meeting: m, minutes, conflict } = row;
@@ -35,9 +36,7 @@ function Step({
     const live = !m.allDay && minutes <= 0;
     const countdown =
       m.allDay || minutes > 60 ? '' : live ? 'กำลังประชุม' : 'อีก' + ' ' + minutes + ' ' + 'นาที';
-    label = ['ปฏิทิน', time, countdown, m.waiting && !live ? 'ยังไม่ได้ตอบรับ' : '']
-      .filter(Boolean)
-      .join(' · ');
+    label = ['ปฏิทิน', time, countdown, m.waiting && !live ? 'ยังไม่ได้ตอบรับ' : ''].filter(Boolean);
     title = m.title || 'นัดไม่มีชื่อ';
     tip = m.allDay
       ? ''
@@ -82,9 +81,7 @@ function Step({
             ? 'กำหนดส่ง' + ' ' + date
             : 'ยังไม่มีกำหนดส่ง',
       task.listTitle,
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    ].filter((part): part is string => Boolean(part));
     title = task.title;
     tip =
       due === 'late'
@@ -100,7 +97,7 @@ function Step({
     const { mail, urgent } = row;
     const invite = invitationSummary(mail.subject);
     const request = invite ? undefined : mailRequest(mail.snippet);
-    label = ['Gmail', urgent ? 'ควรเปิดอ่านก่อน' : invite ? 'คำเชิญ' : 'รออ่าน'].join(' · ');
+    label = ['Gmail', urgent ? 'ควรเปิดอ่านก่อน' : invite ? 'คำเชิญ' : 'รออ่าน'];
     title = invite?.title ?? mail.subject;
     const suggestion = /อนุมัติ|approval/i.test(title)
       ? 'ตรวจเอกสารและเงื่อนไขก่อนพิจารณาอนุมัติ'
@@ -126,7 +123,7 @@ function Step({
         <Icon size={19} aria-hidden="true" />
       </span>
       <div className="plan-copy">
-        <small>{label}</small>
+        <Meta className="small" items={label} />
         <strong>{title}</strong>
         {/* The open summary lists the same advice as checkboxes; say it once. */}
         {tip && !open && <p>{tip}</p>}
@@ -179,9 +176,7 @@ export function AssistantPlan({
     unread && 'อีเมลอีก ' + unread + ' ฉบับ',
     allDay && 'นัดทั้งวัน ' + allDay + ' รายการ',
     more && 'อีก ' + more + ' รายการ',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ].filter((part): part is string => Boolean(part));
   const meetings = rows.flatMap((row) =>
     row.source === 'calendar' && !row.meeting.allDay ? [row.meeting] : [],
   );
@@ -221,7 +216,9 @@ export function AssistantPlan({
       {!rows.length && <p>{'ข้อมูลที่อ่านได้ยังไม่มีรายการถัดไป'}</p>}
       {others.length > 0 && (
         <details className="inbox-group plan-rest">
-          <summary>{remaining}</summary>
+          <summary>
+            <Meta items={remaining} />
+          </summary>
           <ol>{others.map(render)}</ol>
         </details>
       )}

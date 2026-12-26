@@ -75,7 +75,7 @@ export function detectDraftHint(input: {
     const sample = [...new Set(placeholders)].slice(0, 2).join(', ');
     return {
       id: 'placeholders',
-      badge: 'ผู้ช่วย · ตรวจร่าง',
+      badge: 'ตรวจร่าง',
       text: `ยังมี ${placeholders.length} จุดที่ต้องเติมหรือยืนยัน เช่น ${sample}`,
       actionLabel: 'สรุปรายการที่ต้องเติม',
       prompt: [
@@ -97,7 +97,7 @@ export function detectDraftHint(input: {
     if (missing.length > 0) {
       return {
         id: 'tor-coverage',
-        badge: 'ผู้ช่วย · เช็ก TOR',
+        badge: 'เช็ก TOR',
         text: `ร่าง TOR ยังไม่พบหัวข้อ: ${missing.join(', ')}`,
         actionLabel: 'ช่วยเติมหัวข้อที่ขาด',
         prompt: [
@@ -115,7 +115,7 @@ export function detectDraftHint(input: {
   if (isOutgoingLetter && !/log\s*book|ล็อกบุ๊ก/i.test(draft)) {
     return {
       id: 'ga-logbook',
-      badge: 'ผู้ช่วย · ระเบียบ GA',
+      badge: 'ระเบียบ GA',
       text: 'หนังสือออก STeP อย่าลืมลง Log Book ตรวจหนังสือออกของ GA ก่อนเสนอลงนาม',
       actionLabel: 'ตรวจรูปแบบหนังสือออก',
       prompt: [
@@ -140,7 +140,7 @@ export function detectDraftHint(input: {
       if (matchedMeeting) {
         return {
           id: 'brief-link',
-          badge: 'ผู้ช่วย · เชื่อมโยงวันนี้',
+          badge: 'เชื่อมโยงวันนี้',
           text: `ร่างนี้เกี่ยวข้องกับนัดวันนี้ “${matchedMeeting.title}”`,
           actionLabel: 'ช่วยเทียบประเด็นก่อนประชุม',
           prompt: [
@@ -159,7 +159,7 @@ export function detectDraftHint(input: {
       if (matchedMail) {
         return {
           id: 'brief-link',
-          badge: 'ผู้ช่วย · เชื่อมโยงวันนี้',
+          badge: 'เชื่อมโยงวันนี้',
           text: `พบอีเมลยังไม่อ่านที่ตรงกับร่างนี้: “${matchedMail.subject}”`,
           actionLabel: 'ช่วยเทียบกับอีเมล',
           prompt: [
@@ -179,7 +179,7 @@ export function detectDraftHint(input: {
   if (draft.length >= 1800) {
     return {
       id: 'polish-long',
-      badge: 'ผู้ช่วย · ตรวจทาน',
+      badge: 'ตรวจทาน',
       text: `ร่างมีความยาว ${draft.length.toLocaleString('th-TH')} อักขระ พร้อมตรวจคำสะกด ตัวเลข และความสอดคล้อง`,
       actionLabel: 'ช่วยตรวจทานทั้งฉบับ',
       prompt: [

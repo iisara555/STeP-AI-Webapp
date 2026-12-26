@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
 import type { Skill } from '../../packages/harness-core/src/contracts.ts';
-import { Busy, Empty, ErrorNotice, Modal } from './components.tsx';
+import { Empty, ErrorNotice, Modal, Swap, Skeleton } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
 const cloud = cloudMode();
@@ -20,7 +20,7 @@ const scopeText = (value: unknown) => {
     if (section && typeof section === 'object')
       for (const item of Object.values(section)) {
         if (item && typeof item === 'object' && 'description' in item && typeof item.description === 'string')
-          lines.push(label + ' · ' + item.description);
+          lines.push(label + ': ' + item.description);
       }
   }
   return lines.join('\n') || 'ใช้ตามขอบเขตคำแนะนำ Skill และให้คนตรวจผลก่อนนำไปใช้';
@@ -171,7 +171,7 @@ export function SkillsHub({
                   s.metadata.stage),
             ]
               .filter(Boolean)
-              .join(' · ')}
+              .join('\n')}
           >
             <header>
               <Blocks size={16} aria-hidden="true" />
@@ -228,7 +228,7 @@ export function SkillsHub({
               : `ต้นทาง: ${selected.source_version}`}
           </p>
           {loading ? (
-            <Busy label="กำลังอ่านรายละเอียด Skill" />
+            <Skeleton label="กำลังอ่านรายละเอียด Skill" lines={4} />
           ) : (
             detail &&
             (selected.metadata.personal === true ? (
@@ -236,20 +236,20 @@ export function SkillsHub({
             ) : (
               <>
                 <h3>คำที่ใช้เรียก</h3>
-                <p>{strings(detail.metadata.triggers).join(' · ') || detail.skill_key}</p>
+                <p>{strings(detail.metadata.triggers).join(', ') || detail.skill_key}</p>
                 <h3>ขอบเขตและเรื่องที่ต้องให้คนตัดสินใจ</h3>
                 <pre className="source-text">{scopeText(detail.metadata.scope)}</pre>
                 <h3>แหล่งข้อมูลบังคับ</h3>
-                <p>{strings(detail.metadata.required_source_keys).join(' · ') || 'ไม่มีรายการเพิ่มเติม'}</p>
+                <p>{strings(detail.metadata.required_source_keys).join(', ') || 'ไม่มีรายการเพิ่มเติม'}</p>
                 {strings(detail.metadata.missing_required_source_keys).length > 0 && (
                   <p className="warning-text">
                     ยังไม่มีต้นฉบับพร้อมใช้:{' '}
-                    {strings(detail.metadata.missing_required_source_keys).join(' · ')}{' '}
+                    {strings(detail.metadata.missing_required_source_keys).join(', ')}{' '}
                     ให้ยืนยันกับเจ้าของเอกสารก่อนอ้างเป็นข้อกำหนด
                   </p>
                 )}
                 <p className="small muted">
-                  ไฟล์ประกอบที่นำเข้า: {strings(detail.metadata.support_source_keys).length} ไฟล์ · Skill
+                  ไฟล์ประกอบที่นำเข้า: {strings(detail.metadata.support_source_keys).length} ไฟล์ Skill
                   ไม่ให้สิทธิ์อนุมัติหรือส่งข้อมูลแทนคุณ
                 </p>
                 <details>
@@ -318,7 +318,7 @@ export function SkillsHub({
               disabled={saving || !text.trim()}
               onClick={() => void importSkill()}
             >
-              {saving ? 'กำลังบันทึก' : 'บันทึก Skill'}
+              <Swap busy={saving} label="บันทึก Skill" busyLabel="กำลังบันทึก" />
             </button>
           </footer>
         </Modal>

@@ -131,18 +131,18 @@ export function whenParts(item: Item, now: number): { main: string; sub?: string
 const SAYS_WHEN = /^(อีก \d+ นาที|กำลังประชุม)/;
 
 /** The one quiet line under a card's title. A meeting brief shows only where; time lives in the time column. */
-export function cardWhy(item: Item): string {
+export function cardWhy(item: Item): string[] {
   const pack = item.preparedPack;
-  if (pack) return pack.location ?? '';
+  if (pack) return pack.location ? [pack.location] : [];
+  // Server summaries join their parts with " · "; the card shows them as spaced parts instead.
   const summary = (item.summary ?? '')
     .split(' · ')
-    .filter((part) => part && !SAYS_WHEN.test(part))
-    .join(' · ');
-  return (
-    summary ||
-    item.events.map((event) => event.title).join(' · ') ||
-    (item.meta?.from ? `จาก ${item.meta.from}` : '')
-  );
+    .map((part) => part.trim())
+    .filter((part) => part && !SAYS_WHEN.test(part));
+  if (summary.length) return summary;
+  const titles = item.events.map((event) => event.title).filter(Boolean);
+  if (titles.length) return titles;
+  return item.meta?.from ? [`จาก ${item.meta.from}`] : [];
 }
 
 /** Checklist steps that only repeat the brief's decision or preparation line are left out. */

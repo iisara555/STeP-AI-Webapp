@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Download, Eye, Sparkles } from './icons.tsx';
-import { Art, Busy } from './components.tsx';
+import { Art, Busy, Skeleton } from './components.tsx';
 import {
   MEDIA_TYPES,
   MEDIA_STYLE_LABELS,
@@ -75,7 +75,7 @@ function RecentImage({
         disabled={!onOpen}
         onClick={() => onOpen?.(name)}
       >
-        {url ? <img src={url} alt="" /> : <Busy label="กำลังโหลดภาพ" />}
+        {url ? <img src={url} alt="" /> : <Skeleton label="กำลังโหลดภาพ" fill />}
       </button>
     </li>
   );
@@ -280,7 +280,7 @@ export function MediaStudio({
               </select>
             </label>
             <label className="full-width">
-              คำอธิบายภาพโดยตรง (ตัวเลือกเสริม · ถ้ากรอกจะใช้สร้างภาพทันที)
+              คำอธิบายภาพโดยตรง (เว้นไว้ได้ ถ้ากรอกจะใช้สร้างภาพทันที)
               <textarea
                 rows={2}
                 value={customPrompt}
@@ -366,7 +366,7 @@ export function MediaStudio({
               <img src={generated.dataUrl} alt={customPrompt.trim() || state.topic || 'ภาพที่สร้างจาก AI'} />
               {generated.fileName ? (
                 <p className="media-saved" role="status">
-                  เก็บไว้ในหน้า เอกสาร แล้ว · {generated.fileName}
+                  เก็บ {generated.fileName} ไว้ในหน้าเอกสารแล้ว
                 </p>
               ) : (
                 <p className="warning-text" role="alert">
@@ -407,8 +407,8 @@ export function MediaStudio({
               <p>{state.content || 'ข้อความที่จะให้ผู้อ่านเห็น'}</p>
               <small>
                 {catalog?.enabled
-                  ? 'ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ (กด "สร้างภาพด้วย AI" เพื่อสร้างภาพจริง)'
-                  : 'ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ'}
+                  ? 'ภาพตัวอย่างโครงวาง ยังไม่ได้สร้างภาพ (กด "สร้างภาพด้วย AI" เพื่อสร้างภาพจริง)'
+                  : 'ภาพตัวอย่างโครงวาง ยังไม่ได้สร้างภาพ'}
               </small>
             </div>
           )}
@@ -434,7 +434,7 @@ export function MediaStudio({
             ใช้สี STeP #FFC709 / #231F20 ห้ามวาดโลโก้ใหม่ ตรวจภาษา ฟอนต์ และข้อมูลก่อนเผยแพร่
           </p>
           {result.missing.length > 0 && !customPrompt.trim() && (
-            <p role="status">ยังขาด: {result.missing.join(' · ')}</p>
+            <p role="status">ยังขาด: {result.missing.join(', ')}</p>
           )}
           {result.warnings.map((w) => (
             <p key={w} className="warning-text">

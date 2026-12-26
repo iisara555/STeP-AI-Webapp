@@ -182,7 +182,7 @@ export function BrowserPanel({
             title={tab.url}
           >
             {tab.title || hostOf(tab.url)}
-            <span className="muted"> · {hostOf(tab.url)}</span>
+            <span className="muted"> {hostOf(tab.url)}</span>
           </button>
         )}
         <span className="browser-panel-spacer" />

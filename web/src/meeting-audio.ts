@@ -131,7 +131,7 @@ export function meetingRecorderApi(host: Host, workspace: () => string | null): 
           const attachment: Attachment = {
             id: saved.id,
             name: saved.name,
-            status: 'ถอดเสียงประชุมแล้ว · ตรวจข้อความก่อนส่ง',
+            status: 'ถอดเสียงประชุมแล้ว ตรวจข้อความก่อนส่ง',
             preview: '',
             usable: true,
             audio: true,

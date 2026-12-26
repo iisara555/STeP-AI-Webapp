@@ -74,7 +74,7 @@ export function WorkPlanChecklist({
         <ListChecks size={16} aria-hidden="true" />
         <strong>{draft ? 'ร่างแผนงาน' : 'แผนงาน'}</strong>
         <span className="muted">
-          {draft ? `รอตรวจและอนุมัติ · ${plan.tasks.length} ขั้น` : `เสร็จ ${done}/${plan.tasks.length}`}
+          {draft ? `${plan.tasks.length} ขั้น รอตรวจและอนุมัติ` : `เสร็จ ${done}/${plan.tasks.length}`}
         </span>
       </summary>
       {plan.goal && <p className="work-plan-goal">{plan.goal}</p>}
@@ -158,7 +158,7 @@ export function WorkPlanChecklist({
       </ol>
       {plan.run && (
         <p role="status" className="small muted">
-          {RUN_STATUS[plan.run.status]} · รอบ {plan.run.rounds}/{plan.run.maxRounds}
+          {RUN_STATUS[plan.run.status]} (รอบ {plan.run.rounds}/{plan.run.maxRounds})
         </p>
       )}
       {!working && (draft || continuable) && (

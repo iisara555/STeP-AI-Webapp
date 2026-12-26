@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   Trash2,
   X,
+  Ellipsis,
   type LucideIcon,
 } from './icons.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
@@ -236,11 +237,11 @@ export function Sidebar({
   // As on Desktop: the team, then the status only when it says something.
   const meta = (s: Conversation) => {
     if (!s.status)
-      return (
-        (s.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว') + (hasDraft(s) ? ' · มีร่าง' : '')
-      );
+      return [s.visibility === 'workspace' && 'แชร์ใน workspace', hasDraft(s) && 'มีร่าง']
+        .filter(Boolean)
+        .join(', ');
     const who = team ? team.toUpperCase() : 'ทุกทีม';
-    return s.status === 'idle' ? who : `${who} · ${STATUS_TEXT[s.status] || s.status}`;
+    return s.status === 'idle' ? who : `${who}, ${STATUS_TEXT[s.status] || s.status}`;
   };
   return (
     <aside ref={panel} className={'sidebar ' + (mobileOpen ? 'mobile-open' : '')} aria-label="แถบงาน">
@@ -320,7 +321,7 @@ export function Sidebar({
                   <button
                     className="session-open"
                     aria-current={current ? 'true' : undefined}
-                    title={s.title + ' · ' + meta(s)}
+                    title={[s.title, meta(s)].filter(Boolean).join('\n')}
                     onClick={() => onSession(s)}
                   >
                     {/* As on Desktop: one line per task; a saved draft is a document icon after the name. */}
@@ -347,7 +348,7 @@ export function Sidebar({
                         aria-controls={'actions-' + s.id}
                         onClick={() => setActionRow(actionRow === s.id ? '' : s.id)}
                       >
-                        <span aria-hidden="true">•••</span>
+                        <Ellipsis size={16} aria-hidden="true" />
                       </button>
                       <span
                         id={'actions-' + s.id}
@@ -538,7 +539,7 @@ export function SidebarRail({
         )}
         <button
           className="rail-profile"
-          aria-label={'บัญชีของฉัน · ' + profile.name}
+          aria-label={'บัญชีของฉัน ' + profile.name}
           title={profile.name}
           onPointerEnter={() => prefetchPage('settings')}
           onFocus={() => prefetchPage('settings')}

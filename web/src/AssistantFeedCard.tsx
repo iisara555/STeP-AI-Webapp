@@ -12,6 +12,7 @@ import {
   whenParts,
   type CardAction,
 } from './assistant-feed.ts';
+import { Meta } from './components.tsx';
 
 const SOURCE_LABELS = { calendar: 'ปฏิทิน', gmail: 'Gmail', tasks: 'Tasks', workspace: 'Workspace' } as const;
 /** Past this many pixels a swipe counts; shorter drags spring back. */
@@ -145,7 +146,7 @@ export function AssistantFeedCard({
           {from && <span className="sr-only">{from}: </span>}
           {item.title || KIND_LABELS[item.kind]}
         </strong>
-        {why && <p className="assistant-card-why">{why}</p>}
+        {why.length > 0 && <Meta className="assistant-card-why" items={why} />}
         {pack && (
           <details className="assistant-card-more" open={open || undefined}>
             <summary>บรีฟประชุม</summary>
@@ -213,7 +214,7 @@ export function AssistantFeedCard({
             className="assistant-card-more assistant-prepared-draft"
             open={(open && item.aiPrepared) || undefined}
           >
-            <summary>{item.aiPrepared ? 'ร่างจาก AI · ตรวจก่อนใช้' : 'ดูร่างที่เตรียมไว้'}</summary>
+            <summary>{item.aiPrepared ? 'ร่างจาก AI ตรวจก่อนใช้' : 'ดูร่างที่เตรียมไว้'}</summary>
             <pre>{item.preparedDraft}</pre>
           </details>
         )}

@@ -148,9 +148,6 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
           <div className="setup-wizard-brand">
             <BrandSymbol />
             <div>
-              <span className="setup-wizard-step-label">
-                ตั้งค่าเริ่มต้น · ขั้นตอน {step + 1} / {TOTAL_STEPS}
-              </span>
               <h2 id={headingId}>
                 {step === 0 && 'ยินดีต้อนรับสู่ STeP AI'}
                 {step === 1 && 'ข้อมูลของคุณและทีม'}
@@ -170,10 +167,14 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
           </button>
         </div>
 
-        <div className="setup-wizard-progress" aria-hidden="true">
+        {/* The step count lives with the progress bar, not as a label above the heading. */}
+        <div className="setup-wizard-progress">
           {Array.from({ length: TOTAL_STEPS }, (_, idx) => (
-            <span key={idx} className={idx <= step ? 'active' : ''} />
+            <span key={idx} className={idx <= step ? 'active' : ''} aria-hidden="true" />
           ))}
+          <span className="sr-only">
+            ขั้นตอน {step + 1} / {TOTAL_STEPS}
+          </span>
         </div>
 
         <div className="setup-wizard-body">
@@ -260,10 +261,10 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
                 <label>
                   ทีมหลักของคุณ
                   <select value={draft.team} onChange={(e) => set('team', e.target.value)}>
-                    <option value="">ยังไม่แน่ใจ · เลือกภายหลัง</option>
+                    <option value="">ยังไม่แน่ใจ เลือกภายหลัง</option>
                     {TEAMS.map((team) => (
                       <option key={team.id} value={team.id}>
-                        {team.id.toUpperCase()} · {team.name}
+                        {team.id.toUpperCase()} {team.name}
                       </option>
                     ))}
                   </select>
@@ -378,7 +379,7 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
               <div className="persona-summary" aria-live="polite">
                 <strong>ตัวอย่างการเรียกและสไตล์:</strong> ผู้ช่วย{' '}
                 <b>{draft.assistant_name || DEFAULT_ASSISTANT}</b> จะเรียกคุณว่า{' '}
-                <b>{draft.display_name || data.user.name || 'คุณ'}</b> ·{' '}
+                <b>{draft.display_name || data.user.name || 'คุณ'}</b> สำเนียง{' '}
                 <b>
                   {draft.language_style === 'northern-thai'
                     ? LANGUAGE_STYLES['northern-thai'].displayName
@@ -414,18 +415,18 @@ export function SetupWizard({ host, data, tenant, theme, onTheme, refresh, fail,
                 </div>
                 {iosGuide ? (
                   <p className="small">
-                    บน iPhone / iPad แนะนำกดปุ่ม <strong>แชร์ → เพิ่มไปยังหน้าจอโฮม</strong> ก่อน
-                    แล้วค่อยเปิดรับการแจ้งเตือนในหน้า ตั้งค่า
+                    บน iPhone / iPad แนะนำกดปุ่ม <strong>แชร์</strong> แล้วเลือก{' '}
+                    <strong>เพิ่มไปยังหน้าจอโฮม</strong> ก่อน แล้วค่อยเปิดรับการแจ้งเตือนในหน้า ตั้งค่า
                   </p>
                 ) : pushInfo?.enabled && pushSupported ? (
                   <p className="small">
                     {pushInfo.deviceCount > 0
-                      ? `เปิดใช้งานแล้ว (${pushInfo.deviceCount} อุปกรณ์) ปรับรายละเอียดได้ที่ ตั้งค่า › บัญชีและองค์กร`
-                      : 'พร้อมเปิดใช้งานหลังเริ่มใช้งานได้ที่ ตั้งค่า › บัญชีและองค์กร › การแจ้งเตือน'}
+                      ? `เปิดใช้งานแล้ว (${pushInfo.deviceCount} อุปกรณ์) ปรับรายละเอียดได้ที่หน้าตั้งค่า หัวข้อบัญชีและองค์กร`
+                      : 'เปิดใช้งานได้ภายหลังที่หน้าตั้งค่า หัวข้อการแจ้งเตือน'}
                   </p>
                 ) : (
                   <p className="small muted">
-                    สามารถเปิดหรือปรับการแจ้งเตือนเพิ่มเติมภายหลังได้ที่ ตั้งค่า › บัญชีและองค์กร
+                    เปิดหรือปรับการแจ้งเตือนภายหลังได้ที่หน้าตั้งค่า หัวข้อบัญชีและองค์กร
                   </p>
                 )}
               </div>

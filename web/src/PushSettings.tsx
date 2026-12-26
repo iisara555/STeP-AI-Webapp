@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, Smartphone } from 'lucide-react';
-import { Busy } from './components.tsx';
+import { Skeleton } from './components.tsx';
 import type { Host } from './host.ts';
 
 type PushPreferences = {
@@ -190,7 +190,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
   if (!config) {
     return (
       <div className="settings-card">
-        <Busy label="กำลังตรวจสอบการแจ้งเตือน" />
+        <Skeleton label="กำลังตรวจสอบการแจ้งเตือน" lines={2} />
       </div>
     );
   }
@@ -216,7 +216,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
         <p className="muted small">ผู้ดูแลระบบปิดการแจ้งเตือนแบบ Push ไว้บนเซิร์ฟเวอร์นี้</p>
       ) : iosGuide ? (
         <p className="warning-note">
-          บน iPhone / iPad กรุณากดปุ่ม <strong>แชร์ (Share)</strong> →{' '}
+          บน iPhone / iPad กดปุ่ม <strong>แชร์ (Share)</strong> แล้วเลือก{' '}
           <strong>เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</strong> แล้วเปิด STeP AI
           จากไอคอนบนหน้าจอโฮมก่อนจึงจะเปิดแจ้งเตือนได้
         </p>

@@ -65,7 +65,7 @@ test('dirty drafts protect reload on other pages and explicit logout can be canc
   await guard.getByRole('button', { name: 'กลับไปทำงาน', exact: true }).click();
   await expect(await openTask(page, 0)).toHaveText('KEEP THIS UNSAVED DRAFT');
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(page.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   expect(
     await page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true });

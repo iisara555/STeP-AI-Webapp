@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
+import { BookOpen, ChevronRight, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented } from './components.tsx';
+import { Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { AdminSkillsSection } from './AdminSkillsSection.tsx';
 import { extractText } from './extract.ts';
@@ -216,17 +216,17 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               </p>
             )}
             {loading ? (
-              <Busy label="กำลังโหลดคลังความรู้องค์กร" />
+              <Skeleton label="กำลังโหลดคลังความรู้องค์กร" lines={4} />
             ) : status ? (
               <>
                 <p className="small muted">
                   {status.managedHere
-                    ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} · ${status.documentCount} ฉบับ · ${status.publishedAt ? thaiDate(status.publishedAt) : ''}`
+                    ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} มี ${status.documentCount} ฉบับ${status.publishedAt ? ' เผยแพร่ ' + thaiDate(status.publishedAt) : ''}`
                     : status.source === 'pack'
-                      ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
+                      ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ เผยแพร่ ${status.publishedAt || ''})`
                       : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
                   {!status.managedHere && status.lastCheckedAt
-                    ? ` · ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
+                    ? ` ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
                     : ''}
                 </p>
                 {overview?.canManage && (
@@ -243,13 +243,29 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                     ) : (
                       <>
                         <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
-                          <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
-                          {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
+                          <Swap
+                            busy={busy === 'refresh'}
+                            label={
+                              <>
+                                <RefreshCw size={15} />
+                                ตรวจอัปเดตคลังความรู้
+                              </>
+                            }
+                            busyLabel="กำลังอัปเดตคลังความรู้…"
+                          />
                         </button>
                         {status.source === 'pack' && (
                           <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
-                            <RotateCcw size={15} />
-                            {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
+                            <Swap
+                              busy={busy === 'reset'}
+                              label={
+                                <>
+                                  <RotateCcw size={15} />
+                                  กลับไปใช้ชุดติดมากับแอป
+                                </>
+                              }
+                              busyLabel="กำลังย้อนกลับ…"
+                            />
                           </button>
                         )}
                       </>
@@ -280,7 +296,7 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               </label>
               <div className="document-list">
                 {docs.map((doc) => (
-                  <article key={doc.id} className="document-row">
+                  <article key={doc.id} className="document-row row-hit-host">
                     <div className="document-icon">
                       <BookOpen size={22} />
                     </div>
@@ -304,8 +320,14 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                           แก้ไข
                         </button>
                       )}
-                      <button disabled={opening} onClick={() => void openDocument(doc.id)}>
-                        เปิดอ่าน
+                      <button
+                        className="icon-button row-hit"
+                        disabled={opening}
+                        aria-label={'เปิดอ่าน ' + doc.title}
+                        title="เปิดอ่าน"
+                        onClick={() => void openDocument(doc.id)}
+                      >
+                        <ChevronRight size={17} />
                       </button>
                     </div>
                   </article>
@@ -320,7 +342,9 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               <div className="knowledge-doc-body">
                 {selected.owner && (
                   <p className="small muted">
-                    รหัสเอกสาร: {selected.id} · เจ้าของเรื่อง: {selected.owner.toUpperCase()}
+                    <Meta
+                      items={[`รหัสเอกสาร: ${selected.id}`, `เจ้าของเรื่อง: ${selected.owner.toUpperCase()}`]}
+                    />
                   </p>
                 )}
                 <ChatAnswer text={selected.content} />
@@ -481,7 +505,7 @@ function KnowledgeEditor({
           ]}
         />
         <button className="quiet" disabled={Boolean(busy)} onClick={() => picker.current?.click()}>
-          {busy === 'import' ? 'กำลังอ่านไฟล์…' : 'นำเข้าจากไฟล์'}
+          <Swap busy={busy === 'import'} label="นำเข้าจากไฟล์" busyLabel="กำลังอ่านไฟล์…" />
         </button>
         <input
           ref={picker}
@@ -528,7 +552,7 @@ function KnowledgeEditor({
         {source &&
           (withdrawing ? (
             <button className="danger" disabled={Boolean(busy)} onClick={() => void withdraw()}>
-              {busy === 'withdraw' ? 'กำลังเลิกใช้…' : 'ยืนยันเลิกใช้'}
+              <Swap busy={busy === 'withdraw'} label="ยืนยันเลิกใช้" busyLabel="กำลังเลิกใช้…" />
             </button>
           ) : (
             <button className="quiet" disabled={Boolean(busy)} onClick={() => setWithdrawing(true)}>
@@ -540,7 +564,7 @@ function KnowledgeEditor({
           ยกเลิก
         </button>
         <button disabled={!ready || Boolean(busy)} onClick={() => void save()}>
-          {busy === 'save' ? 'กำลังเผยแพร่…' : 'เผยแพร่'}
+          <Swap busy={busy === 'save'} label="เผยแพร่" busyLabel="กำลังเผยแพร่…" />
         </button>
       </footer>
     </Modal>
@@ -583,12 +607,12 @@ function KnowledgeHistory({
                 {v.version === history.current && <span className="badge ready">ใช้อยู่</span>}
               </strong>
               <p className="small muted">
-                {v.note} · {thaiDate(v.publishedAt)} · {v.by === 'system' ? 'ระบบ' : v.by}
+                <Meta items={[v.note, thaiDate(v.publishedAt), v.by === 'system' ? 'ระบบ' : v.by]} />
               </p>
             </div>
             {v.version !== history.current && (
               <button className="quiet" disabled={Boolean(busy)} onClick={() => void restore(v.version)}>
-                {busy === v.version ? 'กำลังย้อน…' : 'ใช้รุ่นนี้'}
+                <Swap busy={busy === v.version} label="ใช้รุ่นนี้" busyLabel="กำลังย้อน…" />
               </button>
             )}
           </div>

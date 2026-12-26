@@ -36,7 +36,7 @@ import { onForeground } from './foreground.ts';
 import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
-import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
+import { Art, BrandSymbol, ErrorNotice, Modal, Skeleton } from './components.tsx';
 import { Chat, type ChatSessionRead, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { NoteSheet, type NoteSheetView } from './NoteSheet.tsx';
@@ -1032,13 +1032,13 @@ export function App() {
     detail: memberProfile
       ? 'ผู้ช่วย ' +
         assistantName(memberProfile) +
-        (memberProfile.team ? ' · ทีม ' + memberProfile.team.toUpperCase() : '')
+        (memberProfile.team ? ' ทีม ' + memberProfile.team.toUpperCase() : '')
       : [
           data.tenants.find((t) => t.id === tenant)?.name,
           own?.role === 'owner' ? 'เจ้าขององค์กร' : own?.role === 'admin' ? 'ผู้ดูแลองค์กร' : 'พนักงาน',
         ]
           .filter(Boolean)
-          .join(' · '),
+          .join(' '),
   };
   const zoomItems = [
     { id: 'zoom-in', label: 'ขยายตัวอักษร', hint: mod + '=', run: zoom.in },
@@ -1178,7 +1178,7 @@ export function App() {
         )}
         <main className="main-pane">
           <div className={'page ' + (page === 'chat' ? 'chat-page' : '')}>
-            <Suspense fallback={<Busy />}>
+            <Suspense fallback={<Skeleton lines={4} />}>
               {page === 'chat' && (
                 <Chat
                   compact={isNarrow}
@@ -1322,11 +1322,11 @@ export function App() {
               {online ? (
                 <span className="sr-only">เชื่อมต่อแล้ว</span>
               ) : (
-                'ออฟไลน์ · เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
+                'ออฟไลน์ เชื่อมต่ออินเทอร์เน็ตเพื่อเปิดข้อมูลและเริ่มงาน'
               )}
             </span>
             <StatusTimer />
-            {demo && <span className="badge demo">ตัวอย่าง · ไม่ใช่ข้อมูลจริง</span>}
+            {demo && <span className="badge demo">ตัวอย่าง ไม่ใช่ข้อมูลจริง</span>}
           </footer>
         </main>
         <div ref={setArtifactSlot} className="artifact-slot" />
@@ -1707,7 +1707,7 @@ export function App() {
             <p className="muted">เลือกคนที่เห็นบทสนทนานี้ก่อนเริ่ม พื้นที่ส่วนตัวจะใช้ความจำของคุณได้</p>
             <label className="radio-row">
               <input type="radio" name="visibility" value="private" defaultChecked />
-              ส่วนตัว · คุณเห็นคนเดียว
+              ส่วนตัว (คุณเห็นคนเดียว)
             </label>
             {workspace && (
               <label className="radio-row">

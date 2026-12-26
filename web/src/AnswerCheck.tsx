@@ -38,7 +38,7 @@ export function AnswerCheck({ message }: { message: ChatMessage }) {
       <ul>
         {message.check.unsupported.map((item, i) => (
           <li key={i}>
-            “{item.claim}”{item.reason && <span className="muted"> · {item.reason}</span>}
+            “{item.claim}”{item.reason && <span className="muted"> {item.reason}</span>}
           </li>
         ))}
       </ul>

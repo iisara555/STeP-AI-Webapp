@@ -59,7 +59,7 @@ export function ChatActivityTimeline({
         <summary role="status" aria-live="polite">
           <ThinkingScribble kind={waitingKind(label)} />
           <span className="activity-current">{label}</span>
-          <span className="activity-meta">· {steps.length} ขั้น</span>
+          <span className="activity-meta">{steps.length} ขั้น</span>
           <Timer since={startedAt} />
           <ChevronRight size={14} className="activity-chevron" aria-hidden="true" />
         </summary>
@@ -93,7 +93,7 @@ export function ChatActivityTimeline({
       <summary>
         <ChevronRight size={14} className="activity-chevron" aria-hidden="true" />
         <span>ขั้นตอนการทำงาน ({steps.length} ขั้น</span>
-        <span className="activity-detail">· {formatStepDuration(totalMs)})</span>
+        <span className="activity-detail">{formatStepDuration(totalMs)})</span>
       </summary>
       <ol className="activity-steps" aria-label="ขั้นตอนการทำงานของ AI">
         {steps.map((step, index) => (

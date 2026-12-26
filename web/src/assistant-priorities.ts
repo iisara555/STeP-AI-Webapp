@@ -118,7 +118,7 @@ export function invitationSummary(subject: string, language = 'th-TH') {
     month: 'short',
     year: 'numeric',
   }).format(when);
-  return { title, when: dayLabel + ' · ' + time(start) + '–' + time(end) };
+  return { title, when: dayLabel + ' ' + time(start) + '–' + time(end) };
 }
 
 // Extract a short request from an authorized excerpt, without converting it to an instruction.

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X, AlertCircle, Copy, LoaderCircle } from './icons.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ApiError } from './host.ts';
@@ -143,6 +143,45 @@ export function Modal({
     </dialog>
   );
 }
+export type ConfirmAsk = { question: string; action: string; danger?: boolean };
+/** Asks inside the open sheet, at its foot, instead of stacking a browser dialog on top of it. `bar` is placed in
+    the sheet; `ask` resolves true when the person picks the action. */
+export function useInlineConfirm() {
+  const [pending, setPending] = useState<(ConfirmAsk & { resolve: (ok: boolean) => void }) | null>(null);
+  const ask = useCallback(
+    (question: ConfirmAsk) =>
+      new Promise<boolean>((resolve) =>
+        setPending((current) => {
+          current?.resolve(false);
+          return { ...question, resolve };
+        }),
+      ),
+    [],
+  );
+  const settle = (ok: boolean) => {
+    pending?.resolve(ok);
+    setPending(null);
+  };
+  const bar = pending ? (
+    <div className="inline-confirm" role="alertdialog" aria-label={pending.question}>
+      <p>{pending.question}</p>
+      <div className="inline-actions">
+        <button type="button" onClick={() => settle(false)}>
+          ยกเลิก
+        </button>
+        <button
+          type="button"
+          className={pending.danger ? 'danger' : 'primary'}
+          autoFocus
+          onClick={() => settle(true)}
+        >
+          {pending.action}
+        </button>
+      </div>
+    </div>
+  ) : null;
+  return { ask, bar };
+}
 export function ErrorNotice({
   error,
   onDismiss,
@@ -174,7 +213,7 @@ export function ErrorNotice({
             onClick={() =>
               navigator.clipboard
                 .writeText(
-                  `STeP AI Webapp · ${code}${error instanceof ApiError && error.requestId ? ' · ' + error.requestId : ''}`,
+                  `STeP AI Webapp ${code}${error instanceof ApiError && error.requestId ? ' ' + error.requestId : ''}`,
                 )
                 .catch(() => {})
             }
@@ -212,6 +251,39 @@ export function Empty({
     </div>
   );
 }
+/** A button label that turns into a working label in the same space: the button keeps the width of the longer one,
+    so nothing beside it moves while it works. */
+export function Swap({ busy, label, busyLabel }: { busy: boolean; label: ReactNode; busyLabel: ReactNode }) {
+  return (
+    <span className="swap" data-busy={busy || undefined}>
+      <span aria-hidden={busy || undefined}>{label}</span>
+      <span aria-hidden={!busy || undefined}>
+        <LoaderCircle size={16} className="spin" aria-hidden="true" />
+        {busyLabel}
+      </span>
+    </span>
+  );
+}
+/** The one loading look for content that is on its way: quiet bars where it will be, the words for screen readers.
+    A spinner with words (Busy) is only for an action the person started. `fill` covers a fixed frame, e.g. a picture. */
+export function Skeleton({
+  label = 'กำลังโหลด',
+  lines = 3,
+  fill = false,
+}: {
+  label?: string;
+  lines?: number;
+  fill?: boolean;
+}) {
+  return (
+    <div className={fill ? 'skeleton fill' : 'skeleton'} role="status">
+      {Array.from({ length: fill ? 1 : lines }, (_, i) => (
+        <span key={i} aria-hidden="true" />
+      ))}
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
 export function Busy({ label = 'กำลังโหลด' }: { label?: string }) {
   return (
     <span className="busy" role="status">
@@ -220,10 +292,34 @@ export function Busy({ label = 'กำลังโหลด' }: { label?: string
     </span>
   );
 }
-export function Visibility({ shared = false }: { shared?: boolean }) {
-  return (
-    <span className={'badge ' + (shared ? 'shared' : '')}>{shared ? 'แชร์ใน workspace' : 'ส่วนตัว'}</span>
+/** Facts about one item, spaced apart rather than joined with a dot. Text from the server that still joins its
+    parts with " · " is split here, so older stored cards read the same. */
+export function Meta({ items, className }: { items: ReactNode[] | string; className?: string }) {
+  const list = (typeof items === 'string' ? splitDots(items) : items).filter(
+    (item) => item !== '' && item !== 0 && item !== null && item !== undefined && item !== false,
   );
+  if (!list.length) return null;
+  return (
+    <span className={className ? 'meta ' + className : 'meta'}>
+      {list.map((item, i) => (
+        // The space keeps the parts apart for screen readers and copied text; the gap spaces them on screen.
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span>{item}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+/** Parts of a " · " joined line, for text that must stay a plain string (tooltips, labels). */
+export const splitDots = (text: string) =>
+  text
+    .split(' · ')
+    .map((part) => part.trim())
+    .filter(Boolean);
+/** Private is the normal case, so only a shared item carries a tag (badges mark exceptions). */
+export function Visibility({ shared = false }: { shared?: boolean }) {
+  return shared ? <span className="badge shared">แชร์ใน workspace</span> : null;
 }
 export const bytes = (n: number) =>
   new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(n / 1000000) + ' MB';

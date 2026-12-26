@@ -104,15 +104,18 @@ test('a close meeting shows its clock time with the minutes left under it', () =
 
 test('the line under a title never repeats the time column or the brief', () => {
   const summary = 'อีก 25 นาที (09:30–10:30) · สถานที่: ห้อง 3 · เชื่อมโยงข้อมูลที่เกี่ยวข้อง 2 รายการ';
-  assert.equal(cardWhy(card('a', { summary })), 'สถานที่: ห้อง 3 · เชื่อมโยงข้อมูลที่เกี่ยวข้อง 2 รายการ');
+  assert.deepEqual(cardWhy(card('a', { summary })), [
+    'สถานที่: ห้อง 3',
+    'เชื่อมโยงข้อมูลที่เกี่ยวข้อง 2 รายการ',
+  ]);
   const pack = {
     status: 'needs_review' as const,
     preparedAt: now.toString(),
     location: 'ห้อง 3',
     checklist: [],
   };
-  assert.equal(cardWhy(card('b', { summary, preparedPack: pack })), 'ห้อง 3');
-  assert.equal(cardWhy(card('c', { meta: { from: 'pm@step.example' } })), 'จาก pm@step.example');
+  assert.deepEqual(cardWhy(card('b', { summary, preparedPack: pack })), ['ห้อง 3']);
+  assert.deepEqual(cardWhy(card('c', { meta: { from: 'pm@step.example' } })), ['จาก pm@step.example']);
 });
 
 test('brief checklist drops steps that only repeat the decision or preparation', () => {

@@ -70,7 +70,7 @@ export function VaultSettings({ host }: { host: Host }) {
                 <li key={e.id}>
                   <span>
                     {e.label}
-                    <span className="muted"> · {e.origin.replace(/^https:\/\//, '')}</span>
+                    <span className="muted"> {e.origin.replace(/^https:\/\//, '')}</span>
                   </span>
                   <button
                     type="button"

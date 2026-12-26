@@ -469,7 +469,7 @@ test(
     await page.getByRole('button', { name: 'เปิดร่าง' }).click();
     const hintBar = page.getByRole('status', { name: 'คำแนะนำระหว่างร่างเอกสาร' });
     await expect(hintBar).toBeVisible();
-    await expect(hintBar).toContainText('ผู้ช่วย · เช็ก TOR');
+    await expect(hintBar).toContainText('เช็ก TOR');
     await expect(hintBar).toContainText('เกณฑ์การพิจารณา');
     if (captureDir) {
       await page.screenshot({ path: join(captureDir, `phase3-draft-hint-${viewportTag}.png`) });

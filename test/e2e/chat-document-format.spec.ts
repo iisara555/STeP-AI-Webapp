@@ -222,7 +222,7 @@ test('an earlier memo keeps its own layout after a letter, manual editing, save 
   await page.keyboard.insertText('ManualAddition');
   await expect(editor).toContainText('ManualAddition');
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(pane.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(pane.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   await page.reload();
   if (isMobile) await page.getByRole('button', { name: 'เปิดเมนู', exact: true }).click();
   await page

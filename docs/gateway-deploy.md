@@ -2,7 +2,7 @@
 
 `deploy/gateway-host/deploy.sh` ทำขั้นตอนที่เคยทำมือตาม `DEPLOY-NOTE.txt` ให้เหมือนกันทุกครั้ง:
 
-1. backup ข้อมูล (`scripts/backup-workspace-data.mjs` → `~/step-gateway-backups-predeploy`, เก็บ 10 ชุด) และเก็บเว็บที่กำลังเสิร์ฟไว้ที่
+1. backup ข้อมูล (`scripts/backup-workspace-data.mjs` → `~/step-gateway-backups-predeploy`, เก็บ 10 ชุดล่าสุด ชุดที่เก่ากว่าย้ายไป `~/step-gateway-backups-predeploy-archive` ไม่ลบทิ้ง) และเก็บเว็บที่กำลังเสิร์ฟไว้ที่
    `web-dist-<commit>`
 2. checkout `~/step-gateway-tools` ไปยัง commit ใหม่ แล้ว build เว็บไว้ข้าง ๆ (`web/dist-next`) ด้วย `VITE_GATEWAY_URL=/gateway`
    และ Google client id จาก `gateway-host.env` ถ้าไฟล์ที่ build ไม่มีสองค่านี้ หยุดทันที เว็บเดิมไม่ถูกแตะ (กันเหตุ 2026-12-04)

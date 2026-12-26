@@ -12,6 +12,7 @@ import {
 type GreetingState = { headline: string | null; ask: boolean; on: boolean | null };
 
 const SEEN_KEY = 'step.start-headline';
+const ASK_KEY = 'step.start-headline.ask';
 /** The start page settles within this time: a slower brief or AI line waits for the next visit. */
 const SETTLE_MS = 3000;
 
@@ -47,7 +48,22 @@ export function StartHeadline({
 }) {
   const [visit, setVisit] = useState(newVisit);
   const [personal, setPersonal] = useState<string | null>(null);
-  const [ask, setAsk] = useState(false);
+  // The question stays until answered, so the last visit's answer predicts it and its row is there from the start.
+  const [ask, setAsk] = useState(() => {
+    try {
+      return localStorage.getItem(ASK_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const keepAsk = (value: boolean) => {
+    setAsk(value);
+    try {
+      localStorage.setItem(ASK_KEY, value ? '1' : '0');
+    } catch {
+      // Private mode: the row may appear a moment late, nothing else changes.
+    }
+  };
   const [busy, setBusy] = useState(false);
   const next = pickHeadline({ ...context, personal, now: visit.now }, visit.seen);
   const [line, setLine] = useState(next);
@@ -88,7 +104,7 @@ export function StartHeadline({
       .then((state) => {
         if (!alive) return;
         if (typeof state?.headline === 'string' && state.headline) setPersonal(state.headline);
-        setAsk(state?.ask === true);
+        keepAsk(state?.ask === true);
       })
       .catch(() => undefined);
     return () => {
@@ -99,7 +115,7 @@ export function StartHeadline({
     setBusy(true);
     try {
       await host.call('greeting.answer', { on });
-      setAsk(false);
+      keepAsk(false);
     } catch {
       // The question stays; nothing was sent.
     } finally {
@@ -117,12 +133,12 @@ export function StartHeadline({
           </Fragment>
         ))}
       </h1>
-      {ask && (
+      {enabled && ask && (
         <p className="start-headline-ask">
           <span>ให้ AI อ่านความจำของคุณเพื่อเปลี่ยนหัวข้อนี้ทุกวันไหม</span>
           <span className="start-headline-actions">
             <button disabled={busy} onClick={() => void answer(true)}>
-              ตกลง
+              ให้อ่านได้
             </button>
             <button disabled={busy} onClick={() => void answer(false)}>
               ไม่ต้อง
