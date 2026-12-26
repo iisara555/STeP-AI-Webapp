@@ -42,7 +42,7 @@ export const tourSteps: TourStep[] = [
     targets: ['composer'],
     title: 'สั่งงานเป็นภาษาไทยธรรมดา',
     body: () => 'บอกเหมือนฝากงานเพื่อนร่วมงาน: อยากได้อะไร ใช้กับใคร ยาวแค่ไหน',
-    tip: (c) => (c.touch ? undefined : 'Enter ส่ง · Shift+Enter ขึ้นบรรทัดใหม่'),
+    tip: (c) => (c.touch ? undefined : 'Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่'),
   },
   {
     id: 'attach',

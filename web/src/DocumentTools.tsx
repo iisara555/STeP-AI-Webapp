@@ -252,7 +252,7 @@ export function DocumentTools({
             <p>
               Skill หลัก: <strong title={tool.skill}>{skillTitle(tool.skill)}</strong>
               {tool.supportSkills.length > 0 && (
-                <> · ร่วมกับ {tool.supportSkills.map((k) => skillTitle(k)).join(', ')}</>
+                <> ร่วมกับ {tool.supportSkills.map((k) => skillTitle(k)).join(', ')}</>
               )}
             </p>
             <p className="small muted">
@@ -366,8 +366,8 @@ export function DocumentTools({
                   <LoaderCircle size={15} className="spin" />
                   <span className="recorder-status-text">
                     {transcribing.ahead
-                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) · ${transcribing.name}`
-                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} · ${transcribing.name}`}
+                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) ${transcribing.name}`
+                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} ${transcribing.name}`}
                   </span>
                   <div className="recorder-actions">
                     <button type="button" className="quiet" onClick={() => transcribeStop.current?.abort()}>
@@ -426,8 +426,7 @@ export function DocumentTools({
                 </div>
               )}
               <p className="small muted">
-                แนบได้ 1 ไฟล์ หรือวางข้อมูลด้านล่าง · ไฟล์เก็บในเอกสารส่วนตัวของคุณ และส่งให้ AI
-                เมื่อกดส่งคำขอ
+                แนบได้ 1 ไฟล์ หรือวางข้อมูลด้านล่าง ไฟล์เก็บในเอกสารส่วนตัวของคุณ และส่งให้ AI เมื่อกดส่งคำขอ
               </p>
             </div>
           )}

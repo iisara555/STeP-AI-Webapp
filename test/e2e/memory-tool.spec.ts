@@ -61,15 +61,15 @@ test('a memory the AI kept shows under the answer and can be undone', async ({ p
   await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
   const notices = page.getByRole('list', { name: 'ความจำที่ AI จด' });
   await expect(notices).toBeVisible({ timeout: 15000 });
-  await expect(notices.getByRole('button', { name: 'จำไว้แล้ว · สรุปเป็นตาราง' })).toBeVisible();
+  await expect(notices.getByRole('button', { name: 'จำไว้แล้ว: สรุปเป็นตาราง' })).toBeVisible();
   await shot(page, isMobile ? 'notice-mobile' : 'notice-desktop');
   await notices.getByRole('button', { name: 'เลิกทำ', exact: true }).click();
-  await expect(notices.getByRole('button', { name: 'เลิกทำแล้ว · สรุปเป็นตาราง' })).toBeVisible();
+  await expect(notices.getByRole('button', { name: 'เลิกทำแล้ว: สรุปเป็นตาราง' })).toBeVisible();
   await expect(notices.getByRole('button', { name: 'เลิกทำ', exact: true })).toHaveCount(0);
   expect(undone).toBe(true);
   await shot(page, isMobile ? 'notice-undone-mobile' : 'notice-undone-desktop');
   // The line's title opens the ความจำ page.
-  await notices.getByRole('button', { name: 'เลิกทำแล้ว · สรุปเป็นตาราง' }).click();
+  await notices.getByRole('button', { name: 'เลิกทำแล้ว: สรุปเป็นตาราง' }).click();
   await expect(page).toHaveURL(/\/memory$/);
 });
 

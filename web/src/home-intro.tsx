@@ -118,7 +118,7 @@ export function HomeIntro({
         </button>
       )}
       {meeting && assistant && (
-        <StaffDialog title={'นัดวันนี้ · เวลาไทย'} close={() => select('')}>
+        <StaffDialog title={'นัดวันนี้ (เวลาไทย)'} close={() => select('')}>
           <div className="staff-guide-body">
             <nav className="staff-slots" aria-label={'เลือกนัด'}>
               {slots.map((s) => (
@@ -232,7 +232,7 @@ export function Meeting({
             <small>{timing(slot, now)}</small>
             <h2>{slot.title || 'นัดไม่มีชื่อ'}</h2>
             {clock(start)}–{clock(end)}
-            {where && ' · ' + where}
+            {where && ' ' + where}
             {slot.waiting && !live && <p>{'ยังไม่ได้ตอบรับ'}</p>}
           </div>
         </div>
@@ -240,7 +240,7 @@ export function Meeting({
       {overlaps.map((other) => (
         <p className="staff-conflict" key={other.meetingKey}>
           {'เวลาซ้อนกัน'} {clock(Math.max(start, Date.parse(other.start)))}–
-          {clock(Math.min(end, Date.parse(other.end)))} · {other.title}
+          {clock(Math.min(end, Date.parse(other.end)))} {other.title}
         </p>
       ))}
       {state.status === 'loading' ? (
@@ -396,12 +396,12 @@ function Preparation({
       {agenda && <h3>{'จากคำเชิญ'}</h3>}
       {info.topic && (
         <p>
-          <b>{'คุยเรื่องอะไร'}</b> · {info.topic}
+          <b>{'คุยเรื่องอะไร'}</b> {info.topic}
         </p>
       )}
       {info.decision && (
         <p>
-          <b>{'ต้องตัดสินใจ'}</b> · {info.decision}
+          <b>{'ต้องตัดสินใจ'}</b> {info.decision}
         </p>
       )}
       {info.preparation && (

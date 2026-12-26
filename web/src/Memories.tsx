@@ -101,7 +101,9 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
                 <footer>
                   <span className="meta">
                     <span>{kindLabel(m.kind)}</span>
-                    <span>{m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'}</span>
+                    <span>
+                      {m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'}
+                    </span>
                     <span>{lifetime(m)}</span>
                     <Visibility shared={m.visibility === 'workspace'} />
                   </span>
@@ -190,9 +192,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
             </label>
             {editing !== 'new' && (
               <>
-                <p className="small muted">
-                  {lifetime(editing)} แก้ข้อความแล้ววันหมดอายุยังเท่าเดิม
-                </p>
+                <p className="small muted">{lifetime(editing)} แก้ข้อความแล้ววันหมดอายุยังเท่าเดิม</p>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"

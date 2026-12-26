@@ -69,7 +69,7 @@ export function NoteSheet({
         >
           <span className={recorder.paused ? 'note-mini-dot paused' : 'note-mini-dot'} aria-hidden="true" />
           <span className="note-mini-label">
-            {recorder.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} · {formatClock(recorder.seconds)}
+            {recorder.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} {formatClock(recorder.seconds)}
           </span>
           <button type="button" className="note-mini-open" onClick={() => onView('open')}>
             เปิดกลับ

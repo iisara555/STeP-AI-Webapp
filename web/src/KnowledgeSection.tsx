@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented } from './components.tsx';
+import { Busy, Modal, Segmented, Meta } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { AdminSkillsSection } from './AdminSkillsSection.tsx';
 import { extractText } from './extract.ts';
@@ -221,12 +221,12 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               <>
                 <p className="small muted">
                   {status.managedHere
-                    ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} · ${status.documentCount} ฉบับ · ${status.publishedAt ? thaiDate(status.publishedAt) : ''}`
+                    ? `แก้จากเว็บ รุ่น ${(status.packVersion || '').replace(/^org-/, '')} มี ${status.documentCount} ฉบับ${status.publishedAt ? ' เผยแพร่ ' + thaiDate(status.publishedAt) : ''}`
                     : status.source === 'pack'
-                      ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ · เผยแพร่ ${status.publishedAt || ''})`
+                      ? `ชุดอัปเดตล่าสุดรุ่น ${status.packVersion || ''} (${status.documentCount} ฉบับ เผยแพร่ ${status.publishedAt || ''})`
                       : `ชุดติดมากับแอป (${status.documentCount} ฉบับ)`}
                   {!status.managedHere && status.lastCheckedAt
-                    ? ` · ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
+                    ? ` ตรวจล่าสุด ${new Date(status.lastCheckedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
                     : ''}
                 </p>
                 {overview?.canManage && (
@@ -326,7 +326,9 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               <div className="knowledge-doc-body">
                 {selected.owner && (
                   <p className="small muted">
-                    รหัสเอกสาร: {selected.id} · เจ้าของเรื่อง: {selected.owner.toUpperCase()}
+                    <Meta
+                      items={[`รหัสเอกสาร: ${selected.id}`, `เจ้าของเรื่อง: ${selected.owner.toUpperCase()}`]}
+                    />
                   </p>
                 )}
                 <ChatAnswer text={selected.content} />
@@ -589,7 +591,7 @@ function KnowledgeHistory({
                 {v.version === history.current && <span className="badge ready">ใช้อยู่</span>}
               </strong>
               <p className="small muted">
-                {v.note} · {thaiDate(v.publishedAt)} · {v.by === 'system' ? 'ระบบ' : v.by}
+                <Meta items={[v.note, thaiDate(v.publishedAt), v.by === 'system' ? 'ระบบ' : v.by]} />
               </p>
             </div>
             {v.version !== history.current && (

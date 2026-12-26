@@ -476,7 +476,7 @@ export default function NoteRecorder({
           <>
             <p role="status">
               {paused ? 'พักการบันทึก' : 'กำลังบันทึกเสียง'}
-              {!paused && wakeLocked && <span className="note-wakelock"> · กันจอดับเปิดอยู่</span>}
+              {!paused && wakeLocked && <span className="note-wakelock"> กันจอดับเปิดอยู่</span>}
             </p>
             <strong>{formatClock(seconds)}</strong>
             <div className="note-level" aria-hidden="true">
@@ -507,8 +507,8 @@ export default function NoteRecorder({
             )}
             <p className="note-bg-hint">
               {wakeLocked
-                ? 'กันจอดับทำงานอยู่ · หากสลับแอปแล้วระบบหยุดไมค์ เสียงที่อัดไว้จะถูกเก็บไว้ให้กู้คืนได้'
-                : 'พยายามเปิดหน้าจอค้างไว้ระหว่างอัด · ระบบสำรองเสียงไว้ในเครื่องอัตโนมัติทุก 3 วินาที'}
+                ? 'กันจอดับทำงานอยู่ หากสลับแอปแล้วระบบหยุดไมค์ เสียงที่อัดไว้จะถูกเก็บไว้ให้กู้คืนได้'
+                : 'พยายามเปิดหน้าจอค้างไว้ระหว่างอัด ระบบสำรองเสียงไว้ในเครื่องอัตโนมัติทุก 3 วินาที'}
             </p>
           </>
         )

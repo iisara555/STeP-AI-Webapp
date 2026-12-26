@@ -138,7 +138,7 @@ export function receiptRows(result: ReceiptResult, original?: ReceiptResult, com
       ? `ในใบเป็น “${filled(wrongBuyer)}” ต้องเป็น ${RECEIPT_BUYER.name}`
       : [main, ...flagged.slice(0, 2).map(problem), flagged.length > 2 ? `อีก ${flagged.length - 2} จุด` : '']
           .filter(Boolean)
-          .join(' · ');
+          .join(', ');
     return { id, state, text: text || 'ยังไม่มีข้อมูล', checks };
   });
 }

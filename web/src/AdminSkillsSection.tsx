@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Pencil, Plus, RotateCcw, Search, Sparkles } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented } from './components.tsx';
+import { Busy, Modal, Segmented, Meta } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { extractText } from './extract.ts';
 
@@ -152,8 +152,8 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
           <>
             <p className="small muted">
               {currentVersion
-                ? `รุ่นเผยแพร่จากเว็บปัจจุบัน: v${currentVersion} · ทั้งหมด ${skills.filter((s) => !s.withdrawn).length} Skill ที่เปิดใช้งาน`
-                : `ยังไม่มีการแก้ไขจากเว็บ · แสดง ${skills.length} Skill จากชุดระบบ`}
+                ? `รุ่นเผยแพร่จากเว็บ v${currentVersion} เปิดใช้งาน ${skills.filter((s) => !s.withdrawn).length} Skill`
+                : `ยังไม่มีการแก้ไขจากเว็บ แสดง ${skills.length} Skill จากชุดระบบ`}
             </p>
             {canManage && (
               <div className="inline-actions">
@@ -253,8 +253,13 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
                     รุ่น {v.version} {history.current === v.version ? '(ใช้งานอยู่)' : ''}
                   </strong>
                   <p className="small muted">
-                    {thaiDate(v.publishedAt)} · {v.by} · {v.note || 'เผยแพร่'} ({v.skillCount} Skill
-                    ที่แก้จากเว็บ)
+                    <Meta
+                      items={[
+                        thaiDate(v.publishedAt),
+                        v.by,
+                        `${v.note || 'เผยแพร่'} (${v.skillCount} Skill ที่แก้จากเว็บ)`,
+                      ]}
+                    />
                   </p>
                 </div>
                 {history.current !== v.version && (

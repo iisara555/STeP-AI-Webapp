@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { ReceiptResult } from '../../packages/harness-core/src/contracts.ts';
 import { RECEIPT_BUYER } from '../../packages/harness-core/src/index.ts';
 import { Check, ChevronRight, Copy, X } from './icons.tsx';
-import { Modal } from './components.tsx';
+import { Modal, Meta } from './components.tsx';
 import {
   RECEIPT_ROWS,
   RECEIPT_SIGNATURES,
@@ -62,7 +62,7 @@ export function ReceiptCard({
           facts?.total && 'ยอด ' + facts.total,
         ]
           .filter(Boolean)
-          .join(' · '),
+          .join(', '),
         'ขอสอบถามว่าใบเสร็จนี้ใช้ประกอบการเบิกได้หรือไม่ และต้องแนบเอกสารอะไรเพิ่มเติม',
         flagged.length ? 'รบกวนช่วยดูเรื่อง ' + flagged.map((row) => labelOf(row.id)).join(', ') : '',
       ]
@@ -157,7 +157,7 @@ export function ReceiptCard({
           <>
             <div>
               <h2>{facts.merchant || name}</h2>
-              <span>{[facts.date, facts.number].filter(Boolean).join(' · ')}</span>
+              <Meta items={[facts.date, facts.number]} />
             </div>
             <div className="receipt-card-total">
               <strong>
@@ -172,7 +172,7 @@ export function ReceiptCard({
                     : !saved && 'ข้อมูลครบ',
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
+                  .join(' ')}
               </span>
             </div>
           </>

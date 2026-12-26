@@ -695,7 +695,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   );
   const morePages = previewPages > 1 && (
     <p className="receipt-preview-pages small muted">
-      หน้า 1 จาก {previewPages} · หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
+      หน้า 1 จาก {previewPages} หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
     </p>
   );
 
@@ -782,7 +782,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 type="button"
                 className={'receipt-thumb ' + item.phase + (item.saved ? ' saved' : '')}
                 aria-pressed={item.key === currentKey}
-                aria-label={`ใบที่ ${i + 1} ${item.name} · ${phaseLabel(item)}`}
+                aria-label={`ใบที่ ${i + 1} ${item.name} ${phaseLabel(item)}`}
                 title={item.name}
                 onClick={() => select(item.key)}
               >
@@ -878,7 +878,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                   {touch ? 'เลือกรูปหรือ PDF' : 'เลือกใบเสร็จ'}
                 </button>
               </div>
-              <p className="receipt-support">PDF, JPG, PNG, WebP · ไม่เกิน 10 MB</p>
+              <p className="receipt-support">PDF, JPG, PNG, WebP ไม่เกิน 10 MB</p>
             </div>
           )}
         </section>
@@ -1015,7 +1015,7 @@ function receiptReadingLabel(info: ReceiptReading) {
     seconds !== undefined && `ใช้เวลา ${seconds} วินาที`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 }
 
 function ConsentDialog({

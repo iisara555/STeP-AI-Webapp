@@ -75,7 +75,7 @@ export function Documents({
         file,
       );
       await refresh();
-      setNotice(cloud ? 'เก็บไฟล์แล้ว · ถามถึงไฟล์นี้ในแชตได้เลย' : 'เก็บไฟล์แล้ว · ยังไม่ได้ส่งให้ AI');
+      setNotice(cloud ? 'เก็บไฟล์แล้ว ถามถึงไฟล์นี้ในแชตได้เลย' : 'เก็บไฟล์แล้ว ยังไม่ได้ส่งให้ AI');
     } catch (e) {
       fail(e);
     } finally {

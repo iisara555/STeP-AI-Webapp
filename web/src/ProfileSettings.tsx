@@ -217,10 +217,10 @@ export function ProfileSettings({
           <label>
             ทีมหลัก
             <select value={draft.team} onChange={(e) => set('team', e.target.value)}>
-              <option value="">ยังไม่แน่ใจ · เลือกภายหลัง</option>
+              <option value="">ยังไม่แน่ใจ เลือกภายหลัง</option>
               {TEAMS.map((team) => (
                 <option key={team.id} value={team.id}>
-                  {team.id.toUpperCase()} · {team.name}
+                  {team.id.toUpperCase()} {team.name}
                 </option>
               ))}
             </select>
@@ -344,29 +344,44 @@ export function ProfileSettings({
         )}
         <div className="persona-summary" aria-label="สรุปบุคลิกผู้ช่วยที่ใช้งาน">
           <strong>บุคลิกที่ใช้งานจริงทันทีเมื่อบันทึก</strong>
-          <p className="small muted">
-            ผู้ช่วย: <b>{draft.assistant_name || DEFAULT_ASSISTANT}</b> · เรียกคุณว่า{' '}
-            <b>{draft.display_name || data.user.name || 'พนักงาน STeP'}</b> · สไตล์:{' '}
-            <b>
-              {draft.interaction_style !== 'standard'
-                ? INTERACTION_STYLES[draft.interaction_style].thaiName ||
-                  INTERACTION_STYLES[draft.interaction_style].displayName
-                : PERSONALITIES[draft.personality].label}
-            </b>{' '}
-            · สำเนียง:{' '}
-            <b>
-              {draft.language_style === 'northern-thai'
-                ? LANGUAGE_STYLES['northern-thai'].displayName
-                : draft.language_style === 'custom' && draft.custom_language_style
-                  ? draft.custom_language_style
-                  : draft.language_style === 'custom'
-                    ? 'กำหนดเอง'
-                    : 'ภาษาไทยมาตรฐาน'}
-            </b>{' '}
-            · ภาษา:{' '}
-            <b>
-              {draft.chat_language === 'en' ? 'English' : draft.chat_language === 'th' ? 'ไทย' : 'อัตโนมัติ'}
-            </b>
+          <p className="small muted meta">
+            <span>
+              ผู้ช่วย: <b>{draft.assistant_name || DEFAULT_ASSISTANT}</b>
+            </span>{' '}
+            <span>
+              เรียกคุณว่า <b>{draft.display_name || data.user.name || 'พนักงาน STeP'}</b>
+            </span>{' '}
+            <span>
+              สไตล์:{' '}
+              <b>
+                {draft.interaction_style !== 'standard'
+                  ? INTERACTION_STYLES[draft.interaction_style].thaiName ||
+                    INTERACTION_STYLES[draft.interaction_style].displayName
+                  : PERSONALITIES[draft.personality].label}
+              </b>
+            </span>{' '}
+            <span>
+              สำเนียง:{' '}
+              <b>
+                {draft.language_style === 'northern-thai'
+                  ? LANGUAGE_STYLES['northern-thai'].displayName
+                  : draft.language_style === 'custom' && draft.custom_language_style
+                    ? draft.custom_language_style
+                    : draft.language_style === 'custom'
+                      ? 'กำหนดเอง'
+                      : 'ภาษาไทยมาตรฐาน'}
+              </b>
+            </span>{' '}
+            <span>
+              ภาษา:{' '}
+              <b>
+                {draft.chat_language === 'en'
+                  ? 'English'
+                  : draft.chat_language === 'th'
+                    ? 'ไทย'
+                    : 'อัตโนมัติ'}
+              </b>
+            </span>
           </p>
         </div>
         <p className="small muted">

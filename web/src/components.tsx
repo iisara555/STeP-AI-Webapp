@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, type ReactNode } from 'react';
 import { X, AlertCircle, Copy, LoaderCircle } from './icons.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ApiError } from './host.ts';
@@ -174,7 +174,7 @@ export function ErrorNotice({
             onClick={() =>
               navigator.clipboard
                 .writeText(
-                  `STeP AI Webapp · ${code}${error instanceof ApiError && error.requestId ? ' · ' + error.requestId : ''}`,
+                  `STeP AI Webapp ${code}${error instanceof ApiError && error.requestId ? ' ' + error.requestId : ''}`,
                 )
                 .catch(() => {})
             }
@@ -220,6 +220,31 @@ export function Busy({ label = 'กำลังโหลด' }: { label?: string
     </span>
   );
 }
+/** Facts about one item, spaced apart rather than joined with a dot. Text from the server that still joins its
+    parts with " · " is split here, so older stored cards read the same. */
+export function Meta({ items, className }: { items: ReactNode[] | string; className?: string }) {
+  const list = (typeof items === 'string' ? splitDots(items) : items).filter(
+    (item) => item !== '' && item !== 0 && item !== null && item !== undefined && item !== false,
+  );
+  if (!list.length) return null;
+  return (
+    <span className={className ? 'meta ' + className : 'meta'}>
+      {list.map((item, i) => (
+        // The space keeps the parts apart for screen readers and copied text; the gap spaces them on screen.
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span>{item}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+/** Parts of a " · " joined line, for text that must stay a plain string (tooltips, labels). */
+export const splitDots = (text: string) =>
+  text
+    .split(' · ')
+    .map((part) => part.trim())
+    .filter(Boolean);
 /** Private is the normal case, so only a shared item carries a tag (badges mark exceptions). */
 export function Visibility({ shared = false }: { shared?: boolean }) {
   return shared ? <span className="badge shared">แชร์ใน workspace</span> : null;

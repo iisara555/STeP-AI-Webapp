@@ -51,7 +51,7 @@ import {
   Pencil,
   Timer,
 } from './icons.tsx';
-import { Busy, Modal } from './components.tsx';
+import { Busy, Modal, Meta } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 import { pdfPreview } from './pdf-preview.ts';
 import { ClaimAsk } from './ClaimAsk.tsx';
@@ -644,7 +644,7 @@ function AskLink({ onClick }: { onClick: () => void }) {
 
 const Mark = ({ state, children }: { state: 'ok' | 'look' | 'todo' | 'none'; children?: ReactNode }) => (
   <span className="receipt-mark" aria-hidden="true">
-    {children ?? (state === 'ok' ? '✓' : state === 'look' ? '!' : state === 'none' ? '–' : '')}
+    {children ?? (state === 'ok' ? <Check size={14} strokeWidth={3} /> : state === 'look' ? '!' : '')}
   </span>
 );
 
@@ -728,14 +728,12 @@ function StartStep({
                     <Mark state={done ? 'ok' : 'todo'} />
                     <span className="receipt-row-text">
                       <strong>{shownTitle(item.title)}</strong>
-                      <span>
-                        {[
+                      <Meta
+                        items={[
                           item.claim?.code && claimGroupLabel(claimCode(item.claim.code)!),
                           item.claim?.total && `${item.claim.total} บาท`,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
+                        ]}
+                      />
                     </span>
                     <span className={`receipt-chip ${chip.tone}`}>{chip.text}</span>
                   </button>
@@ -783,7 +781,7 @@ function CaseHead({
   onDetails,
 }: {
   packet: ClaimPacket;
-  line: string;
+  line: string | string[];
   chip?: { tone: string; text: string };
   onDetails: () => void;
 }) {
@@ -791,7 +789,7 @@ function CaseHead({
     <header>
       <div>
         <h2>{shownTitle(packet.title)}</h2>
-        <span>{line}</span>
+        {typeof line === 'string' ? <span>{line}</span> : <Meta items={line} />}
       </div>
       <div className="claim-head-end">
         {chip && <span className={`receipt-chip ${chip.tone}`}>{chip.text}</span>}
@@ -818,9 +816,7 @@ const caseLine = (packet: ClaimPacket) => {
     claimGroupLabel(code),
     claim.money && claim.money !== 'unsure' ? CLAIM_MONEY[packet.mode][claim.money] : '',
     money(packet),
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ].filter(Boolean);
 };
 
 function Chips<T extends string>({
@@ -869,8 +865,12 @@ function ConfirmStep({
         line={
           packet.mode === 'awaiting-payment'
             ? 'ยังไม่ได้จ่ายเงิน'
-            : [facts.seller, facts.date && thaiDate(facts.date), money(packet)].filter(Boolean).join(' · ') ||
-              'จ่ายเงินแล้ว'
+            : (() => {
+                const parts = [facts.seller, facts.date && thaiDate(facts.date), money(packet)].filter(
+                  (part): part is string => Boolean(part),
+                );
+                return parts.length ? parts : 'จ่ายเงินแล้ว';
+              })()
         }
         onDetails={onDetails}
       />
@@ -888,7 +888,7 @@ function ConfirmStep({
             {code && (
               <span>
                 {claimGroupLabel(code)}
-                {!claim.confirmed && facts.checked > 0 && ' · เสนอจากรายการในใบเสร็จ'}
+                {!claim.confirmed && facts.checked > 0 && ' เสนอจากรายการในใบเสร็จ'}
               </span>
             )}
           </span>
@@ -992,7 +992,7 @@ function DeadlineBand({ packet, onDate }: { packet: ClaimPacket; onDate: () => v
         <span>
           {deadline.state === 'late'
             ? 'ทำใน STeP MIS ทันที แล้วแจ้งการเงิน (ยังไม่หักวันหยุดราชการ)'
-            : `${deadline.state === 'today' ? 'วันนี้วันสุดท้าย' : `เหลือ ${deadline.left} วันทำการ`} · ทำใน STeP MIS`}
+            : `${deadline.state === 'today' ? 'วันนี้วันสุดท้าย' : `เหลือ ${deadline.left} วันทำการ`} ทำใน STeP MIS`}
         </span>
       </span>
     </div>
@@ -1145,12 +1145,12 @@ function rowText(packet: ClaimPacket, row: ClaimRow, doubt?: string) {
   if (row.skipped) return 'ไม่ต้องใช้ในเรื่องนี้';
   if (doubt) return `ไฟล์นี้ดูเหมือน “${doubt}” เปิดดูอีกครั้ง`;
   if (row.id === BV_REASON_ID) return row.done ? packet.purpose : row.why;
-  if (!row.sources.length) return row.optional ? `แนบถ้ามี · ${row.why}` : row.why;
+  if (!row.sources.length) return row.optional ? `แนบถ้ามี ${row.why}` : row.why;
   if (row.id === 'receipt') {
     const checked = row.sources.filter((doc) => doc.reviewedReceipt);
     if (row.sources.length === 1)
       return checked.length
-        ? `${checked[0].reviewedReceipt!.values.recipient || row.sources[0].name} · ตรวจแล้ว`
+        ? `${checked[0].reviewedReceipt!.values.recipient || row.sources[0].name} ตรวจแล้ว`
         : row.sources[0].name;
   }
   return row.sources.length === 1 ? row.sources[0].name : `${row.sources.length} ไฟล์`;
@@ -1276,7 +1276,7 @@ function CodePicker({
                       <strong>{item.name}</strong>
                       <span>
                         {claimGroupLabel(item)}
-                        {item.rule && ` · ${item.rule}`}
+                        {item.rule && ` ${item.rule}`}
                       </span>
                     </span>
                     {current === item.code && <Check size={16} />}

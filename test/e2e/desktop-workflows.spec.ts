@@ -129,7 +129,7 @@ test('rich tools keep document structure through saving, history and A4 export',
   });
   await expect(field.locator('.document-image img')).toHaveAttribute('src', /^data:image\/png/);
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(pane.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(pane.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   await pane.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
   await page.getByRole('button', { name: 'เปิดร่าง', exact: true }).click();
   await expect(field.locator('h1 strong')).toHaveText('หัวเรื่องสังเคราะห์');
@@ -209,7 +209,7 @@ test('media studio keeps prompt preparation local and offers no fabricated image
     .getByRole('textbox', { name: 'ข้อความบนสื่อ / ขั้นตอนที่ยืนยันแล้ว', exact: true })
     .fill('แบ่งปันไอเดียและช่วยกัน');
   await expect(page.getByRole('button', { name: 'คัดลอก Prompt', exact: true })).toBeEnabled();
-  await expect(page.getByText(/ภาพตัวอย่างโครงวาง · ยังไม่ได้สร้างภาพ/)).toBeVisible();
+  await expect(page.getByText(/ภาพตัวอย่างโครงวาง ยังไม่ได้สร้างภาพ/)).toBeVisible();
   await expect(page.locator('.media-preview.generated')).toHaveCount(0);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'บันทึก Prompt', exact: true }).click();

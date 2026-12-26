@@ -24,7 +24,7 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
       <div className="page-heading">
         <div>
           <h1>รู้จัก STeP AI</h1>
-          <p>อ้างอิง Desktop {DESKTOP_BASELINE.version} · ตรวจได้ว่าหน้าเว็บรองรับส่วนใดแล้ว</p>
+          <p>เทียบกับ Desktop {DESKTOP_BASELINE.version} ว่าเว็บรองรับส่วนใดแล้ว</p>
         </div>
       </div>
       <section className="guide-start">
@@ -44,7 +44,8 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
           <li>ตรวจคำตอบกับแหล่งอ้างอิง แก้ร่างและส่งออก ไม่มีการอนุมัติหรือส่งเอกสารแทนคุณ</li>
         </ol>
         <p className="small muted">
-          Ctrl/⌘+K เปิดคำสั่ง · Ctrl/⌘+Alt+N เริ่มงาน · Ctrl/⌘+Shift+M ความจำ · Ctrl/⌘+, ตั้งค่า
+          ปุ่มลัด: Ctrl+K เปิดคำสั่ง, Ctrl+Alt+N เริ่มงาน, Ctrl+Shift+M ความจำ, Ctrl+, ตั้งค่า (Mac ใช้ Cmd
+          แทน Ctrl)
         </p>
       </section>
       <div className="catalog-controls">
@@ -80,7 +81,9 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
                 <h2>{f.title}</h2>
                 <small>{f.category}</small>
               </div>
-              {f.status !== 'web' && <span className="badge">{FEATURE_STATUS[f.status as FeatureStatus]}</span>}
+              {f.status !== 'web' && (
+                <span className="badge">{FEATURE_STATUS[f.status as FeatureStatus]}</span>
+              )}
             </header>
             <p>
               <strong>Desktop:</strong> {f.desktop}

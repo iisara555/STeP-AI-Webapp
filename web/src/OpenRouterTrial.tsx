@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Host } from './host.ts';
-import { Busy, ErrorNotice, number } from './components.tsx';
+import { Busy, ErrorNotice, number, Meta } from './components.tsx';
 
 type Model = { id: string; name: string };
 type Result = {
@@ -55,7 +55,7 @@ export function OpenRouterTrial({ host, tenant }: { host: Host; tenant: string }
         ข้อมูลทดลองอาจถูกเก็บหรือใช้ฝึกโมเดลตามนโยบายผู้ให้บริการ กรุณาใช้ข้อมูลสมมติ ไม่มีการแนบเอกสาร ความจำ
         แชตเดิม หรือข้อมูล Google Workspace
       </p>
-      {host.demo && <p className="warning-note">ตัวอย่างหน้าจอเท่านั้น · ไม่ได้เรียก OpenRouter จริง</p>}
+      {host.demo && <p className="warning-note">ตัวอย่างหน้าจอเท่านั้น ไม่ได้เรียก OpenRouter จริง</p>}
       {error != null && <ErrorNotice error={error} onDismiss={() => setError(null)} />}
       {checking && <Busy label="กำลังตรวจสถานะ OpenRouter" />}
       {!checking && configured === null && (
@@ -70,8 +70,8 @@ export function OpenRouterTrial({ host, tenant }: { host: Host; tenant: string }
         </p>
       )}
       <p className="small muted">
-        เฉพาะโมเดล :free ที่ราคาเป็นศูนย์ · เพดานราคา $0 · ตอบสูงสุด 512 tokens · ช่องนี้จำกัดรวมองค์กร 5
-        ครั้ง/นาที ทุกช่องทดลองในบัญชีเดียวกันรวม 40 ครั้ง/วัน (UTC) รวมคำขอที่ล้มเหลว โควตาจริงของ OpenRouter
+        เฉพาะโมเดล :free ที่ราคาเป็นศูนย์ เพดานราคา $0 ตอบสูงสุด 512 tokens ช่องนี้จำกัดรวมองค์กร 5 ครั้ง/นาที
+        ทุกช่องทดลองในบัญชีเดียวกันรวม 40 ครั้ง/วัน (UTC) รวมคำขอที่ล้มเหลว โควตาจริงของ OpenRouter
         อาจต่ำกว่านี้ ไม่มีการส่งซ้ำหรือเปลี่ยนเป็นโมเดลเสียเงินอัตโนมัติ
       </p>
       <button
@@ -147,7 +147,7 @@ export function OpenRouterTrial({ host, tenant }: { host: Host; tenant: string }
             {!models.length && <option value="">ยังไม่มีรายการโมเดล</option>}
             {models.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name} · {item.id}
+                {item.name} ({item.id})
               </option>
             ))}
           </select>
@@ -183,11 +183,16 @@ export function OpenRouterTrial({ host, tenant }: { host: Host; tenant: string }
       {busy && <Busy label="กำลังติดต่อ OpenRouter" />}
       {result && (
         <div role="status" className="trial-result">
-          <h4>ผลการทดลอง{host.demo ? ' · ข้อมูลจำลอง' : ''}</h4>
+          <h4>ผลการทดลอง{host.demo ? ' (ข้อมูลจำลอง)' : ''}</h4>
           <p className="small muted">
-            {result.model} · {(result.elapsedMs / 1000).toFixed(1)} วินาที · input{' '}
-            {number(result.inputTokens)} / output {number(result.outputTokens)} tokens ·{' '}
-            {result.cost === 0 ? 'ผู้ให้บริการรายงานค่าใช้จ่าย $0' : 'ผู้ให้บริการไม่ได้รายงานค่าใช้จ่าย'}
+            <Meta
+              items={[
+                result.model,
+                `${(result.elapsedMs / 1000).toFixed(1)} วินาที`,
+                `input ${number(result.inputTokens)} / output ${number(result.outputTokens)} tokens`,
+                result.cost === 0 ? 'ผู้ให้บริการรายงานค่าใช้จ่าย $0' : 'ผู้ให้บริการไม่ได้รายงานค่าใช้จ่าย',
+              ]}
+            />
           </p>
           {result.truncated && <p className="warning-note">คำตอบหยุดที่ขีดจำกัด tokens และอาจยังไม่ครบ</p>}
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{result.text}</p>

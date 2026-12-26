@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Edit3, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, X } from './icons.tsx';
 import type { Host } from './host.ts';
-import { Busy, Empty, Modal } from './components.tsx';
+import { Busy, Empty, Modal, Meta } from './components.tsx';
 
 export type LearningKind = 'preference' | 'style' | 'procedure' | 'routing_hint';
 export type LearningStatus = 'pending' | 'active' | 'rejected' | 'archived';
@@ -313,17 +313,14 @@ export function LearningPanel({
       )}
 
       {historyFor && (
-        <Modal title={`ประวัติเวอร์ชัน · ${historyFor.title}`} onClose={() => setHistoryFor(null)}>
+        <Modal title={`ประวัติเวอร์ชัน ${historyFor.title}`} onClose={() => setHistoryFor(null)}>
           <div className="learning-revisions">
             {historyFor.revisions.map((rev, idx) => (
               <div key={`${rev.at}-${idx}`} className="learning-revision-row">
                 <div>
                   <strong>{rev.title}</strong>
                   <p className="small muted">{rev.rule}</p>
-                  <small className="muted">
-                    {rev.note ? `${rev.note} · ` : ''}
-                    {rev.at}
-                  </small>
+                  <Meta className="small muted" items={[rev.note, rev.at]} />
                 </div>
                 <button
                   type="button"

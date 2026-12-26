@@ -216,7 +216,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
         <p className="muted small">ผู้ดูแลระบบปิดการแจ้งเตือนแบบ Push ไว้บนเซิร์ฟเวอร์นี้</p>
       ) : iosGuide ? (
         <p className="warning-note">
-          บน iPhone / iPad กรุณากดปุ่ม <strong>แชร์ (Share)</strong> →{' '}
+          บน iPhone / iPad กดปุ่ม <strong>แชร์ (Share)</strong> แล้วเลือก{' '}
           <strong>เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)</strong> แล้วเปิด STeP AI
           จากไอคอนบนหน้าจอโฮมก่อนจึงจะเปิดแจ้งเตือนได้
         </p>

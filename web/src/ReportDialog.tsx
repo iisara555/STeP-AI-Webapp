@@ -67,7 +67,7 @@ export function ReportDialog({
     [error, setError] = useState(''),
     [reference, setReference] = useState(''),
     [localDelivery, setLocalDelivery] = useState(false);
-  const who = userName + (team ? ' · ' + team.toUpperCase() : '');
+  const who = userName + (team ? ' ทีม ' + team.toUpperCase() : '');
   const send = async () => {
     setSending(true);
     setError('');

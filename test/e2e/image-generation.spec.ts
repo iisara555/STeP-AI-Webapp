@@ -31,7 +31,7 @@ test('Media Studio lists image model, shows quota, generates image via AI, and s
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByRole('button', { name: 'ดาวน์โหลดภาพ' })).toBeVisible();
   await expect(page.locator('.media-preview.generated')).toContainText(
-    'เก็บไว้ในหน้า เอกสาร แล้ว · generated-image-demo-2.png',
+    'เก็บ generated-image-demo-2.png ไว้ในหน้าเอกสารแล้ว',
   );
 
   if (SHOT_DIR) {

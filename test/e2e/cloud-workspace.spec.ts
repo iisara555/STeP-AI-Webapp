@@ -335,7 +335,7 @@ test(
     await assistant.getByRole('button', { name: 'อนุญาตให้ตรวจทุกวัน' }).click();
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();
     await assistant.getByRole('button', { name: 'ตรวจตอนนี้เลย' }).click();
-    await expect(assistant.getByText(/สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ/)).toBeHidden();
+    await expect(assistant.getByText(/สรุปเช้าวันนี้ ประชุมวันนี้ 1 รายการ/)).toBeHidden();
     // Cards sit in one feed (no collapsed group): the invitation's prepared draft is one tap away.
     const invite = assistant.locator('.assistant-card', { hasText: 'ประชุมสังเคราะห์' });
     await expect(invite.getByText('ดูร่างที่เตรียมไว้')).toBeVisible();
@@ -344,10 +344,10 @@ test(
     await expect(local.getByRole('button', { name: 'เปิดงานเดิม' })).toHaveCount(0);
     await local.locator('.inbox-group > summary').click();
     await expect(local.getByText('ร่างอีเมลขออนุมัติแผนจัดกิจกรรม', { exact: true })).toBeVisible();
-    await expect(local.getByText(/อีเมลที่อาจเกี่ยวข้อง · ขออนุมัติแผนจัดกิจกรรม/)).toBeVisible();
+    await expect(local.getByText(/อีเมลที่อาจเกี่ยวข้อง: ขออนุมัติแผนจัดกิจกรรม/)).toBeVisible();
     await expect(local.getByText('ตรวจว่าไฟล์ตรงกับที่ผู้ส่งขอและเป็นฉบับล่าสุดก่อนตอบ')).toBeVisible();
     await expect(local.getByRole('button', { name: 'เปิดงานเดิม' })).toBeVisible();
-    const memory = local.getByText(/ความจำที่เกี่ยวข้อง · รูปแบบอีเมล/);
+    const memory = local.getByText(/ความจำที่เกี่ยวข้อง: รูปแบบอีเมล/);
     await expect(memory).toBeVisible();
     await expect(local.getByText('เขียนอีเมลเป็นข้อสั้น ๆ')).not.toBeVisible();
     await expect(local.getByText(/ลองแยกประเด็นที่ต้องตอบเป็นข้อสั้น ๆ/)).toBeVisible();
@@ -361,7 +361,7 @@ test(
     await plan.locator('.plan-rest > summary').click();
     await expect(plan.getByText('ส่งรายงานความคืบหน้า')).toBeVisible();
     await expect(plan.getByText(/งานเลยกำหนด 1 งาน/)).toBeVisible();
-    await expect(plan.getByText(/Tasks · เลยกำหนด/)).toBeVisible();
+    await expect(plan.getByText(/Tasks เลยกำหนด/)).toBeVisible();
     await expect(plan.getByText('ขออนุมัติแผนจัดกิจกรรม')).toBeVisible();
     await expect(plan.getByText('“กรุณาตรวจเอกสารฉบับที่สอง”')).toBeVisible();
     await plan.locator('.plan-snippet > summary').click();
@@ -413,7 +413,7 @@ test(
     if (isMobile) await inbox.getByRole('button', { name: /เปิดกล่องผู้ช่วย/ }).tap();
     else await shortcut.click();
     await assistant.getByRole('button', { name: 'งานอัตโนมัติ' }).click();
-    await expect(assistant.getByText(/สรุปเช้าวันนี้ · ประชุมวันนี้ 1 รายการ/)).toBeVisible();
+    await expect(assistant.getByText(/สรุปเช้าวันนี้ ประชุมวันนี้ 1 รายการ/)).toBeVisible();
     const mailSwitch = assistant.getByRole('switch', { name: 'คัดกรองอีเมลที่ควรตอบกลับ' });
     await mailSwitch.click();
     expect(putPayloads.some((p: any) => p.automations?.['gmail-triage'] === false)).toBe(true);
@@ -1892,7 +1892,7 @@ test('administrators view answer ratings and manage feedback without breaking an
     await expect(feedbackSection.getByRole('heading', { name: 'ความเห็นและข้อเสนอแนะ' })).toBeVisible();
     await expect(
       feedbackSection.getByText(
-        `วันนี้ ดี ${baseline.ratings.today.good + 1} · ต้องแก้ ${baseline.ratings.today.fix}`,
+        `วันนี้ ดี ${baseline.ratings.today.good + 1}, ต้องแก้ ${baseline.ratings.today.fix}`,
       ),
     ).toBeVisible();
 
@@ -1908,7 +1908,7 @@ test('administrators view answer ratings and manage feedback without breaking an
       .locator('.feedback-admin-item')
       .filter({ hasText: 'คำตอบตัวเลขงบคลาดเคลื่อน' })
       .first();
-    await expect(namedCard).toContainText('ผู้ทดสอบระบบ · GA (e2e@step.example)');
+    await expect(namedCard).toContainText('ผู้ทดสอบระบบ, GA (e2e@step.example)');
     await namedCard.getByText('คำตอบของ AI ที่แนบ').click();
     await expect(namedCard.locator('pre')).toContainText('(คำตอบสังเคราะห์)');
 
@@ -2200,16 +2200,16 @@ test('a checked receipt starts a claim with its amount and date, and the AI answ
 
   // The receipt's own facts are in the claim, its category is suggested, and the file already fills its row.
   const claims = page.locator('.claims');
-  await expect(claims.getByText(/ร้านป้ายตัวอย่าง · 1 ธ.ค. 2568 · 1,200.00 บาท/)).toBeVisible({
+  await expect(claims.getByText(/ร้านป้ายตัวอย่าง 1 ธ.ค. 2568 1,200.00 บาท/)).toBeVisible({
     timeout: 15000,
   });
-  await expect(claims.getByText('หมวด B1 · เสนอจากรายการในใบเสร็จ')).toBeVisible();
+  await expect(claims.getByText('หมวด B1 เสนอจากรายการในใบเสร็จ')).toBeVisible();
   await claims.getByRole('button', { name: 'กิจกรรม', exact: true }).click();
   await claims.getByRole('button', { name: 'จ่ายเองไปก่อน' }).click();
   await claims.getByRole('button', { name: 'ดูเอกสารที่ต้องใช้' }).click();
   await expect(claims.getByText(/มีแล้ว 1 จาก/)).toBeVisible();
   await expect(
-    claims.getByRole('button', { name: /ใบเสร็จรับเงิน ร้านป้ายตัวอย่าง · ตรวจแล้ว/ }),
+    claims.getByRole('button', { name: /ใบเสร็จรับเงิน ร้านป้ายตัวอย่าง ตรวจแล้ว/ }),
   ).toBeVisible();
 
   await claims.getByRole('button', { name: 'ถามเรื่องนี้กับ AI' }).click();
@@ -2292,7 +2292,7 @@ test('an approved plan shows as a checklist and its open tasks go on with ทำ
   await expect(checklist).toContainText('เสร็จ 1/2', { timeout: 15000 });
   await expect(checklist).toContainText('รายงานสรุปการอบรม');
   await expect(checklist).toContainText('อ่านครบ 3 ไฟล์');
-  await expect(checklist.getByRole('status')).toContainText('หยุดเมื่อครบรอบหรือเวลาที่กำหนด · รอบ 3/3');
+  await expect(checklist.getByRole('status')).toContainText('หยุดเมื่อครบรอบหรือเวลาที่กำหนด (รอบ 3/3)');
   const carryOn = checklist.getByRole('button', { name: 'ทำต่อตามแผน' });
   await expect(carryOn).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/plan-open.png` });

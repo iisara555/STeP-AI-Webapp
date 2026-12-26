@@ -60,12 +60,12 @@ test.describe.serial('Persona and governed learning', () => {
     await page.getByRole('radio', { name: /ภาษาเหนือ/ }).click();
 
     await page.getByRole('button', { name: 'บันทึกโปรไฟล์และผู้ช่วย' }).click();
-    await expect(page.getByText(/ผู้ช่วย: น้องเหนือ · เรียกคุณว่า ต้น/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/ผู้ช่วย: น้องเหนือ เรียกคุณว่า ต้น/)).toBeVisible({ timeout: 10_000 });
 
     // Reload to confirm persistence & check adapted home greeting
     await page.goto(APP, { waitUntil: 'networkidle' });
     await expect(page.getByText('สวัสดีครับ คุณต้น')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('ผู้ช่วย น้องเหนือ · สำเนียงภาษาเหนือ')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('ผู้ช่วย น้องเหนือ สำเนียงภาษาเหนือ')).toBeVisible({ timeout: 10_000 });
 
     // Open Memory & Governed Learning page, switch to learning tab
     await page.goto(`${APP}/memory`, { waitUntil: 'networkidle' });

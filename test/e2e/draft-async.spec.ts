@@ -235,7 +235,7 @@ test('editing during a pending save preserves newer text and the next save uses 
   await (await editor(page)).fill('Newer unsaved text');
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(0));
   await expect(await editor(page)).toHaveText('Newer unsaved text');
-  await expect(page.getByText('ร่าง · ยังไม่บันทึก', { exact: true })).toBeVisible();
+  await expect(page.getByText('ร่างยังไม่บันทึก', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'บันทึก', exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.writes.length))
@@ -246,7 +246,7 @@ test('editing during a pending save preserves newer text and the next save uses 
     { version: 2, draft: 'Newer unsaved text' },
   ]);
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveSave(1));
-  await expect(page.getByText(/เวอร์ชัน \d+ · บันทึกแล้ว/)).toBeVisible();
+  await expect(page.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   await expect(await editor(page)).toHaveText('Newer unsaved text');
   await verifyLocal();
 });
@@ -257,7 +257,7 @@ test('a delayed initial session read cannot overwrite a draft already being type
   await page.evaluate(() => (window as HarnessWindow).draftAsyncRegression.resolveRead!());
   await expect(page.getByText('Synthetic session read completed', { exact: true })).toBeVisible();
   await expect(await editor(page)).toHaveText('Typed before session read returned');
-  await expect(page.getByText('ร่าง · ยังไม่บันทึก', { exact: true })).toBeVisible();
+  await expect(page.getByText('ร่างยังไม่บันทึก', { exact: true })).toBeVisible();
   await verifyLocal();
 });
 

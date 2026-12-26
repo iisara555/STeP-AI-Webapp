@@ -31,7 +31,7 @@ import {
   type NoteTaskPreview,
   type SavedNote,
 } from '../../packages/harness-core/src/ai-note.ts';
-import { Modal } from './components.tsx';
+import { Modal, Meta } from './components.tsx';
 import { ApiError, type Host } from './host.ts';
 import { transcribeNote } from './meeting-audio.ts';
 import NoteTaskPicker from './NoteTaskPicker.tsx';
@@ -486,9 +486,7 @@ export default function MobileNotes({
             </span>
             <span>
               <strong>{item.title}</strong>
-              <small>
-                {labels[item.source]} · {date.format(new Date(item.updated))}
-              </small>
+              <Meta className="small" items={[labels[item.source], date.format(new Date(item.updated))]} />
             </span>
             <ChevronRight size={16} />
           </button>
@@ -524,7 +522,7 @@ export default function MobileNotes({
                       ? 'กำลังบันทึก…'
                       : 'รอข้อความ'
                     : saved
-                      ? '✓ บันทึกแล้ว'
+                      ? 'บันทึกแล้ว'
                       : 'โน้ตใหม่'}
               </small>
             )}
@@ -658,7 +656,7 @@ export default function MobileNotes({
                       <button onClick={() => void openSaved(row.id)}>
                         <span>
                           <strong>{t.name}</strong>
-                          <small>{[t.owner, t.due].filter(Boolean).join(' · ')}</small>
+                          <Meta className="small" items={[t.owner, t.due]} />
                           <small>จาก {row.title}</small>
                         </span>
                         <ChevronRight size={15} />
@@ -761,7 +759,7 @@ export default function MobileNotes({
             ) : (
               <>
                 <div className="note-row note-meta">
-                  <small>{labels[note.source]} · ส่วนตัว</small>
+                  <small>{labels[note.source]}</small>
                   {note.video && (
                     <a
                       href={'https://www.youtube.com/watch?v=' + note.video}
@@ -870,7 +868,7 @@ export default function MobileNotes({
                           <span>
                             <strong>{t.name}</strong>
                             <small>
-                              {t.owner || 'ระบุผู้รับผิดชอบ'} · <CalendarDays size={14} />
+                              {t.owner || 'ระบุผู้รับผิดชอบ'} <CalendarDays size={14} />
                               {t.due || 'ระบุวันส่ง'}
                             </small>
                           </span>
@@ -956,7 +954,7 @@ export default function MobileNotes({
                   {note.summary
                     ? 'ตรวจชื่อและวันส่งก่อนนำไปใช้'
                     : 'เมื่อกดสรุป ระบบจะส่งข้อความให้ AI ขององค์กร'}
-                  {note.tasks.length ? ' · สรุปใหม่จะเก็บงานเดิม' : ''}
+                  {note.tasks.length ? ' สรุปใหม่จะเก็บงานเดิม' : ''}
                 </p>
                 {raw && !note.summary && !note.tasks.length && (
                   <button

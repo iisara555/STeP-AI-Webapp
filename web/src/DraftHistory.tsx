@@ -52,7 +52,7 @@ export function DraftHistory({
             </option>
             {session.draft_versions.map(({ revision, at }) => (
               <option key={revision} value={revision}>
-                เวอร์ชัน {revision} · {new Date(at).toLocaleString('th-TH')}
+                เวอร์ชัน {revision} ({new Date(at).toLocaleString('th-TH')})
               </option>
             ))}
           </select>
