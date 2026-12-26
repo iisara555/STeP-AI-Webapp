@@ -438,10 +438,29 @@ export type QuestionPrompt = {
   options: string[];
 };
 
+/**
+ * One tool call of a run, for the chat's tool card: sent when it starts and again when it ends. `target` is what the
+ * tool worked on (the search words, a file or site name), short and already through the privacy check; never the
+ * tool's arguments or result.
+ */
+export type ToolStepEvent = {
+  id: string;
+  phase: 'start' | 'end';
+  tool: string;
+  /** The Thai working line for this tool, as the activity line shows it ("กำลังค้นเว็บ"). */
+  label: string;
+  target?: string;
+  /** With `end`: whether it worked, and the error code when it did not. */
+  ok?: boolean;
+  code?: string;
+};
+
 export type RuntimeEvent = {
   sessionId: string;
-  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close' | 'plan';
+  type: 'delta' | 'discard' | 'activity' | 'status' | 'question' | 'question-close' | 'plan' | 'tool';
   text?: string;
+  /** With `tool`: one tool call starting or ending. */
+  step?: ToolStepEvent;
   /** With `plan`: the conversation's plan as it now stands. */
   plan?: PlanView;
   count?: number;

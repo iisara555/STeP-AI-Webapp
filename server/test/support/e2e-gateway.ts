@@ -464,6 +464,74 @@ function scriptedDriver(): RuntimeDriver {
                 });
               });
             }
+            if (String(params.text || '').includes('__E2E_TOOL_STEPS__')) {
+              // Synthetic tool calls for the chat's tool card: a search, a page that fails, then a table.
+              const calls = [
+                { tool: 'web_search', label: 'กำลังค้นเว็บ', target: 'อัตราเบี้ยเลี้ยงสังเคราะห์', ok: true },
+                {
+                  tool: 'web_fetch',
+                  label: 'กำลังอ่านเว็บ',
+                  target: 'example.org/travel',
+                  ok: false,
+                  code: 'WEB_READ_LIMIT',
+                },
+                {
+                  tool: 'sheet_read',
+                  label: 'กำลังอ่านตาราง',
+                  target: 'ค่าเดินทางสังเคราะห์.xlsx',
+                  ok: true,
+                },
+              ];
+              return new Promise<AskResult>((done) => {
+                let index = 0;
+                let open: ((typeof calls)[number] & { id: string }) | undefined;
+                const tick = () => {
+                  if (open) {
+                    const { id, tool, label, target, ok, code } = open;
+                    emit({
+                      sessionId: params.sessionId,
+                      type: 'tool',
+                      step: { id, phase: 'end', tool, label, target, ok, ...(code ? { code } : {}) },
+                    });
+                    open = undefined;
+                  }
+                  const call = calls[index++];
+                  if (!call) return false;
+                  open = { ...call, id: `e2e-tool-${index}` };
+                  emit({ sessionId: params.sessionId, type: 'activity', text: call.label });
+                  emit({
+                    sessionId: params.sessionId,
+                    type: 'tool',
+                    step: {
+                      id: open.id,
+                      phase: 'start',
+                      tool: call.tool,
+                      label: call.label,
+                      target: call.target,
+                    },
+                  });
+                  return true;
+                };
+                const timer = setInterval(() => {
+                  if (tick()) return;
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  const answer = 'เบี้ยเลี้ยงสังเคราะห์วันละ 240 บาท (คำตอบสังเคราะห์)';
+                  conversation.messages.push({
+                    role: 'assistant',
+                    text: answer,
+                    at: new Date().toISOString(),
+                  });
+                  conversation.updatedAt = new Date().toISOString();
+                  done({ sessionId: params.sessionId, status: 'review', answer, sources: [] });
+                }, 2500);
+                running.set(params.sessionId, () => {
+                  clearInterval(timer);
+                  running.delete(params.sessionId);
+                  done({ sessionId: params.sessionId, status: 'cancelled', code: 'CANCELLED', sources: [] });
+                });
+              });
+            }
             if (String(params.text || '').includes('__E2E_ACTIVITY_TIMELINE__')) {
               const steps = [
                 'กำลังค้นหาเอกสารที่เกี่ยวข้อง',

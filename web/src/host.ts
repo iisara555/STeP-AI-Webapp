@@ -23,6 +23,18 @@ export type HostWorkspaceEvent = {
   plan?: WorkPlanView;
   /** With `memory`: a change the AI made to the person's own memories (gateway/memory-tool.ts), title only. */
   memory?: MemoryChange;
+  /** With `tool`: one tool call starting or ending (server/src/workspace/contract.ts ToolStepEvent). */
+  step?: HostToolStep;
+};
+/** One tool call of a run as the Gateway tells it: never its arguments or result, only a short target. */
+export type HostToolStep = {
+  id: string;
+  phase: 'start' | 'end';
+  tool: string;
+  label: string;
+  target?: string;
+  ok?: boolean;
+  code?: string;
 };
 /** One change the AI made to the person's memories during a chat, as the chat's "จำไว้แล้ว" line shows it. */
 export type MemoryChange = {

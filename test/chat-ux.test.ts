@@ -79,3 +79,57 @@ test('resolvePendingFollowUp fires interrupt on any settled run and queued only 
   assert.equal(resolvePendingFollowUp({ runStatus: 'failed', queuedText: 'คำสั่งถัดไป' }), null);
   assert.equal(resolvePendingFollowUp({ runStatus: 'cancelled', queuedText: 'คำสั่งถัดไป' }), null);
 });
+
+test('applyToolStep adds a call on start, ends it once, and ignores an end without a start', async () => {
+  const { applyToolStep, toolFailed, toolFailure, doneLabel } = await import('../web/src/chat-activity.ts');
+  let calls = applyToolStep(
+    [],
+    { id: 'a', phase: 'start', tool: 'web_search', label: 'กำลังค้นเว็บ', target: 'อัตราเบี้ยเลี้ยง' },
+    1000,
+  );
+  assert.deepEqual(calls, [
+    { id: 'a', tool: 'web_search', label: 'กำลังค้นเว็บ', target: 'อัตราเบี้ยเลี้ยง', at: 1000 },
+  ]);
+  // The same start again (a resent event) changes nothing.
+  assert.equal(
+    applyToolStep(calls, { id: 'a', phase: 'start', tool: 'web_search', label: 'x' }, 1500),
+    calls,
+  );
+  // An end for a call this page never saw start is left out.
+  assert.equal(
+    applyToolStep(calls, { id: 'z', phase: 'end', tool: 'web_fetch', label: 'x', ok: false }, 1500),
+    calls,
+  );
+  calls = applyToolStep(calls, { id: 'b', phase: 'start', tool: 'web_fetch', label: 'กำลังอ่านเว็บ' }, 2000);
+  calls = applyToolStep(
+    calls,
+    { id: 'a', phase: 'end', tool: 'web_search', label: 'กำลังค้นเว็บ', ok: true },
+    3000,
+  );
+  calls = applyToolStep(
+    calls,
+    { id: 'b', phase: 'end', tool: 'web_fetch', label: 'กำลังอ่านเว็บ', ok: false, code: 'WEB_READ_LIMIT' },
+    4000,
+  );
+  assert.equal(calls[0].endAt, 3000);
+  assert.equal(calls[0].ok, true);
+  assert.equal(toolFailed(calls[0]), false);
+  assert.equal(toolFailed(calls[1]), true);
+  assert.equal(toolFailure(calls[1].code), 'ใช้ครบจำนวนครั้งของงานนี้แล้ว');
+  // A second end keeps the first.
+  assert.equal(
+    applyToolStep(calls, { id: 'a', phase: 'end', tool: 'web_search', label: 'x', ok: false }, 5000),
+    calls,
+  );
+  // A stopped call is not shown as an error.
+  const stopped = applyToolStep(
+    applyToolStep([], { id: 'c', phase: 'start', tool: 'files', label: 'กำลังอ่านไฟล์ใน Workspace' }, 1),
+    { id: 'c', phase: 'end', tool: 'files', label: '', ok: false, code: 'CANCELLED' },
+    2,
+  );
+  assert.equal(toolFailed(stopped[0]), false);
+  assert.equal(doneLabel('กำลังค้นเว็บ'), 'ค้นเว็บ');
+  assert.equal(doneLabel('รอคำตอบจากคุณ'), 'รอคำตอบจากคุณ');
+  assert.equal(toolFailure('PRIVACY_REVIEW_REQUIRED'), 'มีข้อมูลส่วนตัว จึงไม่ส่งให้ AI');
+  assert.equal(toolFailure('SOMETHING_NEW'), 'ทำไม่สำเร็จ');
+});

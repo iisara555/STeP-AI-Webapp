@@ -1947,6 +1947,137 @@ summary {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* The tool card (ChatActivityTimeline with tool calls): one row per call in a quiet panel, one line when done. */
+.activity-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.activity-timeline.has-tools .activity-current {
+  flex: 0 0 auto;
+  color: var(--text);
+}
+.activity-timeline.saved.has-tools {
+  margin: 0 0 var(--space-3);
+}
+.tool-strip {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.tool-strip-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.tool-strip-icon + .tool-strip-icon {
+  margin-left: -3px;
+}
+.tool-strip-icon.failed {
+  color: var(--danger);
+}
+.tool-steps {
+  list-style: none;
+  max-width: 560px;
+  max-height: 260px;
+  margin: var(--space-1-5) 0 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+.tool-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: start;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--muted);
+}
+.tool-step-icon {
+  display: grid;
+  place-items: center;
+  height: 18px;
+}
+.tool-step.current .tool-step-icon {
+  color: var(--accent-ink);
+}
+.tool-step.failed .tool-step-icon,
+.tool-step-error {
+  color: var(--danger);
+}
+.tool-step-text {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+  min-width: 0;
+}
+.tool-step-label {
+  color: var(--text);
+}
+.tool-step.current .tool-step-label {
+  font-weight: 500;
+}
+.tool-step-target {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-step-error {
+  flex-basis: 100%;
+}
+.tool-step-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The plan's progress (WorkPlanChecklist): one thin yellow bar under its title, the count beside the title. */
+.work-plan-bar {
+  height: 3px;
+  margin: var(--space-2) 0 var(--space-1);
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.work-plan-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 400ms var(--ease-out);
+}
+.work-plan-bar.blocked > span {
+  background: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-plan-bar > span {
+    transition: none;
+  }
+}
+.work-plan summary .muted {
+  font-variant-numeric: tabular-nums;
+}
+.work-plan li.doing > span {
+  color: var(--text);
+  font-weight: 500;
+}
+/* A done step's note sits after a gap, not after " · " (desktop-ui.css is Desktop's copy). */
+details.work-plan li.done small:not(.work-plan-comment)::before {
+  content: none;
+}
+details.work-plan li.done small:not(.work-plan-comment) {
+  margin-left: var(--space-2);
+}
 /* The AI's memory changes under the answers (MemoryNotices.tsx): quiet, one line each. */
 .memory-notices {
   margin: 0 0 var(--space-4);
