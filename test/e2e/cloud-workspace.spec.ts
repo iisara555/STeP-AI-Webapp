@@ -1166,7 +1166,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await tabs.getByRole('tab', { name: 'ร่างผลงาน' }).click();
   await expect(document.getByRole('heading', { level: 2 })).toContainText('คำตอบสังเคราะห์');
   await pane.getByRole('button', { name: 'บันทึก', exact: true }).click();
-  await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
+  await expect(pane.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   await page.reload();
   await page
     .getByRole('button', { name: new RegExp(QUESTION) })
@@ -1240,7 +1240,7 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await page.getByRole('button', { name: 'เตรียมร่างในบทสนทนา' }).click();
   // The form becomes the new task's saved draft, ready beside the chat as on Desktop.
   await expect(document).toContainText('จ้างทำความสะอาดอาคาร');
-  await expect(pane.getByText('บันทึกแล้ว', { exact: false })).toBeVisible();
+  await expect(pane.getByText(/บันทึกเวอร์ชัน \d+ แล้ว/)).toBeVisible();
   await page.getByRole('button', { name: 'ปิดร่าง' }).click();
   await tools.getByRole('button', { name: /^สื่อภายใน/ }).click();
   await expect(page.getByRole('heading', { name: /สื่อภายใน/ }).first()).toBeVisible();

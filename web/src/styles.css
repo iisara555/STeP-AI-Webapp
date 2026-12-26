@@ -3154,6 +3154,8 @@ summary {
 }
 .memory-card footer .inline-actions {
   gap: var(--space-0-5);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 .memory-card footer button {
   border: 0;
