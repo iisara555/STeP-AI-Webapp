@@ -302,10 +302,14 @@ export type ActiveAssistantSuggestion = {
     followUpId?: string;
     waitingOn?: string;
     sessionId?: string;
+    /** Where a reply from an email card goes (the Reply-To or From address of the email). */
+    replyTo?: string;
     /** What one of STeP's own dates is, on an org-date card. */
     orgDate?: 'holiday' | 'deadline' | 'event';
   };
   actions?: ActiveAssistantAction[];
+  /** What the person already did with this email card's reply from the card itself (gateway: suggestions/:id/mail). */
+  mail?: { state: 'drafted' | 'sent'; at: string };
 };
 export type ActiveAssistantBrief = {
   generatedAt: string;
@@ -357,5 +361,9 @@ export type ActiveAssistantState = {
   muteOffer?: { from: string; hides: number };
   /** What the assistant did on its own lately (checks, AI drafts, nudges), newest first. */
   activity?: ActiveAssistantActivity[];
+  /** What a card may do by itself with the person's Google (their connected services and the admin's switch). */
+  can?: { draft?: boolean; send?: boolean; tone?: boolean };
   suggestions: ActiveAssistantSuggestion[];
 };
+/** Tones an email card can rewrite its reply in (organization AI, the person's button press). */
+export type ActiveAssistantMailTone = 'formal' | 'brief' | 'friendly';

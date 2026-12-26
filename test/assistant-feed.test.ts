@@ -147,3 +147,19 @@ test('an all-day STeP date says วันนี้, not a clock time', () => {
   });
   assert.equal(whenText(day, now), 'วันนี้');
 });
+
+test('an email answered from its card goes last and leaves every count', () => {
+  const done = { state: 'sent' as const, at: at(-1) };
+  const items = [
+    card('answered', { priority: 'high', status: 'needs_review', mail: done }),
+    card('open', { meta: { receivedAt: at(-30) } }),
+  ];
+  assert.deepEqual(
+    feedOrder(items, now).map((item) => item.id),
+    ['open', 'answered'],
+  );
+  assert.equal(urgentCount(items), 0);
+  assert.equal(headline(items), '1 เรื่องรอคุณ');
+  assert.equal(headline([items[0]!]), 'ไม่มีเรื่องค้าง');
+  assert.equal(needsYou({ enabled: true, suggestions: items } as ActiveAssistantState), 0);
+});

@@ -1372,6 +1372,7 @@ export function App() {
             activity={mascotActivity}
             update={assistant.update}
             act={assistant.act}
+            mail={assistant.mail}
             onRun={(prompt, title) => {
               setAssistantOpen(false);
               changePage('chat');

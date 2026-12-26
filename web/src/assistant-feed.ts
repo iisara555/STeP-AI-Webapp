@@ -46,7 +46,10 @@ export function actBy(item: Item): number | undefined {
   return parse(item.meta?.dueAt) ?? parse(item.meta?.receivedAt) ?? parse(item.createdAt);
 }
 
-/** Urgent first, then whatever comes soonest, then the kind order above. Stable for equal cards. */
+/**
+ * Urgent first, then whatever comes soonest, then the kind order above. Stable for equal cards. A card the person
+ * already answered (an email replied from the card) goes last, and leaves every count below.
+ */
 export function feedOrder(items: Item[], now: number): Item[] {
   const timeKey = (item: Item) => {
     const at = actBy(item);
@@ -58,6 +61,7 @@ export function feedOrder(items: Item[], now: number): Item[] {
     .map((item, index) => ({ item, index }))
     .sort(
       (a, b) =>
+        Number(Boolean(a.item.mail)) - Number(Boolean(b.item.mail)) ||
         Number(b.item.priority === 'high') - Number(a.item.priority === 'high') ||
         timeKey(a.item) - timeKey(b.item) ||
         KIND_RANK[a.item.kind] - KIND_RANK[b.item.kind] ||
@@ -70,7 +74,7 @@ export function feedOrder(items: Item[], now: number): Item[] {
 export function needsYou(state: ActiveAssistantState | undefined): number {
   if (!state || state.inQuietHours) return 0;
   const items = state.enabled ? state.suggestions : state.suggestions.filter((s) => s.source === 'workspace');
-  return items.filter((s) => s.priority === 'high' || s.status === 'needs_review').length;
+  return items.filter((s) => !s.mail && (s.priority === 'high' || s.status === 'needs_review')).length;
 }
 
 export type CardAction = { label: string; prompt: string; run: boolean };
@@ -153,10 +157,11 @@ export function briefChecklist(pack: NonNullable<Item['preparedPack']>): string[
 
 /** The status beside the mascot: how many things wait, nothing more. The first card already names what. */
 export function headline(items: Item[]): string {
-  return items.length ? `${items.length} เรื่องรอคุณ` : 'ไม่มีเรื่องค้าง';
+  const waiting = items.filter((item) => !item.mail).length;
+  return waiting ? `${waiting} เรื่องรอคุณ` : 'ไม่มีเรื่องค้าง';
 }
 
 /** Urgent cards, shown as a red count beside the headline. */
 export function urgentCount(items: Item[]): number {
-  return items.filter((item) => item.priority === 'high').length;
+  return items.filter((item) => !item.mail && item.priority === 'high').length;
 }

@@ -470,6 +470,7 @@ const assistant =
         dataRoot,
         orgCalendar,
         ...(google ? { google } : {}),
+        googleWriteAllowed: () => adminPolicy.readSync().tools.googleWrite,
         invited: async (email) => (await invited()).has(email),
         audit,
         listWorkspaceFiles: listUserWorkspaceFiles,
