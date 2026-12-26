@@ -163,7 +163,8 @@ button.staff-next {
   color: var(--on-accent);
 }
 .staff-topic-list button.quiet,
-.staff-pending button {
+.staff-pending > button,
+.staff-pending-title {
   display: flex;
   width: 100%;
   gap: var(--space-3);
@@ -178,11 +179,12 @@ button.staff-next {
   white-space: normal;
   line-height: 1.65;
 }
-.staff-pending h2 + button {
+.staff-pending h2 + :is(button, .staff-pending-ask) {
   border-top: 1px solid var(--line);
 }
 .staff-topic-list button.quiet:hover,
-.staff-pending button:hover {
+.staff-pending > button:hover,
+.staff-pending-title:hover {
   background: var(--hover);
 }
 .staff-pending {
@@ -201,10 +203,47 @@ button.staff-next {
   text-overflow: ellipsis;
   font-weight: 500;
 }
-.staff-pending span {
+.staff-pending > button span {
   flex-shrink: 0;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* A waiting task whose AI question has short choices: the title opens it, the choices answer it here. */
+.staff-pending-ask {
+  display: grid;
+  gap: var(--space-1-5);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.staff-pending-ask .staff-pending-title {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.staff-pending-question {
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.staff-pending-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-1);
+}
+.staff-pending-done {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+.staff-pending-done > svg {
+  color: var(--success);
+}
+.staff-pending-done > span {
+  flex: 1 1 auto;
 }
 .staff-tip {
   background: var(--accent-soft);

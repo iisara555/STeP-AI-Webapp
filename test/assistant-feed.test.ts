@@ -163,3 +163,14 @@ test('an email answered from its card goes last and leaves every count', () => {
   assert.equal(headline([items[0]!]), 'ไม่มีเรื่องค้าง');
   assert.equal(needsYou({ enabled: true, suggestions: items } as ActiveAssistantState), 0);
 });
+
+test('a card answered a moment ago counts as answered while its undo is open', () => {
+  const items = [card('follow', { kind: 'followup-due', priority: 'high' }), card('mail')];
+  assert.deepEqual(
+    feedOrder(items, now, 'follow').map((item) => item.id),
+    ['mail', 'follow'],
+  );
+  assert.equal(urgentCount(items, 'follow'), 0);
+  assert.equal(headline(items, 'follow'), '1 เรื่องรอคุณ');
+  assert.equal(needsYou({ enabled: true, suggestions: items } as ActiveAssistantState, 'follow'), 0);
+});

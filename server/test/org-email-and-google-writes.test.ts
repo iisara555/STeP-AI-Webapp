@@ -283,3 +283,67 @@ test('calendarBodyAlias renames description to text for calendar create/update o
   assert.deepEqual(calendarBodyAlias('tasks.create', { description: 'ข' }), { description: 'ข' });
   assert.equal(calendarBodyAlias('calendar.createEvent', undefined), undefined);
 });
+
+test('respondToInvite changes only the person’s own attendee entry and tells the organizer', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-google-rsvp-'));
+  const requests: { url: string; method: string; body?: string }[] = [];
+  const fetcher = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    requests.push({ url, method, ...(init?.body ? { body: String(init.body) } : {}) });
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url === 'https://oauth2.googleapis.com/token')
+      return json({
+        access_token: 'access-rsvp',
+        refresh_token: 'refresh-rsvp',
+        expires_in: 3600,
+        scope: [
+          'openid',
+          'https://www.googleapis.com/auth/userinfo.email',
+          'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+          'https://www.googleapis.com/auth/calendar.events',
+        ].join(' '),
+        id_token: jwt({ aud: CLIENT, email: 'alice@step.cmu.ac.th', email_verified: true }),
+      });
+    if (method === 'GET')
+      return json({
+        status: 'confirmed',
+        attendees: [
+          { email: 'organizer@step.cmu.ac.th', organizer: true, responseStatus: 'accepted' },
+          { email: 'alice@step.cmu.ac.th', self: true, responseStatus: 'needsAction', comment: 'x' },
+          { email: 'bob@step.cmu.ac.th', responseStatus: 'tentative' },
+        ],
+      });
+    return json({ id: 'evt1' });
+  }) as typeof fetch;
+  const service = new GoogleService({
+    dataRoot: dir,
+    clientId: CLIENT,
+    clientSecret: 'synthetic-secret',
+    redirectUri: 'https://example.test/api/google/callback',
+    tokenKey: KEY,
+    audit: () => {},
+    fetch: fetcher,
+  });
+  try {
+    const begin = await service.begin('u1', 'alice@step.cmu.ac.th', ['calendar']);
+    await service.callback(
+      new URLSearchParams({ state: new URL(begin.url).searchParams.get('state')!, code: 'c' }),
+    );
+    await assert.rejects(service.respondToInvite('u1', '../x', 'accepted'), /INVALID_INPUT/);
+    await service.respondToInvite('u1', 'evt1', 'accepted');
+    const patch = requests.at(-1)!;
+    assert.equal(patch.method, 'PATCH');
+    assert.match(patch.url, /\/calendars\/primary\/events\/evt1\?sendUpdates=all/);
+    assert.deepEqual(JSON.parse(patch.body!), {
+      attendees: [
+        { email: 'organizer@step.cmu.ac.th', organizer: true, responseStatus: 'accepted' },
+        { email: 'alice@step.cmu.ac.th', self: true, responseStatus: 'accepted', comment: 'x' },
+        { email: 'bob@step.cmu.ac.th', responseStatus: 'tentative' },
+      ],
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -727,7 +727,7 @@ export function App() {
     return prefetchCommonPages();
   }, [signedIn, data]);
   // Only what needs the person now (urgent or prepared for review), so the number means "open me".
-  const assistantCount = needsYou(assistant.state);
+  const assistantCount = needsYou(assistant.state, assistant.answer.answering?.id);
   const mascotActivity = useMascotActivityMood({
     assistantState: assistant.state,
     assistantBusy: assistant.busy,
@@ -1373,6 +1373,7 @@ export function App() {
             update={assistant.update}
             act={assistant.act}
             mail={assistant.mail}
+            answer={assistant.answer}
             onRun={(prompt, title) => {
               setAssistantOpen(false);
               changePage('chat');

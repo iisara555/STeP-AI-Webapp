@@ -1373,6 +1373,11 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.restore':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/restore`);
+          case 'assistant.rsvp':
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            return request('POST', `/api/assistant/suggestions/${input.id}/rsvp`, {
+              response: input.response === 'accepted' ? 'accepted' : 'declined',
+            });
           case 'assistant.mail': {
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             const action = String(input.action ?? '');

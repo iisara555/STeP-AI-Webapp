@@ -578,6 +578,22 @@ export function Chat({
     if (!cloud || !session?.id) return;
     void host.call('question.list', { sessionId: session.id }).catch(() => {});
   }, [cloud, host, session?.id]);
+  // The start page answers short AI questions of waiting tasks in place, so it asks for theirs too.
+  const waitingKey = tasks
+    .filter((task) => task.status === 'waiting')
+    .slice(0, 3)
+    .map((task) => task.id)
+    .join(' ');
+  useEffect(() => {
+    if (!cloud || session?.id || !waitingKey) return;
+    const seen = new Set<string>();
+    for (const id of waitingKey.split(' ')) {
+      const workspace = id.split('.')[0];
+      if (seen.has(workspace)) continue;
+      seen.add(workspace);
+      void host.call('question.list', { sessionId: id }).catch(() => {});
+    }
+  }, [cloud, host, session?.id, waitingKey]);
   useEffect(() => {
     setWorkPlan(null);
     if (!cloud || !session?.id) return;
@@ -1892,6 +1908,17 @@ export function Chat({
           setShowStarters(false);
           setSession(item);
         }}
+        questions={questions}
+        answer={
+          cloud
+            ? (question, choice) =>
+                host.call('question.respond', {
+                  sessionId: question.sessionId,
+                  questionId: question.id,
+                  answer: choice,
+                })
+            : undefined
+        }
       />
       <details className="welcome-tools" open={compact || undefined}>
         <summary>{compact ? 'ตัวอย่างงาน' : 'ตัวช่วยเริ่มงาน'}</summary>

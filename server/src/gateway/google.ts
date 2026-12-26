@@ -288,6 +288,63 @@ export class GoogleService {
     return this.authorizedRead(userId, 'calendar.events', url.href, grant);
   }
 
+  /**
+   * The person's own answer to an invitation on their primary calendar, from an assistant card. Only their own
+   * attendee entry changes; everyone else's is sent back as Google gave it. Needs the Calendar write grant.
+   */
+  async respondToInvite(userId: string, eventId: string, response: 'accepted' | 'declined') {
+    if (!/^[a-zA-Z0-9_]{1,1024}$/.test(eventId)) throw new GatewayError('INVALID_INPUT');
+    const base =
+      'https://www.googleapis.com/calendar/v3/calendars/primary/events/' + encodeURIComponent(eventId);
+    const event = (await this.authorizedRead(
+      userId,
+      'calendar.updateEvent',
+      base + '?fields=status,attendees',
+    )) as {
+      status?: unknown;
+      attendees?: unknown;
+    };
+    const attendees = Array.isArray(event?.attendees) ? (event.attendees as Record<string, unknown>[]) : [];
+    if (
+      event?.status === 'cancelled' ||
+      attendees.length > 500 ||
+      attendees.filter((a) => a?.self === true).length !== 1
+    )
+      throw new GatewayError('INVALID_INPUT');
+    const body = JSON.stringify({
+      attendees: attendees.map((person) =>
+        person.self === true ? { ...person, responseStatus: response } : person,
+      ),
+    });
+    const stored = await this.file.read(userId);
+    if (!stored) throw new GatewayError('GOOGLE_NOT_CONNECTED');
+    for (let attempt = 0; ; attempt++) {
+      const token = await this.accessToken(userId, stored);
+      const reply = await this.fetch(base + '?sendUpdates=all&fields=id', {
+        method: 'PATCH',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body,
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (reply.status === 401 && attempt === 0) {
+        this.tokens.delete(userId);
+        continue;
+      }
+      if (!reply.ok)
+        throw new GatewayError(
+          reply.status === 401
+            ? 'GOOGLE_REAUTH_REQUIRED'
+            : reply.status === 403
+              ? 'GOOGLE_POLICY_BLOCKED'
+              : reply.status === 429
+                ? 'GOOGLE_RATE_LIMIT'
+                : 'GOOGLE_SERVICE_ERROR',
+        );
+      return { ok: true as const };
+    }
+  }
+
   private async authorizedRead(
     userId: string,
     operation: string,
