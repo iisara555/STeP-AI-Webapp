@@ -314,6 +314,9 @@ test(
     await expect(assistant.getByText('พักอยู่')).toBeVisible();
     // Reduced motion: each mood is one still picture, and the picture still changes with the mood.
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    // The media query change reaches the page at its next rendering step, before animation frames: until then the
+    // last moving frame can still be on screen (seen in CI 2026-12-26).
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const asleep = await shape();
     await page.waitForTimeout(200);
     expect(await shape()).toBe(asleep);

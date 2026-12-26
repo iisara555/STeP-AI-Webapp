@@ -61,7 +61,7 @@ export class MemoryStore {
   }
 
   /** Creates or edits a memory; the text is checked for secrets and passing task state first. */
-  save(userId: string, input: SaveMemory): Promise<StoredMemory> {
+  save(userId: string, input: SaveMemory, restoreExpiry?: string | null): Promise<StoredMemory> {
     const p = SaveMemory.parse(input);
     const safe = validateMemory(p.title, p.body);
     return this.change(userId, (rows) => {
@@ -89,7 +89,8 @@ export class MemoryStore {
         ...safe,
         kind: p.kind,
         origin: p.origin,
-        expires_at,
+        // Only the gateway's undo journal supplies an absolute deadline. Never restart a TTL on restore.
+        expires_at: restoreExpiry === undefined ? expires_at : restoreExpiry,
         created_at: at,
         updated_at: at,
       };

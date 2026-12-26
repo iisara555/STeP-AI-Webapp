@@ -40,7 +40,8 @@ export async function memoryToolRequest(
     params.kind = a.kind;
   }
   if ((action === 'update' || action === 'forget') && !params.id) throw new Error('INVALID_INPUT');
-  if (action === 'save' && (!params.title || !params.text)) throw new Error('INVALID_INPUT');
+  if (action === 'save' && (a.id !== undefined || !params.title || !params.text))
+    throw new Error('INVALID_INPUT');
   if (signal.aborted) throw new Error('CANCELLED');
   return options.memoryHost(params, signal);
 }

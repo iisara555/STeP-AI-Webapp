@@ -88,6 +88,40 @@ test('user prompt copy/reuse, collapsible activity timeline, queue and interrupt
   await expect(textbox).toHaveValue('คำสั่งแทรกทันที');
 });
 
+test('a queued request stays manual after Stop even when a different run completes', async ({ page }) => {
+  await page.route('https://accounts.google.com/gsi/client', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  const textbox = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /\/runs$/.test(request.url())) sent.push(request.postDataJSON().text);
+  });
+  await textbox.fill('__E2E_ACTIVITY_TIMELINE__ ช่วยตรวจสรุประเบียบการลา');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await expect(page.locator('.activity-timeline summary')).toBeVisible({ timeout: 15000 });
+  const queued = 'คำสั่งที่ต้องรอกดยืนยัน';
+  await textbox.fill(queued);
+  await expect(page.locator('button.send.steer')).toBeVisible();
+  await textbox.press('Enter');
+  const banner = page.locator('.queued-prompt-banner');
+  await expect(banner).toBeVisible();
+  await page.locator('button.send.stop').click();
+  const send = banner.getByRole('button', { name: 'ส่งเลย' });
+  await expect(send).toBeVisible();
+  await textbox.fill('คำถามใหม่ในแชตเดิม');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+  await expect(page.locator('.message.user', { hasText: 'คำถามใหม่ในแชตเดิม' })).toBeVisible();
+  await expect(page.locator('button.send.stop')).toHaveCount(0, { timeout: 15000 });
+  await expect(page.getByText('ติดต่อฝ่ายบุคคล').last()).toBeVisible({ timeout: 15000 });
+  await expect(send).toBeVisible({ timeout: 15000 });
+  expect(sent).not.toContain(queued);
+  await send.click();
+  await expect.poll(() => sent.filter((text) => text === queued).length).toBe(1);
+});
+
 test('a late status read of the stopped run does not hide the answer sent with interrupt-and-send', async ({
   page,
 }) => {

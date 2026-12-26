@@ -36,7 +36,7 @@ const mail = (id: string, body = 'รบกวนส่งร่าง TOR ฉ�
 
 async function setup(
   perDay = 10,
-  answer: (body: any) => Response = () =>
+  answer: (body: any) => Response | Promise<Response> = () =>
     reply({ draft: 'เรียน ทีมทดสอบ\nรับทราบครับ จะส่งร่างภายใน [เติมวันที่]\nขอบคุณครับ' }),
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-prep-'));
@@ -51,12 +51,46 @@ async function setup(
     perDay,
     fetch: (async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
-      sent.push({ body, auth: (init.headers as Record<string, string>).Authorization });
+      sent.push({ body, auth: (init.headers as Record<string, string>).Authorization, signal: init.signal });
       return answer(body);
     }) as typeof fetch,
   });
   return { dataRoot, prep, sent, audit };
 }
+
+test('turning preparation off cancels in-flight mail, drops late replies and never sends the next job', async (t) => {
+  let markStarted!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { dataRoot, prep, sent } = await setup(10, async () => {
+    markStarted();
+    await held; // Even if the provider ignores cancellation.
+    return reply({ draft: 'เรียน ทีมทดสอบ\nรับทราบครับ จะส่งร่างภายใน [เติมวันที่]\nขอบคุณครับ' });
+  });
+  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+  const written: string[] = [];
+  prep.onWritten((user) => {
+    written.push(user);
+  });
+  prep.queue('alice', [mail('a'), mail('b')]);
+  await started;
+  await prep.forget('alice');
+  release();
+  await prep.settled();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].signal.aborted, true);
+  assert.equal((await prep.prepared('alice')).size, 0);
+  assert.deepEqual(written, []);
+  prep.queue('alice', [mail('late-sweep')], async () => false);
+  prep.queue('bob', [mail('other')]);
+  await prep.settled();
+  assert.equal(sent.length, 2);
+  assert.equal((await prep.prepared('bob')).size, 1);
+});
 
 test('an email card gets a reply draft; the AI sees masked text only and the file keeps no email body', async () => {
   const { dataRoot, prep, sent, audit } = await setup();

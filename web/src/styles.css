@@ -1,5 +1,12 @@
 @import './theme.css';
 
+.tool-question .tool-question-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 36dvh;
+  overflow-y: auto;
+}
+
 /* Web-only state fills; the Desktop palette has no soft success/danger fills yet. */
 :root {
   --titlebar-surface: #fff;

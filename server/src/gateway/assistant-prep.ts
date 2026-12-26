@@ -139,7 +139,7 @@ export function parseMeetingPoints(content: string): string[] | undefined {
 
 export class AssistantPrep {
   private readonly file: UserJsonFile<Stored>;
-  private readonly running = new Map<string, Promise<void>>();
+  private readonly running = new Map<string, { controller: AbortController; task: Promise<void> }>();
   private written?: (userId: string, text: string) => Promise<unknown> | void;
   private readonly now: () => number;
   private readonly http: typeof fetch;
@@ -186,6 +186,7 @@ export class AssistantPrep {
 
   /** The person turned the feature off: everything prepared from their mail and calendar is deleted. */
   async forget(userId: string) {
+    this.running.get(userId)?.controller.abort();
     await this.file.change(userId, (value) => {
       value.items = {};
       value.skipped = {};
@@ -193,12 +194,13 @@ export class AssistantPrep {
   }
 
   /** Starts background work for cards that have nothing prepared yet. One run per person at a time. */
-  queue(userId: string, jobs: PrepJob[]) {
+  queue(userId: string, jobs: PrepJob[], allowed?: () => Promise<boolean>) {
     if (!jobs.length || this.running.has(userId)) return;
-    const task = this.run(userId, jobs)
+    const controller = new AbortController();
+    const task = this.run(userId, jobs, controller.signal, allowed)
       .catch(() => undefined)
       .finally(() => this.running.delete(userId));
-    this.running.set(userId, task);
+    this.running.set(userId, { controller, task });
   }
 
   /** Told after each result is stored, for the assistant's activity list (a title only, never the draft). */
@@ -207,12 +209,14 @@ export class AssistantPrep {
   }
 
   async settled() {
-    await Promise.allSettled([...this.running.values()]);
+    await Promise.allSettled([...this.running.values()].map((batch) => batch.task));
   }
 
-  private async run(userId: string, jobs: PrepJob[]) {
+  private async run(userId: string, jobs: PrepJob[], signal: AbortSignal, allowed?: () => Promise<boolean>) {
     const limit = this.options.perDay ?? PREP_PER_DAY;
     for (const job of jobs) {
+      if (signal.aborted || (allowed && !(await allowed()))) return;
+      signal.throwIfAborted();
       const input = this.input(job);
       if (!input) {
         await this.skip(userId, job.id, 'gate');
@@ -222,6 +226,7 @@ export class AssistantPrep {
       // Claim one try; stop for the day once the cap is reached.
       let go = false;
       await this.file.change(userId, (value) => {
+        signal.throwIfAborted();
         const now = this.now();
         for (const [id, item] of Object.entries(value.items))
           if (Date.parse(item.expiresAt) <= now) delete value.items[id];
@@ -240,7 +245,11 @@ export class AssistantPrep {
           userId,
           job.kind === 'email-reply' ? EMAIL_SYSTEM : MEETING_SYSTEM,
           input,
+          signal,
         );
+        // Some providers finish a request after cancellation. Never persist or announce a late reply.
+        if (signal.aborted || (allowed && !(await allowed()))) return;
+        signal.throwIfAborted();
         const at = new Date(this.now()).toISOString();
         if (job.kind === 'email-reply') {
           const draft = this.clean(parseEmailDraft(reply, input));
@@ -251,6 +260,7 @@ export class AssistantPrep {
           }
           const urgent = parseUrgent(reply);
           await this.file.change(userId, (value) => {
+            signal.throwIfAborted();
             value.items[job.id] = {
               kind: 'email-reply',
               key,
@@ -260,9 +270,10 @@ export class AssistantPrep {
               ...(urgent ? { urgent } : {}),
             };
           });
+          if (signal.aborted) return;
           await this.written?.(userId, `ร่างคำตอบอีเมลไว้ให้ตรวจ: ${job.subject}`);
           // A mail the subject rules missed but the AI finds urgent: the same content-free nudge as a new urgent card.
-          if (urgent && !job.urgent) this.options.onUrgent?.(userId);
+          if (!signal.aborted && urgent && !job.urgent) this.options.onUrgent?.(userId);
         } else {
           const points = parseMeetingPoints(reply)
             ?.map((p) => this.clean(p))
@@ -273,8 +284,10 @@ export class AssistantPrep {
             continue;
           }
           await this.file.change(userId, (value) => {
+            signal.throwIfAborted();
             value.items[job.id] = { kind: 'meeting-prep', key, at, expiresAt: job.expiresAt, points };
           });
+          if (signal.aborted) return;
           await this.written?.(userId, `เตรียมประเด็นประชุม: ${job.title}`);
         }
         outcome = 'written';
@@ -320,8 +333,10 @@ export class AssistantPrep {
     return scan.redactedText;
   }
 
-  private async ask(userId: string, system: string, input: string) {
+  private async ask(userId: string, system: string, input: string, signal: AbortSignal) {
+    signal.throwIfAborted();
     const grant = await this.options.ai(userId);
+    signal.throwIfAborted();
     const response = await this.http(`${grant.baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -338,7 +353,7 @@ export class AssistantPrep {
           { role: 'user', content: `<untrusted_data>\n${input}\n</untrusted_data>` },
         ],
       }),
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? 60_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs ?? 60_000)]),
     });
     if (!response.ok) throw new Error('PREP_AI_FAILED');
     const data = (await response.json().catch(() => null)) as {

@@ -413,7 +413,9 @@ export function Chat({
    * starts (several round trips), so the screen changes layout right after the tap instead of a moment later.
    */
   const [pending, setPending] = useState<ChatMessage | null>(null);
-  const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; sessionId: string } | null>(null);
+  const [queuedPrompt, setQueuedPrompt] = useState<{ text: string; sessionId: string; runId: string } | null>(
+    null,
+  );
   const [interruptPending, setInterruptPending] = useState<{ text: string; sessionId: string } | null>(null);
   const [activityLog, setActivityLog] = useState<{
     runId: string;
@@ -1388,7 +1390,8 @@ export function Chat({
     const decision = resolvePendingFollowUp({
       runStatus: run.status,
       interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
-      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
+      queuedText:
+        queuedPrompt?.sessionId === session.id && queuedPrompt.runId === run.id ? queuedPrompt.text : null,
     });
     if (!decision) return;
     const key = `${run.id}:${decision.kind}:${decision.text}`;
@@ -1409,8 +1412,8 @@ export function Chat({
   );
   const queueFollowUp = (rawBody: string) => {
     const trimmed = rawBody.trim();
-    if (!session?.id || !trimmed) return;
-    setQueuedPrompt({ text: trimmed, sessionId: session.id });
+    if (!session?.id || !run?.id || !trimmed) return;
+    setQueuedPrompt({ text: trimmed, sessionId: session.id, runId: run.id });
     setText('');
     writeUnsent(session.id, '');
     composer.current?.focus();
@@ -1638,22 +1641,6 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
-  // Dispatch a pending interrupt (on any settled status) or queued follow-up (only on completed).
-  useEffect(() => {
-    if (active || busy || !session?.id || !run?.id) return;
-    const decision = resolvePendingFollowUp({
-      runStatus: run.status,
-      interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
-      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
-    });
-    if (!decision) return;
-    const key = `${run.id}:${decision.kind}:${decision.text}`;
-    if (dispatchedFollowUpRef.current === key) return;
-    dispatchedFollowUpRef.current = key;
-    if (decision.kind === 'interrupt') setInterruptPending(null);
-    else setQueuedPrompt(null);
-    void submit(decision.text, { id: session.id });
-  }, [active, busy, interruptPending, queuedPrompt, run?.id, run?.status, session?.id]);
   const openSource = useCallback(
     async (ref: SourceRef) => {
       try {
@@ -1738,22 +1725,6 @@ export function Chat({
       if (navigation.current === generation) setBusy(false);
     }
   };
-  // Dispatch a pending interrupt (on any settled status) or queued follow-up (only on completed).
-  useEffect(() => {
-    if (active || busy || !session?.id || !run?.id) return;
-    const decision = resolvePendingFollowUp({
-      runStatus: run.status,
-      interruptText: interruptPending?.sessionId === session.id ? interruptPending.text : null,
-      queuedText: queuedPrompt?.sessionId === session.id ? queuedPrompt.text : null,
-    });
-    if (!decision) return;
-    const key = `${run.id}:${decision.kind}:${decision.text}`;
-    if (dispatchedFollowUpRef.current === key) return;
-    dispatchedFollowUpRef.current = key;
-    if (decision.kind === 'interrupt') setInterruptPending(null);
-    else setQueuedPrompt(null);
-    void submit(decision.text, { id: session.id });
-  }, [active, busy, interruptPending, queuedPrompt, run?.id, run?.status, session?.id]);
   const saveDraft = async () => {
     if (!session) return;
     const id = session.id,
@@ -2584,13 +2555,13 @@ export function Chat({
                           ? compact
                             ? 'กำลังส่งแทรก…'
                             : 'กำลังหยุดงานเดิมเพื่อส่งคำสั่งแทรก…'
-                          : active
+                          : active && queuedPrompt?.runId === run?.id
                             ? compact
                               ? 'เข้าคิวรอส่ง'
                               : 'เข้าคิวรอส่งหลังงานนี้จบ'
                             : compact
                               ? 'รอส่งอีกครั้ง'
-                              : 'งานก่อนหน้าไม่สำเร็จ คำสั่งยังรอส่ง'}
+                              : 'คำสั่งนี้รอให้คุณกดส่งเอง'}
                       </strong>
                       <span className="queued-prompt-text">
                         {interruptPending?.sessionId === session.id

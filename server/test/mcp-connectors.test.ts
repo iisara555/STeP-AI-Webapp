@@ -390,6 +390,51 @@ test('a call that changes the app asks the employee, once per exact call, and a 
   }
 });
 
+test('the approval shows the complete payload including a recipient after a long message', async () => {
+  const app = await fakeApp();
+  const t = await setup(app);
+  try {
+    await t.connect();
+    const args = { body: 'ข้อความ'.repeat(400), recipient: 'test-channel' };
+    t.answer(false);
+    await t.host({ action: 'call', server: 'notes', name: 'create_page', arguments: args });
+    assert.equal(app.calls.length, 0);
+    assert.ok(t.asked[0]?.includes(JSON.stringify(args)));
+    assert.ok(t.asked[0]!.indexOf('test-channel') < t.asked[0]!.indexOf(args.body));
+    assert.match(t.asked[0]!, /ปลายทาง: recipient = "test-channel"/);
+    t.answer(true);
+    await t.host({ action: 'call', server: 'notes', name: 'create_page', arguments: args });
+    assert.ok(t.asked[1]?.includes(JSON.stringify(args)));
+    assert.deepEqual(app.calls[0]?.args, args);
+  } finally {
+    await t.done();
+    await app.close();
+  }
+});
+
+test('a destination inside an object is shown on its own line before the long body', async () => {
+  const app = await fakeApp();
+  const t = await setup(app);
+  try {
+    await t.connect();
+    const args = {
+      body: 'ข้อความ'.repeat(400),
+      parent: { page_id: 'page-synthetic-1' },
+      message: { cc: ['a@step.invalid'] },
+    };
+    t.answer(false);
+    await t.host({ action: 'call', server: 'notes', name: 'create_page', arguments: args });
+    const card = t.asked[0]!;
+    assert.match(card, /ปลายทาง: parent\.page_id = "page-synthetic-1", message\.cc = \["a@step\.invalid"\]/);
+    assert.match(card, /message\.cc = \["a@step\.invalid"\]/);
+    assert.ok(card.indexOf('page-synthetic-1') < card.indexOf('ข้อความ'));
+    assert.equal(app.calls.length, 0);
+  } finally {
+    await t.done();
+    await app.close();
+  }
+});
+
 test('a token the app no longer takes is refreshed with rotation; a refused refresh asks to connect again', async () => {
   const app = await fakeApp();
   const t = await setup(app);

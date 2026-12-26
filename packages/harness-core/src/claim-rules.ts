@@ -1029,7 +1029,12 @@ export function claimPaid(packet: ClaimPacket): ClaimPacket {
   const { loan: _loan, request: _request, proposal: _proposal, ...files } = claim.files;
   return withClaim(
     { ...packet, mode: 'paid' },
-    { files: { ...files, [ORIGINAL_ID]: [...new Set(originals)] }, finished: false },
+    {
+      files: { ...files, [ORIGINAL_ID]: [...new Set(originals)] },
+      // Approval and reimbursement use the same row ID but require separate decisions.
+      skipped: claim.skipped.filter((id) => id !== REQUEST.id),
+      finished: false,
+    },
   );
 }
 

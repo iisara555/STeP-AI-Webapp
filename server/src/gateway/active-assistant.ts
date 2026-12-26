@@ -2136,7 +2136,11 @@ export class ActiveAssistant {
       // Urgent cards first, so the daily cap is spent where it helps most.
       const urgent = new Set(boundedSuggestions.filter((s) => s.priority === 'high').map((s) => s.id));
       jobs.sort((a, b) => Number(urgent.has(b.id)) - Number(urgent.has(a.id)));
-      this.options.prep!.queue(userId, jobs);
+      // A sweep can finish after consent changed, including after forget() already cleared the queue.
+      this.options.prep!.queue(userId, jobs, async () => {
+        const current = await this.file.read(userId);
+        return current.consent?.id === consent.id && this.resolvedAutomations(current)['ai-prep'];
+      });
     }
   }
 
