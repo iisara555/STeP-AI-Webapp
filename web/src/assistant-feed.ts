@@ -1,5 +1,6 @@
 // One ordered feed for "ผู้ช่วยของฉัน": what to do first, the card's one main action, and a one-line headline.
 // Pure functions so the order and wording are tested without a browser.
+import type { HostQuestion } from './host.ts';
 import type { ActiveAssistantState, ActiveAssistantSuggestion } from '@step/harness-core/contracts';
 
 type Item = ActiveAssistantSuggestion;
@@ -46,11 +47,17 @@ export function actBy(item: Item): number | undefined {
   return parse(item.meta?.dueAt) ?? parse(item.meta?.receivedAt) ?? parse(item.createdAt);
 }
 
+/** A card the person already answered: an email replied from the card, or a yes-or-no still inside its undo. */
+export function answered(item: Item, answeredId?: string): boolean {
+  return Boolean(item.mail) || item.id === answeredId;
+}
+
 /**
  * Urgent first, then whatever comes soonest, then the kind order above. Stable for equal cards. A card the person
  * already answered (an email replied from the card) goes last, and leaves every count below.
  */
-export function feedOrder(items: Item[], now: number): Item[] {
+export function feedOrder(items: Item[], now: number, answeredId?: string): Item[] {
+  const done = (item: Item) => answered(item, answeredId);
   const timeKey = (item: Item) => {
     const at = actBy(item);
     if (at === undefined) return Number.MAX_SAFE_INTEGER;
@@ -61,7 +68,7 @@ export function feedOrder(items: Item[], now: number): Item[] {
     .map((item, index) => ({ item, index }))
     .sort(
       (a, b) =>
-        Number(Boolean(a.item.mail)) - Number(Boolean(b.item.mail)) ||
+        Number(done(a.item)) - Number(done(b.item)) ||
         Number(b.item.priority === 'high') - Number(a.item.priority === 'high') ||
         timeKey(a.item) - timeKey(b.item) ||
         KIND_RANK[a.item.kind] - KIND_RANK[b.item.kind] ||
@@ -71,10 +78,12 @@ export function feedOrder(items: Item[], now: number): Item[] {
 }
 
 /** Cards that need the person now: urgent ones and work prepared for their review. Used for the mascot's number. */
-export function needsYou(state: ActiveAssistantState | undefined): number {
+export function needsYou(state: ActiveAssistantState | undefined, answeredId?: string): number {
   if (!state || state.inQuietHours) return 0;
   const items = state.enabled ? state.suggestions : state.suggestions.filter((s) => s.source === 'workspace');
-  return items.filter((s) => !s.mail && (s.priority === 'high' || s.status === 'needs_review')).length;
+  return items.filter(
+    (s) => !answered(s, answeredId) && (s.priority === 'high' || s.status === 'needs_review'),
+  ).length;
 }
 
 export type CardAction = { label: string; prompt: string; run: boolean };
@@ -156,12 +165,29 @@ export function briefChecklist(pack: NonNullable<Item['preparedPack']>): string[
 }
 
 /** The status beside the mascot: how many things wait, nothing more. The first card already names what. */
-export function headline(items: Item[]): string {
-  const waiting = items.filter((item) => !item.mail).length;
+export function headline(items: Item[], answeredId?: string): string {
+  const waiting = items.filter((item) => !answered(item, answeredId)).length;
   return waiting ? `${waiting} เรื่องรอคุณ` : 'ไม่มีเรื่องค้าง';
 }
 
 /** Urgent cards, shown as a red count beside the headline. */
-export function urgentCount(items: Item[]): number {
-  return items.filter((item) => !item.mail && item.priority === 'high').length;
+export function urgentCount(items: Item[], answeredId?: string): number {
+  return items.filter((item) => !answered(item, answeredId) && item.priority === 'high').length;
+}
+
+/** An AI question the start page can answer in place: two or three short choices. Longer ones open the task. */
+export function quickAnswers(question: HostQuestion | undefined): string[] {
+  const options = question?.options ?? [];
+  return options.length >= 2 && options.length <= 3 && options.every((o) => o.trim() && o.length <= 30)
+    ? options
+    : [];
+}
+
+/** The two answers a card offers, or none: a follow-up (done, or one more day) and, with the grant, an invitation. */
+export function cardAnswers(item: Item, rsvp: boolean | undefined) {
+  if (item.kind === 'followup-due')
+    return { ask: 'ได้คำตอบแล้วหรือยัง', yes: 'ได้แล้ว', no: 'ติดตามอีก 1 วัน' };
+  if (item.kind === 'invitation' && rsvp && item.events.length === 1)
+    return { ask: '', yes: 'ตอบรับ', no: 'ไม่สะดวก' };
+  return undefined;
 }

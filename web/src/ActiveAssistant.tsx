@@ -7,6 +7,7 @@ import { priorities } from './assistant-priorities.ts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
 import type { MailHandlers } from './AssistantMailReply.tsx';
+import type { AnswerHandlers } from './AssistantFeedCard.tsx';
 import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline, urgentCount } from './assistant-feed.ts';
 import { parseAssistantCommand } from './assistant-command.ts';
 import type {
@@ -104,6 +105,8 @@ function fallbackDraftText(item: ActiveAssistantState['suggestions'][number]) {
 
 /** How long a send from an email card waits in the browser, with "เลิกส่ง", before it goes to Gmail. */
 export const MAIL_SEND_HOLD_MS = 10_000;
+/** How long a yes-or-no answered on a card waits, folded with "เลิกทำ", before it is carried out. */
+export const ANSWER_HOLD_MS = 6_000;
 
 export function useActiveAssistant(
   host: Host,
@@ -187,6 +190,33 @@ export function useActiveAssistant(
   };
   useEffect(() => () => window.clearTimeout(sendTimer.current), []);
 
+  // A yes-or-no answered on a card (a follow-up done, an invitation accepted) folds at once and goes through after
+  // ANSWER_HOLD_MS, so "เลิกทำ" in that time means nothing happened. A second answer sends the first one now.
+  const [answering, setAnswering] = useState<{ id: string; label: string }>();
+  const answerTimer = useRef<number>(undefined);
+  const pendingAnswer = useRef<() => Promise<unknown>>(undefined);
+  const flushAnswer = async () => {
+    window.clearTimeout(answerTimer.current);
+    const run = pendingAnswer.current;
+    pendingAnswer.current = undefined;
+    if (!run) return;
+    for (let wait = 0; updating.current && wait < 40; wait++) await new Promise((r) => setTimeout(r, 250));
+    await run();
+    setAnswering((current) => (pendingAnswer.current ? current : undefined));
+  };
+  const answerLater = (id: string, label: string, action: string, input: Record<string, unknown>) => {
+    void flushAnswer();
+    pendingAnswer.current = () => update(action, input);
+    setAnswering({ id, label });
+    answerTimer.current = window.setTimeout(() => void flushAnswer(), ANSWER_HOLD_MS);
+  };
+  const cancelAnswer = () => {
+    window.clearTimeout(answerTimer.current);
+    pendingAnswer.current = undefined;
+    setAnswering(undefined);
+  };
+  useEffect(() => () => window.clearTimeout(answerTimer.current), []);
+
   /** Counts a press of a card's main button. Best effort: the work itself never waits for it. */
   const act = (id: string) => void host.call('assistant.act', { id }).catch(() => undefined);
   return {
@@ -195,6 +225,7 @@ export function useActiveAssistant(
     update,
     act,
     mail: { retone, sending, sendLater, cancelSend },
+    answer: { answering, answerLater, cancelAnswer },
   };
 }
 
@@ -399,6 +430,7 @@ export function ActiveAssistantCard({
   update,
   act,
   mail,
+  answer,
   onDraft,
   onRun,
   onHelp,
@@ -412,6 +444,8 @@ export function ActiveAssistantCard({
   act?: (id: string) => void;
   /** Reply from an email card itself (draft, send after a hold, tone). Without it the cards work as before. */
   mail?: ReturnType<typeof useActiveAssistant>['mail'];
+  /** Two answers on a card (a follow-up, an invitation). Without it those cards keep their one button. */
+  answer?: ReturnType<typeof useActiveAssistant>['answer'];
   onDraft: (text: string) => void;
   onRun?: (prompt: string, title?: string) => void;
   /** Phones: the how-to guide sits with the other header icons instead of floating over the inbox. */
@@ -465,11 +499,14 @@ export function ActiveAssistantCard({
       quietHours: { ...quietHours, ...patch },
     });
 
+  // A card answered a moment ago counts as answered (folded, last, out of the counts) while its undo is open.
+  const answeredId = answer?.answering?.id;
   const ordered = feedOrder(
     state.enabled ? state.suggestions : state.suggestions.filter((item) => item.source === 'workspace'),
     now,
+    answeredId,
   );
-  const urgent = urgentCount(ordered);
+  const urgent = urgentCount(ordered, answeredId);
   const shown = showAll ? ordered : ordered.slice(0, FEED_VISIBLE);
   const later = ordered.length - shown.length;
   const remember = (id: string, text: string) => {
@@ -524,6 +561,28 @@ export function ActiveAssistantCard({
           retone: (item, tone, text) => mail.retone(item.id, tone, text),
         }
       : undefined;
+  const answerOn: AnswerHandlers | undefined = answer && {
+    answering: answer.answering,
+    rsvp: Boolean(state.can?.rsvp),
+    pick: (item, choice) => {
+      if (item.kind === 'followup-due') {
+        if (choice === 'yes')
+          answer.answerLater(item.id, 'ได้แล้ว', 'assistant.resolveFollowUp', {
+            id: item.meta?.followUpId ?? item.id,
+          });
+        else
+          answer.answerLater(item.id, 'ติดตามพรุ่งนี้', 'assistant.snooze', {
+            id: item.id,
+            preset: 'tomorrow',
+          });
+      } else if (item.kind === 'invitation')
+        answer.answerLater(item.id, choice === 'yes' ? 'ตอบรับแล้ว' : 'แจ้งไม่สะดวกแล้ว', 'assistant.rsvp', {
+          id: item.id,
+          response: choice === 'yes' ? 'accepted' : 'declined',
+        });
+    },
+    undo: answer.cancelAnswer,
+  };
   const runCommand = async () => {
     const parsed = parseAssistantCommand(command);
     if (!parsed) return;
@@ -619,6 +678,7 @@ export function ActiveAssistantCard({
               fallback={fallbackDraftText(item)}
               on={on}
               mail={mailOn}
+              answer={answerOn}
             />
           ))}
         </ul>
@@ -646,7 +706,7 @@ export function ActiveAssistantCard({
                   ? 'งานอัตโนมัติ'
                   : !state.enabled && !ordered.length
                     ? 'พักอยู่'
-                    : headline(ordered)}
+                    : headline(ordered, answeredId)}
               </strong>
               {!settings && urgent > 0 && <b className="assistant-urgent-count">{'ด่วน ' + urgent}</b>}
               {state.inQuietHours && <b>{'ช่วงงดรบกวน'}</b>}

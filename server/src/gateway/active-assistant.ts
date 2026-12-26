@@ -133,6 +133,8 @@ const Suggestion = z.object({
       // Kept on the server for a reply from the card (never sent to the browser): the Gmail message, the address
       // to answer (Reply-To, else From) and its Message-ID for threading.
       messageId: z.string().optional(),
+      // The Calendar event an invitation card answers (server only).
+      eventId: z.string().optional(),
       replyTo: z.string().optional(),
       inReplyTo: z.string().optional(),
     })
@@ -264,6 +266,8 @@ type StoredSuggestion = z.infer<typeof Suggestion>;
 type AutomationsMap = Record<ActiveAssistantAutomationId, boolean>;
 type CalendarEvent = z.infer<typeof EventSummary> & {
   key: string;
+  /** Google's own event id, kept on the server so an invitation card can answer it. */
+  eventId: string;
   busy: boolean;
   waiting: boolean;
 };
@@ -576,7 +580,7 @@ const stripInternal = ({
   ...rest
 }: StoredSuggestion): ActiveAssistantSuggestion => {
   if (!meta) return rest;
-  const { messageId: _m, inReplyTo: _i, ...shown } = meta;
+  const { messageId: _m, inReplyTo: _i, eventId: _e, ...shown } = meta;
   return { ...rest, meta: shown };
 };
 
@@ -640,6 +644,7 @@ function calendarEvent(raw: unknown, from: number, to: number): CalendarEvent | 
   const allDay = !event.start.dateTime;
   return {
     key: findingId(event.id, String(start), String(end)),
+    eventId: event.id,
     title: cleanText(event.summary, 160),
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
@@ -657,7 +662,9 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
   const conflictOrInviteKeys = new Set<string>();
   function pushCalendar(kind: 'overlap' | 'invitation', matches: CalendarEvent[]) {
     for (const m of matches) conflictOrInviteKeys.add(m.key);
-    const cleaned = matches.map(({ key: _key, busy: _busy, waiting: _waiting, ...event }) => event);
+    const cleaned = matches.map(
+      ({ key: _key, busy: _busy, waiting: _waiting, eventId: _eventId, ...event }) => event,
+    );
     const id = findingId(kind, ...matches.map((event) => event.key));
     if (kind === 'overlap') {
       const summary = cleaned.map(formatSlot).join(' ซ้อนกับ ');
@@ -707,6 +714,7 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
         '- ตรวจวาระและเวลาว่างรอบข้างก่อนตอบรับใน Google Calendar',
       ].join('\n'),
       events: cleaned,
+      meta: { eventId: matches[0].eventId },
       actions: [
         { id: 'reply-invite', label: 'ช่วยพิจารณาและร่างคำตอบ', prompt, autoSubmit: false },
         { id: 'draft', label: 'ร่างคำขอให้ช่วยต่อ', prompt, autoSubmit: false },
@@ -737,7 +745,7 @@ function calendarSuggestionsFor(events: Map<string, CalendarEvent>, now: number)
     if (endMs <= now) continue;
     if (thaiDay(Date.parse(event.start)) !== todayKey) continue;
     prepCount++;
-    const { key: _key, busy: _busy, waiting: _waiting, ...clean } = event;
+    const { key: _key, busy: _busy, waiting: _waiting, eventId: _eventId, ...clean } = event;
     const prompt = [
       'ช่วยเตรียมบรีฟก่อนเข้าประชุมตามข้อมูลด้านล่าง พร้อมประเด็นที่ควรเช็กจากเอกสารและอีเมลที่เกี่ยวข้อง',
       untrustedBlock('google-calendar', [`การประชุม: ${formatSlot(clean)}`]),
@@ -1018,7 +1026,7 @@ export class ActiveAssistant {
     private readonly options: {
       dataRoot: string;
       google?: Pick<GoogleService, 'connection' | 'read'> &
-        Partial<Pick<GoogleService, 'readMeeting' | 'write'>>;
+        Partial<Pick<GoogleService, 'readMeeting' | 'write' | 'respondToInvite'>>;
       /** The administrator's "AI แก้ไข Google ได้" switch; off = cards never write to Google either. */
       googleWriteAllowed?: () => boolean;
       invited: (email: string) => Promise<boolean>;
@@ -1478,9 +1486,12 @@ export class ActiveAssistant {
   /** What an email card may do with the person's own Gmail: their connected services and the admin's switch. */
   private mailCan(services: string[], toggles: AutomationsMap) {
     const write = Boolean(this.options.google?.write) && (this.options.googleWriteAllowed?.() ?? true);
+    const rsvp =
+      Boolean(this.options.google?.respondToInvite) && (this.options.googleWriteAllowed?.() ?? true);
     return {
       draft: write && services.includes('gmail-draft'),
       send: write && services.includes('gmail-send'),
+      rsvp: rsvp && services.includes('calendar'),
       tone: Boolean(this.options.prep) && toggles['ai-prep'],
     };
   }
@@ -1606,6 +1617,45 @@ export class ActiveAssistant {
         () => undefined,
       );
     audit(input.action === 'draft' ? 'drafted' : 'sent');
+    return this.state(userId, email);
+  }
+
+  /**
+   * The person answers an invitation card ("ตอบรับ" / "ไม่สะดวก"). The press, with the meeting in view, is the one
+   * confirmation for that Calendar write (ADR 0002); the browser holds it a few seconds first so it can be taken back.
+   * The card then leaves the feed until the event ends.
+   */
+  async rsvp(userId: string, email: string, id: string, response: 'accepted' | 'declined') {
+    const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
+    const enabled = Boolean(
+      info && settings.consent?.grant === info.grant && settings.consent.email === email,
+    );
+    const card = settings.suggestions.find((item) => item.id === id && item.kind === 'invitation');
+    if (!enabled || !info || !card || expired(card, new Date(this.now()).toISOString()))
+      throw new GatewayError('NOT_FOUND');
+    const respond = this.options.google?.respondToInvite;
+    const eventId = card.meta?.eventId;
+    if (!respond || !this.mailCan(info.services, this.resolvedAutomations(settings)).rsvp)
+      throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    if (!eventId) throw new GatewayError('INVALID_INPUT');
+    const lock = `${userId}\n${id}`;
+    if (this.mailing.has(lock)) throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
+    this.mailing.add(lock);
+    try {
+      // An earlier press that finished while this one waited already answered it.
+      if ((await this.file.read(userId)).dismissed[id]) throw new GatewayError('NOT_FOUND');
+      await this.options.google!.respondToInvite!(userId, eventId, response);
+    } catch (error) {
+      this.options.audit({ actor: userId, action: 'assistant.rsvp', outcome: 'failed', code: codeOf(error) });
+      throw error;
+    } finally {
+      this.mailing.delete(lock);
+    }
+    await this.file.change(userId, (latest) => {
+      if (this.dismissIn(latest, info, email, id, new Date(this.now() + DAY).toISOString()))
+        bumpStat(latest.stats, this.now(), 'invitation', 'acted');
+    });
+    this.options.audit({ actor: userId, action: 'assistant.rsvp', outcome: response });
     return this.state(userId, email);
   }
 

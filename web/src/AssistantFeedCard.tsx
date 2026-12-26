@@ -3,9 +3,10 @@
 // one main action. On touch screens a swipe left hides a row and a swipe right snoozes it for an hour.
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ActiveAssistantSuggestion } from '@step/harness-core/contracts';
-import { Ellipsis } from './icons.tsx';
+import { Check, Ellipsis } from './icons.tsx';
 import {
   KIND_LABELS,
+  cardAnswers,
   briefChecklist,
   cardActions,
   cardWhy,
@@ -28,6 +29,16 @@ export type FeedCardHandlers = {
   mute: (item: ActiveAssistantSuggestion) => void;
 };
 
+/** Two answers on a card that only needs a yes or a no. The answer waits a few seconds folded, with "เลิกทำ". */
+export type AnswerHandlers = {
+  /** The card answered a moment ago, and what it said. */
+  answering?: { id: string; label: string };
+  /** The person can answer invitations in their calendar from here (Calendar write grant, admin switch on). */
+  rsvp: boolean;
+  pick: (item: ActiveAssistantSuggestion, choice: 'yes' | 'no') => void;
+  undo: () => void;
+};
+
 export function AssistantFeedCard({
   item,
   now,
@@ -36,6 +47,7 @@ export function AssistantFeedCard({
   fallback,
   on,
   mail,
+  answer,
 }: {
   item: ActiveAssistantSuggestion;
   now: number;
@@ -46,6 +58,7 @@ export function AssistantFeedCard({
   on: FeedCardHandlers;
   /** Lets an email card with an AI draft go to Gmail from the card. */
   mail?: MailHandlers;
+  answer?: AnswerHandlers;
 }) {
   const [menu, setMenu] = useState(false);
   const [dx, setDx] = useState(0);
@@ -59,8 +72,10 @@ export function AssistantFeedCard({
   const why = cardWhy(item);
   const checklist = pack ? briefChecklist(pack) : [];
   const from = item.source && item.kind !== 'org-date' ? SOURCE_LABELS[item.source] : '';
-  const done = item.kind === 'email-reply' && item.mail;
+  const answered = answer?.answering?.id === item.id ? answer.answering : undefined;
+  const done = (item.kind === 'email-reply' && item.mail) || Boolean(answered);
   const reply = !done && canReplyFromCard(item, mail);
+  const answers = !done && !reply ? (answer ? cardAnswers(item, answer.rsvp) : undefined) : undefined;
 
   useEffect(() => {
     if (!menu) return;
@@ -133,7 +148,7 @@ export function AssistantFeedCard({
       </button>
       {menu && (
         <div className="assistant-card-menu-list" role="menu" id={menuId} aria-label="ตัวเลือกเพิ่มเติม">
-          {reply && (
+          {(reply || answers) && (
             <button type="button" role="menuitem" onClick={pick(() => on.primary(item, primary))}>
               {primary.label}
             </button>
@@ -153,9 +168,12 @@ export function AssistantFeedCard({
             เลื่อนไปพรุ่งนี้
           </button>
           {followUp ? (
-            <button type="button" role="menuitem" onClick={pick(() => on.resolve(item))}>
-              ปิดงานติดตามแล้ว
-            </button>
+            // With "ได้แล้ว" on the card, the same thing in the menu would only repeat it.
+            !answers && (
+              <button type="button" role="menuitem" onClick={pick(() => on.resolve(item))}>
+                ปิดงานติดตามแล้ว
+              </button>
+            )
           ) : (
             <button type="button" role="menuitem" onClick={pick(() => on.follow(item))}>
               ติดตามต่อ 24 ชม.
@@ -183,7 +201,7 @@ export function AssistantFeedCard({
       className={
         'assistant-card' +
         (done ? ' is-folded' : open ? ' is-lead' : '') +
-        (item.priority === 'high' ? ' is-urgent' : '') +
+        (item.priority === 'high' && !done ? ' is-urgent' : '') +
         (dx ? ' is-swiping' : '') +
         (dx < 0 ? ' swipe-hide' : dx > 0 ? ' swipe-later' : '')
       }
@@ -212,7 +230,17 @@ export function AssistantFeedCard({
           {from && <span className="sr-only">{from}: </span>}
           {item.title || KIND_LABELS[item.kind]}
         </strong>
-        {done ? <MailDone item={item} busy={busy} mail={mail} /> : null}
+        {answered ? (
+          <div className="mail-done" role="status">
+            <Check size={15} aria-hidden="true" />
+            <span>{answered.label}</span>
+            <button type="button" className="quiet small" onClick={answer!.undo}>
+              เลิกทำ
+            </button>
+          </div>
+        ) : done ? (
+          <MailDone item={item} busy={busy} mail={mail} />
+        ) : null}
         {!done && why.length > 0 && <Meta className="assistant-card-why" items={why} />}
         {!done && pack && (
           <details className="assistant-card-more" open={open || undefined}>
@@ -286,7 +314,31 @@ export function AssistantFeedCard({
             <pre>{item.preparedDraft}</pre>
           </details>
         )}
-        {!done && !reply && (
+        {answers && (
+          <>
+            {answers.ask && <p className="decision-ask">{answers.ask}</p>}
+            <div className="assistant-card-actions decision-answers">
+              <button
+                type="button"
+                className={open ? 'primary small' : 'small'}
+                disabled={busy}
+                onClick={() => answer!.pick(item, 'yes')}
+              >
+                {answers.yes}
+              </button>
+              <button
+                type="button"
+                className="small"
+                disabled={busy}
+                onClick={() => answer!.pick(item, 'no')}
+              >
+                {answers.no}
+              </button>
+              {menuNode}
+            </div>
+          </>
+        )}
+        {!done && !reply && !answers && (
           <div className="assistant-card-actions">
             <button
               type="button"
