@@ -180,3 +180,40 @@ test('a late status read of the stopped run does not hide the answer sent with i
   await expect(page.getByText('ติดต่อฝ่ายบุคคล')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('html')).toHaveAttribute('data-held-read', 'true');
 });
+
+test('the tool card names what each tool worked on, marks a failed one, and folds to one line when done', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.route('https://accounts.google.com/gsi/client', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/javascript', body: '' }),
+  );
+  await signInCloud(page);
+  await page.goto(APP + '/');
+  const textbox = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+  await expect(textbox).toBeVisible({ timeout: 20_000 });
+  await textbox.fill('__E2E_TOOL_STEPS__ เบิกเบี้ยเลี้ยงได้วันละเท่าไร');
+  await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+
+  const card = page.locator('.activity-timeline.has-tools');
+  await expect(card.locator('summary')).toContainText('อัตราเบี้ยเลี้ยงสังเคราะห์', { timeout: 15_000 });
+  await card.locator('summary').click();
+  const rows = card.getByRole('list', { name: 'เครื่องมือที่ AI ใช้' }).getByRole('listitem');
+  await expect(rows.first()).toContainText('ค้นเว็บ', { timeout: 10_000 });
+  await expect(rows.first()).not.toContainText('กำลังค้นเว็บ');
+  const failed = card.locator('.tool-step.failed');
+  await expect(failed).toContainText('example.org/travel', { timeout: 10_000 });
+  await expect(failed).toContainText('ใช้ครบจำนวนครั้งของงานนี้แล้ว');
+  if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/tool-card-live.png` });
+
+  // Once answered, the card is one line; opening it lists every call.
+  const saved = page.locator('.activity-timeline.saved.has-tools');
+  await expect(saved.locator('summary')).toContainText('ใช้เครื่องมือ 3 ครั้ง', { timeout: 20_000 });
+  await saved.locator('summary').click();
+  await expect(saved.locator('.tool-step')).toHaveCount(3);
+  await expect(saved.locator('.tool-step.failed')).toHaveCount(1);
+  await expect(saved).toContainText('ค่าเดินทางสังเคราะห์.xlsx');
+  if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/tool-card-done.png` });
+  expect(pageErrors).toEqual([]);
+});

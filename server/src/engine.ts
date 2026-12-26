@@ -75,6 +75,7 @@ export type EngineOptions = {
     fetchPage?: import('./workspace-tools.ts').WorkspaceToolsOptions['fetchPage'];
     renderBrowser?: import('./workspace-tools.ts').WorkspaceToolsOptions['renderBrowser'];
     onPlan?: import('./workspace-tools.ts').WorkspaceToolsOptions['onPlan'];
+    onStep?: import('./workspace-tools.ts').WorkspaceToolsOptions['onStep'];
     inPlanWorkflow?: import('./workspace-tools.ts').WorkspaceToolsOptions['inPlanWorkflow'];
     memoryTool?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryTool'];
     memoryHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['memoryHost'];
@@ -248,6 +249,7 @@ export async function createEngine({
                 ...(workspaceTools.fetchPage ? { fetchPage: workspaceTools.fetchPage } : {}),
                 ...(workspaceTools.renderBrowser ? { renderBrowser: workspaceTools.renderBrowser } : {}),
                 ...(workspaceTools.onPlan ? { onPlan: workspaceTools.onPlan } : {}),
+                ...(workspaceTools.onStep ? { onStep: workspaceTools.onStep } : {}),
                 ...(workspaceTools.inPlanWorkflow ? { inPlanWorkflow: workspaceTools.inPlanWorkflow } : {}),
                 ...(workspaceTools.generateImage ? { generateImage: workspaceTools.generateImage } : {}),
                 ...(workspaceTools.makeSpeech ? { makeSpeech: workspaceTools.makeSpeech } : {}),

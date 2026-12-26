@@ -65,9 +65,11 @@ import { LearningSuggestionCard } from './LearningSuggestionCard.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import {
   appendActivityStep,
+  applyToolStep,
   resolvePendingFollowUp,
   SETTLED_RUN_STATUSES,
   type ActivityStep,
+  type ToolCall,
 } from './chat-activity.ts';
 import { onForeground } from './foreground.ts';
 import {
@@ -421,6 +423,8 @@ export function Chat({
     runId: string;
     sessionId: string;
     steps: ActivityStep[];
+    /** Each tool call the Gateway told, for the tool card; empty from a host that does not tell them. */
+    tools?: ToolCall[];
     endedAt?: number;
   } | null>(null);
   const dispatchedFollowUpRef = useRef('');
@@ -1135,7 +1139,12 @@ export function Chat({
       const steps = appendActivityStep(base, working);
       if (current && current.runId === runId && current.sessionId === sessionId && steps === current.steps)
         return current;
-      return { runId, sessionId, steps };
+      return {
+        ...(current?.runId === runId && current.sessionId === sessionId ? current : {}),
+        runId,
+        sessionId,
+        steps,
+      };
     });
   }, [active, run?.id, session?.id, working]);
   useEffect(() => {
@@ -1143,13 +1152,19 @@ export function Chat({
     const sessionId = session?.id;
     if (!runId || !sessionId || !active || !host.watchEvents) return;
     return host.watchEvents((event) => {
-      if (
-        event.type !== 'activity' ||
-        event.sessionId !== sessionId ||
-        (event.runId && event.runId !== runId) ||
-        typeof event.text !== 'string'
-      )
+      if (event.sessionId !== sessionId || (event.runId && event.runId !== runId)) return;
+      if (event.type === 'tool' && event.step) {
+        const step = event.step;
+        setActivityLog((current) => {
+          const same = current && current.runId === runId && current.sessionId === sessionId;
+          const base = same ? (current.tools ?? []) : [];
+          const tools = applyToolStep(base, step);
+          if (same && tools === current.tools) return current;
+          return { runId, sessionId, steps: same ? current.steps : [], tools };
+        });
         return;
+      }
+      if (event.type !== 'activity' || typeof event.text !== 'string') return;
       const stepText = event.text;
       setActivityLog((current) => {
         const base =
@@ -1157,7 +1172,12 @@ export function Chat({
         const steps = appendActivityStep(base, stepText);
         if (current && current.runId === runId && current.sessionId === sessionId && steps === current.steps)
           return current;
-        return { runId, sessionId, steps };
+        return {
+          ...(current?.runId === runId && current.sessionId === sessionId ? current : {}),
+          runId,
+          sessionId,
+          steps,
+        };
       });
     });
   }, [active, host, run?.id, session?.id]);
@@ -2169,7 +2189,7 @@ export function Chat({
                 activityLog.sessionId === session?.id &&
                 activityLog.endedAt &&
                 run?.status === 'completed'
-                  ? { steps: activityLog.steps, endedAt: activityLog.endedAt }
+                  ? { steps: activityLog.steps, tools: activityLog.tools, endedAt: activityLog.endedAt }
                   : undefined
               }
             />
@@ -2192,6 +2212,11 @@ export function Chat({
                     activityLog && activityLog.runId === run?.id && activityLog.sessionId === session?.id
                       ? activityLog.steps
                       : []
+                  }
+                  tools={
+                    activityLog && activityLog.runId === run?.id && activityLog.sessionId === session?.id
+                      ? activityLog.tools
+                      : undefined
                   }
                   working={working}
                   startedAt={startedAt}

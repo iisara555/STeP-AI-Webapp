@@ -155,6 +155,8 @@ const engine = await createEngine({
           // The employee's scheduled tasks: the Gateway asks them on a card and saves (gateway/schedule-host.ts).
           scheduleHost: (params) => hostCall('schedule', params),
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
+          // Each tool call's start and end, for the chat's tool card; the Gateway forwards it to the owner only.
+          onStep: (sessionId, step) => reply({ type: 'event', event: { sessionId, type: 'tool', step } }),
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
             if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token) {

@@ -5,7 +5,7 @@ import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/
 import { AnswerCheck } from './AnswerCheck.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
-import { userMessageCopyText, type ActivityStep } from './chat-activity.ts';
+import { userMessageCopyText, type ActivityStep, type ToolCall } from './chat-activity.ts';
 import { officialDraft } from './official-draft.ts';
 import { isDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { extractUserMessageImages } from './chat-images.ts';
@@ -51,7 +51,7 @@ type Props = {
   onFix: (message: ChatMessage) => void;
   onRemember: (message: ChatMessage) => void;
   onReuse?: (text: string) => void;
-  latestActivity?: { steps: readonly ActivityStep[]; endedAt: number };
+  latestActivity?: { steps: readonly ActivityStep[]; tools?: readonly ToolCall[]; endedAt: number };
 };
 
 /** Turns drawn when a conversation opens; older ones follow in batches while the browser is idle. */
