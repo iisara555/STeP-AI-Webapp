@@ -212,7 +212,13 @@ export function createAiProxy(options: AiProxyOptions) {
     const bearer = /^Bearer (\S{1,20000})$/.exec(header ?? '')?.[1];
     if (bearer && options.internal && bearer.startsWith('stepint.')) {
       const who = options.internal.verify(bearer);
-      if (who && (await options.invited()).has(who.email)) {
+      // A test account of budget.testing needs no invitation: with none it cannot sign in with Google anywhere, so only
+      // a token this server signs reaches its budget. Admin tokens always need the invitation.
+      const known =
+        who &&
+        ((await options.invited()).has(who.email) ||
+          (who.scope !== 'admin' && isTestUser(await settings(), who.email)));
+      if (who && known) {
         if (who.scope === 'admin') {
           if (!options.admins?.has(who.email)) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
           return { userId: who.userId, email: who.email, admin: true, adminOnly: true };

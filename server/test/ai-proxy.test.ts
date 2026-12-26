@@ -743,6 +743,24 @@ test('Cloud Workspace runtimes use a signed token in their owner name, revoked w
   }
 });
 
+test('a test account reaches its budget with a signed token only, without an invitation', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.budget.testing = { monthlyUsd: 4, users: ['eval@step.invalid'] };
+  const t = await setup(streamReply(), { settings, internalSecret: 'x'.repeat(40) });
+  const sign = internalTokens('x'.repeat(40), () => NOW);
+  try {
+    const eva = { userId: 'g9001', email: 'eval@step.invalid' };
+    assert.equal((await t.call('/v1/chat/completions', sign.sign(eva), ask())).status, 200);
+    assert.equal((await t.call('/v1/models', sign.signAdmin(eva))).status, 401, 'never as an administrator');
+    const stranger = sign.sign({ userId: 'g9002', email: 'nobody@step.invalid' });
+    assert.equal((await t.call('/v1/models', stranger)).status, 401);
+    await writeFile(t.settingsPath, JSON.stringify(SETTINGS));
+    assert.equal((await t.call('/v1/models', sign.sign(eva))).status, 401, 'off the list, no access');
+  } finally {
+    await t.close();
+  }
+});
+
 test('a broken settings file fails closed: no request goes to OpenRouter', async () => {
   const t = await setup();
   try {

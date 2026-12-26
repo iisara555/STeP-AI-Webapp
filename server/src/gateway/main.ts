@@ -1,6 +1,7 @@
 // Gateway entry: npm run gateway (behind the HTTPS reverse proxy; listens on loopback by default).
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
 import { mkdir } from 'node:fs/promises';
+import { freemem, totalmem } from 'node:os';
 import { browserActionToken, gatewaySidecarTokens } from '../sidecar-auth-config.ts';
 import { BrowserActions } from './browser-actions.ts';
 import { WebVault } from './vault.ts';
@@ -234,10 +235,18 @@ if (pythonConfig.mode !== 'off') {
     );
   }
 }
+// Each Workspace may grow to its own MemoryMax, so a count alone can promise more memory than the machine has. A new one
+// starts only while this much stays free (default: a tenth of the machine's memory, 0 = off). freemem() is the kernel's
+// MemAvailable on Linux: the whole machine, not this service's own limit.
+const minFreeMb =
+  process.env.STEP_MIN_FREE_MEMORY_MB === '0'
+    ? 0
+    : number('STEP_MIN_FREE_MEMORY_MB', Math.floor(totalmem() / 2 ** 20 / 10));
 const manager = new RuntimeManager({
   dataRoot,
   driver: processDriver(runtimeSandbox),
   maxRunning: number('STEP_MAX_RUNNING', 8),
+  memoryRoom: () => freemem() / 2 ** 20 >= minFreeMb,
   queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
   maxQueued: number('STEP_RUNTIME_QUEUE_MAX', 64),
   idleMs: number('STEP_IDLE_MINUTES', 30) * 60_000,
@@ -723,8 +732,9 @@ const server = createGateway({
 let lastStats = '';
 const sweep = setInterval(() => {
   void manager.sweepIdle().catch(() => {});
-  const { running, max, busy, queued, starts, evictions, historyReads, prewarms } = manager.stats();
-  const line = `runtimes running=${running}/${max} busy=${busy} queued=${queued} starts=${starts} evictions=${evictions} history-reads=${historyReads} prewarms=${prewarms}`;
+  const { running, max, busy, queued, starts, evictions, memoryHolds, historyReads, prewarms } =
+    manager.stats();
+  const line = `runtimes running=${running}/${max} busy=${busy} queued=${queued} starts=${starts} evictions=${evictions} memory-holds=${memoryHolds} history-reads=${historyReads} prewarms=${prewarms}`;
   if (line !== lastStats) console.log(line);
   lastStats = line;
 }, 60_000);
