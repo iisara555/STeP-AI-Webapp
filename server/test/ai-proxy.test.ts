@@ -1459,6 +1459,35 @@ test('an answer that is only reasoning is asked again with reasoning off, behind
   }
 });
 
+test('an empty answer after tool results with tools off is asked again with words that say to answer', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.models.find((m: any) => m.id === 'step-chat').emptyAnswerFallback = 'step-long';
+  const t = await setup(emptyThenAnswer(2), { settings });
+  try {
+    const messages = [
+      { role: 'user', content: 'เริ่มที่ขั้นตอนอะไร' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'step_tool', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: 'ผลอ่านเอกสาร' },
+    ];
+    const body = { ...ask('step-chat'), messages, tool_choice: 'none' };
+    assert.match(await (await t.call('/v1/chat/completions', 'staff', body)).text(), /5 กม\./);
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions').map((s) => s.body);
+    assert.equal(chats.length, 3);
+    assert.equal(chats[0].messages[2].content, 'ผลอ่านเอกสาร', 'the first request goes as it came');
+    for (const again of chats.slice(1)) {
+      assert.match(JSON.stringify(again.messages[2].content), /ผลอ่านเอกสาร.*write the answer now/);
+      assert.notDeepEqual(again.reasoning, { enabled: false });
+    }
+    assert.equal(chats[2].model, 'anthropic/claude-sonnet-5.5');
+  } finally {
+    await t.close();
+  }
+});
+
 test('a model that answers empty twice hands the request to its emptyAnswerFallback', async () => {
   const settings = structuredClone(SETTINGS) as any;
   settings.models.find((m: any) => m.id === 'step-chat').emptyAnswerFallback = 'step-long';

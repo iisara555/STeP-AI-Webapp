@@ -39,7 +39,8 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   ใน gateway.env (ต้องอยู่ใน `STEP_AI_NATIVE_TOOLS` ด้วย) แล้ว recreate gateway ไม่ตั้ง = แบบเดิม ย้อนกลับ = ลบค่าทั้งสองที่
 - **คำตอบว่าง**: ถ้า stream จบปกติ (`finish_reason: stop`) แต่ไม่มีข้อความคำตอบและไม่มี tool call (มีแต่ reasoning
   เช่น DeepSeek V4.1 Flash บางครั้ง) gateway เก็บท้าย stream ไว้ก่อนแล้วถามซ้ำหลัง response เดิม: รอบแรกโมเดลเดิมแบบปิด
-  reasoning (`reasoning: { enabled: false }`) ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
+  reasoning (`reasoning: { enabled: false }`) หรือถ้าว่างหลังผลเครื่องมือในรอบที่ปิดเครื่องมือแล้ว (`tool_choice: "none"`)
+  ถามซ้ำโดยเติมคำสั่ง "เขียนคำตอบเลย" ท้ายผลเครื่องมือแทน ถ้ายังว่างและตั้ง `emptyAnswerFallback` ไว้ ส่งให้โมเดลนั้นตอบ client เห็นเป็น
   stream เดียวที่จบด้วยคำตอบ ทุกรอบบันทึกค่าใช้จ่ายแยกกัน หมดทางแล้วส่งท้ายเดิมออกไป (client ขึ้น `PROVIDER_STREAM_INCOMPLETE`
   เหมือนเดิม) log `ai stream empty answer <model> <finish_reason> reasoning=<chars>` ทุกครั้ง
 - **error กลาง stream**: OpenRouter แจ้งผู้ให้บริการล่มหลังเริ่มตอบแล้วเป็น event `{"error": …}` ใน response 200 (client
