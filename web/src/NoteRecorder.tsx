@@ -46,6 +46,7 @@ export default function NoteRecorder({
   confirm: (question: ConfirmAsk) => Promise<boolean>;
 }) {
   const recording = useRef<MediaRecorder | null>(null);
+  const starting = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const mimeRef = useRef('');
   const startedAtRef = useRef(0);
@@ -295,6 +296,17 @@ export default function NoteRecorder({
   }, [state]);
 
   async function start() {
+    // A second tap can arrive before IndexedDB or the permission dialog finishes.
+    if (starting.current || recording.current || !live.current) return;
+    starting.current = true;
+    try {
+      await startRecording();
+    } finally {
+      starting.current = false;
+    }
+  }
+
+  async function startRecording() {
     // Only one unfinished recording is kept; a new one replaces it, so ask first.
     const leftover = pendingDraft ?? (await loadVoiceDraft(owner));
     if (!live.current) return;
@@ -318,7 +330,7 @@ export default function NoteRecorder({
     let stream: MediaStream | undefined;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!live.current) {
+      if (!live.current || recording.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }

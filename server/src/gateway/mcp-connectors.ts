@@ -478,7 +478,7 @@ export class McpConnectors {
       if (prior === 'pending') throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
       const approveValue = prior ? REPEAT : APPROVE;
       const approved = await this.options.confirm(ownerId, workspaceId, sessionId, runId, {
-        question: confirmation(connector, tool, text, prior),
+        question: confirmation(connector, tool, args, text, prior),
         options: [approveValue, 'ยกเลิก'],
         approveValue,
         digest: callDigest,
@@ -946,14 +946,38 @@ const HostParams = z.strictObject({
   arguments: z.record(z.string(), z.unknown()).optional(),
 });
 
+const DESTINATION_KEY =
+  /^(to|cc|bcc|recipients?|destinations?|channels?|channel_?id|target|url|uri|emails?|address(es)?|chat_?id|room_?id|thread_?(id|ts)|parent(_?id)?|page_?id|database_?id|user_?ids?)$/i;
+/** Where a call goes: every argument (at any depth) whose name says it is a recipient, channel, page or address. */
+function destinations(value: unknown, path = '', depth = 0, found: [string, unknown][] = []) {
+  if (depth > 5 || !value || typeof value !== 'object') return found;
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const at = Array.isArray(value) ? `${path}[${key}]` : path ? `${path}.${key}` : key;
+    if (!Array.isArray(value) && DESTINATION_KEY.test(key) && (item === null || typeof item !== 'object'))
+      found.push([at, item]);
+    else if (
+      !Array.isArray(value) &&
+      DESTINATION_KEY.test(key) &&
+      Array.isArray(item) &&
+      item.every((v) => typeof v !== 'object')
+    )
+      found.push([at, item]);
+    else destinations(item, at, depth + 1, found);
+  }
+  return found;
+}
+
 /** The card the employee answers before the AI's call goes out: which app, which tool, and exactly what is sent. */
 function confirmation(
   connector: ConnectorConfig,
   tool: McpToolInfo,
+  args: Record<string, unknown>,
   text: string,
   prior: ExternalActionState | undefined,
 ) {
-  const preview = text.length > 700 ? `${text.slice(0, 700)}…` : text;
+  // Review the same complete arguments as the call digest. The destination may follow a long body or sit inside an
+  // object (Notion `parent.page_id`, a mail `message.to`), so it is shown on its own line first.
+  const destination = destinations(args);
   const lines = [
     ...(prior === 'confirmed'
       ? ['คำสั่งเดียวกันนี้ทำสำเร็จไปแล้วในแชตนี้ ถ้าทำอีกครั้งจะได้ผลซ้ำ']
@@ -961,10 +985,13 @@ function confirmation(
         ? ['คำสั่งเดียวกันนี้เคยส่งแล้วแต่ระบบไม่แน่ใจผล ตรวจในแอปก่อนว่ายังไม่เกิดผล']
         : []),
     `ให้ AI ใช้ ${connector.label}: ${(tool.title || tool.name).slice(0, 120)}`,
-    `ข้อมูลที่จะส่ง: ${preview}`,
+    ...(destination.length
+      ? [`ปลายทาง: ${destination.map(([path, value]) => `${path} = ${JSON.stringify(value)}`).join(', ')}`]
+      : []),
+    `ข้อมูลที่จะส่ง: ${text}`,
     'คำอธิบายเครื่องมือมาจากแอปนั้นเอง ไม่ใช่การรับรองของ STeP',
   ];
-  return lines.join('\n').slice(0, 1_000);
+  return lines.join('\n');
 }
 
 /** The tool's answer for the AI: its text, its structured part when small, and how many other parts were left out. */

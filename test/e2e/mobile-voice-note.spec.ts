@@ -85,6 +85,32 @@ async function openRecorder(page: Page) {
   await page.getByRole('button', { name: /อัดเสียง/ }).click({ timeout: 10_000 });
 }
 
+test('two fast Start taps leave no live recorder after Stop', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'mobile-only recorder sheet');
+  await openWithMicrophone(page);
+  await openRecorder(page);
+  await page.evaluate(() => {
+    const recorders: MediaRecorder[] = [];
+    Object.assign(window, { recorders });
+    const Base = window.MediaRecorder;
+    window.MediaRecorder = class extends Base {
+      constructor(stream: MediaStream, options?: MediaRecorderOptions) {
+        super(stream, options);
+        recorders.push(this);
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'เริ่มอัดเสียง' }).evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
+  await page.getByRole('button', { name: 'หยุดและถอดเสียง' }).click();
+  const states = await page.evaluate(() =>
+    (window as unknown as { recorders: MediaRecorder[] }).recorders.map((r) => r.state),
+  );
+  expect(states).toEqual(['inactive']);
+});
+
 test('mobile voice note shows wake lock status and minimizes into a live floating pill over Chat', async ({
   page,
 }, testInfo) => {

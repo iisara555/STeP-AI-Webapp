@@ -76,6 +76,78 @@ async function withGateway(
   }
 }
 
+async function memoryFixture(t: import('node:test').TestContext) {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-memory-history-'));
+  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+  let time = Date.parse('2026-12-20T00:00:00Z');
+  const now = () => time;
+  const memories = new MemoryStore(dataRoot, now);
+  const tool = new MemoryTool({ dataRoot, memories, now, defaultOn: true, privacy: evaluatePrivacyGate });
+  const original = await memories.save('alice', {
+    title: 'Report style',
+    body: 'Summarize each report in bullet points',
+    ttlDays: 1,
+  });
+  return {
+    memories,
+    tool,
+    original,
+    advance: (hours: number) => {
+      time += hours * 3600000;
+    },
+  };
+}
+
+test('expired memories stay on the owner page but never reach AI by list, ID or similarity', async (t) => {
+  const { memories, tool, original, advance } = await memoryFixture(t);
+  advance(24);
+  const args = { sessionId: 'chat', id: original.id };
+  assert.deepEqual(await tool.run('alice', 'ws', 'r', { sessionId: 'chat', action: 'list' }), {
+    memories: [],
+  });
+  for (const action of ['update', 'forget'] as const)
+    await assert.rejects(tool.run('alice', 'ws', 'r', { ...args, action }), /MEMORY_NOT_FOUND/);
+  const fresh = await tool.run('alice', 'ws', 'r', {
+    sessionId: 'chat',
+    action: 'save',
+    title: original.title,
+    text: 'Write a short introduction',
+  });
+  assert.equal(fresh.done, 'save');
+  assert.equal((await memories.list('alice')).length, 2);
+});
+
+test('save with an existing ID cannot overwrite a manual preference or leave a destructive Undo', async (t) => {
+  const { memories, tool, original } = await memoryFixture(t);
+  await assert.rejects(
+    tool.run('alice', 'ws', 'r', {
+      sessionId: 'chat',
+      action: 'save',
+      id: original.id,
+      title: 'Palette',
+      text: 'Use magenta for headings',
+    }),
+    /INVALID_INPUT/,
+  );
+  assert.deepEqual(await memories.list('alice'), [original]);
+  assert.deepEqual(await tool.changes('alice'), []);
+});
+
+test('undo forget keeps the original expiry and origin, even after expiry', async (t) => {
+  const { memories, tool, original, advance } = await memoryFixture(t);
+  await tool.run('alice', 'ws', 'r', { sessionId: 'chat', action: 'forget', id: original.id });
+  advance(25);
+  const [change] = await tool.changes('alice');
+  await tool.undo('alice', change!.id);
+  const [restored] = await memories.list('alice');
+  assert.equal(restored?.expires_at, original.expires_at);
+  assert.equal(restored?.origin, 'manual');
+  assert.deepEqual(await memories.relevant('alice', original.title), []);
+  assert.deepEqual(await tool.run('alice', 'ws', 'r', { sessionId: 'chat', action: 'list' }), {
+    memories: [],
+  });
+});
+
 test('the AI saves, edits and forgets the person own memories in their running chat, and each can be undone', async () => {
   await withGateway(async ({ call, runtime, memories, audit }) => {
     const ws = await (await call('alice', 'POST', '/api/workspaces', { name: 'งาน' })).json();
@@ -299,6 +371,7 @@ test('the runtime sends only a checked request, and never during a draft plan or
       { sessionId: 's1', action: 'save', title: 'สไตล์', text: 'ข้อความจาก content' },
     ]);
     await assert.rejects(run('save', { title: 'ไม่มีข้อความ' }), /INVALID_INPUT/);
+    await assert.rejects(run('save', { id: 'abc', title: 'ก', text: 'ข' }), /INVALID_INPUT/);
     await assert.rejects(run('update', { text: 'ไม่มี id' }), /INVALID_INPUT/);
     await assert.rejects(run('remember', {}), /INVALID_INPUT/);
     await assert.rejects(run('save', { title: 'ก', text: 'ข', kind: 'secret' }), /INVALID_INPUT/);
@@ -318,6 +391,7 @@ test('the runtime sends only a checked request, and never during a draft plan or
     assert.match(offText, /Saving personal memories is off for this run/);
     assert.doesNotMatch(offText, /is LIVE: the employee's own private memories/);
   } finally {
+    engine.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -386,6 +460,7 @@ test('a model that writes a memory tool request reaches the Gateway through the 
       .at(-1)?.text;
     assert.equal(answer, 'จำไว้แล้วว่าชอบสรุปเป็นตาราง');
   } finally {
+    engine.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

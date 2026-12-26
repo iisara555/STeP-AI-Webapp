@@ -232,6 +232,17 @@ test('after paying, the approved forms become the original set and a new FM-AF-0
   assert.equal(paid.guidance.finance, 'b_clearance');
 });
 
+test('skipping approval does not skip the reimbursement form when a claim is paid', () => {
+  const before = packet(
+    { code: 'A7', money: 'loan', confirmed: true, skipped: ['request', 'schedule'] },
+    [],
+    'awaiting-payment',
+  );
+  const paid = claimPaid(before);
+  assert.ok(claimProgress(paid).missing.some((row) => row.id === 'request'));
+  assert.ok(claimRows(paid).find((row) => row.id === 'schedule')?.skipped);
+});
+
 test('a title the person wrote stays; an automatic one follows the answers', () => {
   const first = packet({ code: 'B1', use: 'training' });
   assert.equal(withClaim(first, { use: 'meeting' }).title, 'ค่าจัดงานประชุม');

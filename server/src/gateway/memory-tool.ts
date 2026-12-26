@@ -37,7 +37,15 @@ export const MemoryToolCall = z.object({
 });
 export type MemoryToolCall = z.infer<typeof MemoryToolCall>;
 
-type Before = { title: string; body: string; kind: (typeof KINDS)[number] };
+const Before = z.object({
+  title: z.string(),
+  body: z.string(),
+  kind: z.enum(KINDS),
+  // Earlier journal entries lack these fields.
+  origin: z.enum(['manual', 'chat', 'import', 'ai']).optional(),
+  expires_at: z.string().nullable().optional(),
+});
+type Before = z.infer<typeof Before>;
 const Change = z.object({
   id: z.uuid(),
   at: z.string(),
@@ -46,7 +54,7 @@ const Change = z.object({
   action: z.enum(['save', 'update', 'forget']),
   memoryId: z.string(),
   title: z.string(),
-  before: z.object({ title: z.string(), body: z.string(), kind: z.enum(KINDS) }).optional(),
+  before: Before.optional(),
   undoneAt: z.string().optional(),
 });
 type Change = z.infer<typeof Change>;
@@ -104,9 +112,13 @@ export class MemoryTool {
     call: MemoryToolCall,
   ): Promise<Record<string, unknown>> {
     if (!(await this.isOn(userId))) throw new GatewayError('MEMORY_TOOL_OFF');
+    if (call.action === 'save' && call.id !== undefined) throw new GatewayError('INVALID_INPUT');
     const { memories } = this.options;
+    // The owner can still manage expired entries. All AI actions share the same live view.
+    const rows = (await memories.list(userId)).filter(
+      (m) => !m.expires_at || Date.parse(m.expires_at) > this.now(),
+    );
     if (call.action === 'list') {
-      const rows = await memories.list(userId);
       return {
         memories: rows.slice(0, LIST_LIMIT).map((m) => ({
           id: m.id,
@@ -123,7 +135,6 @@ export class MemoryTool {
     if (runCount >= MEMORY_CHANGES_PER_RUN || dayCount >= MEMORY_CHANGES_PER_DAY)
       throw new GatewayError('MEMORY_TOOL_LIMIT');
 
-    const rows = await memories.list(userId);
     const existing = call.id ? rows.find((m) => m.id === call.id) : undefined;
     if (call.action !== 'save' && !existing) throw new GatewayError('MEMORY_NOT_FOUND');
     let memoryId: string, title: string, before: Before | undefined;
@@ -222,13 +233,19 @@ export class MemoryTool {
     if (change.action === 'save') {
       if (current) await memories.remove(userId, current.id);
     } else if (change.before) {
-      const restored = await memories.save(userId, {
-        ...(change.action === 'update' && current ? { id: current.id } : {}),
-        title: change.before.title,
-        body: change.before.body,
-        kind: change.before.kind,
-        origin: 'ai',
-      });
+      // A legacy deletion has no known deadline. Restore it to the owner page only, pending review.
+      const expiry = change.before.expires_at === undefined ? change.at : change.before.expires_at;
+      const restored = await memories.save(
+        userId,
+        {
+          ...(change.action === 'update' && current ? { id: current.id } : {}),
+          title: change.before.title,
+          body: change.before.body,
+          kind: change.before.kind,
+          origin: change.before.origin ?? 'ai',
+        },
+        expiry,
+      );
       restoredId = restored.id;
     }
     let done: Change = change;
@@ -309,7 +326,7 @@ export class MemoryTool {
   }
 }
 
-const beforeOf = (m: StoredMemory): Before => ({ title: m.title, body: m.body, kind: m.kind });
+const beforeOf = (m: StoredMemory): Before => Before.parse(m);
 const view = (c: Change): MemoryChangeView => ({
   id: c.id,
   at: c.at,
