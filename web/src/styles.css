@@ -312,6 +312,42 @@ summary {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+/* Skeleton: flat bars in the line colour, a slow fade only when motion is welcome. No shimmer gradient. */
+.skeleton {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-2) 0;
+}
+.skeleton > span[aria-hidden] {
+  height: 12px;
+  border-radius: var(--radius-xs);
+  background: var(--line);
+}
+.skeleton > span[aria-hidden]:nth-child(3n + 2) {
+  width: 78%;
+}
+.skeleton > span[aria-hidden]:nth-child(3n) {
+  width: 56%;
+}
+.skeleton.fill {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+.skeleton.fill > span[aria-hidden] {
+  height: 100%;
+  border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton > span[aria-hidden] {
+    animation: skeleton-fade 1.4s ease-in-out infinite;
+  }
+}
+@keyframes skeleton-fade {
+  50% {
+    opacity: 0.45;
+  }
+}
 .swap {
   display: inline-grid;
 }

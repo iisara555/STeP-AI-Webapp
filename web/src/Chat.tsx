@@ -85,7 +85,7 @@ import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
 import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility, Meta, Swap } from './components.tsx';
+import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility, Meta, Swap, Skeleton } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
@@ -3042,7 +3042,7 @@ export function Chat({
                 )}
               </div>
               {draftHistory && (
-                <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                <Suspense fallback={<Skeleton label="กำลังเปิดประวัติเวอร์ชัน" />}>
                   <DraftHistory
                     key={session.id}
                     session={session}
@@ -3098,7 +3098,7 @@ export function Chat({
                 {richDraft && !importing && (
                   <div className="rich-draft" hidden={draftView !== 'edit'}>
                     {draftView === 'edit' || draftState?.document ? (
-                      <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                      <Suspense fallback={<Skeleton label="กำลังเปิดตัวแก้ไขร่าง" lines={6} />}>
                         <DraftEditor
                           key={session.id}
                           value={{ ...draftState!, text: formatted }}
@@ -3115,7 +3115,7 @@ export function Chat({
                   </div>
                 )}
                 {draftView === 'page' && draft.trim() && !importing ? (
-                  <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                  <Suspense fallback={<Skeleton label="กำลังจัดหน้า" lines={6} />}>
                     <DraftPage
                       draft={formatted}
                       richDocument={printDraft}

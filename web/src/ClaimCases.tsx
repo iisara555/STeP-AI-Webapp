@@ -51,7 +51,7 @@ import {
   Pencil,
   Timer,
 } from './icons.tsx';
-import { Busy, Modal, Meta } from './components.tsx';
+import { Modal, Meta, Skeleton } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 import { pdfPreview } from './pdf-preview.ts';
 import { ClaimAsk } from './ClaimAsk.tsx';
@@ -393,7 +393,7 @@ export function ClaimCases({
               ลองอีกครั้ง
             </button>
           ) : (
-            <Busy label="กำลังเปิดเรื่องเบิก" />
+            <Skeleton label="กำลังเปิดเรื่องเบิก" lines={4} />
           )
         ) : (
           <StartStep
@@ -1561,7 +1561,7 @@ function SourceView({
         {error ? (
           <p role="alert">{error}</p>
         ) : !view ? (
-          <Busy label="กำลังเปิดไฟล์" />
+          <Skeleton label="กำลังเปิดไฟล์" />
         ) : view.url ? (
           <img src={view.url} alt={`หน้าแรกของ ${source.name}`} />
         ) : (

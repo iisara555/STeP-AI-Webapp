@@ -36,7 +36,7 @@ import { onForeground } from './foreground.ts';
 import { demoHost } from './demo.ts';
 import { fetchGatewaySession, gatewayConfig, gatewayHost, pageAvailable } from './gateway.ts';
 import { CREDENTIAL_EVENT, GoogleSignIn, signOutOfGoogle } from './GoogleSignIn.tsx';
-import { Art, BrandSymbol, Busy, ErrorNotice, Modal } from './components.tsx';
+import { Art, BrandSymbol, ErrorNotice, Modal, Skeleton } from './components.tsx';
 import { Chat, type ChatSessionRead, type PreparedText } from './Chat.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
 import { NoteSheet, type NoteSheetView } from './NoteSheet.tsx';
@@ -1178,7 +1178,7 @@ export function App() {
         )}
         <main className="main-pane">
           <div className={'page ' + (page === 'chat' ? 'chat-page' : '')}>
-            <Suspense fallback={<Busy />}>
+            <Suspense fallback={<Skeleton lines={4} />}>
               {page === 'chat' && (
                 <Chat
                   compact={isNarrow}

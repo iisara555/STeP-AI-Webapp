@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented, Meta, Swap } from './components.tsx';
+import { Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { AdminSkillsSection } from './AdminSkillsSection.tsx';
 import { extractText } from './extract.ts';
@@ -216,7 +216,7 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               </p>
             )}
             {loading ? (
-              <Busy label="กำลังโหลดคลังความรู้องค์กร" />
+              <Skeleton label="กำลังโหลดคลังความรู้องค์กร" lines={4} />
             ) : status ? (
               <>
                 <p className="small muted">
@@ -243,13 +243,29 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                     ) : (
                       <>
                         <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
-                          <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
-                          <Swap busy={busy === 'refresh'} label="ตรวจอัปเดตคลังความรู้" busyLabel="กำลังอัปเดตคลังความรู้…" />
+                          <Swap
+                            busy={busy === 'refresh'}
+                            label={
+                              <>
+                                <RefreshCw size={15} />
+                                ตรวจอัปเดตคลังความรู้
+                              </>
+                            }
+                            busyLabel="กำลังอัปเดตคลังความรู้…"
+                          />
                         </button>
                         {status.source === 'pack' && (
                           <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
-                            <RotateCcw size={15} />
-                            <Swap busy={busy === 'reset'} label="กลับไปใช้ชุดติดมากับแอป" busyLabel="กำลังย้อนกลับ…" />
+                            <Swap
+                              busy={busy === 'reset'}
+                              label={
+                                <>
+                                  <RotateCcw size={15} />
+                                  กลับไปใช้ชุดติดมากับแอป
+                                </>
+                              }
+                              busyLabel="กำลังย้อนกลับ…"
+                            />
                           </button>
                         )}
                       </>

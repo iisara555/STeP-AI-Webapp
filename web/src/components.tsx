@@ -225,6 +225,26 @@ export function Swap({ busy, label, busyLabel }: { busy: boolean; label: ReactNo
     </span>
   );
 }
+/** The one loading look for content that is on its way: quiet bars where it will be, the words for screen readers.
+    A spinner with words (Busy) is only for an action the person started. `fill` covers a fixed frame, e.g. a picture. */
+export function Skeleton({
+  label = 'กำลังโหลด',
+  lines = 3,
+  fill = false,
+}: {
+  label?: string;
+  lines?: number;
+  fill?: boolean;
+}) {
+  return (
+    <div className={fill ? 'skeleton fill' : 'skeleton'} role="status">
+      {Array.from({ length: fill ? 1 : lines }, (_, i) => (
+        <span key={i} aria-hidden="true" />
+      ))}
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
 export function Busy({ label = 'กำลังโหลด' }: { label?: string }) {
   return (
     <span className="busy" role="status">

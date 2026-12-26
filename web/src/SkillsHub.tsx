@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
 import type { Skill } from '../../packages/harness-core/src/contracts.ts';
-import { Busy, Empty, ErrorNotice, Modal, Swap } from './components.tsx';
+import { Empty, ErrorNotice, Modal, Swap, Skeleton } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
 const cloud = cloudMode();
@@ -228,7 +228,7 @@ export function SkillsHub({
               : `ต้นทาง: ${selected.source_version}`}
           </p>
           {loading ? (
-            <Busy label="กำลังอ่านรายละเอียด Skill" />
+            <Skeleton label="กำลังอ่านรายละเอียด Skill" lines={4} />
           ) : (
             detail &&
             (selected.metadata.personal === true ? (

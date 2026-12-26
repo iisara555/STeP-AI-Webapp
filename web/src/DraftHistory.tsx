@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DraftDiffView } from '../../harness/desktop/src/draft-diff-view.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import type { Host } from './host.ts';
-import { Busy } from './components.tsx';
+import { Skeleton } from './components.tsx';
 
 type Version = { text: string; document?: Conversation['draft_document'] };
 
@@ -60,7 +60,7 @@ export function DraftHistory({
       ) : (
         <p>ยังไม่มีเวอร์ชันก่อนหน้า</p>
       )}
-      {pending !== undefined && <Busy label="กำลังโหลดเวอร์ชัน" />}
+      {pending !== undefined && <Skeleton label="กำลังโหลดเวอร์ชัน" />}
       {error && <p role="alert">เปิดเวอร์ชันนี้ไม่ได้ กรุณาลองอีกครั้ง</p>}
       {selected && pending === undefined && (
         <>

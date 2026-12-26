@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
 import type { Host } from './host.ts';
-import { Avatar, Segmented, number, Swap } from './components.tsx';
+import { Avatar, Segmented, number, Swap, Skeleton } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
@@ -128,7 +128,7 @@ export function CloudUsage({ host, onError }: { host: Host; onError: (error: unk
   useEffect(() => {
     void host.call<Usage>('cloud.usage').then(setUsage, onError);
   }, [host]);
-  if (!usage) return <p className="muted">กำลังโหลด…</p>;
+  if (!usage) return <Skeleton />;
   return (
     <div className="usage-grid">
       {usage.files && (
@@ -205,7 +205,7 @@ export function CloudMembers({
       setInvitation(next);
     });
   };
-  if (!data) return <p className="muted">กำลังโหลด…</p>;
+  if (!data) return <Skeleton />;
   const term = query.trim().toLocaleLowerCase('th');
   const shown = data.members
     .filter((member) => `${member.name ?? ''} ${member.email}`.toLocaleLowerCase('th').includes(term))
@@ -492,7 +492,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
           โหลดข้อมูลอีกครั้ง
         </button>
       </div>
-      {busy && !settings && <p>กำลังโหลด…</p>}
+      {busy && !settings && <Skeleton />}
       {settings?.configured === false && <p>Cloud Workspace ยังไม่ได้เชื่อมกับ AI Gateway ขององค์กร</p>}
       {settings?.configured && (
         <>
@@ -656,7 +656,7 @@ function AsrModelSettings({ host }: { host: Host }) {
           โหลดอีกครั้ง
         </button>
       </div>
-      {!settings && <p className="muted">กำลังโหลด…</p>}
+      {!settings && <Skeleton />}
       {settings?.available && !settings.reachable && <p className="muted small">ติดต่อตัวถอดเสียงไม่ได้</p>}
       {settings?.available && (
         <>
@@ -1071,7 +1071,7 @@ function CloudFeedback({ host }: { host: Host }) {
           {error}
         </p>
       )}
-      {!data && loading && <p className="muted">กำลังโหลด…</p>}
+      {!data && loading && <Skeleton />}
       {data && (
         <>
           <div className="usage-grid">
@@ -1673,7 +1673,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
           </p>
         )}
         {!data ? (
-          <p className="muted">กำลังโหลด…</p>
+          <Skeleton />
         ) : (
           <>
             {data.org ? (
@@ -2447,7 +2447,7 @@ export function CloudAdmin({
             </button>
           </div>
           {!health ? (
-            <p className="muted">กำลังโหลด…</p>
+            <Skeleton />
           ) : (
             <>
               <div className="usage-grid">

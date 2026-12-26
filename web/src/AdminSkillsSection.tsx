@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Pencil, Plus, RotateCcw, Search, Sparkles } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented, Meta, Swap } from './components.tsx';
+import { Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { extractText } from './extract.ts';
 
@@ -147,7 +147,7 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
           หรือรีสตาร์ตเซิร์ฟเวอร์ ทุกรุ่นถูกเก็บเป็นประวัติและย้อนกลับได้
         </p>
         {loading ? (
-          <Busy label="กำลังโหลดรายการ Skill" />
+          <Skeleton label="กำลังโหลดรายการ Skill" />
         ) : (
           <>
             <p className="small muted">

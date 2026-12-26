@@ -300,8 +300,16 @@ export function DocumentTools({
                   disabled={working || Boolean(form.source)}
                   onClick={() => filePicker.current?.click()}
                 >
-                  {attaching ? <LoaderCircle size={16} className="spin" /> : <Paperclip size={16} />}
-                  <Swap busy={attaching} label="แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน" busyLabel="กำลังแนบไฟล์…" />
+                  <Swap
+                    busy={attaching}
+                    label={
+                      <>
+                        <Paperclip size={16} />
+                        แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน
+                      </>
+                    }
+                    busyLabel="กำลังแนบไฟล์…"
+                  />
                 </button>
                 <input
                   ref={filePicker}

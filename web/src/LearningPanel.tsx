@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Edit3, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, X } from './icons.tsx';
 import type { Host } from './host.ts';
-import { Busy, Empty, Modal, Meta } from './components.tsx';
+import { Empty, Modal, Meta, Skeleton } from './components.tsx';
 
 export type LearningKind = 'preference' | 'style' | 'procedure' | 'routing_hint';
 export type LearningStatus = 'pending' | 'active' | 'rejected' | 'archived';
@@ -87,7 +87,7 @@ export function LearningPanel({
   const pending = items.filter((i) => i.status === 'pending');
   const active = items.filter((i) => i.status === 'active');
 
-  if (loading) return <Busy label="กำลังโหลดการเรียนรู้ของผู้ช่วย" />;
+  if (loading) return <Skeleton label="กำลังโหลดการเรียนรู้ของผู้ช่วย" lines={4} />;
 
   return (
     <div className="learning-panel">

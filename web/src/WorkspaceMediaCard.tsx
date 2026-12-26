@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { resolveWorkspaceMediaPath } from './chat-images.ts';
-import { Busy } from './components.tsx';
+import { Skeleton } from './components.tsx';
 import { Download } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 
@@ -95,7 +95,7 @@ export function WorkspaceMediaCard({
         )
       ) : (
         <div className="workspace-image-loading">
-          <Busy label={`กำลังโหลด${what}`} />
+          <Skeleton label={`กำลังโหลด${what}`} fill />
         </div>
       )}
       <figcaption>

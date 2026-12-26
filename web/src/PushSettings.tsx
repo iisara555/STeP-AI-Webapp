@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, Smartphone } from 'lucide-react';
-import { Busy } from './components.tsx';
+import { Skeleton } from './components.tsx';
 import type { Host } from './host.ts';
 
 type PushPreferences = {
@@ -190,7 +190,7 @@ export function PushSettings({ host, fail }: { host: Host; fail: (error: unknown
   if (!config) {
     return (
       <div className="settings-card">
-        <Busy label="กำลังตรวจสอบการแจ้งเตือน" />
+        <Skeleton label="กำลังตรวจสอบการแจ้งเตือน" lines={2} />
       </div>
     );
   }

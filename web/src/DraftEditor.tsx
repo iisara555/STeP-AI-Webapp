@@ -10,7 +10,7 @@ import {
   type DraftNode,
 } from '../../harness/desktop/src/draft.ts';
 import { DocumentToolbar } from '../../harness/desktop/src/document-toolbar.tsx';
-import { Busy } from './components.tsx';
+import { Busy, Skeleton } from './components.tsx';
 import { prepareDraftImage, type DraftImageLoader } from './draft-images.ts';
 
 type DraftValue = { text: string; document?: DraftNode };
@@ -213,7 +213,7 @@ export function DraftEditor({
       if (!editor.isDestroyed) setAdding(false);
     }
   };
-  if (!editor || editor.isDestroyed) return <Busy label="กำลังเปิดตัวแก้ไขร่าง" />;
+  if (!editor || editor.isDestroyed) return <Skeleton label="กำลังเปิดตัวแก้ไขร่าง" lines={6} />;
   return (
     <>
       <div className="draft-tools">

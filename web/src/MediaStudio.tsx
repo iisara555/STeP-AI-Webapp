@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Download, Eye, Sparkles } from './icons.tsx';
-import { Art, Busy } from './components.tsx';
+import { Art, Busy, Skeleton } from './components.tsx';
 import {
   MEDIA_TYPES,
   MEDIA_STYLE_LABELS,
@@ -75,7 +75,7 @@ function RecentImage({
         disabled={!onOpen}
         onClick={() => onOpen?.(name)}
       >
-        {url ? <img src={url} alt="" /> : <Busy label="กำลังโหลดภาพ" />}
+        {url ? <img src={url} alt="" /> : <Skeleton label="กำลังโหลดภาพ" fill />}
       </button>
     </li>
   );
