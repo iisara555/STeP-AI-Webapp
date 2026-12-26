@@ -1532,7 +1532,9 @@ export class ActiveAssistant {
     if (this.mailing.has(lock)) throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
     this.mailing.add(lock);
     try {
-      return await this.mailWrite(userId, email, id, card, settings.mailDone[id], can, input, write, audit);
+      // Read again under the lock: a press that read before an earlier one finished must see what it did.
+      const done = (await this.file.read(userId)).mailDone[id];
+      return await this.mailWrite(userId, email, id, card, done, can, input, write, audit);
     } finally {
       this.mailing.delete(lock);
     }

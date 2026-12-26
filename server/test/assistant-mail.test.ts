@@ -158,12 +158,15 @@ test('a send after a draft sends once, removes the card draft, and cannot be und
   const { dataRoot, active, google, card } = await setup();
   try {
     await active.mail('alice', EMAIL, card.id, { action: 'draft', text: 'ร่างแรก' });
-    const [first, second] = await Promise.allSettled([
+    const presses = await Promise.allSettled([
       active.mail('alice', EMAIL, card.id, { action: 'send', text: 'ส่งจริง' }),
       active.mail('alice', EMAIL, card.id, { action: 'send', text: 'ส่งจริง' }),
     ]);
-    assert.equal(first.status, 'fulfilled');
-    assert.equal(second.status, 'rejected', 'a double press does not send twice');
+    assert.deepEqual(
+      presses.map((p) => p.status).sort(),
+      ['fulfilled', 'rejected'],
+      'a double press does not send twice',
+    );
     assert.equal(google.writes.filter((w) => w.operation === 'gmail.send').length, 1);
     assert.ok(google.writes.some((w) => w.operation === 'gmail.drafts.delete'));
     const state = await active.state('alice', EMAIL);
