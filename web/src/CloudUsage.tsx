@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
 import type { Host } from './host.ts';
-import { Avatar, Segmented, number } from './components.tsx';
+import { Avatar, Segmented, number, Swap, Skeleton } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
@@ -128,7 +128,7 @@ export function CloudUsage({ host, onError }: { host: Host; onError: (error: unk
   useEffect(() => {
     void host.call<Usage>('cloud.usage').then(setUsage, onError);
   }, [host]);
-  if (!usage) return <p className="muted">กำลังโหลด…</p>;
+  if (!usage) return <Skeleton />;
   return (
     <div className="usage-grid">
       {usage.files && (
@@ -147,7 +147,7 @@ export function CloudUsage({ host, onError }: { host: Host; onError: (error: unk
           {number(usage.runs.today)} / {number(usage.runs.perDay)} ครั้ง
         </strong>
         <Bar used={usage.runs.today} limit={usage.runs.perDay} />
-        <small>ทำพร้อมกันได้ {number(usage.runs.activeLimit)} งาน · เริ่มนับใหม่ 00:00 น.</small>
+        <small>ทำพร้อมกันได้ {number(usage.runs.activeLimit)} งาน, เริ่มนับใหม่ 00:00 น.</small>
       </div>
       <div className="metric">
         <span>พื้นที่ทำงาน</span>
@@ -205,7 +205,7 @@ export function CloudMembers({
       setInvitation(next);
     });
   };
-  if (!data) return <p className="muted">กำลังโหลด…</p>;
+  if (!data) return <Skeleton />;
   const term = query.trim().toLocaleLowerCase('th');
   const shown = data.members
     .filter((member) => `${member.name ?? ''} ${member.email}`.toLocaleLowerCase('th').includes(term))
@@ -292,26 +292,26 @@ export function CloudMembers({
               {m.id && online.has(m.id) && <span className="sr-only"> ออนไลน์</span>}
               {m.runs ? (
                 <p>
-                  {m.name && <>{m.email} · </>}
+                  {m.name && <>{m.email}, </>}
                   {m.files && (
                     <>
-                      ไฟล์ {bytes(m.files.usedBytes)} / {bytes(m.files.limitBytes)} ·{' '}
+                      ไฟล์ {bytes(m.files.usedBytes)} / {bytes(m.files.limitBytes)},{' '}
                     </>
                   )}
-                  วันนี้ {number(m.runs.today)}/{number(m.runs.perDay)} ครั้ง · {data.recentDays} วัน{' '}
+                  วันนี้ {number(m.runs.today)}/{number(m.runs.perDay)} ครั้ง, {data.recentDays} วัน{' '}
                   {number(m.runsRecent ?? 0)} ครั้ง
-                  {m.lastSeen && !(m.id && online.has(m.id)) && <> · ล่าสุด {when(m.lastSeen)}</>}
+                  {m.lastSeen && !(m.id && online.has(m.id)) && <>, ล่าสุด {when(m.lastSeen)}</>}
                 </p>
               ) : (
-                <p>{m.name && <>{m.email} · </>}ยังไม่เคยเข้าใช้</p>
+                <p>{m.name && <>{m.email}, </>}ยังไม่เคยเข้าใช้</p>
               )}
               {m.tokens !== undefined && m.spentUsd !== undefined && (
                 <p>
                   Token {number(m.tokens)}
                   {m.cachedTokens !== undefined && m.cachedTokens > 0 && m.tokens > 0 && (
                     <> (cache {number(Math.round((m.cachedTokens / m.tokens) * 100))}%)</>
-                  )}{' '}
-                  · {usd.format(m.spentUsd)}
+                  )}
+                  , {usd.format(m.spentUsd)}
                 </p>
               )}
             </div>
@@ -492,7 +492,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
           โหลดข้อมูลอีกครั้ง
         </button>
       </div>
-      {busy && !settings && <p>กำลังโหลด…</p>}
+      {busy && !settings && <Skeleton />}
       {settings?.configured === false && <p>Cloud Workspace ยังไม่ได้เชื่อมกับ AI Gateway ขององค์กร</p>}
       {settings?.configured && (
         <>
@@ -513,7 +513,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
               <strong>{settings.key ? dollars.format(settings.key.used) : 'ไม่มีข้อมูล'}</strong>
               {settings.key ? (
                 <small>
-                  วงเงิน {settings.key.limit === null ? 'ไม่จำกัด' : dollars.format(settings.key.limit)} ·
+                  วงเงิน {settings.key.limit === null ? 'ไม่จำกัด' : dollars.format(settings.key.limit)},
                   เหลือ{' '}
                   {settings.key.remaining !== null
                     ? dollars.format(settings.key.remaining)
@@ -555,7 +555,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
               <optgroup label="โมเดลจากไฟล์ตั้งค่า">
                 {configuredModels.filter(visible).map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
               </optgroup>
@@ -563,7 +563,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
                 <optgroup label="แคตตาล็อก OpenRouter">
                   {catalog.filter(visible).map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.label} · {m.upstream}
+                      {m.label} ({m.upstream})
                     </option>
                   ))}
                 </optgroup>
@@ -572,7 +572,7 @@ function OpenRouterSettings({ host }: { host: Host }) {
           </label>
           {selected?.price && (
             <p className="muted small">
-              ต่อ 1 ล้าน token · เข้า {dollars.format(selected.price.input)} · ออก{' '}
+              ต่อ 1 ล้าน token, เข้า {dollars.format(selected.price.input)}, ออก{' '}
               {dollars.format(selected.price.output)}
             </p>
           )}
@@ -656,7 +656,7 @@ function AsrModelSettings({ host }: { host: Host }) {
           โหลดอีกครั้ง
         </button>
       </div>
-      {!settings && <p className="muted">กำลังโหลด…</p>}
+      {!settings && <Skeleton />}
       {settings?.available && !settings.reachable && <p className="muted small">ติดต่อตัวถอดเสียงไม่ได้</p>}
       {settings?.available && (
         <>
@@ -677,10 +677,10 @@ function AsrModelSettings({ host }: { host: Host }) {
                 <span>
                   <strong>
                     {m.label}
-                    {m.id === settings.defaultModel && <small className="muted"> · ค่าเริ่มต้น</small>}
+                    {m.id === settings.defaultModel && <small className="muted">, ค่าเริ่มต้น</small>}
                   </strong>
                   <small>
-                    {m.installed ? `${m.note} · ${m.size} · RAM ${m.memory}` : 'ยังไม่ได้ติดตั้งบนเครื่อง'}
+                    {m.installed ? `${m.note}, ${m.size}, RAM ${m.memory}` : 'ยังไม่ได้ติดตั้งบนเครื่อง'}
                   </small>
                 </span>
               </label>
@@ -1060,7 +1060,7 @@ function CloudFeedback({ host }: { host: Host }) {
             setReload((n) => n + 1);
           }}
         >
-          {loading ? 'กำลังโหลด…' : 'โหลดข้อมูลอีกครั้ง'}
+          <Swap busy={loading} label="โหลดข้อมูลอีกครั้ง" busyLabel="กำลังโหลด…" />
         </button>
       </div>
       <p className="muted small">
@@ -1071,7 +1071,7 @@ function CloudFeedback({ host }: { host: Host }) {
           {error}
         </p>
       )}
-      {!data && loading && <p className="muted">กำลังโหลด…</p>}
+      {!data && loading && <Skeleton />}
       {data && (
         <>
           <div className="usage-grid">
@@ -1079,25 +1079,25 @@ function CloudFeedback({ host }: { host: Host }) {
               <span>เรื่องที่รอดูแล</span>
               <strong>{number(data.counts.new + data.counts.reviewing)} เรื่อง</strong>
               <small>
-                ใหม่ {number(data.counts.new)} · กำลังดู {number(data.counts.reviewing)} · ทั้งหมด{' '}
+                ใหม่ {number(data.counts.new)}, กำลังดู {number(data.counts.reviewing)}, ทั้งหมด{' '}
                 {number(data.counts.total)}
               </small>
             </div>
             <div className="metric">
               <span>คะแนนคำตอบ ({number(data.ratings.recentDays)} วัน)</span>
               <strong>
-                ดี {number(data.ratings.recent.good)} · ต้องแก้ {number(data.ratings.recent.fix)}
+                ดี {number(data.ratings.recent.good)}, ต้องแก้ {number(data.ratings.recent.fix)}
               </strong>
               <small>
-                วันนี้ ดี {number(data.ratings.today.good)} · ต้องแก้ {number(data.ratings.today.fix)}
+                วันนี้ ดี {number(data.ratings.today.good)}, ต้องแก้ {number(data.ratings.today.fix)}
               </small>
             </div>
             <div className="metric">
               <span>จัดการแล้ว</span>
               <strong>{number(data.counts.resolved)} เรื่อง</strong>
               <small>
-                ปิดเรื่อง {number(data.counts.dismissed)} · สะสม ดี {number(data.ratings.total.good)} /
-                ต้องแก้ {number(data.ratings.total.fix)}
+                ปิดเรื่อง {number(data.counts.dismissed)}, สะสม ดี {number(data.ratings.total.good)} / ต้องแก้{' '}
+                {number(data.ratings.total.fix)}
               </small>
             </div>
           </div>
@@ -1154,7 +1154,7 @@ function CloudFeedback({ host }: { host: Host }) {
                     const draft = drafts[item.id] ?? { status: item.status, adminNote: item.adminNote };
                     const dirty = draft.status !== item.status || draft.adminNote.trim() !== item.adminNote;
                     const sender = item.senderName
-                      ? `${item.senderName}${item.senderTeam ? ' · ' + item.senderTeam : ''}${
+                      ? `${item.senderName}${item.senderTeam ? ', ' + item.senderTeam : ''}${
                           item.senderEmail ? ` (${item.senderEmail})` : ''
                         }`
                       : 'ไม่ระบุชื่อ';
@@ -1166,7 +1166,7 @@ function CloudFeedback({ host }: { host: Host }) {
                             {FEEDBACK_STATUS_LABEL[item.status]}
                           </span>
                           <span className="muted small">
-                            #{item.reference} · {when(item.createdAt)}
+                            #{item.reference}, {when(item.createdAt)}
                           </span>
                         </div>
                         <p className="feedback-admin-text">{item.text}</p>
@@ -1178,11 +1178,10 @@ function CloudFeedback({ host }: { host: Host }) {
                         )}
                         <p className="muted small">
                           ผู้ส่ง: {sender}
-                          {item.errorCode && <> · รหัส {item.errorCode}</>}
+                          {item.errorCode && <>, รหัส {item.errorCode}</>}
                           {item.updatedBy && (
                             <>
-                              {' '}
-                              · อัปเดตโดย {item.updatedBy} ({when(item.updatedAt)})
+                              , อัปเดตโดย {item.updatedBy} ({when(item.updatedAt)})
                             </>
                           )}
                         </p>
@@ -1228,7 +1227,7 @@ function CloudFeedback({ host }: { host: Host }) {
                             disabled={savingId === item.id || !dirty}
                             onClick={() => void saveItem(item)}
                           >
-                            {savingId === item.id ? 'กำลังบันทึก…' : 'บันทึก'}
+                            <Swap busy={savingId === item.id} label="บันทึก" busyLabel="กำลังบันทึก…" />
                           </button>
                         </div>
                       </article>
@@ -1331,7 +1330,7 @@ function UsageByFeature({
             <span className="usage-feature-name">{f.name}</span>
             <Bar used={f.requests} limit={total} />
             <span className="usage-feature-figures">
-              {number(Math.round((f.requests / total) * 100))}% · {number(f.requests)} คำขอ ·{' '}
+              {number(Math.round((f.requests / total) * 100))}%, {number(f.requests)} คำขอ,{' '}
               {dollars.format(f.spentUsd)}
             </span>
           </li>
@@ -1340,7 +1339,7 @@ function UsageByFeature({
       {(toolSteps > 0 || tools.length > 0) && (
         <p className="muted small">
           {toolSteps > 0 && <>ขั้นที่ AI ใช้เครื่องมือ {number(toolSteps)} คำขอ</>}
-          {toolSteps > 0 && tools.length > 0 && ' · '}
+          {toolSteps > 0 && tools.length > 0 && ', '}
           {tools.length > 0 && <>เรียกบ่อย: {tools.map((t) => `${t.name} ${number(t.calls)}`).join(', ')}</>}
         </p>
       )}
@@ -1380,7 +1379,7 @@ function AssistantUsageStats({ host }: { host: Host }) {
     <>
       <h3>ผู้ช่วย: การ์ดที่ถูกใช้</h3>
       <p className="muted small">
-        {usage.days} วันล่าสุด · {number(usage.people)} คน · นับเป็นจำนวนเท่านั้น ไม่เห็นเนื้อหาการ์ดของใคร
+        {usage.days} วันล่าสุด, {number(usage.people)} คน, นับเป็นจำนวนเท่านั้น ไม่เห็นเนื้อหาการ์ดของใคร
       </p>
       <ul className="usage-feature-list">
         {usage.kinds
@@ -1390,9 +1389,9 @@ function AssistantUsageStats({ host }: { host: Host }) {
               <span className="usage-feature-name">{ASSISTANT_KIND_NAMES[k.kind] ?? k.kind}</span>
               <Bar used={k.acted} limit={k.shown} />
               <span className="usage-feature-figures">
-                เห็น {number(k.shown)} · กดใช้ {pct(k.acted, k.shown)}% · ซ่อน {pct(k.dismissed, k.shown)}% ·
+                เห็น {number(k.shown)}, กดใช้ {pct(k.acted, k.shown)}%, ซ่อน {pct(k.dismissed, k.shown)}%,
                 เลื่อน {number(k.snoozed)}
-                {k.muted ? ` · งดเตือน ${number(k.muted)}` : ''}
+                {k.muted ? `, งดเตือน ${number(k.muted)}` : ''}
               </span>
             </li>
           ))}
@@ -1425,7 +1424,7 @@ function OrgCalendarEditor({ host }: { host: Host }) {
     <>
       <h3>ปฏิทิน STeP สำหรับผู้ช่วย</h3>
       <p className="muted small">
-        วันหยุด วันปิดระบบ MIS กำหนดส่งเบิก ฯลฯ ผู้ช่วยขึ้นการ์ดให้ทุกคนล่วงหน้า 3 วัน · บรรทัดละวัน: วันที่ |
+        วันหยุด วันปิดระบบ MIS กำหนดส่งเบิก ฯลฯ ผู้ช่วยขึ้นการ์ดให้ทุกคนล่วงหน้า 3 วัน, บรรทัดละวัน: วันที่ |
         หยุด/กำหนดส่ง/กิจกรรม | ชื่อ | หมายเหตุ
       </p>
       <textarea
@@ -1674,7 +1673,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
           </p>
         )}
         {!data ? (
-          <p className="muted">กำลังโหลด…</p>
+          <Skeleton />
         ) : (
           <>
             {data.org ? (
@@ -1686,18 +1685,16 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                     {thbFormat(data.org.spentThb)}
                   </strong>
                   <small>
-                    จากงบ {dollars.format(data.org.capUsd)} · {number(data.org.requests)} คำขอ AI
+                    จากงบ {dollars.format(data.org.capUsd)}, {number(data.org.requests)} คำขอ AI
                     {data.testing && (
                       <>
-                        {' '}
-                        · งบทดสอบแยก {dollars.format(data.testing.spentUsd)} จาก{' '}
+                        , งบทดสอบแยก {dollars.format(data.testing.spentUsd)} จาก{' '}
                         {dollars.format(data.testing.capUsd)}
                       </>
                     )}
                     {data.eval && data.eval.requests > 0 && (
                       <>
-                        {' '}
-                        · ใช้งานจริง {number(Math.max(0, data.org.requests - data.eval.requests))} / ทดสอบ{' '}
+                        , ใช้งานจริง {number(Math.max(0, data.org.requests - data.eval.requests))} / ทดสอบ{' '}
                         {number(data.eval.requests)} ({dollars.format(data.eval.spentUsd)})
                       </>
                     )}
@@ -1715,7 +1712,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                       {dollars.format(Math.abs(data.org.cache.savedUsd))}
                       {data.org.cache.savedThb !== undefined && thbFormat(Math.abs(data.org.cache.savedThb))}
                       {data.org.cache.cacheWriteTokens > 0 && (
-                        <> · เขียนลง cache {number(data.org.cache.cacheWriteTokens)} token</>
+                        <>, เขียนลง cache {number(data.org.cache.cacheWriteTokens)} token</>
                       )}
                     </small>
                   </div>
@@ -1724,16 +1721,15 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                   <div className="metric">
                     <span>ใช้จากที่ไหน</span>
                     <strong>
-                      Desktop {number(data.sources.desktop.requests)} · เว็บ{' '}
+                      Desktop {number(data.sources.desktop.requests)}, เว็บ{' '}
                       {number(data.sources.web.requests)}
                     </strong>
                     <small>
-                      {dollars.format(data.sources.desktop.spentUsd)} ·{' '}
+                      {dollars.format(data.sources.desktop.spentUsd)},{' '}
                       {dollars.format(data.sources.web.spentUsd)}
                       {data.sources.unknown && data.sources.unknown.requests > 0 && (
                         <>
-                          {' '}
-                          · ก่อนแยกประเภท {number(data.sources.unknown.requests)} (
+                          , ก่อนแยกประเภท {number(data.sources.unknown.requests)} (
                           {dollars.format(data.sources.unknown.spentUsd)})
                         </>
                       )}
@@ -1825,7 +1821,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
             )}
             {month !== bangkokMonthNow() && (
               <p className="muted small">
-                คอลัมน์ “คำขอ AI ย่อย/เดือน” และ “ค่าใช้จ่าย” แสดงของเดือน {month} · ส่วน “วันนี้ / โควตา” และ
+                คอลัมน์ “คำขอ AI ย่อย/เดือน” และ “ค่าใช้จ่าย” แสดงของเดือน {month}, ส่วน “วันนี้ / โควตา” และ
                 “30 วัน (งาน)” เป็นยอด ณ ปัจจุบัน
               </p>
             )}
@@ -1935,7 +1931,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                             ) : (
                               (ai?.department ?? data.chosenTeams?.[email]?.name ?? '-')
                             )}
-                            {ai?.topFeature && <small className="muted"> · {ai.topFeature}</small>}
+                            {ai?.topFeature && <small className="muted">, {ai.topFeature}</small>}
                           </td>
                           <td>
                             {number(acct?.runsToday ?? 0)} / {number(dailyLimit)}
@@ -2168,12 +2164,12 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
                 <option value="">ค่าเริ่มต้น ({routing.defaults.chatModel})</option>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
                 {catalog.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
               </select>
@@ -2184,12 +2180,12 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
                 <option value="">ค่าเริ่มต้น ({routing.defaults.documentModel})</option>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
                 {catalog.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
               </select>
@@ -2200,12 +2196,12 @@ function AdminRoutingAndPolicy({ host, onError }: { host: Host; onError: (e: unk
                 <option value="">ค่าเริ่มต้น ({routing.defaults.visionModel ?? 'ตามไฟล์ตั้งค่า'})</option>
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
                 {catalog.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.label} · {m.upstream}
+                    {m.label} ({m.upstream})
                   </option>
                 ))}
               </select>
@@ -2447,11 +2443,11 @@ export function CloudAdmin({
           <div className="section-heading">
             <h3>วันนี้</h3>
             <button className="quiet" disabled={checking} onClick={() => void load()}>
-              {checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+              <Swap busy={checking} label="ตรวจอีกครั้ง" busyLabel="กำลังตรวจ…" />
             </button>
           </div>
           {!health ? (
-            <p className="muted">กำลังโหลด…</p>
+            <Skeleton />
           ) : (
             <>
               <div className="usage-grid">
@@ -2477,7 +2473,7 @@ export function CloudAdmin({
                     เข้าเปิดระบบวันนี้ {number(health.people?.activeToday ?? 0)}
                     {health.people?.invited != null && <> / {number(health.people.invited)}</>} คน
                     {health.people?.aiActiveToday !== undefined && (
-                      <> · สั่งงาน AI จริง {number(health.people.aiActiveToday)} คน</>
+                      <>, สั่งงาน AI จริง {number(health.people.aiActiveToday)} คน</>
                     )}
                   </small>
                 </div>
@@ -2485,8 +2481,8 @@ export function CloudAdmin({
                   <span>ใช้ AI วันนี้</span>
                   <strong>{number(today?.started ?? 0)} ครั้ง</strong>
                   <small>
-                    สำเร็จ {number(today?.done ?? 0)} · ไม่สำเร็จ {number(today?.failed ?? 0)}
-                    {health.runs.active > 0 && <> · กำลังทำ {number(health.runs.active)}</>}
+                    สำเร็จ {number(today?.done ?? 0)}, ไม่สำเร็จ {number(today?.failed ?? 0)}
+                    {health.runs.active > 0 && <>, กำลังทำ {number(health.runs.active)}</>}
                     {health.runs.featuresToday &&
                       (() => {
                         const f = health.runs.featuresToday;
@@ -2496,7 +2492,7 @@ export function CloudAdmin({
                           f.note > 0 ? `โน้ต ${number(f.note)}` : '',
                           f.meeting > 0 ? `ถอดเสียง ${number(f.meeting)}` : '',
                         ].filter(Boolean);
-                        return parts.length > 0 ? <> · {parts.join(' · ')}</> : null;
+                        return parts.length > 0 ? <>, {parts.join(', ')}</> : null;
                       })()}
                   </small>
                 </div>
@@ -2524,7 +2520,7 @@ export function CloudAdmin({
                         check={health.system.browser}
                         detail={
                           health.system.browser.engine
-                            ? `${health.system.browser.engine} · เปิดอยู่ ${number(health.system.browser.active ?? 0)} หน้า`
+                            ? `${health.system.browser.engine}, เปิดอยู่ ${number(health.system.browser.active ?? 0)} หน้า`
                             : undefined
                         }
                       />
@@ -2537,8 +2533,8 @@ export function CloudAdmin({
                           <p>
                             {health.system.knowledge.source === 'web-managed'
                               ? 'แก้ไขจากเว็บ'
-                              : health.system.knowledge.source}{' '}
-                            · รุ่น {health.system.knowledge.version}
+                              : health.system.knowledge.source}
+                            , รุ่น {health.system.knowledge.version}
                           </p>
                         </div>
                         <span className="muted">{number(health.system.knowledge.documentCount)} ฉบับ</span>

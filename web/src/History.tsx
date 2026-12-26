@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Search, MessageSquare } from './icons.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
-import { Busy, Empty, Visibility } from './components.tsx';
+import { Empty, Visibility, Swap } from './components.tsx';
 export function History({
   host,
   data,
@@ -66,10 +66,9 @@ export function History({
           />
         </label>
         <button className="primary" disabled={busy || !query.trim()}>
-          {busy ? <Busy label="กำลังค้น" /> : 'ค้นหา'}
+          <Swap busy={busy} label="ค้นหา" busyLabel="กำลังค้น" />
         </button>
       </form>
-      <p className="small muted">แสดงไม่เกิน 50 ผลต่อการค้น · งานล่าสุดแสดงจาก 200 รายการล่าสุด</p>
       <div className="history-results">
         {rows.map((s) => (
           <button key={s.id} onClick={() => onOpen(s)}>
@@ -78,7 +77,6 @@ export function History({
               <strong>{s.title}</strong>
               <Visibility shared={s.visibility === 'workspace'} />
             </div>
-            <span>เปิดงาน</span>
           </button>
         ))}
       </div>

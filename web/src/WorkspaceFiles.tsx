@@ -66,7 +66,7 @@ export function WorkspaceFiles({
       ) : files.length ? (
         <ul className="artifact-file-list">
           {files.map((file) => (
-            <li key={file.id}>
+            <li key={file.id} className="row-hit-host">
               <div>
                 <strong>
                   {file.mime.startsWith('image/') || isImageFileName(file.name) ? (
@@ -80,7 +80,7 @@ export function WorkspaceFiles({
               </div>
               <div className="artifact-file-actions">
                 <button
-                  className="icon-button"
+                  className="icon-button row-hit"
                   type="button"
                   aria-label={'ดูไฟล์ ' + file.name}
                   title="ดูไฟล์"
@@ -116,7 +116,7 @@ export function WorkspaceFiles({
           ))}
         </ul>
       ) : (
-        <p className="small muted">ยังไม่มีเอกสารใน Workspace นี้</p>
+        <p className="muted">ยังไม่มีเอกสารใน Workspace นี้</p>
       )}
       {deleting && (
         <DeleteDocumentDialog

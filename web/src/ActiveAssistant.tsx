@@ -19,6 +19,7 @@ import './assistant-mascot.css';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot';
 export type { MascotActivity } from './pure-mascot';
 import './morning-brief.css';
+import { Meta, splitDots } from './components.tsx';
 
 const day = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'medium' });
 const moment = new Intl.DateTimeFormat('th-TH', {
@@ -79,9 +80,9 @@ const label = (item: ActiveAssistantState['suggestions'][number]) => KIND_LABELS
 
 function eventText(event: ActiveAssistantState['suggestions'][number]['events'][number]) {
   const when = event.allDay
-    ? `${day.format(new Date(event.start))} · ${'ทั้งวัน'}`
+    ? `${day.format(new Date(event.start))} ${'ทั้งวัน'}`
     : moment.formatRange(new Date(event.start), new Date(event.end));
-  return `${event.title || 'นัดไม่มีชื่อ'} · ${when}`;
+  return `${event.title || 'นัดไม่มีชื่อ'} (${when})`;
 }
 
 function fallbackDraftText(item: ActiveAssistantState['suggestions'][number]) {
@@ -483,7 +484,7 @@ export function ActiveAssistantCard({
       );
     } else if (parsed.type === 'mute') {
       await update('assistant.mute', { type: 'sender', value: parsed.value, label: parsed.value });
-      setCommandNote(`งดเตือน ${parsed.value} แล้ว · ยกเลิกได้ในงานอัตโนมัติ`);
+      setCommandNote(`งดเตือน ${parsed.value} แล้ว ยกเลิกได้ในงานอัตโนมัติ`);
     } else {
       await update('assistant.addFollowUp', {
         title: parsed.title,
@@ -508,7 +509,7 @@ export function ActiveAssistantCard({
         type="text"
         aria-label="บอกผู้ช่วย"
         placeholder="บอกผู้ช่วย เช่น เลื่อนทั้งหมดไปพรุ่งนี้"
-        title="เช่น เลื่อนทั้งหมดไปพรุ่งนี้ · งดเตือน news@… · ติดตาม ร่าง TOR จาก ผอ. 2 วัน"
+        title="เช่น เลื่อนทั้งหมดไปพรุ่งนี้, งดเตือน news@…, ติดตาม ร่าง TOR จาก ผอ. 2 วัน"
         value={command}
         maxLength={300}
         disabled={busy}
@@ -605,7 +606,7 @@ export function ActiveAssistantCard({
               type="button"
               className="quiet inbox-icon"
               disabled={busy}
-              title={checkedAt ? 'ตรวจล่าสุด ' + checkedAt + ' · ตรวจตอนนี้เลย' : 'ตรวจตอนนี้เลย'}
+              title={checkedAt ? 'ตรวจล่าสุด ' + checkedAt + ' กดเพื่อตรวจตอนนี้' : 'ตรวจตอนนี้เลย'}
               aria-label={busy ? 'กำลังตรวจ…' : 'ตรวจตอนนี้เลย'}
               onClick={() => void update('assistant.run')}
             >
@@ -692,10 +693,13 @@ export function ActiveAssistantCard({
                         <li key={fu.id} className="assistant-followup-row">
                           <div className="assistant-followup-copy">
                             <strong>{fu.title}</strong>
-                            <small className="muted">
-                              {fu.waitingOn ? `รอจาก ${fu.waitingOn} · ` : ''}
-                              เตือน {moment.format(new Date(fu.dueAt))}
-                            </small>
+                            <Meta
+                              className="muted small"
+                              items={[
+                                fu.waitingOn && `รอจาก ${fu.waitingOn}`,
+                                `เตือน ${moment.format(new Date(fu.dueAt))}`,
+                              ]}
+                            />
                           </div>
                           <button
                             type="button"
@@ -770,7 +774,7 @@ export function ActiveAssistantCard({
               </div>
               {brief && (
                 <p className="muted small">
-                  {brief.dateLabel} · {brief.headline}
+                  <Meta items={[brief.dateLabel, ...splitDots(brief.headline)]} />
                 </p>
               )}
               <div className="assistant-quiet-hours" role="group" aria-label="ช่วงเวลางดรบกวน">
@@ -851,7 +855,7 @@ export function ActiveAssistantCard({
                   const copy = AUTOMATION_COPY[auto.id];
                   const daily =
                     auto.id === 'morning-brief' && state.connectedSources?.length
-                      ? state.connectedSources.map((src) => SOURCE_LABELS[src]).join(' · ')
+                      ? state.connectedSources.map((src) => SOURCE_LABELS[src]).join(', ')
                       : '';
                   const available = auto.available || Boolean(daily);
                   return (

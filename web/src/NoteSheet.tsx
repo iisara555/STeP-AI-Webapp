@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Busy } from './components.tsx';
+import { Skeleton } from './components.tsx';
 import type { Host } from './host.ts';
 import type { RecorderStatus } from './NoteRecorder.tsx';
 import { formatClock } from './voice-draft-store.ts';
@@ -50,7 +50,7 @@ export function NoteSheet({
   }, [onView, recorder.active, view]);
   return (
     <>
-      <Suspense fallback={<Busy />}>
+      <Suspense fallback={<Skeleton />}>
         <MobileNotes
           host={host}
           owner={owner}
@@ -69,7 +69,7 @@ export function NoteSheet({
         >
           <span className={recorder.paused ? 'note-mini-dot paused' : 'note-mini-dot'} aria-hidden="true" />
           <span className="note-mini-label">
-            {recorder.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} · {formatClock(recorder.seconds)}
+            {recorder.paused ? 'พักการบันทึกเสียง' : 'กำลังบันทึกเสียง'} {formatClock(recorder.seconds)}
           </span>
           <button type="button" className="note-mini-open" onClick={() => onView('open')}>
             เปิดกลับ

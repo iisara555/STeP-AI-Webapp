@@ -60,8 +60,8 @@ const scheduleText = (cron: string) => {
 const when = (at: number | string) =>
   new Date(at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
 const runSummary = (run: ScheduledRun) =>
-  `${when(run.at)} · ${STATUS[run.status]}` +
-  (run.status === 'error' && run.code ? ` · ${errorView(run.code).title}` : '');
+  `${when(run.at)} ${STATUS[run.status]}` +
+  (run.status === 'error' && run.code ? ` (${errorView(run.code).title})` : '');
 
 /**
  * "งานตั้งเวลา" (Desktop's schedules-app.tsx): tasks the assistant does on a schedule. On Cloud Workspace the Gateway
@@ -464,7 +464,7 @@ function ScheduleEditor({
           <div>
             <dt>เขตเวลา</dt>
             <dd>
-              {zone === 'Asia/Bangkok' ? 'เวลาไทย' : zone} · {zoneOffset}
+              {zone === 'Asia/Bangkok' ? 'เวลาไทย' : zone} ({zoneOffset})
             </dd>
           </div>
           <div>

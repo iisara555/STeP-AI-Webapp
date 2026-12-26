@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { findGuide, guideIntent } from './employee-guide.ts';
 import { LiveMascotStage } from './pure-mascot.tsx';
+import { ChevronLeft, ChevronRight } from './icons.tsx';
 
 import './staff-assistant.css';
 
@@ -58,7 +59,6 @@ function Guide({ initial, close, point }: { initial: string; close: () => void; 
         <div className="staff-lead">
           <LiveMascotStage width={66} height={48} activity={topic ? 'success' : 'greeting'} />
           <div>
-            <small>คู่มือพนักงาน · เว็บ</small>
             <strong>{'ผมช่วยบอกทีละขั้นได้ครับ'}</strong>
           </div>
         </div>
@@ -84,7 +84,8 @@ function Guide({ initial, close, point }: { initial: string; close: () => void; 
               setSelected('');
             }}
           >
-            ← {'ทุกหัวข้อ'}
+            <ChevronLeft size={16} aria-hidden="true" />
+            {'ทุกหัวข้อ'}
           </button>
         )}
         {note && <p role="status">{note}</p>}
@@ -110,7 +111,7 @@ function Guide({ initial, close, point }: { initial: string; close: () => void; 
             {matches.map((row) => (
               <button key={row.id} type="button" className="quiet" onClick={() => setSelected(row.id)}>
                 {row.title}
-                <span aria-hidden="true">›</span>
+                <ChevronRight size={16} aria-hidden="true" />
               </button>
             ))}
           </div>
@@ -186,7 +187,7 @@ function WordWalkthrough({ close }: { close: () => void }) {
       <span role="status">
         {missing
           ? 'ยังไม่พบปุ่มที่ใช้ได้ เปิดงานที่มีฉบับร่างและตรวจว่ามีข้อความในร่างก่อน'
-          : step + 1 + '/3 · ' + steps[step]}
+          : `ขั้นที่ ${step + 1}/3 ${steps[step]}`}
       </span>
       {step === 1 && !missing && (
         <button type="button" className="quiet" onClick={() => setStep(2)}>

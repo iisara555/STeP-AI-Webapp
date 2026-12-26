@@ -425,7 +425,7 @@ export function DraftExport({
       </footer>
       {!!missing.length && !writing && (
         <p className="export-draft-note small muted" role="note">
-          ตรวจสอบก่อนเสนอ ยังไม่พบ {missing.join(' · ')}
+          ตรวจสอบก่อนเสนอ ยังไม่พบ {missing.join(', ')}
         </p>
       )}
       {pendingCount > 0 && !writing && !info && (
@@ -437,7 +437,7 @@ export function DraftExport({
         <div className="document-export-info" role="status">
           {info.draftPending ? (
             <p className="export-check">
-              ไฟล์ติดป้าย “ร่าง” · รายการ {info.draftPending} จุดที่ต้องยืนยันอยู่หน้าสุดท้าย
+              ไฟล์ติดป้าย “ร่าง” รายการ {info.draftPending} จุดที่ต้องยืนยันอยู่หน้าสุดท้าย
             </p>
           ) : null}
           <p>ไฟล์ใช้ฟอนต์ {info.font}</p>

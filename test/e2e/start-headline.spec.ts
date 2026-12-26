@@ -157,7 +157,7 @@ test('after the OK the headline changes with each visit, and Settings can turn i
   const ask = page.locator('.start-headline-ask');
   await expect(ask).toContainText(ASK);
   await shot(page, `${isMobile ? 'mobile' : 'desktop'}-1-ask`);
-  await ask.getByRole('button', { name: 'ตกลง' }).click();
+  await ask.getByRole('button', { name: 'ให้อ่านได้' }).click();
   await expect(ask).toHaveCount(0);
   // The headline on screen does not change; a written one shows from a later visit.
   await expect(headline(page)).toHaveText(MORNING);

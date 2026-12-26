@@ -90,7 +90,7 @@ test('the assistant’s web page shows in the chat and the employee can take ove
 
   const panel = page.getByRole('region', { name: 'หน้าเว็บที่ผู้ช่วยเปิด' });
   await expect(panel).toBeVisible({ timeout: 15000 });
-  await expect(panel.getByRole('button', { name: /ร้านกาแฟ · shop\.example/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /ร้านกาแฟ shop\.example/ })).toBeVisible();
   const shot = panel.getByRole('img', { name: 'หน้าเว็บ shop.example' });
   await expect(shot).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('panel.png') });

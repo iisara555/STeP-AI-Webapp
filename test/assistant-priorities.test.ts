@@ -161,11 +161,11 @@ test('invitation summaries keep Bangkok time and fall back for ambiguous dates o
   const subject = 'Invitation: (Team) Project day @ Thu Dec 24, 2026 9am - 4pm (GMT+7) (Example)';
   assert.deepEqual(invitationSummary(subject), {
     title: '(Team) Project day',
-    when: '24 ธ.ค. 2569 · 09:00–16:00',
+    when: '24 ธ.ค. 2569 09:00–16:00',
   });
   assert.equal(
     invitationSummary(subject.replace('9am - 4pm', '12am - 12:30pm'))?.when,
-    '24 ธ.ค. 2569 · 00:00–12:30',
+    '24 ธ.ค. 2569 00:00–12:30',
   );
   for (const uncertain of [
     'No schedule',

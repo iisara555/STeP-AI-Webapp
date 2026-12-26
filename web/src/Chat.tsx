@@ -85,7 +85,17 @@ import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
 import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
+import {
+  Busy,
+  FreeTierNote,
+  MEMORY_KINDS,
+  Modal,
+  Segmented,
+  Visibility,
+  Meta,
+  Swap,
+  Skeleton,
+} from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
@@ -1765,7 +1775,7 @@ export function Chat({
   // As on Desktop: the name the employee chose, then their team.
   const greeting =
     (called ? 'สวัสดีครับ คุณ' + called : 'สวัสดีครับ') +
-    (memberProfile?.team ? ' · ' + teamLabel(memberProfile.team) : '');
+    (memberProfile?.team ? ' ทีม ' + teamLabel(memberProfile.team) : '');
   const assistantLabel = memberProfile?.assistant_name?.trim();
   const personaCue = [
     assistantLabel ? 'ผู้ช่วย ' + assistantLabel : '',
@@ -1775,9 +1785,7 @@ export function Chat({
         ? memberProfile.custom_language_style
         : '',
     memberProfile?.chat_language === 'en' ? 'English' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  ].filter(Boolean);
   const starters = startersFor(starterTeam);
   // Every source the answers in this task cited, once each, so the draft keeps its provenance in view.
   const draftSources = [
@@ -2125,10 +2133,13 @@ export function Chat({
               )}
               {session && (
                 // As on Desktop: one plain line under the title, the same words as the task list.
-                <small>
-                  {session.visibility === 'workspace' ? 'แชร์ใน workspace' : 'ส่วนตัว'}
-                  {session.draft.trim() ? ' · มีร่าง' : ''}
-                </small>
+                <Meta
+                  className="small"
+                  items={[
+                    session.visibility === 'workspace' && 'แชร์ใน workspace',
+                    session.draft.trim() && 'มีร่าง',
+                  ]}
+                />
               )}
             </div>
             {/* Help sits here on every page, home included. Phones keep it on the mascot (the ผู้ช่วย tab, or the
@@ -2280,7 +2291,7 @@ export function Chat({
               <HomeIntro compact={compact} assistant={homeAssistant}>
                 <div className="welcome">
                   <p className="welcome-greeting">{greeting}</p>
-                  {personaCue && <p className="small muted">{personaCue}</p>}
+                  {personaCue.length > 0 && <Meta className="small muted persona-cue" items={personaCue} />}
                   <StartHeadline
                     host={host}
                     enabled={cloud && !host.demo}
@@ -2522,8 +2533,8 @@ export function Chat({
                   <LoaderCircle size={15} className="spin" />
                   <span className="recorder-status-text">
                     {transcribing.ahead
-                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) · ${transcribing.name}`
-                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} · ${transcribing.name}`}
+                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) ${transcribing.name}`
+                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} ${transcribing.name}`}
                   </span>
                   <div className="recorder-actions">
                     <button type="button" className="quiet" onClick={() => transcribeStop.current?.abort()}>
@@ -2579,7 +2590,7 @@ export function Chat({
                               : 'เข้าคิวรอส่งหลังงานนี้จบ'
                             : compact
                               ? 'รอส่งอีกครั้ง'
-                              : 'งานก่อนหน้าไม่สำเร็จ · คำสั่งยังรอส่ง'}
+                              : 'งานก่อนหน้าไม่สำเร็จ คำสั่งยังรอส่ง'}
                       </strong>
                       <span className="queued-prompt-text">
                         {interruptPending?.sessionId === session.id
@@ -2854,7 +2865,7 @@ export function Chat({
                     ) : (
                       <button
                         className="send"
-                        title="ส่งคำขอ (Enter) · ขึ้นบรรทัดใหม่ (Shift+Enter)"
+                        title="ส่งคำขอ (Enter), ขึ้นบรรทัดใหม่ (Shift+Enter)"
                         disabled={(!text.trim() && !hasAttachedImage) || busy || attaching || recordingBusy}
                       >
                         {busy ? <Busy label="" /> : <ArrowUp size={18} aria-hidden="true" />}
@@ -2867,7 +2878,7 @@ export function Chat({
             </form>
             {!cloud && !session && workspace && (
               <p className="composer-note">
-                ข้อความจากหน้านี้เริ่มงานส่วนตัว · กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
+                ข้อความจากหน้านี้เริ่มงานส่วนตัว กด “เริ่มงานใหม่” เพื่อแชร์ใน {workspace.name}
               </p>
             )}
 
@@ -3023,10 +3034,10 @@ export function Chat({
                   {draftState?.saving
                     ? 'กำลังบันทึกร่าง'
                     : unsavedDraft
-                      ? 'ร่าง · ยังไม่บันทึก'
+                      ? 'ร่างยังไม่บันทึก'
                       : !draft.trim()
-                        ? 'ยังไม่มีร่าง · ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
-                        : `เวอร์ชัน ${session.version - 1} · บันทึกแล้ว`}
+                        ? 'ยังไม่มีร่าง ใช้คำตอบเป็นร่าง หรือพิมพ์เองได้'
+                        : `บันทึกเวอร์ชัน ${session.version - 1} แล้ว`}
                 </small>
                 {richDraft && (
                   <button
@@ -3041,7 +3052,7 @@ export function Chat({
                 )}
               </div>
               {draftHistory && (
-                <Suspense fallback={<Busy label="กำลังเปิดประวัติเวอร์ชัน" />}>
+                <Suspense fallback={<Skeleton label="กำลังเปิดประวัติเวอร์ชัน" />}>
                   <DraftHistory
                     key={session.id}
                     session={session}
@@ -3097,7 +3108,7 @@ export function Chat({
                 {richDraft && !importing && (
                   <div className="rich-draft" hidden={draftView !== 'edit'}>
                     {draftView === 'edit' || draftState?.document ? (
-                      <Suspense fallback={<Busy label="กำลังเปิดตัวแก้ไขร่าง" />}>
+                      <Suspense fallback={<Skeleton label="กำลังเปิดตัวแก้ไขร่าง" lines={6} />}>
                         <DraftEditor
                           key={session.id}
                           value={{ ...draftState!, text: formatted }}
@@ -3114,7 +3125,7 @@ export function Chat({
                   </div>
                 )}
                 {draftView === 'page' && draft.trim() && !importing ? (
-                  <Suspense fallback={<Busy label="กำลังจัดหน้า" />}>
+                  <Suspense fallback={<Skeleton label="กำลังจัดหน้า" lines={6} />}>
                     <DraftPage
                       draft={formatted}
                       richDocument={printDraft}
@@ -3257,7 +3268,9 @@ export function Chat({
                 </span>
               </label>
             ))}
-            {!visibleDocs.length && <p>ยังไม่มีเอกสารที่พร้อมใช้ เพิ่มเอกสารจากเมนู “เอกสาร” ได้ครับ</p>}
+            {!visibleDocs.length && (
+              <p className="muted">ยังไม่มีเอกสารที่พร้อมใช้ เพิ่มได้จากเมนู “เอกสาร”</p>
+            )}
           </div>
           <footer>
             <button className="primary" onClick={() => setShowFiles(false)}>
@@ -3273,10 +3286,10 @@ export function Chat({
             <li>ข้อความที่พิมพ์และบทสนทนาที่เกี่ยวข้อง</li>
             {plan.profile && <li>ชื่อเรียก ทีม และสไตล์การตอบที่คุณตั้งไว้</li>}
             {plan.documents.map((d) => (
-              <li key={d.id}>เอกสาร · {d.name}</li>
+              <li key={d.id}>เอกสาร: {d.name}</li>
             ))}
             {plan.memories.map((m) => (
-              <li key={m.id}>ความจำ · {m.title}</li>
+              <li key={m.id}>ความจำ: {m.title}</li>
             ))}
           </ul>
           {plan.google && (
@@ -3300,7 +3313,7 @@ export function Chat({
               disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
               onClick={() => void submit(request(), { providerConsent: plan.providerConsent })}
             >
-              {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}
+              <Swap busy={busy} label="เริ่มงาน" busyLabel="กำลังเริ่มงาน" />
             </button>
           </footer>
         </Modal>

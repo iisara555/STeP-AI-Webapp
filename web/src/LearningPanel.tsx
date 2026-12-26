@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Edit3, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, X } from './icons.tsx';
 import type { Host } from './host.ts';
-import { Busy, Empty, Modal } from './components.tsx';
+import { Empty, Modal, Meta, Skeleton } from './components.tsx';
 
 export type LearningKind = 'preference' | 'style' | 'procedure' | 'routing_hint';
 export type LearningStatus = 'pending' | 'active' | 'rejected' | 'archived';
@@ -87,7 +87,7 @@ export function LearningPanel({
   const pending = items.filter((i) => i.status === 'pending');
   const active = items.filter((i) => i.status === 'active');
 
-  if (loading) return <Busy label="กำลังโหลดการเรียนรู้ของผู้ช่วย" />;
+  if (loading) return <Skeleton label="กำลังโหลดการเรียนรู้ของผู้ช่วย" lines={4} />;
 
   return (
     <div className="learning-panel">
@@ -118,14 +118,13 @@ export function LearningPanel({
           <div className="card-grid">
             {pending.map((item) => (
               <article key={item.id} className="memory-card learning-card learning-pending">
-                <div className="card-top">
-                  <span className="badge">{KIND_LABELS[item.kind]}</span>
-                  <span className="badge">รออนุมัติ</span>
-                </div>
                 <h2>{item.title}</h2>
                 <p>{item.rule}</p>
                 <footer>
-                  <span>เสนออัตโนมัติจากแชต</span>
+                  <span className="meta">
+                    <span>{KIND_LABELS[item.kind]}</span>
+                    <span>เสนออัตโนมัติจากแชต</span>
+                  </span>
                   <div className="inline-actions">
                     <button
                       type="button"
@@ -158,14 +157,14 @@ export function LearningPanel({
           <div className="card-grid">
             {active.map((item) => (
               <article key={item.id} className="memory-card learning-card">
-                <div className="card-top">
-                  <span className="badge">{KIND_LABELS[item.kind]}</span>
-                  <span className="small muted">ใช้แล้ว {item.usageCount} ครั้ง</span>
-                </div>
                 <h2>{item.title}</h2>
                 <p>{item.rule}</p>
                 <footer>
-                  <span>{item.source === 'auto' ? 'อนุมัติจากข้อเสนอ' : 'สร้างเอง'}</span>
+                  <span className="meta">
+                    <span>{KIND_LABELS[item.kind]}</span>
+                    <span>{item.source === 'auto' ? 'อนุมัติจากข้อเสนอ' : 'สร้างเอง'}</span>
+                    <span>ใช้แล้ว {item.usageCount} ครั้ง</span>
+                  </span>
                   <div className="inline-actions">
                     {item.revisions.length > 0 && (
                       <button
@@ -314,17 +313,14 @@ export function LearningPanel({
       )}
 
       {historyFor && (
-        <Modal title={`ประวัติเวอร์ชัน · ${historyFor.title}`} onClose={() => setHistoryFor(null)}>
+        <Modal title={`ประวัติเวอร์ชัน ${historyFor.title}`} onClose={() => setHistoryFor(null)}>
           <div className="learning-revisions">
             {historyFor.revisions.map((rev, idx) => (
               <div key={`${rev.at}-${idx}`} className="learning-revision-row">
                 <div>
                   <strong>{rev.title}</strong>
                   <p className="small muted">{rev.rule}</p>
-                  <small className="muted">
-                    {rev.note ? `${rev.note} · ` : ''}
-                    {rev.at}
-                  </small>
+                  <Meta className="small muted" items={[rev.note, rev.at]} />
                 </div>
                 <button
                   type="button"

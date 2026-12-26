@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { safeStepImageName, resolveWorkspaceImagePath, isWorkspaceImageReference } from './chat-images.ts';
-import { Busy, Modal } from './components.tsx';
+import { Modal, Skeleton } from './components.tsx';
 import { Download } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 
@@ -101,7 +101,7 @@ export function WorkspaceImageCard({
           </button>
         ) : (
           <div className="workspace-image-loading">
-            <Busy label="กำลังโหลดภาพ" />
+            <Skeleton label="กำลังโหลดภาพ" fill />
           </div>
         )}
       </figure>

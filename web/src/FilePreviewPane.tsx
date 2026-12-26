@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Eye, FileText, ChevronLeft, ChevronRight, Search, X } from './icons.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { isImageFileName } from './chat-images.ts';
-import { Busy, Modal } from './components.tsx';
+import { Modal, Skeleton } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 
 type PreviewBlock =
@@ -103,7 +103,7 @@ function PdfCanvasPreview({
     };
   }, [doc, page, fail]);
 
-  if (loading) return <Busy label="กำลังเปิด PDF" />;
+  if (loading) return <Skeleton label="กำลังเปิด PDF" lines={6} />;
   if (!doc) return <p className="muted small">ไม่สามารถแสดง PDF นี้ได้</p>;
   return (
     <div className="pdf-preview-wrap">
@@ -259,7 +259,7 @@ export function FilePreviewPane({
       </header>
 
       {preview === 'loading' ? (
-        <Busy label="กำลังเตรียมตัวอย่างไฟล์" />
+        <Skeleton label="กำลังเตรียมตัวอย่างไฟล์" lines={6} />
       ) : !data ? (
         <p className="muted small" role="status">
           {preview === 'unsupported'

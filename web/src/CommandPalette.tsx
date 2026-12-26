@@ -284,7 +284,7 @@ export function CommandPalette({
         hint: hit.code || (hit.kind === 'team' ? 'ทีม' : 'บุคลากร'),
         snippet: [hit.subtitle, hit.description, hit.skills.length ? `Skill: ${hit.skills.join(', ')}` : '']
           .filter(Boolean)
-          .join(' · '),
+          .join(', '),
         run: () => {
           if (hit.docId && onOpenDocument && host && !host.demo) {
             void host
@@ -347,7 +347,7 @@ export function CommandPalette({
         category: 'skills',
         group: 'Skill แนะนำ',
         label: target.title,
-        hint: sHit.owner ? `${sHit.owner} · /${target.skill_key}` : '/' + target.skill_key,
+        hint: sHit.owner ? `${sHit.owner} /${target.skill_key}` : '/' + target.skill_key,
         snippet: sHit.description,
         run: () => onSkill(target),
       });

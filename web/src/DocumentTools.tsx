@@ -8,7 +8,7 @@ import {
   type PreparedWork,
 } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
-import { Busy, Modal } from './components.tsx';
+import { Modal, Swap } from './components.tsx';
 import { FileAudio, FileText, LoaderCircle, Mic, Paperclip, X } from './icons.tsx';
 import { skillTitle } from '../../packages/harness-core/src/skill-labels.ts';
 import type { ViewProps } from './App.tsx';
@@ -252,7 +252,7 @@ export function DocumentTools({
             <p>
               Skill หลัก: <strong title={tool.skill}>{skillTitle(tool.skill)}</strong>
               {tool.supportSkills.length > 0 && (
-                <> · ร่วมกับ {tool.supportSkills.map((k) => skillTitle(k)).join(', ')}</>
+                <> ร่วมกับ {tool.supportSkills.map((k) => skillTitle(k)).join(', ')}</>
               )}
             </p>
             <p className="small muted">
@@ -300,8 +300,16 @@ export function DocumentTools({
                   disabled={working || Boolean(form.source)}
                   onClick={() => filePicker.current?.click()}
                 >
-                  {attaching ? <LoaderCircle size={16} className="spin" /> : <Paperclip size={16} />}
-                  {attaching ? 'กำลังแนบไฟล์…' : 'แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน'}
+                  <Swap
+                    busy={attaching}
+                    label={
+                      <>
+                        <Paperclip size={16} />
+                        แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน
+                      </>
+                    }
+                    busyLabel="กำลังแนบไฟล์…"
+                  />
                 </button>
                 <input
                   ref={filePicker}
@@ -366,8 +374,8 @@ export function DocumentTools({
                   <LoaderCircle size={15} className="spin" />
                   <span className="recorder-status-text">
                     {transcribing.ahead
-                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) · ${transcribing.name}`
-                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} · ${transcribing.name}`}
+                      ? `รอคิวถอดเสียง (ก่อนหน้า ${transcribing.ahead}) ${transcribing.name}`
+                      : `กำลังถอดเสียง${transcribing.percent ? ` ${transcribing.percent}%` : '…'} ${transcribing.name}`}
                   </span>
                   <div className="recorder-actions">
                     <button type="button" className="quiet" onClick={() => transcribeStop.current?.abort()}>
@@ -426,8 +434,7 @@ export function DocumentTools({
                 </div>
               )}
               <p className="small muted">
-                แนบได้ 1 ไฟล์ หรือวางข้อมูลด้านล่าง · ไฟล์เก็บในเอกสารส่วนตัวของคุณ และส่งให้ AI
-                เมื่อกดส่งคำขอ
+                แนบได้ 1 ไฟล์ หรือวางข้อมูลด้านล่าง ไฟล์เก็บในเอกสารส่วนตัวของคุณ และส่งให้ AI เมื่อกดส่งคำขอ
               </p>
             </div>
           )}
@@ -481,7 +488,7 @@ export function DocumentTools({
             disabled={working || !hasInput}
             aria-describedby={blockedReason ? 'document-draft-reason' : undefined}
           >
-            {busy ? <Busy label="กำลังเตรียมร่าง" /> : 'เตรียมร่างในบทสนทนา'}
+            <Swap busy={busy} label="เตรียมร่างในบทสนทนา" busyLabel="กำลังเตรียมร่าง" />
           </button>
         </form>
       </div>

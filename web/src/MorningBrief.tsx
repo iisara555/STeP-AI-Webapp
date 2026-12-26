@@ -12,6 +12,7 @@ import {
 } from './icons.tsx';
 import type { Host } from './host.ts';
 import './morning-brief.css';
+import { Swap } from './components.tsx';
 
 // "สรุปเช้านี้", ported from Desktop v0.6.47 (desktop/src/morning-brief.tsx). The Gateway reads today's Calendar and
 // Google Tasks after the person's OK and works the summary out without an AI; "ถาม AI ต่อ" only fills the composer.
@@ -141,7 +142,7 @@ export function MorningBriefCard({
           )}
           <div className="morning-brief-actions">
             <button className="primary" disabled={busy} onClick={() => void run('brief.run', { remember })}>
-              {busy ? 'กำลังอ่าน…' : 'ดูสรุปวันนี้'}
+              <Swap busy={busy} label="ดูสรุปวันนี้" busyLabel="กำลังอ่าน…" />
             </button>
             <button disabled={busy} onClick={() => void run('brief.dismiss')}>
               ไม่ต้องแสดงวันนี้

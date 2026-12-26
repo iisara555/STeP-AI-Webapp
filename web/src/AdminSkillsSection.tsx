@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Pencil, Plus, RotateCcw, Search, Sparkles } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented } from './components.tsx';
+import { Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { extractText } from './extract.ts';
 
@@ -147,13 +147,13 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
           หรือรีสตาร์ตเซิร์ฟเวอร์ ทุกรุ่นถูกเก็บเป็นประวัติและย้อนกลับได้
         </p>
         {loading ? (
-          <Busy label="กำลังโหลดรายการ Skill" />
+          <Skeleton label="กำลังโหลดรายการ Skill" />
         ) : (
           <>
             <p className="small muted">
               {currentVersion
-                ? `รุ่นเผยแพร่จากเว็บปัจจุบัน: v${currentVersion} · ทั้งหมด ${skills.filter((s) => !s.withdrawn).length} Skill ที่เปิดใช้งาน`
-                : `ยังไม่มีการแก้ไขจากเว็บ · แสดง ${skills.length} Skill จากชุดระบบ`}
+                ? `รุ่นเผยแพร่จากเว็บ v${currentVersion} เปิดใช้งาน ${skills.filter((s) => !s.withdrawn).length} Skill`
+                : `ยังไม่มีการแก้ไขจากเว็บ แสดง ${skills.length} Skill จากชุดระบบ`}
             </p>
             {canManage && (
               <div className="inline-actions">
@@ -253,8 +253,13 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
                     รุ่น {v.version} {history.current === v.version ? '(ใช้งานอยู่)' : ''}
                   </strong>
                   <p className="small muted">
-                    {thaiDate(v.publishedAt)} · {v.by} · {v.note || 'เผยแพร่'} ({v.skillCount} Skill
-                    ที่แก้จากเว็บ)
+                    <Meta
+                      items={[
+                        thaiDate(v.publishedAt),
+                        v.by,
+                        `${v.note || 'เผยแพร่'} (${v.skillCount} Skill ที่แก้จากเว็บ)`,
+                      ]}
+                    />
                   </p>
                 </div>
                 {history.current !== v.version && (
@@ -453,7 +458,7 @@ function SkillEditorModal({
           ]}
         />
         <button className="quiet" disabled={Boolean(busy)} onClick={() => picker.current?.click()}>
-          {busy === 'import' ? 'กำลังอ่านไฟล์…' : 'นำเข้าจากไฟล์'}
+          <Swap busy={busy === 'import'} label="นำเข้าจากไฟล์" busyLabel="กำลังอ่านไฟล์…" />
         </button>
         <input
           ref={picker}
@@ -504,7 +509,7 @@ function SkillEditorModal({
           !source.withdrawn &&
           (withdrawing ? (
             <button className="danger" disabled={Boolean(busy)} onClick={() => void withdraw()}>
-              {busy === 'withdraw' ? 'กำลังเลิกใช้…' : 'ยืนยันเลิกใช้'}
+              <Swap busy={busy === 'withdraw'} label="ยืนยันเลิกใช้" busyLabel="กำลังเลิกใช้…" />
             </button>
           ) : (
             <button className="quiet" disabled={Boolean(busy)} onClick={() => setWithdrawing(true)}>
@@ -515,7 +520,7 @@ function SkillEditorModal({
           ยกเลิก
         </button>
         <button className="primary" disabled={!canSave || Boolean(busy)} onClick={() => void save()}>
-          {busy === 'save' ? 'กำลังเผยแพร่…' : 'เผยแพร่ทันที'}
+          <Swap busy={busy === 'save'} label="เผยแพร่ทันที" busyLabel="กำลังเผยแพร่…" />
         </button>
       </footer>
     </Modal>

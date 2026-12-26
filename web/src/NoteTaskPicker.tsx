@@ -43,7 +43,7 @@ export default function NoteTaskPicker({
             ' จาก ' +
             chosen.length +
             ' งาน' +
-            (count < chosen.length ? ' · ตรวจสถานะด้านล่างก่อนลองอีกครั้ง' : ''),
+            (count < chosen.length ? ' ตรวจสถานะด้านล่างก่อนลองอีกครั้ง' : ''),
         );
         choose([]);
       } catch (e) {

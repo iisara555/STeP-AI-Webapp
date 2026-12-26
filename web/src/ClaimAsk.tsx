@@ -5,7 +5,7 @@ import { appendStream, discardStream, turnBreak } from '../../harness/desktop/sr
 import { explainError } from '../../harness/desktop/src/messages.ts';
 import type { Session } from '../../harness/desktop/src/types.ts';
 import { ArrowUp, Square } from './icons.tsx';
-import { Busy, Modal } from './components.tsx';
+import { Busy, Modal, Skeleton } from './components.tsx';
 import { ChatMarkdown } from './chat-answer-render.tsx';
 import type { Host } from './host.ts';
 
@@ -103,7 +103,7 @@ export function ClaimAsk({
     <Modal title="ถามเรื่องนี้กับ AI" onClose={onClose} className="claim-chat">
       <div className="claim-chat-list" aria-live="polite">
         {!loaded ? (
-          <Busy label="กำลังเปิดแชต" />
+          <Skeleton label="กำลังเปิดแชต" />
         ) : (
           !messages.length &&
           !pending && (

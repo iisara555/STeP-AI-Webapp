@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
-import { ErrorNotice, Modal } from './components.tsx';
+import { ErrorNotice, Modal, Swap } from './components.tsx';
 
 export function DeleteDocumentDialog({
   file,
@@ -53,7 +53,7 @@ export function DeleteDocumentDialog({
           ยกเลิก
         </button>
         <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-          {busy ? 'กำลังลบ' : 'ลบเอกสาร'}
+          <Swap busy={busy} label="ลบเอกสาร" busyLabel="กำลังลบ" />
         </button>
       </footer>
     </Modal>

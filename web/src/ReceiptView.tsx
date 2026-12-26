@@ -18,7 +18,7 @@ import type { ViewProps } from './App.tsx';
 import { ReceiptCard } from './ReceiptCard.tsx';
 import { receiptFacts } from './receipt-checks.ts';
 import './receipt-card.css';
-import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
+import { Art, Busy, FreeTierNote, Modal, Swap, Skeleton } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
 import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
 import { ApiError, saveBlob } from './host.ts';
@@ -588,8 +588,16 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
     if (current?.phase === 'done' && result && !current.saved)
       return (
         <button className="primary" disabled={!document || current.confirmed} onClick={() => void save()}>
-          <Check size={16} />
-          {current.confirmed ? 'กำลังบันทึก' : 'เทียบต้นฉบับแล้ว บันทึก'}
+          <Swap
+            busy={Boolean(current.confirmed)}
+            label={
+              <>
+                <Check size={16} />
+                เทียบต้นฉบับแล้ว บันทึก
+              </>
+            }
+            busyLabel="กำลังบันทึก"
+          />
         </button>
       );
     const next =
@@ -695,7 +703,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   );
   const morePages = previewPages > 1 && (
     <p className="receipt-preview-pages small muted">
-      หน้า 1 จาก {previewPages} · หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
+      หน้า 1 จาก {previewPages} หน้าอื่นเปิดจากปุ่มดาวน์โหลดต้นฉบับ
     </p>
   );
 
@@ -732,7 +740,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       )}
       {cloud && packetOpened && (
         <div hidden={receiptMode !== 'packet'} className="receipt-app">
-          <Suspense fallback={<Busy label="กำลังเปิดเรื่องเบิก" />}>
+          <Suspense fallback={<Skeleton label="กำลังเปิดเรื่องเบิก" lines={4} />}>
             <ClaimCases
               active={receiptMode === 'packet'}
               host={host}
@@ -782,7 +790,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                 type="button"
                 className={'receipt-thumb ' + item.phase + (item.saved ? ' saved' : '')}
                 aria-pressed={item.key === currentKey}
-                aria-label={`ใบที่ ${i + 1} ${item.name} · ${phaseLabel(item)}`}
+                aria-label={`ใบที่ ${i + 1} ${item.name} ${phaseLabel(item)}`}
                 title={item.name}
                 onClick={() => select(item.key)}
               >
@@ -878,7 +886,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
                   {touch ? 'เลือกรูปหรือ PDF' : 'เลือกใบเสร็จ'}
                 </button>
               </div>
-              <p className="receipt-support">PDF, JPG, PNG, WebP · ไม่เกิน 10 MB</p>
+              <p className="receipt-support">PDF, JPG, PNG, WebP ไม่เกิน 10 MB</p>
             </div>
           )}
         </section>
@@ -1015,7 +1023,7 @@ function receiptReadingLabel(info: ReceiptReading) {
     seconds !== undefined && `ใช้เวลา ${seconds} วินาที`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 }
 
 function ConsentDialog({
