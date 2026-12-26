@@ -570,3 +570,67 @@ test('B3: workbook structure verification rejects missing, reordered or extra sh
     assert.throws(() => verifyWorkbookStructure(spec, readback), /ARTIFACT_VERIFICATION_FAILED/);
   }
 });
+
+test('tool steps: each call tells its start and end with a short, privacy-checked target', async () => {
+  const { withToolSteps, toolStepTarget, toolActivityLabel } = await import('../src/workspace-tools.ts');
+  assert.equal(
+    toolStepTarget({ tool: 'web_search', input: 'อัตราเบี้ยเลี้ยง 2569' }),
+    'อัตราเบี้ยเลี้ยง 2569',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'web_fetch', input: 'https://www.example.ac.th/travel/?token=abc' }),
+    'example.ac.th/travel',
+  );
+  assert.equal(toolStepTarget({ tool: 'skill', input: 'skills/claims-helper/SKILL.md' }), 'claims-helper');
+  assert.equal(toolStepTarget({ tool: 'sheet_read', input: 'files/ค่าเดินทาง.xlsx' }), 'ค่าเดินทาง.xlsx');
+  // Code and content are never shown.
+  assert.equal(toolStepTarget({ tool: 'sandbox', input: 'print(1)' }), '');
+  assert.equal(toolStepTarget({ tool: 'web_search', input: 'x'.repeat(200) }).length, 80);
+  assert.equal(toolActivityLabel('skill claims-helper'), 'กำลังอ่านขั้นตอนของ Skill');
+  assert.equal(toolActivityLabel('files'), 'กำลังอ่านไฟล์ใน Workspace');
+
+  const steps: { phase: string; tool: string; target?: string; ok?: boolean; code?: string; id: string }[] =
+    [];
+  const base = {
+    enabled: () => true,
+    check: async () => {},
+    readOnly: () => true,
+    execute: async (request: { tool: string; input: string }) => {
+      if (request.input === 'boom') throw new Error('WEB_READ_LIMIT');
+      return 'text';
+    },
+    outgoing: async (text: string) => {
+      if (text === 'secret') throw new Error('PRIVACY_REVIEW_REQUIRED');
+      return text;
+    },
+  };
+  const host = withToolSteps(
+    base as never,
+    's1',
+    (_session, step) => steps.push(step),
+    (text) =>
+      text.includes('1234567890123')
+        ? { action: 'mask', redactedText: '[เลขบัตร]' }
+        : { action: 'allow', redactedText: text },
+  );
+  const signal = new AbortController().signal;
+  const ok = { tool: 'web_search', input: 'ระเบียบ 1234567890123' } as never;
+  await host.outgoing((await host.execute(ok, signal)) as string, signal, ok);
+  const bad = { tool: 'web_fetch', input: 'boom' } as never;
+  await assert.rejects(host.execute(bad, signal));
+  const held = { tool: 'files', input: 'a.txt' } as never;
+  await host.execute(held, signal);
+  await assert.rejects(host.outgoing('secret', signal, held));
+  assert.deepEqual(
+    steps.map(({ phase, tool, target, ok, code }) => ({ phase, tool, target, ok, code })),
+    [
+      { phase: 'start', tool: 'web_search', target: '[เลขบัตร]', ok: undefined, code: undefined },
+      { phase: 'end', tool: 'web_search', target: '[เลขบัตร]', ok: true, code: undefined },
+      { phase: 'start', tool: 'web_fetch', target: undefined, ok: undefined, code: undefined },
+      { phase: 'end', tool: 'web_fetch', target: undefined, ok: false, code: 'WEB_READ_LIMIT' },
+      { phase: 'start', tool: 'files', target: 'a.txt', ok: undefined, code: undefined },
+      { phase: 'end', tool: 'files', target: 'a.txt', ok: false, code: 'PRIVACY_REVIEW_REQUIRED' },
+    ],
+  );
+  assert.equal(steps[0].id, steps[1].id);
+});

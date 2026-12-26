@@ -673,6 +673,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         ...(type === 'memory' && data.change && typeof data.change === 'object'
           ? { memory: data.change }
           : {}),
+        ...(type === 'tool' && data.step && typeof data.step === 'object' ? { step: data.step } : {}),
       }),
     );
   }
