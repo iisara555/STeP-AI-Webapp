@@ -68,7 +68,7 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
-  'Active assistant lives in sidebar drawer without top-right header button, auto-wiggles seamlessly, supports Inbox/Run Now/Automations, and drafts safely',
+  'Active assistant lives in sidebar drawer without top-right header button, greets on a tap, supports Inbox/Run Now/Automations, and drafts safely',
   { tag: '@all-viewports' },
   async ({ page, isMobile }) => {
     await signInCloud(page);
@@ -299,38 +299,36 @@ test(
     const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
     await expect(assistant.getByText('พักอยู่')).toBeVisible();
     await expect(assistant.getByText('ประชุมสังเคราะห์')).toHaveCount(0);
-    // Ear wiggle is automatic (no manual "กระดิกหู" button) and pauses cleanly on reduced motion.
-    await expect(assistant.getByRole('button', { name: 'กระดิกหู' })).toHaveCount(0);
     await expect(assistant.locator('svg.assistant-mascot-rig')).toBeVisible();
     // Pausing Google checks must not disable the local greeting.
     const mascot = assistant.getByRole('button', { name: 'ทักทายผู้ช่วย' });
     const stage = mascot.locator('[data-mood]');
+    const body = mascot.locator('[data-part="body"]');
+    const shape = () => body.getAttribute('d');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await mascot.click();
     await expect(stage).toHaveAttribute('data-mood', 'greeting');
-    const ear = mascot.locator('[data-part="left-ear"]');
-    await expect
-      .poll(() => ear.getAttribute('transform'), { intervals: [40] })
-      .toMatch(/rotate\([5-9]\d[. ]/);
+    const before = await shape();
+    await expect.poll(shape, { intervals: [40] }).not.toBe(before);
     await expect(stage).toHaveAttribute('data-mood', 'sleep', { timeout: 6500 });
     await expect(assistant.getByText('พักอยู่')).toBeVisible();
+    // Reduced motion: each mood is one still picture, and the picture still changes with the mood.
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const body = assistant.locator('[data-part="body"]');
-    await expect(body).toHaveAttribute(
-      'transform',
-      'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)',
-    );
-    await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
-    await expect(mascot.locator('[data-part="closed"]')).toHaveAttribute('opacity', '1');
+    const asleep = await shape();
+    await page.waitForTimeout(200);
+    expect(await shape()).toBe(asleep);
+    // The eyes are the same two round dots in every mood, asleep too.
+    const eyes = mascot.locator('circle.mascot-ink');
+    await expect(eyes).toHaveCount(2);
+    const radius = await eyes.first().getAttribute('r');
     await mascot.click();
-    await expect(mascot.locator('[data-part="happy"]')).toHaveAttribute('opacity', '1');
-    await expect(body).toHaveAttribute(
-      'transform',
-      'translate(130 199) rotate(0) scale(1 1) translate(-130 -199)',
-    );
-    await expect(mascot.locator('[data-part="dots"], [data-part="stars"], [data-part="ring"]')).toHaveCount(
-      3,
-    );
+    await expect(stage).toHaveAttribute('data-mood', 'greeting');
+    const waving = await shape();
+    expect(waving).not.toBe(asleep);
+    await page.waitForTimeout(200);
+    expect(await shape()).toBe(waving);
+    for (const eye of await eyes.all()) await expect(eye).toHaveAttribute('r', radius!);
+    await expect(assistant.locator('.assistant-mascot-stage img')).toHaveCount(0);
 
     await assistant.getByRole('button', { name: 'อนุญาตให้ตรวจทุกวัน' }).click();
     await expect(assistant.getByText('อ่านได้บางส่วน')).toBeVisible();

@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 11,
+    date: '2026-12-26',
+    items: ['ผู้ช่วยของฉันเปลี่ยนเป็นเป็ดเหลือง ดูท่าทางก็รู้ว่ากำลังคิด ทำงาน เสร็จแล้ว หรือมีเรื่องเตือน'],
+  },
+  {
     n: 10,
     date: '2026-12-26',
     items: [

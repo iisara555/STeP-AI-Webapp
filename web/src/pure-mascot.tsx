@@ -1,137 +1,69 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  duckFrame,
+  duckPose,
+  isSettled,
+  POSE_KEYS,
+  restPose,
+  stillPose,
+  type DuckPose,
+  type MascotActivity,
+} from './mascot-duck';
 
-export type MascotActivity = 'idle' | 'greeting' | 'thinking' | 'working' | 'success' | 'sleep' | 'alert';
+export type { MascotActivity } from './mascot-duck';
 
-/** Below this height the mascot is an icon: shorter ears, bigger eyes, no shadow, and it only moves to say something. */
+/** Below this height the mascot is an icon: bigger features, no shadow, and it only moves to say something. */
 export const COMPACT_MASCOT = 40;
-// At icon size a resting mascot holds still; a looping idle beside the task list reads as noise.
-const rests = (mood: MascotActivity) => mood === 'idle' || mood === 'sleep';
 
-const neutral = { x: 0, y: 0, r: 0, sx: 1, sy: 1, l: 0, e: 0, gx: 0, gy: 0, ex: 1, ey: 1, er: 0, h: 0, c: 0 };
-type Pose = typeof neutral;
-const keys = Object.keys(neutral) as (keyof Pose)[];
-const sin = Math.sin;
-const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n));
+const clamp = (n: number) => Math.max(-1, Math.min(1, n));
 
-// One bounded impulse, used for the ear wave, blink and landing in the motion preview.
-function bump(t: number, center: number, radius: number) {
-  return Math.max(0, 1 - ((t - center) / radius) ** 2) ** 2;
+/** Every value of the pose is a soft spring, so the body squashes and settles. Returns whether it still moves. */
+function spring(pose: DuckPose, speed: DuckPose, target: DuckPose, seconds: number) {
+  const steps = Math.max(1, Math.ceil(seconds / 0.02));
+  const dt = seconds / steps;
+  let moving = false;
+  for (const key of POSE_KEYS) {
+    for (let i = 0; i < steps; i++) {
+      speed[key] += (230 * (target[key] - pose[key]) - 21 * speed[key]) * dt;
+      pose[key] += speed[key] * dt;
+    }
+    if (Math.abs(target[key] - pose[key]) > 0.01 || Math.abs(speed[key]) > 0.1) moving = true;
+  }
+  pose.lie = clamp(Math.max(0, pose.lie));
+  return moving;
 }
 
-function targetPose(mood: MascotActivity, t: number, px: number, py: number, reduced: boolean): Pose {
-  if (reduced) {
+/** What each SVG part shows for a pose. React draws the first one, the animation loop sets the rest. */
+function attributes(pose: DuckPose, compact: boolean) {
+  const f = duckFrame(pose, compact);
+  const n = (value: number) => value.toFixed(1);
+  const foot = (index: 0 | 1, front: boolean) => {
+    const q = f.feet[index];
     return {
-      ...neutral,
-      h: Number(mood === 'success' || mood === 'greeting'),
-      c: Number(mood === 'sleep'),
-      gy: mood === 'thinking' ? -10 : 0,
-      ey: mood === 'working' ? 0.65 : mood === 'alert' ? 1.35 : 1,
-      er: mood === 'working' ? 12 : 0,
+      cx: n(q.x),
+      cy: n(q.y),
+      rx: n(q.rx),
+      ry: n(q.ry),
+      transform: `rotate(${n(q.angle)} ${n(q.x)} ${n(q.y)})`,
+      visibility: q.front === front ? 'visible' : 'hidden',
     };
-  }
-  const wave = sin(t * 2.5);
-  const p = { ...neutral, sx: 1 - 0.018 * wave, sy: 1 + 0.027 * wave, l: 4 * wave, e: -4 * wave };
-  switch (mood) {
-    case 'idle':
-      p.e += 18 * bump(t % 4, 1, 0.23) - 11 * bump(t % 4, 1.26, 0.21);
-      p.gx = px || 6 * wave;
-      p.gy = py;
-      break;
-    case 'greeting': {
-      const turn = bump(t, 1.05, 1.1);
-      const ear = bump(t, 0.75, 0.71);
-      p.r = -10 * turn + 6 * bump(t, 1.85, 0.58);
-      p.l = ear * (48 + 23 * sin(16 * t)) + turn * 17;
-      p.e = -12 * turn;
-      p.sy += 0.06 * turn;
-      p.h = bump(t, 1.33, 0.42);
-      p.gy = -5 * turn;
-      break;
-    }
-    case 'thinking':
-      p.gx = 17 * sin(5 * t - 1.5);
-      p.gy = -19;
-      p.r = -10 + 3 * wave;
-      p.l = 26 + 7 * wave;
-      p.e = 7 + 4 * wave;
-      p.sy = 0.97;
-      break;
-    case 'working': {
-      // Read across a line, then glance back and nod.
-      const line = (t % 0.92) / 0.92;
-      const scan = Math.min(1, line / 0.8);
-      p.gx = -21 + 42 * (scan - Math.max(0, line - 0.8) * 5);
-      p.gy = 8 + 6 * scan;
-      p.ey = 0.83;
-      p.r = 5 * sin(6.83 * t - 2);
-      p.sy = 0.98 - 0.06 * bump(line, 0.85, 0.17);
-      p.l = 11 * sin(6.83 * t - 0.5);
-      p.e = -p.l;
-      break;
-    }
-    case 'success': {
-      const up = Math.max(0, 1 - ((t - 0.64) / 0.34) ** 2);
-      const squash = bump(t, 0.2, 0.18) + 0.7 * bump(t, 1.06, 0.16);
-      p.y = -69 * up;
-      p.r = 11 * up;
-      p.h = Math.min(1, t * 4);
-      p.sy = 1 - 0.18 * squash + 0.09 * up;
-      p.sx = 1 + 0.13 * squash - 0.07 * up;
-      p.l = 55 * bump(t, 0.83, 0.44) - 16 * bump(t, 0.41, 0.15) + 10 * bump(t, 1.32, 0.26);
-      p.e = -p.l;
-      break;
-    }
-    case 'alert': {
-      const perk = bump(t, 0.5, 0.49);
-      p.l = 15 + perk * (50 + 15 * sin(24 * t));
-      p.e = -15 * bump(t, 0.9, 0.38);
-      p.gx = -15 * perk;
-      p.gy = -12 * perk;
-      p.r = -9 * perk;
-      p.ey += 0.31 * bump(t, 0.91, 0.58);
-      p.sy += 0.07 * bump(t, 0.83, 0.49);
-      break;
-    }
-    case 'sleep': {
-      const slowBreath = sin(t * 1.35);
-      p.sx = 1.12 - 0.018 * slowBreath;
-      p.sy = 0.81 + 0.035 * slowBreath;
-      p.y = 4;
-      p.l = -9 + 2 * sin(t * 1.35 - 0.4);
-      p.e = 10 - 2 * sin(t * 1.35 - 0.55);
-      p.c = 1;
-      break;
-    }
-  }
-  return p;
-}
-
-// Full size: long ears that frame the face. Icon size: the same ears folded shorter, so the face fills the square.
-const EARS = {
-  full: [
-    'M123 48 C85 38 60 65 32 102 C9 132 3 153 20 167 C39 183 64 167 79 141 L109 82Z',
-    'M137 48 C175 38 200 65 228 102 C251 132 257 153 240 167 C221 183 196 167 181 141 L151 82Z',
-  ],
-  compact: [
-    'M121 50 C90 40 66 60 48 92 C32 120 28 142 40 152 C54 162 72 150 84 128 L108 84Z',
-    'M139 50 C170 40 194 60 212 92 C228 120 232 142 220 152 C206 162 188 150 176 128 L152 84Z',
-  ],
-};
-
-/** Bigger at icon size, and without the small glint that would be less than a pixel. */
-function Eye({ compact }: { compact: boolean }) {
-  return compact ? (
-    <>
-      <ellipse rx="16" ry="24" className="mascot-ink" fill="#231f20" />
-      <circle cx="-5" cy="-9" r="5.5" fill="#fff" />
-    </>
-  ) : (
-    <>
-      <ellipse rx="13.5" ry="21" className="mascot-ink" fill="#231f20" />
-      <circle cx="-4.4" cy="-8" r="4.5" fill="#fff" />
-      <circle cx="4.5" cy="6" r="1.7" fill="#fff" />
-    </>
-  );
+  };
+  const eye = (index: 0 | 1) => ({ cx: n(f.eyes[index][0]), cy: n(f.eyes[index][1]), r: f.eyeRadius });
+  return {
+    shadow: { cx: n(f.shadow.x), rx: n(f.shadow.rx) },
+    // A small mascot keeps its hop inside the row it sits in.
+    duck: {
+      transform: `translate(0 ${n(compact ? pose.y * 0.3 : pose.y)}) rotate(${n(pose.tilt)} 130 222)`,
+    },
+    'left-foot-behind': foot(0, false),
+    'right-foot-behind': foot(1, false),
+    body: { d: f.body },
+    'left-foot': foot(0, true),
+    'right-foot': foot(1, true),
+    'left-eye': eye(0),
+    'right-eye': eye(1),
+    bill: { d: f.bill },
+  };
 }
 
 /** One SVG, updated without a React render on every frame. */
@@ -148,7 +80,12 @@ export function LiveMascotStage({
   const stageRef = useRef<HTMLSpanElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const activityRef = useRef(activity);
-  const poseRef = useRef<Pose>({ ...neutral });
+  // A gesture starts from the resting duck; any other mood is already in its pose.
+  const [start] = useState(() =>
+    stillPose(activity === 'greeting' || activity === 'success' || activity === 'alert' ? 'idle' : activity),
+  );
+  const [first] = useState(() => attributes(start, compact));
+  const poseRef = useRef<DuckPose>({ ...start });
   useLayoutEffect(() => {
     activityRef.current = activity;
   }, [activity]);
@@ -158,61 +95,21 @@ export function LiveMascotStage({
     const svg = svgRef.current;
     if (!stage || !svg) return;
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const part = (name: string) => svg.querySelector<SVGGElement>('[data-part="' + name + '"]')!;
-    const jump = part('jump'),
-      body = part('body'),
-      leftEar = part('left-ear'),
-      rightEar = part('right-ear');
-    const face = part('face'),
-      leftEye = part('left-eye'),
-      rightEye = part('right-eye');
-    const happy = part('happy'),
-      closed = part('closed');
+    const parts = new Map(
+      Array.from(svg.querySelectorAll('[data-part]'), (node) => [node.getAttribute('data-part'), node]),
+    );
+    const pose = poseRef.current;
+    const speed = Object.fromEntries(POSE_KEYS.map((key) => [key, 0])) as DuckPose;
     let frame = 0;
     let mood = activityRef.current;
     let changed = performance.now();
     let previous = changed;
-    const blinkStart = changed;
-    const shadow = svg.querySelector('ellipse[data-part="shadow"]')!;
-    const dots = part('dots'),
-      stars = part('stars'),
-      ring = part('ring');
-    const lights = Array.from(dots.children);
-    const drawCues = (t: number, still = false) => {
-      dots.setAttribute('opacity', mood === 'thinking' ? '1' : '0');
-      if (mood === 'thinking') {
-        lights.forEach((light, i) =>
-          light.setAttribute(
-            'opacity',
-            still ? '1' : String(0.2 + 0.8 * Math.max(0, Math.cos(t * 5 - i * 1.7)) ** 2),
-          ),
-        );
-      }
-      stars.setAttribute('opacity', String(mood === 'success' ? (still ? 1 : bump(t, 0.69, 0.43)) : 0));
-      ring.setAttribute('opacity', String(mood === 'alert' ? (still ? 1 : bump(t, 0.55, 0.45)) : 0));
-    };
-    let px = 0,
-      py = 0;
+    let lookX = 0,
+      lookY = 0;
     let visible = true;
-    const q = poseRef.current;
-    const draw = (t: number, still = false) => {
-      drawCues(t, still);
-      shadow.setAttribute('rx', String(86 * Math.max(0.4, 1 + q.y / 160)));
-      jump.setAttribute('transform', `translate(${q.x} ${q.y})`);
-      body.setAttribute(
-        'transform',
-        `translate(130 199) rotate(${q.r}) scale(${q.sx} ${q.sy}) translate(-130 -199)`,
-      );
-      leftEar.setAttribute('transform', `rotate(${q.l} 94 66)`);
-      rightEar.setAttribute('transform', `rotate(${q.e} 166 66)`);
-      face.setAttribute('transform', `translate(${q.gx} ${q.gy})`);
-      leftEye.setAttribute('transform', `translate(102 119) rotate(${q.er}) scale(${q.ex} ${q.ey})`);
-      rightEye.setAttribute('transform', `translate(158 119) rotate(${-q.er}) scale(${q.ex} ${q.ey})`);
-      const open = String(Math.max(0, 1 - q.h - q.c));
-      leftEye.setAttribute('opacity', open);
-      rightEye.setAttribute('opacity', open);
-      happy.setAttribute('opacity', String(q.h));
-      closed.setAttribute('opacity', String(q.c));
+    const draw = () => {
+      for (const [name, values] of Object.entries(attributes(pose, compact)))
+        for (const [key, value] of Object.entries(values)) parts.get(name)?.setAttribute(key, String(value));
     };
     const animate = (now: number) => {
       frame = 0;
@@ -222,33 +119,32 @@ export function LiveMascotStage({
         changed = now;
       }
       const t = Math.max(0, (now - changed) / 1000);
-      const p = targetPose(mood, t, px, py, false);
-      // A small mascot keeps its hop and ear wave inside the row it sits in.
-      if (compact) p.y *= 0.3;
-      p.ey *= 1 - 0.97 * bump(((now - blinkStart) / 1000) % 3.7, 2.35, 0.105);
-      const k = 1 - Math.exp(-Math.max(0, Math.min(50, now - previous)) / 72);
+      // At icon size a looping idle beside the task list reads as noise: come to rest, then stop drawing.
+      const resting = compact && isSettled(mood, t);
+      const target = resting ? restPose(mood) : duckPose(mood, t, lookX, lookY);
+      const moving = spring(pose, speed, target, Math.max(0, Math.min(50, now - previous)) / 1000);
       previous = now;
-      keys.forEach((key) => (q[key] += (p[key] - q[key]) * k));
-      draw(t);
-      frame = requestAnimationFrame(animate);
+      draw();
+      if (moving || !resting) frame = requestAnimationFrame(animate);
     };
     const sync = () => {
       cancelAnimationFrame(frame);
       frame = 0;
       if (document.hidden || !visible) return;
-      if (media.matches || (compact && rests(activityRef.current))) {
+      if (media.matches) {
         mood = activityRef.current;
-        Object.assign(q, targetPose(mood, 0, 0, 0, true));
-        draw(0, true);
+        Object.assign(pose, stillPose(mood));
+        POSE_KEYS.forEach((key) => (speed[key] = 0));
+        draw();
       } else {
         previous = performance.now();
         frame = requestAnimationFrame(animate);
       }
     };
-    // A reduced-motion state change must update the pose without starting an animation; an icon-size
-    // mascot also starts or stops its loop here when it wakes up or comes back to rest.
+    // A reduced-motion state change must update the pose without starting an animation; an icon-size mascot that
+    // came to rest starts its loop again here.
     const moodObserver = new MutationObserver(() => {
-      if (media.matches || compact) sync();
+      if (media.matches || !frame) sync();
     });
     moodObserver.observe(stage, { attributes: true, attributeFilter: ['data-mood'] });
     const observer =
@@ -262,12 +158,12 @@ export function LiveMascotStage({
     const pointer = (event: PointerEvent) => {
       if (compact || !visible || document.hidden || media.matches || event.pointerType === 'touch') return;
       const r = stage.getBoundingClientRect();
-      px = clamp((event.clientX - r.left - r.width / 2) / 12, 13);
-      py = clamp((event.clientY - r.top - r.height / 2) / 12, 9);
+      lookX = clamp((event.clientX - r.left - r.width / 2) / 160);
+      lookY = clamp((event.clientY - r.top - r.height / 2) / 120);
     };
     const reset = () => {
-      px = 0;
-      py = 0;
+      lookX = 0;
+      lookY = 0;
     };
     window.addEventListener('pointermove', pointer, { passive: true });
     window.addEventListener('blur', reset);
@@ -297,69 +193,21 @@ export function LiveMascotStage({
       <svg
         ref={svgRef}
         className="assistant-mascot-rig"
-        viewBox={compact ? '28 30 204 192' : '0 26 260 210'}
+        viewBox={compact ? '38 34 184 194' : '0 -4 260 236'}
         focusable="false"
       >
-        <ellipse data-part="shadow" cx="130" cy="223" rx="86" ry="6" fill="#000" opacity="0.13" />
-        <g data-part="jump">
-          <g data-part="body">
-            <g className="mascot-body" fill="#ffc709">
-              <g data-part="left-ear">
-                <path d={compact ? EARS.compact[0] : EARS.full[0]} />
-              </g>
-              <g data-part="right-ear">
-                <path d={compact ? EARS.compact[1] : EARS.full[1]} />
-              </g>
-              <path d="M130 43 C87 43 53 77 57 132 L58 153 C58 174 67 185 80 192 C83 215 114 219 123 196 L137 196 C146 219 177 215 180 192 C193 185 202 174 202 153 L203 132 C207 77 173 43 130 43Z" />
-            </g>
-            <g data-part="face">
-              <g data-part="left-eye" transform="translate(102 119)">
-                <Eye compact={compact} />
-              </g>
-              <g data-part="right-eye" transform="translate(158 119)">
-                <Eye compact={compact} />
-              </g>
-              <g
-                data-part="happy"
-                opacity="0"
-                stroke="#231f20"
-                strokeWidth="8"
-                fill="none"
-                strokeLinecap="round"
-              >
-                <path d="M89 128 Q102 103 115 128 M145 128 Q158 103 171 128" />
-              </g>
-              <g
-                data-part="closed"
-                opacity="0"
-                stroke="#231f20"
-                strokeWidth="7"
-                fill="none"
-                strokeLinecap="round"
-              >
-                <path d="M90 119 Q102 136 114 119 M146 119 Q158 136 170 119" />
-              </g>
-            </g>
-          </g>
-        </g>
-        <g className="mascot-cues" fill="currentColor">
-          <g data-part="dots" opacity="0">
-            <circle cx="98" cy="8" r="6" />
-            <circle cx="130" cy="8" r="6" />
-            <circle cx="162" cy="8" r="6" />
-          </g>
-          <g data-part="stars" opacity="0">
-            <path d="M40 60q1-17 16-17-15-1-16-17-1 16-16 17 15 0 16 17M219 41q1-23 20-23-19-1-20-23-1 22-20 23 19 0 20 23" />
-          </g>
-          <g data-part="ring" opacity="0">
-            <path
-              d="M38 57 20 35 M58 44 54 17"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeWidth="7"
-            />
-          </g>
+        {!compact && (
+          <ellipse data-part="shadow" className="mascot-shadow" cy="224" ry="6" {...first.shadow} />
+        )}
+        <g data-part="duck" {...first.duck}>
+          <ellipse data-part="left-foot-behind" className="mascot-bill" {...first['left-foot-behind']} />
+          <ellipse data-part="right-foot-behind" className="mascot-bill" {...first['right-foot-behind']} />
+          <path data-part="body" className="mascot-body" {...first.body} />
+          <ellipse data-part="left-foot" className="mascot-bill" {...first['left-foot']} />
+          <ellipse data-part="right-foot" className="mascot-bill" {...first['right-foot']} />
+          <circle data-part="left-eye" className="mascot-ink" {...first['left-eye']} />
+          <circle data-part="right-eye" className="mascot-ink" {...first['right-eye']} />
+          <path data-part="bill" className="mascot-bill" {...first.bill} />
         </g>
       </svg>
     </span>

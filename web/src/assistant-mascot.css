@@ -67,13 +67,6 @@
   background: var(--hover);
 }
 
-/* The same accents remain visible on paper and on dark surfaces. */
-.mascot-cues {
-  color: color-mix(in srgb, var(--text) 72%, #ffca09);
-}
-.mascot-cues [data-part='stars'] {
-  color: color-mix(in srgb, var(--text) 35%, #ffca09);
-}
 .assistant-mascot-stage {
   position: relative;
   display: inline-block;
@@ -88,26 +81,26 @@
   overflow: visible;
   user-select: none;
 }
-/* The body is the brand yellow from the theme, not a near-miss copy of it. */
-.assistant-mascot-rig .mascot-body {
+/* Flat fills only: no outline, glow or shading. The turn of the head and body gives the depth. */
+.mascot-body {
   fill: var(--accent);
 }
-.assistant-mascot-rig .mascot-ink {
+.mascot-ink {
   fill: var(--on-accent);
 }
-/* Icon size: no floor shadow, and a hairline edge so yellow on white paper still reads as a shape. */
-.assistant-mascot-stage[data-size='compact'] [data-part='shadow'] {
-  display: none;
+.mascot-bill {
+  fill: #ff7a00;
 }
-.assistant-mascot-stage[data-size='compact'] .mascot-body {
-  filter: drop-shadow(0 0 0.6px color-mix(in srgb, var(--on-accent) 70%, transparent));
+.mascot-shadow {
+  fill: #000;
+  opacity: 0.1;
 }
-:root[data-theme='dark'] .assistant-mascot-stage[data-size='compact'] .mascot-body {
-  filter: none;
+:root[data-theme='dark'] .mascot-shadow {
+  opacity: 0.4;
 }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme='system'] .assistant-mascot-stage[data-size='compact'] .mascot-body {
-    filter: none;
+  :root[data-theme='system'] .mascot-shadow {
+    opacity: 0.4;
   }
 }
 
