@@ -8,7 +8,7 @@ import {
   type PreparedWork,
 } from '../../packages/harness-core/src/desktop-workflows.ts';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
-import { Busy, Modal } from './components.tsx';
+import { Modal, Swap } from './components.tsx';
 import { FileAudio, FileText, LoaderCircle, Mic, Paperclip, X } from './icons.tsx';
 import { skillTitle } from '../../packages/harness-core/src/skill-labels.ts';
 import type { ViewProps } from './App.tsx';
@@ -301,7 +301,7 @@ export function DocumentTools({
                   onClick={() => filePicker.current?.click()}
                 >
                   {attaching ? <LoaderCircle size={16} className="spin" /> : <Paperclip size={16} />}
-                  {attaching ? 'กำลังแนบไฟล์…' : 'แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน'}
+                  <Swap busy={attaching} label="แนบต้นเรื่อง / แบบฟอร์มหน่วยงาน" busyLabel="กำลังแนบไฟล์…" />
                 </button>
                 <input
                   ref={filePicker}
@@ -480,7 +480,7 @@ export function DocumentTools({
             disabled={working || !hasInput}
             aria-describedby={blockedReason ? 'document-draft-reason' : undefined}
           >
-            {busy ? <Busy label="กำลังเตรียมร่าง" /> : 'เตรียมร่างในบทสนทนา'}
+            <Swap busy={busy} label="เตรียมร่างในบทสนทนา" busyLabel="กำลังเตรียมร่าง" />
           </button>
         </form>
       </div>

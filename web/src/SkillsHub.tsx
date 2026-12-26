@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
 import type { Skill } from '../../packages/harness-core/src/contracts.ts';
-import { Busy, Empty, ErrorNotice, Modal } from './components.tsx';
+import { Busy, Empty, ErrorNotice, Modal, Swap } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
 const cloud = cloudMode();
@@ -318,7 +318,7 @@ export function SkillsHub({
               disabled={saving || !text.trim()}
               onClick={() => void importSkill()}
             >
-              {saving ? 'กำลังบันทึก' : 'บันทึก Skill'}
+              <Swap busy={saving} label="บันทึก Skill" busyLabel="กำลังบันทึก" />
             </button>
           </footer>
         </Modal>

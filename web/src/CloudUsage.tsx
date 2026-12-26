@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
 import type { Host } from './host.ts';
-import { Avatar, Segmented, number } from './components.tsx';
+import { Avatar, Segmented, number, Swap } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
@@ -1060,7 +1060,7 @@ function CloudFeedback({ host }: { host: Host }) {
             setReload((n) => n + 1);
           }}
         >
-          {loading ? 'กำลังโหลด…' : 'โหลดข้อมูลอีกครั้ง'}
+          <Swap busy={loading} label="โหลดข้อมูลอีกครั้ง" busyLabel="กำลังโหลด…" />
         </button>
       </div>
       <p className="muted small">
@@ -1227,7 +1227,7 @@ function CloudFeedback({ host }: { host: Host }) {
                             disabled={savingId === item.id || !dirty}
                             onClick={() => void saveItem(item)}
                           >
-                            {savingId === item.id ? 'กำลังบันทึก…' : 'บันทึก'}
+                            <Swap busy={savingId === item.id} label="บันทึก" busyLabel="กำลังบันทึก…" />
                           </button>
                         </div>
                       </article>
@@ -2443,7 +2443,7 @@ export function CloudAdmin({
           <div className="section-heading">
             <h3>วันนี้</h3>
             <button className="quiet" disabled={checking} onClick={() => void load()}>
-              {checking ? 'กำลังตรวจ…' : 'ตรวจอีกครั้ง'}
+              <Swap busy={checking} label="ตรวจอีกครั้ง" busyLabel="กำลังตรวจ…" />
             </button>
           </div>
           {!health ? (

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Search, MessageSquare } from './icons.tsx';
 import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import type { ViewProps } from './App.tsx';
-import { Busy, Empty, Visibility } from './components.tsx';
+import { Empty, Visibility, Swap } from './components.tsx';
 export function History({
   host,
   data,
@@ -66,7 +66,7 @@ export function History({
           />
         </label>
         <button className="primary" disabled={busy || !query.trim()}>
-          {busy ? <Busy label="กำลังค้น" /> : 'ค้นหา'}
+          <Swap busy={busy} label="ค้นหา" busyLabel="กำลังค้น" />
         </button>
       </form>
       <div className="history-results">

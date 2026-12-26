@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Pencil, Plus, RotateCcw, Search, Sparkles } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented, Meta } from './components.tsx';
+import { Busy, Modal, Segmented, Meta, Swap } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { extractText } from './extract.ts';
 
@@ -458,7 +458,7 @@ function SkillEditorModal({
           ]}
         />
         <button className="quiet" disabled={Boolean(busy)} onClick={() => picker.current?.click()}>
-          {busy === 'import' ? 'กำลังอ่านไฟล์…' : 'นำเข้าจากไฟล์'}
+          <Swap busy={busy === 'import'} label="นำเข้าจากไฟล์" busyLabel="กำลังอ่านไฟล์…" />
         </button>
         <input
           ref={picker}
@@ -509,7 +509,7 @@ function SkillEditorModal({
           !source.withdrawn &&
           (withdrawing ? (
             <button className="danger" disabled={Boolean(busy)} onClick={() => void withdraw()}>
-              {busy === 'withdraw' ? 'กำลังเลิกใช้…' : 'ยืนยันเลิกใช้'}
+              <Swap busy={busy === 'withdraw'} label="ยืนยันเลิกใช้" busyLabel="กำลังเลิกใช้…" />
             </button>
           ) : (
             <button className="quiet" disabled={Boolean(busy)} onClick={() => setWithdrawing(true)}>
@@ -520,7 +520,7 @@ function SkillEditorModal({
           ยกเลิก
         </button>
         <button className="primary" disabled={!canSave || Boolean(busy)} onClick={() => void save()}>
-          {busy === 'save' ? 'กำลังเผยแพร่…' : 'เผยแพร่ทันที'}
+          <Swap busy={busy === 'save'} label="เผยแพร่ทันที" busyLabel="กำลังเผยแพร่…" />
         </button>
       </footer>
     </Modal>

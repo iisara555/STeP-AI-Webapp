@@ -85,7 +85,7 @@ import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
 import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility, Meta } from './components.tsx';
+import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility, Meta, Swap } from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
@@ -3301,7 +3301,7 @@ export function Chat({
               disabled={busy || (plan.google && !plan.googleOptional && !googleConsent)}
               onClick={() => void submit(request(), { providerConsent: plan.providerConsent })}
             >
-              {busy ? <Busy label="กำลังเริ่มงาน" /> : 'เริ่มงาน'}
+              <Swap busy={busy} label="เริ่มงาน" busyLabel="กำลังเริ่มงาน" />
             </button>
           </footer>
         </Modal>

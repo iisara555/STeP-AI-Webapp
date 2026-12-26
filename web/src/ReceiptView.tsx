@@ -18,7 +18,7 @@ import type { ViewProps } from './App.tsx';
 import { ReceiptCard } from './ReceiptCard.tsx';
 import { receiptFacts } from './receipt-checks.ts';
 import './receipt-card.css';
-import { Art, Busy, FreeTierNote, Modal } from './components.tsx';
+import { Art, Busy, FreeTierNote, Modal, Swap } from './components.tsx';
 import { prepareReceipt, uploadFile } from './uploads.ts';
 import { receiptOcrHint } from '../../packages/harness-core/src/receipt-ocr.ts';
 import { ApiError, saveBlob } from './host.ts';
@@ -589,7 +589,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
       return (
         <button className="primary" disabled={!document || current.confirmed} onClick={() => void save()}>
           <Check size={16} />
-          {current.confirmed ? 'กำลังบันทึก' : 'เทียบต้นฉบับแล้ว บันทึก'}
+          <Swap busy={Boolean(current.confirmed)} label="เทียบต้นฉบับแล้ว บันทึก" busyLabel="กำลังบันทึก" />
         </button>
       );
     const next =

@@ -312,6 +312,20 @@ summary {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.swap {
+  display: inline-grid;
+}
+.swap > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+}
+.swap:not([data-busy]) > span:last-child,
+.swap[data-busy] > span:first-child {
+  visibility: hidden;
+}
 .busy {
   display: inline-flex;
   align-items: center;
@@ -1038,6 +1052,8 @@ summary {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Room for the scrollbar is kept, so a page does not shift sideways when it grows long enough to scroll. */
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
@@ -2779,10 +2795,15 @@ summary {
   padding: var(--space-0-5) 0 var(--space-1);
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  scrollbar-width: none;
 }
-.receipt-queue::-webkit-scrollbar {
-  display: none;
+/* A finger swipes the row; a mouse needs the thin bar to know there is more. */
+@media (pointer: coarse) {
+  .receipt-queue {
+    scrollbar-width: none;
+  }
+  .receipt-queue::-webkit-scrollbar {
+    display: none;
+  }
 }
 .receipt-queue > li {
   flex: none;
@@ -3621,15 +3642,17 @@ button.row-hit:active {
 .workspace-image-trigger:hover img {
   opacity: 0.94;
 }
+/* The picture's frame is the same size while it loads and after, so the chat never jumps when it arrives. */
 .workspace-image-card img {
   display: block;
+}
+.workspace-image-card img,
+.workspace-image-card .workspace-image-loading {
   width: 100%;
-  max-height: 420px;
+  aspect-ratio: 4 / 3;
   object-fit: contain;
   border-radius: var(--radius-md, 8px);
-}
-.workspace-image-card.compact img {
-  max-height: 220px;
+  background: var(--paper);
 }
 .workspace-media-card {
   margin: var(--space-3) 0;
@@ -3661,11 +3684,13 @@ button.row-hit:active {
   white-space: nowrap;
 }
 .workspace-image-loading {
-  padding: var(--space-6);
+  display: grid;
+  place-items: center;
+}
+.workspace-media-card .workspace-image-loading {
+  min-height: 120px;
   border-radius: var(--radius-md, 8px);
   background: var(--paper);
-  display: flex;
-  justify-content: center;
 }
 .workspace-file-card {
   display: flex;

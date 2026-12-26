@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Busy, Modal, Segmented, Meta } from './components.tsx';
+import { Busy, Modal, Segmented, Meta, Swap } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { AdminSkillsSection } from './AdminSkillsSection.tsx';
 import { extractText } from './extract.ts';
@@ -244,12 +244,12 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                       <>
                         <button className="quiet" disabled={Boolean(busy)} onClick={() => void refreshPack()}>
                           <RefreshCw size={15} className={busy === 'refresh' ? 'spin' : ''} />
-                          {busy === 'refresh' ? 'กำลังอัปเดตคลังความรู้…' : 'ตรวจอัปเดตคลังความรู้'}
+                          <Swap busy={busy === 'refresh'} label="ตรวจอัปเดตคลังความรู้" busyLabel="กำลังอัปเดตคลังความรู้…" />
                         </button>
                         {status.source === 'pack' && (
                           <button className="quiet" disabled={Boolean(busy)} onClick={() => void resetPack()}>
                             <RotateCcw size={15} />
-                            {busy === 'reset' ? 'กำลังย้อนกลับ…' : 'กลับไปใช้ชุดติดมากับแอป'}
+                            <Swap busy={busy === 'reset'} label="กลับไปใช้ชุดติดมากับแอป" busyLabel="กำลังย้อนกลับ…" />
                           </button>
                         )}
                       </>
@@ -489,7 +489,7 @@ function KnowledgeEditor({
           ]}
         />
         <button className="quiet" disabled={Boolean(busy)} onClick={() => picker.current?.click()}>
-          {busy === 'import' ? 'กำลังอ่านไฟล์…' : 'นำเข้าจากไฟล์'}
+          <Swap busy={busy === 'import'} label="นำเข้าจากไฟล์" busyLabel="กำลังอ่านไฟล์…" />
         </button>
         <input
           ref={picker}
@@ -536,7 +536,7 @@ function KnowledgeEditor({
         {source &&
           (withdrawing ? (
             <button className="danger" disabled={Boolean(busy)} onClick={() => void withdraw()}>
-              {busy === 'withdraw' ? 'กำลังเลิกใช้…' : 'ยืนยันเลิกใช้'}
+              <Swap busy={busy === 'withdraw'} label="ยืนยันเลิกใช้" busyLabel="กำลังเลิกใช้…" />
             </button>
           ) : (
             <button className="quiet" disabled={Boolean(busy)} onClick={() => setWithdrawing(true)}>
@@ -548,7 +548,7 @@ function KnowledgeEditor({
           ยกเลิก
         </button>
         <button disabled={!ready || Boolean(busy)} onClick={() => void save()}>
-          {busy === 'save' ? 'กำลังเผยแพร่…' : 'เผยแพร่'}
+          <Swap busy={busy === 'save'} label="เผยแพร่" busyLabel="กำลังเผยแพร่…" />
         </button>
       </footer>
     </Modal>
@@ -596,7 +596,7 @@ function KnowledgeHistory({
             </div>
             {v.version !== history.current && (
               <button className="quiet" disabled={Boolean(busy)} onClick={() => void restore(v.version)}>
-                {busy === v.version ? 'กำลังย้อน…' : 'ใช้รุ่นนี้'}
+                <Swap busy={busy === v.version} label="ใช้รุ่นนี้" busyLabel="กำลังย้อน…" />
               </button>
             )}
           </div>

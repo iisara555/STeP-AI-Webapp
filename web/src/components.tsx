@@ -212,6 +212,19 @@ export function Empty({
     </div>
   );
 }
+/** A button label that turns into a working label in the same space: the button keeps the width of the longer one,
+    so nothing beside it moves while it works. */
+export function Swap({ busy, label, busyLabel }: { busy: boolean; label: ReactNode; busyLabel: ReactNode }) {
+  return (
+    <span className="swap" data-busy={busy || undefined}>
+      <span aria-hidden={busy || undefined}>{label}</span>
+      <span aria-hidden={!busy || undefined}>
+        <LoaderCircle size={16} className="spin" aria-hidden="true" />
+        {busyLabel}
+      </span>
+    </span>
+  );
+}
 export function Busy({ label = 'กำลังโหลด' }: { label?: string }) {
   return (
     <span className="busy" role="status">

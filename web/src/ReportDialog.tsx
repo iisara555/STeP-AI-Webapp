@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Busy, Modal } from './components.tsx';
+import { Modal, Swap } from './components.tsx';
 import { GoogleSignIn } from './GoogleSignIn.tsx';
 import { ApiError, type Host } from './host.ts';
 
@@ -122,7 +122,7 @@ export function ReportDialog({
             ยกเลิก
           </button>
           <button className="primary" onClick={() => void send()} disabled={sending}>
-            {sending ? <Busy label="กำลังส่ง" /> : 'ส่งถึงผู้ดูแล'}
+            <Swap busy={sending} label="ส่งถึงผู้ดูแล" busyLabel="กำลังส่ง" />
           </button>
         </footer>
       </Modal>
