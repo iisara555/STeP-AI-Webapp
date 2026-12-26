@@ -105,7 +105,7 @@ test('replyAddress takes the address out of a header and refuses anything else',
 test('a draft from the card goes to the Reply-To in the same thread, folds the card, and undo deletes it', async () => {
   const { dataRoot, active, google, audit, state, card } = await setup();
   try {
-    assert.deepEqual(state.can, { draft: true, send: true, tone: true });
+    assert.deepEqual(state.can, { draft: true, send: true, rsvp: false, tone: true });
     assert.equal(card.meta?.replyTo, 'plan@step.example');
     assert.equal((card.meta as Record<string, unknown>).messageId, undefined, 'Gmail ids stay on the server');
     assert.equal((card.meta as Record<string, unknown>).inReplyTo, undefined);
@@ -158,12 +158,15 @@ test('a send after a draft sends once, removes the card draft, and cannot be und
   const { dataRoot, active, google, card } = await setup();
   try {
     await active.mail('alice', EMAIL, card.id, { action: 'draft', text: 'ร่างแรก' });
-    const [first, second] = await Promise.allSettled([
+    const presses = await Promise.allSettled([
       active.mail('alice', EMAIL, card.id, { action: 'send', text: 'ส่งจริง' }),
       active.mail('alice', EMAIL, card.id, { action: 'send', text: 'ส่งจริง' }),
     ]);
-    assert.equal(first.status, 'fulfilled');
-    assert.equal(second.status, 'rejected', 'a double press does not send twice');
+    assert.deepEqual(
+      presses.map((p) => p.status).sort(),
+      ['fulfilled', 'rejected'],
+      'a double press does not send twice',
+    );
     assert.equal(google.writes.filter((w) => w.operation === 'gmail.send').length, 1);
     assert.ok(google.writes.some((w) => w.operation === 'gmail.drafts.delete'));
     const state = await active.state('alice', EMAIL);
@@ -181,7 +184,7 @@ test('a send after a draft sends once, removes the card draft, and cannot be und
 test('no Gmail write without the grant, with the organization switch off, or on someone else’s card', async () => {
   const draftOnly = await setup({ services: ['gmail-read', 'gmail-draft'] });
   try {
-    assert.deepEqual(draftOnly.state.can, { draft: true, send: false, tone: true });
+    assert.deepEqual(draftOnly.state.can, { draft: true, send: false, rsvp: false, tone: true });
     await assert.rejects(
       draftOnly.active.mail('alice', EMAIL, draftOnly.card.id, { action: 'send', text: 'x' }),
       /GOOGLE_SCOPE_MISSING/,
@@ -252,5 +255,78 @@ test('a tone rewrites the text on the card through the AI, and a reply that adds
     );
   } finally {
     await rm(link.dataRoot, { recursive: true, force: true });
+  }
+});
+
+test('an invitation card answers the event once with the Calendar write grant, then leaves the feed', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-assistant-rsvp-'));
+  const now = Date.parse('2026-11-30T10:15:00+07:00');
+  const answers: { eventId: string; response: string }[] = [];
+  let services = ['calendar-read'];
+  const google = {
+    async connection(userId: string) {
+      if (userId !== 'alice') return null;
+      return {
+        email: EMAIL,
+        services: services as never[],
+        connectedAt: '2026-11-30T00:00:00.000Z',
+        activeReadGeneration: 'grant-1',
+      };
+    },
+    async read(_userId: string, req: { operation: string }) {
+      if (req.operation === 'calendar.events')
+        return {
+          items: [
+            {
+              id: 'evt_20261130T070000Z',
+              summary: 'ประชุมทดสอบแผนงาน',
+              start: { dateTime: '2026-11-30T14:00:00+07:00' },
+              end: { dateTime: '2026-11-30T15:00:00+07:00' },
+              attendees: [{ self: true, responseStatus: 'needsAction' }],
+            },
+          ],
+        };
+      return {};
+    },
+    async respondToInvite(_userId: string, eventId: string, response: 'accepted' | 'declined') {
+      answers.push({ eventId, response });
+      return { ok: true as const };
+    },
+  };
+  const active = new ActiveAssistant({
+    dataRoot,
+    google,
+    invited: async () => true,
+    audit: () => {},
+    now: () => now,
+  });
+  try {
+    await active.setEnabled('alice', EMAIL, true);
+    await active.sweep();
+    let state = await active.state('alice', EMAIL);
+    const card = state.suggestions.find((s) => s.kind === 'invitation')!;
+    assert.ok(card, 'the waiting invitation has a card');
+    assert.equal(
+      (card.meta as Record<string, unknown> | undefined)?.eventId,
+      undefined,
+      'event id stays on the server',
+    );
+    assert.equal(state.can?.rsvp, false);
+    await assert.rejects(active.rsvp('alice', EMAIL, card.id, 'accepted'), /GOOGLE_SCOPE_MISSING/);
+    assert.equal(answers.length, 0);
+
+    services = ['calendar'];
+    state = await active.state('alice', EMAIL);
+    assert.equal(state.can?.rsvp, true);
+    await assert.rejects(active.rsvp('bob', 'bob@step.example', card.id, 'accepted'), /NOT_FOUND/);
+    const after = await active.rsvp('alice', EMAIL, card.id, 'declined');
+    assert.deepEqual(answers, [{ eventId: 'evt_20261130T070000Z', response: 'declined' }]);
+    assert.equal(
+      after.suggestions.find((s) => s.id === card.id),
+      undefined,
+      'the answered invitation leaves the feed',
+    );
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
   }
 });

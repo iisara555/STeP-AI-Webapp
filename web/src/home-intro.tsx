@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ActiveAssistantBrief, ActiveAssistantSuggestion } from '@step/harness-core/contracts';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot.tsx';
 import { BrandSymbol } from './components.tsx';
-import { CalendarClock } from './icons.tsx';
+import { CalendarClock, Check } from './icons.tsx';
+import type { HostQuestion } from './host.ts';
+import { quickAnswers } from './assistant-feed.ts';
 import { StaffDialog } from './staff-guide.tsx';
 
 type Slot = {
@@ -345,24 +347,103 @@ export function Meeting({
 
 /** Tasks that cannot go on without the employee (details to fill in). Finished drafts are not listed: the task list
  * beside it already marks them, and listing them twice was noise. */
+/** How long an answer picked here waits, with "เลิกทำ", before it reaches the AI. */
+export const QUESTION_HOLD_MS = 6_000;
+
 export function WaitingTasks<S extends { id: string; title: string; status?: string }>({
   tasks,
   open,
+  questions = [],
+  answer,
 }: {
   tasks: S[];
   open: (item: S) => void;
+  /** The AI's open questions; a task whose question has short choices is answered right here. */
+  questions?: HostQuestion[];
+  answer?: (question: HostQuestion, choice: string) => Promise<unknown>;
 }) {
+  const [held, setHeld] = useState<{ question: HostQuestion; choice: string }>();
+  const timer = useRef<number>(undefined);
+  const heldRef = useRef(held);
+  heldRef.current = held;
+  const answerRef = useRef(answer);
+  answerRef.current = answer;
+  const send = (pick: { question: HostQuestion; choice: string }) => {
+    window.clearTimeout(timer.current);
+    setHeld(undefined);
+    void answerRef.current?.(pick.question, pick.choice).catch(() => undefined);
+  };
+  // Leaving the start page (opening a task, say) sends the answer already picked rather than dropping it.
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      const pick = heldRef.current;
+      if (pick) void answerRef.current?.(pick.question, pick.choice).catch(() => undefined);
+    },
+    [],
+  );
+  const choose = (question: HostQuestion, choice: string) => {
+    if (heldRef.current) send(heldRef.current);
+    setHeld({ question, choice });
+    timer.current = window.setTimeout(() => send({ question, choice }), QUESTION_HOLD_MS);
+  };
+
   const pending = tasks.filter((task) => task.status === 'waiting');
   if (!pending.length) return null;
   return (
     <section className="staff-pending" aria-label="รอคุณดำเนินการ">
       <h2>รอคุณดำเนินการ</h2>
-      {pending.slice(0, 3).map((item) => (
-        <button key={item.id} type="button" onClick={() => open(item)}>
-          <strong>{item.title}</strong>
-          <span>เติมข้อมูล</span>
-        </button>
-      ))}
+      {pending.slice(0, 3).map((item) => {
+        const question = questions.find((q) => q.sessionId === item.id);
+        const choices = answer ? quickAnswers(question) : [];
+        if (!question || !choices.length)
+          return (
+            <button key={item.id} type="button" onClick={() => open(item)}>
+              <strong>{item.title}</strong>
+              <span>เติมข้อมูล</span>
+            </button>
+          );
+        const picked = held?.question.id === question.id ? held.choice : undefined;
+        return (
+          <div key={item.id} className="staff-pending-ask">
+            <button type="button" className="staff-pending-title" onClick={() => open(item)}>
+              <strong>{item.title}</strong>
+            </button>
+            {picked ? (
+              <p className="staff-pending-done" role="status">
+                <Check size={15} aria-hidden="true" />
+                <span>{picked}</span>
+                <button
+                  type="button"
+                  className="quiet small"
+                  onClick={() => {
+                    window.clearTimeout(timer.current);
+                    setHeld(undefined);
+                  }}
+                >
+                  เลิกทำ
+                </button>
+              </p>
+            ) : (
+              <>
+                <p className="staff-pending-question">{question.question}</p>
+                <div className="staff-pending-choices">
+                  {choices.map((choice) => (
+                    <button
+                      key={choice}
+                      type="button"
+                      className="small"
+                      onClick={() => choose(question, choice)}
+                    >
+                      {choice}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }

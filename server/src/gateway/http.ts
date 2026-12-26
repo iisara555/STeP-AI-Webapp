@@ -2960,6 +2960,19 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     ],
     [
       'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/rsvp$/,
+      async ({ req, who, params: [id] }) => {
+        const { response } = parseBody(
+          z.strictObject({ response: z.enum(['accepted', 'declined']) }),
+          await readJson(req),
+        );
+        if (adminPolicy && !adminPolicy.readSync().tools.googleWrite)
+          throw new GatewayError('GOOGLE_WRITE_DISABLED');
+        return assistantService().rsvp(who.userId, who.email, id, response);
+      },
+    ],
+    [
+      'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/mail$/,
       async ({ req, who, params: [id] }) => {
         const text = z.string().min(1).max(4000);

@@ -927,6 +927,15 @@
   color: inherit;
   text-decoration: underline;
 }
+/* A card that only needs a yes or a no: the question, then its two answers. */
+.decision-ask {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.decision-answers {
+  flex-wrap: wrap;
+}
 /* An email card answered from the card: editable AI draft, tone, the send hold, and the folded result. */
 .mail-draft {
   display: grid;
