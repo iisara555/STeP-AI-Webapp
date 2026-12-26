@@ -36,7 +36,16 @@ type OwnedRun = Run & {
 export type FeedEvent = {
   id: number;
   type:
-    'run' | 'delta' | 'discard' | 'activity' | 'reset' | 'question' | 'question-close' | 'plan' | 'memory';
+    | 'run'
+    | 'delta'
+    | 'discard'
+    | 'activity'
+    | 'reset'
+    | 'question'
+    | 'question-close'
+    | 'plan'
+    | 'memory'
+    | 'tool';
   data: unknown;
 };
 
@@ -727,6 +736,7 @@ export class RunService {
       ...(event.question ? { question: event.question } : {}),
       ...(event.questionId ? { questionId: event.questionId } : {}),
       ...(event.plan ? { plan: event.plan } : {}),
+      ...(event.step ? { step: event.step } : {}),
     });
   }
 

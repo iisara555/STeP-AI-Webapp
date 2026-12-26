@@ -4,10 +4,11 @@
 // SSRF-hardened DNS-pinned fetch + privacy-scanned). No terminal or shell commands run here; saved sign-ins are typed by the Gateway, never by this runtime.
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LoopHost } from '../../harness/desktop/electron/tool-loop.ts';
+import type { LoopRequest } from '../../harness/desktop/src/tools.ts';
 import { documentSections, type ToolScope } from '../../harness/desktop/electron/tools.ts';
 import {
   documentHeadings,
@@ -54,7 +55,12 @@ import {
   sidecarPdfPrinter,
 } from './office-files.ts';
 import { PICTURE_EXTENSIONS, PICTURE_MAX_BYTES } from './workspace/picture-reader.ts';
-import { PYTHON_MAX_CODE, PYTHON_MAX_INPUT_BYTES, PYTHON_MAX_INPUT_FILES } from './workspace/contract.ts';
+import {
+  PYTHON_MAX_CODE,
+  PYTHON_MAX_INPUT_BYTES,
+  PYTHON_MAX_INPUT_FILES,
+  type ToolStepEvent,
+} from './workspace/contract.ts';
 import { MAX_MEDIA_PER_RUN, MEDIA_INSTRUCTIONS, mediaCreate, pictureKind } from './workspace-media.ts';
 import type { SpeechRequest, SpeechResult } from './workspace/media-client.ts';
 import type { MediaTools } from './workspace/slideshow.ts';
@@ -105,6 +111,8 @@ export type WorkspaceToolsOptions = {
   webScope?: ReturnType<typeof webScope>;
   /** Told each time the conversation's plan is approved or a task moves, so the web's checklist follows along. */
   onPlan?: (sessionId: string, plan: WorkPlan) => void;
+  /** Told when each tool call starts and ends, for the chat's tool card (never its arguments or result). */
+  onStep?: (sessionId: string, step: ToolStepEvent) => void;
   /** True during explicit `workflow: 'plan'` runs: save draft plan without blocking on `ask_user`. */
   inPlanWorkflow?: () => boolean;
   /** The AI keeps the person's own memories this run (their switch is on); each change is the Gateway's to make. */
@@ -791,7 +799,7 @@ export function workspaceToolsHost(
     return sanitizePublicWebValue(result);
   };
 
-  return {
+  const host: LoopHost = {
     enabled: () => true,
     check,
     readOnly: (request) => {
@@ -2042,54 +2050,178 @@ export function workspaceToolsHost(
       // Every result goes to the AI provider through the gateway: it passes the privacy check like any other prompt.
       return reviewed(text);
     },
-    activity: (tool) =>
-      scope.activity(
-        tool === 'skill' || tool.startsWith('skill ')
-          ? 'กำลังอ่านขั้นตอนของ Skill'
-          : tool === 'reference' || tool.startsWith('reference ')
-            ? 'กำลังอ่านเอกสาร STeP'
-            : tool === 'ask_user'
-              ? 'รอคำตอบจากคุณ'
-              : tool === 'google_workspace'
-                ? 'กำลังทำงานกับ Google Workspace'
-                : tool === 'mcp_search' || tool === 'mcp_call'
-                  ? 'กำลังทำงานกับแอปที่เชื่อมไว้'
-                  : tool === 'web_search'
-                    ? 'กำลังค้นเว็บ'
-                    : tool === 'browser_vault'
-                      ? 'กำลังเข้าสู่ระบบด้วย Vault'
-                      : tool === 'web_fetch' ||
-                          tool === 'browser' ||
-                          tool === 'browser_control' ||
-                          tool === 'web_extract'
-                        ? 'กำลังอ่านเว็บ'
-                        : tool === 'search_files'
-                          ? 'กำลังค้นไฟล์'
-                          : tool === 'sheet_read'
-                            ? 'กำลังอ่านตาราง'
-                            : tool === 'session_search'
-                              ? 'กำลังค้นงานเก่า'
-                              : tool === 'plan' || tool === 'plan_update'
-                                ? 'กำลังวางแผน'
-                                : tool === 'sheet_create'
-                                  ? 'กำลังสร้างไฟล์ Excel'
-                                  : tool === 'slides_create'
-                                    ? 'กำลังสร้างไฟล์ PowerPoint'
-                                    : tool === 'doc_create'
-                                      ? 'กำลังสร้างไฟล์เอกสาร'
-                                      : tool === 'artifact_save'
-                                        ? 'กำลังบันทึกไฟล์'
-                                        : tool === 'image_generate'
-                                          ? 'กำลังสร้างภาพ'
-                                          : tool === 'sandbox'
-                                            ? 'กำลังคำนวณด้วย Python'
-                                            : tool === 'media_create'
-                                              ? 'กำลังทำเสียงหรือวิดีโอ'
-                                              : tool === 'memory'
-                                                ? 'กำลังจดความจำ'
-                                                : tool === 'schedule'
-                                                  ? 'กำลังตั้งงานตั้งเวลา'
-                                                  : 'กำลังอ่านไฟล์ใน Workspace',
-      ),
+    activity: (tool) => scope.activity(toolActivityLabel(tool)),
+  };
+  return options.onStep ? withToolSteps(host, scope.sessionId, options.onStep, options.privacy) : host;
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  skill: 'กำลังอ่านขั้นตอนของ Skill',
+  reference: 'กำลังอ่านเอกสาร STeP',
+  ask_user: 'รอคำตอบจากคุณ',
+  google_workspace: 'กำลังทำงานกับ Google Workspace',
+  mcp_search: 'กำลังทำงานกับแอปที่เชื่อมไว้',
+  mcp_call: 'กำลังทำงานกับแอปที่เชื่อมไว้',
+  web_search: 'กำลังค้นเว็บ',
+  browser_vault: 'กำลังเข้าสู่ระบบด้วย Vault',
+  web_fetch: 'กำลังอ่านเว็บ',
+  browser: 'กำลังอ่านเว็บ',
+  browser_control: 'กำลังอ่านเว็บ',
+  web_extract: 'กำลังอ่านเว็บ',
+  search_files: 'กำลังค้นไฟล์',
+  sheet_read: 'กำลังอ่านตาราง',
+  session_search: 'กำลังค้นงานเก่า',
+  plan: 'กำลังวางแผน',
+  plan_update: 'กำลังวางแผน',
+  sheet_create: 'กำลังสร้างไฟล์ Excel',
+  slides_create: 'กำลังสร้างไฟล์ PowerPoint',
+  doc_create: 'กำลังสร้างไฟล์เอกสาร',
+  artifact_save: 'กำลังบันทึกไฟล์',
+  image_generate: 'กำลังสร้างภาพ',
+  sandbox: 'กำลังคำนวณด้วย Python',
+  media_create: 'กำลังทำเสียงหรือวิดีโอ',
+  memory: 'กำลังจดความจำ',
+  schedule: 'กำลังตั้งงานตั้งเวลา',
+};
+
+/** The Thai working line for a tool the AI calls; the loop names a Skill or document read as "skill <name>". */
+export function toolActivityLabel(tool: string): string {
+  const name = tool.startsWith('skill ') ? 'skill' : tool.startsWith('reference ') ? 'reference' : tool;
+  return TOOL_LABELS[name] ?? 'กำลังอ่านไฟล์ใน Workspace';
+}
+
+const TARGET_MAX = 80;
+const lastSegment = (value: string) => {
+  const parts = value.replace(/\\/g, '/').split('/').filter(Boolean);
+  const last = parts.at(-1) ?? '';
+  // A Skill is named by its folder, not by the SKILL.md inside it.
+  return /^skill\.md$/i.test(last) && parts.length > 1 ? parts.at(-2)! : last;
+};
+const siteOf = (raw: string) => {
+  try {
+    const url = new URL(stripSensitiveQueryParams(raw.trim()));
+    const path = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '');
+    return url.host.replace(/^www\./, '') + path;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * What a tool call worked on, for the chat's tool card: the search words, a file, Skill or document name, or a site.
+ * Only for tools whose input is one of those; nothing from content, code or arguments the employee did not see.
+ */
+export function toolStepTarget(request: LoopRequest): string {
+  const input = String(request.input ?? '').trim();
+  const title = typeof request.args?.title === 'string' ? request.args.title.trim() : '';
+  let target = '';
+  switch (request.tool as string) {
+    case 'web_search':
+    case 'search_files':
+    case 'session_search':
+      target = input;
+      break;
+    case 'web_fetch':
+    case 'web_extract':
+    case 'browser':
+    case 'browser_control':
+      target = siteOf(input || String(request.args?.url ?? ''));
+      break;
+    case 'skill':
+    case 'reference':
+      target = lastSegment(input).replace(/\.md$/i, '');
+      break;
+    case 'sheet_read':
+    case 'files':
+    case 'doc_outline':
+    case 'doc_section':
+    case 'vision_analyze':
+      target = lastSegment(input);
+      break;
+    case 'sheet_create':
+    case 'slides_create':
+    case 'doc_create':
+    case 'artifact_save':
+      target = title || lastSegment(input);
+      break;
+  }
+  target = target.replace(/\s+/g, ' ').trim();
+  if (target.includes('\n') || target.length === 0) return '';
+  return target.length > TARGET_MAX ? target.slice(0, TARGET_MAX - 1) + '…' : target;
+}
+
+const errorCode = (error: unknown) =>
+  error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'TOOL_FAILED';
+
+/**
+ * Tells `onStep` when each tool call starts and how it ended. The loop runs a call as execute, then the privacy check
+ * on its result (outgoing, with the same request), so the step ends when that check has passed or anything failed.
+ * The target goes through the same privacy check as an answer, so a masked value stays masked on the card.
+ */
+export function withToolSteps(
+  host: LoopHost,
+  sessionId: string,
+  onStep: (sessionId: string, step: ToolStepEvent) => void,
+  privacy: (text: string) => PrivacyResult,
+): LoopHost {
+  const open = new WeakMap<object, ToolStepEvent>();
+  const tell = (step: ToolStepEvent) => {
+    try {
+      onStep(sessionId, step);
+    } catch {
+      /* The card is a view: a failed notice must not change the tool's outcome. */
+    }
+  };
+  const end = (request: object | undefined, ok: boolean, code?: string) => {
+    const step = request && open.get(request);
+    if (!step) return;
+    open.delete(request);
+    tell({ ...step, phase: 'end', ok, ...(code ? { code } : {}) });
+  };
+  const shown = (text: string) => {
+    if (!text) return '';
+    const result = privacy(text);
+    return result.action === 'block-external' || typeof result.redactedText !== 'string'
+      ? ''
+      : result.redactedText;
+  };
+  return {
+    ...host,
+    async execute(request, signal) {
+      const target = shown(toolStepTarget(request));
+      const step: ToolStepEvent = {
+        id: randomUUID(),
+        phase: 'start',
+        tool: request.tool,
+        label: toolActivityLabel(request.tool),
+        ...(target ? { target } : {}),
+      };
+      open.set(request, step);
+      tell(step);
+      try {
+        const value = await host.execute(request, signal);
+        if (
+          value == null ||
+          (typeof value === 'object' &&
+            'cancelled' in value &&
+            (value as { cancelled?: unknown }).cancelled === true)
+        )
+          end(request, false, 'TOOL_DENIED');
+        return value;
+      } catch (error) {
+        end(request, false, errorCode(error));
+        throw error;
+      }
+    },
+    async outgoing(text, signal, request) {
+      try {
+        const approved = await host.outgoing(text, signal, request);
+        end(request, true);
+        return approved;
+      } catch (error) {
+        end(request, false, errorCode(error));
+        throw error;
+      }
+    },
   };
 }

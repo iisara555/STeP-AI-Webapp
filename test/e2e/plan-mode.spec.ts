@@ -64,5 +64,5 @@ test('explicit Plan Mode creates draft plan, allows per-step comment, and approv
 
   // Approve and execute.
   await page.getByRole('button', { name: 'อนุมัติและเริ่มทำตามแผน' }).click();
-  await expect(page.getByText('เสร็จ 2/2')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('details.work-plan summary')).toContainText('2/2', { timeout: 20_000 });
 });

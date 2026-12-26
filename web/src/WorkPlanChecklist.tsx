@@ -74,9 +74,22 @@ export function WorkPlanChecklist({
         <ListChecks size={16} aria-hidden="true" />
         <strong>{draft ? 'ร่างแผนงาน' : 'แผนงาน'}</strong>
         <span className="muted">
-          {draft ? `${plan.tasks.length} ขั้น รอตรวจและอนุมัติ` : `เสร็จ ${done}/${plan.tasks.length}`}
+          {draft ? `${plan.tasks.length} ขั้น รอตรวจและอนุมัติ` : `${done}/${plan.tasks.length}`}
         </span>
       </summary>
+      {!draft && (
+        // One thin bar under the title says how far the plan has got (the idea of affectUI's Progress Tracker).
+        <div
+          className={'work-plan-bar' + (blocked ? ' blocked' : '')}
+          role="progressbar"
+          aria-label="ความคืบหน้าของแผน"
+          aria-valuemin={0}
+          aria-valuemax={plan.tasks.length}
+          aria-valuenow={done}
+        >
+          <span style={{ width: `${(done / Math.max(1, plan.tasks.length)) * 100}%` }} />
+        </div>
+      )}
       {plan.goal && <p className="work-plan-goal">{plan.goal}</p>}
       <ol>
         {plan.tasks.map((task, index) => (
@@ -156,7 +169,8 @@ export function WorkPlanChecklist({
           </li>
         ))}
       </ol>
-      {plan.run && (
+      {/* While it runs, the bar and the turning step already say so; the line stays to say how a run ended. */}
+      {plan.run && plan.run.status !== 'running' && (
         <p role="status" className="small muted">
           {RUN_STATUS[plan.run.status]} (รอบ {plan.run.rounds}/{plan.run.maxRounds})
         </p>
@@ -201,7 +215,8 @@ export function WorkPlanChecklist({
           ตรวจขั้นตอนและเพิ่มหมายเหตุในแต่ละข้อได้ก่อนกดอนุมัติ หรือขอปรับแผนใหม่ก่อนลงมือทำ
         </p>
       ) : (
-        continuable && (
+        continuable &&
+        !working && (
           <p className="work-plan-hint small muted">
             {open
               ? `ทำต่อได้ครั้งละไม่เกิน ${careful ? '8 รอบ / 30 นาที' : '3 รอบ / 10 นาที'}`
