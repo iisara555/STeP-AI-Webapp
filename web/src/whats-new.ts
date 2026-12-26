@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 14,
+    date: '2026-12-26',
+    items: ['ผลตรวจใต้คำตอบอ่านผลค้นเอกสารและเอกสารที่ AI เปิดเองครบขึ้น ไม่เตือนผิดเพราะส่วนท้ายเอกสารหาย'],
+  },
+  {
     n: 13,
     date: '2026-12-26',
     items: [

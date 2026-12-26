@@ -58,8 +58,14 @@ test('normalizingToolAdapter suppresses <tool_use> deltas during stream and exec
 
   const deltas: string[] = [];
   let turn = 0;
+  let checks = 0;
   const wrapped = normalizingToolAdapter({
     async run(prompt, _conn, context) {
+      // The answer check (Desktop 0.6.77) reads the document the AI opened, so it runs after the answer.
+      if (context.jsonSchema) {
+        checks++;
+        return '{"unsupported":[]}';
+      }
       turn++;
       if (turn === 1) {
         const chunks = [
@@ -104,6 +110,7 @@ test('normalizingToolAdapter suppresses <tool_use> deltas during stream and exec
     const saved = engine.store.session(s.id);
     const reply = saved.messages.filter((m: any) => m.role === 'assistant').at(-1)?.text ?? '';
     assert.equal(turn, 2);
+    assert.equal(checks, 1);
     assert.match(reply, /afp-category-a/);
     assert.doesNotMatch(reply, /<tool_use>|<tool_call>/);
     assert.doesNotMatch(deltas.join(''), /<tool_use>/);
@@ -120,8 +127,13 @@ test('a Qwen-style <tool_call> and an unreadable one both run through ToolLoop w
   const deltas: string[] = [];
   const prompts: string[] = [];
   let turn = 0;
+  let checks = 0;
   const wrapped = normalizingToolAdapter({
     async run(prompt, _conn, context) {
+      if (context.jsonSchema) {
+        checks++;
+        return '{"unsupported":[]}';
+      }
       turn++;
       prompts.push(prompt);
       const reply =
@@ -161,6 +173,7 @@ test('a Qwen-style <tool_call> and an unreadable one both run through ToolLoop w
         .messages.filter((m: any) => m.role === 'assistant')
         .at(-1)?.text ?? '';
     assert.equal(turn, 3);
+    assert.equal(checks, 1);
     assert.match(prompts[1], /could not be read/);
     assert.match(prompts[2], /<tool_results>[\s\S]*afp-category-a/);
     assert.match(reply, /afp-category-a/);
