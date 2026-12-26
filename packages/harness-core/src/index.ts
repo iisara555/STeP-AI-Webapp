@@ -421,6 +421,24 @@ export function errorView(code: string): ErrorView {
       action: 'เชื่อมต่อ Google',
       retry: false,
     },
+    GOOGLE_WRITE_DISABLED: {
+      title: 'องค์กรปิดการเขียนลง Google ไว้',
+      detail: 'ร่างยังอยู่ในการ์ด คัดลอกไปตอบใน Gmail เองได้',
+      action: 'ปิด',
+      retry: false,
+    },
+    ASSISTANT_MAIL_DONE: {
+      title: 'ตอบอีเมลนี้จากการ์ดไปแล้ว',
+      detail: 'ดูร่างหรืออีเมลที่ส่งได้ใน Gmail',
+      action: 'ปิด',
+      retry: false,
+    },
+    ASSISTANT_TONE_FAILED: {
+      title: 'ปรับน้ำเสียงไม่ได้ตอนนี้',
+      detail: 'ร่างเดิมยังอยู่ แก้เองในการ์ดได้ หรือลองใหม่ภายหลัง',
+      action: 'ปิด',
+      retry: true,
+    },
     GOOGLE_PICKER_NOT_CONFIGURED: {
       title: 'ยังเปิดตัวเลือกไฟล์ Google Drive ไม่ได้',
       detail: 'ผู้ดูแลต้องตั้งค่าตัวเลือกไฟล์ก่อน ระหว่างนี้ดาวน์โหลดไฟล์จาก Drive แล้วอัปโหลดได้',
