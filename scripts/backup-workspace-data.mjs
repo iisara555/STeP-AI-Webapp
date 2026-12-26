@@ -126,7 +126,10 @@ async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': enc
   const target = resolve(out);
   if (target === source || target.startsWith(source + sep)) fail('--out ต้องอยู่นอก --data');
   const shelf = archive ? resolve(archive) : undefined;
-  if (shelf && (shelf === target || shelf.startsWith(target + sep) || shelf === source || shelf.startsWith(source + sep)))
+  if (
+    shelf &&
+    (shelf === target || shelf.startsWith(target + sep) || shelf === source || shelf.startsWith(source + sep))
+  )
     fail('--archive ต้องอยู่นอก --out และ --data');
   await mkdir(target, { recursive: true, mode: 0o700 });
 

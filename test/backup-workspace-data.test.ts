@@ -103,7 +103,8 @@ test('with --archive, backups past --keep are moved aside, never deleted', async
     for (let i = 0; i < 3; i++) {
       if (i) await new Promise((done) => setTimeout(done, 1100));
       const result = JSON.parse(
-        (await node('backup', '--data', join(root, 'data'), '--out', out, '--keep', '2', '--archive', shelf)).stdout,
+        (await node('backup', '--data', join(root, 'data'), '--out', out, '--keep', '2', '--archive', shelf))
+          .stdout,
       );
       stamps.push(result.backup);
       assert.equal(result.archived, i === 2 ? 1 : 0);
@@ -113,10 +114,13 @@ test('with --archive, backups past --keep are moved aside, never deleted', async
     assert.deepEqual((await readdir(shelf)).filter(isStamp), stamps.slice(0, 1));
     // The moved backup is whole: it still verifies.
     await node('verify', '--backup', join(shelf, stamps[0]));
-    await assert.rejects(node('backup', '--data', join(root, 'data'), '--out', out, '--archive', join(out, 'old')), (error: any) => {
-      assert.equal(error.code, 1);
-      return true;
-    });
+    await assert.rejects(
+      node('backup', '--data', join(root, 'data'), '--out', out, '--archive', join(out, 'old')),
+      (error: any) => {
+        assert.equal(error.code, 1);
+        return true;
+      },
+    );
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });
