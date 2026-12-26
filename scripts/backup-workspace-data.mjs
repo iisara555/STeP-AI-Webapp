@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Backs up the Cloud Workspace data folder (STEP_DATA_ROOT) and checks that a backup restores.
 //
-//   node scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups [--keep 14] [--encrypt-key-file /etc/step-ai/backup.key]
+//   node scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups [--keep 14] [--archive <dir>] [--encrypt-key-file /etc/step-ai/backup.key]
+//     --archive: backups past --keep are moved into <dir> (same disk) instead of deleted.
 //   node scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<stamp> [--encrypt-key-file /etc/step-ai/backup.key]
 //
 // SQLite files are copied with SQLite's online backup, so a running Gateway or runtime is never caught mid-write;
@@ -116,7 +117,7 @@ function integrity(path) {
   }
 }
 
-async function backup({ data, out, keep = '14', 'encrypt-key-file': encryptKeyFile }) {
+async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': encryptKeyFile }) {
   if (!data || !out) fail('ต้องระบุ --data และ --out');
   const keepCount = Number(keep);
   if (!Number.isSafeInteger(keepCount) || keepCount < 1) fail('--keep ต้องเป็นจำนวนเต็มบวก');
@@ -124,6 +125,12 @@ async function backup({ data, out, keep = '14', 'encrypt-key-file': encryptKeyFi
   const source = resolve(data);
   const target = resolve(out);
   if (target === source || target.startsWith(source + sep)) fail('--out ต้องอยู่นอก --data');
+  const shelf = archive ? resolve(archive) : undefined;
+  if (
+    shelf &&
+    (shelf === target || shelf.startsWith(target + sep) || shelf === source || shelf.startsWith(source + sep))
+  )
+    fail('--archive ต้องอยู่นอก --out และ --data');
   await mkdir(target, { recursive: true, mode: 0o700 });
 
   const stamp = new Date()
@@ -183,10 +190,23 @@ async function backup({ data, out, keep = '14', 'encrypt-key-file': encryptKeyFi
     fail(`สำรองไม่สำเร็จ (${error?.code ?? error?.message ?? 'unknown'})`);
   }
 
-  // Keep the newest `keep` backups; never touch anything that is not a finished backup folder.
+  // Keep the newest `keep` backups; never touch anything that is not a finished backup folder. With --archive the
+  // older ones are moved there, not deleted (pre-deploy backups, 2026-12-25: three were lost to the count).
   const finished = (await readdir(target)).filter((name) => STAMP.test(name)).sort();
-  for (const old of finished.slice(0, Math.max(0, finished.length - keepCount)))
-    await rm(join(target, old), { recursive: true, force: true });
+  let archived = 0;
+  if (shelf) await mkdir(shelf, { recursive: true, mode: 0o700 });
+  for (const old of finished.slice(0, Math.max(0, finished.length - keepCount))) {
+    if (!shelf) {
+      await rm(join(target, old), { recursive: true, force: true });
+      continue;
+    }
+    try {
+      await rename(join(target, old), join(shelf, old));
+      archived++;
+    } catch {
+      // Taken name or another disk: the backup stays where it is rather than being deleted.
+    }
+  }
 
   const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
   console.log(
@@ -198,6 +218,7 @@ async function backup({ data, out, keep = '14', 'encrypt-key-file': encryptKeyFi
       sqlite: files.filter((f) => f.sqlite).length,
       bytes,
       kept: Math.min(finished.length, keepCount),
+      ...(shelf ? { archived } : {}),
     }),
   );
 }
