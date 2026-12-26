@@ -93,6 +93,36 @@ test('backs up live SQLite and files, skips links, keeps the newest backups and 
   }
 });
 
+test('with --archive, backups past --keep are moved aside, never deleted', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-backup-'));
+  const db = await syntheticData(root);
+  try {
+    const out = join(root, 'backups');
+    const shelf = join(root, 'backups-archive');
+    const stamps: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      if (i) await new Promise((done) => setTimeout(done, 1100));
+      const result = JSON.parse(
+        (await node('backup', '--data', join(root, 'data'), '--out', out, '--keep', '2', '--archive', shelf)).stdout,
+      );
+      stamps.push(result.backup);
+      assert.equal(result.archived, i === 2 ? 1 : 0);
+    }
+    const isStamp = (name: string) => /^\d{8}T\d{6}Z$/.test(name);
+    assert.deepEqual((await readdir(out)).filter(isStamp).sort(), stamps.slice(1));
+    assert.deepEqual((await readdir(shelf)).filter(isStamp), stamps.slice(0, 1));
+    // The moved backup is whole: it still verifies.
+    await node('verify', '--backup', join(shelf, stamps[0]));
+    await assert.rejects(node('backup', '--data', join(root, 'data'), '--out', out, '--archive', join(out, 'old')), (error: any) => {
+      assert.equal(error.code, 1);
+      return true;
+    });
+  } finally {
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('excludes the temporary audio spool in both layouts and refuses to restore a legacy spool file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'step-backup-audio-'));
   try {

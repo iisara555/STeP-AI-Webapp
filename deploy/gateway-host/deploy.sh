@@ -19,6 +19,7 @@ WEB_TREE="${STEP_DEPLOY_WEB_TREE:-$HOME/step-gateway-tools}"      # nginx serves
 ENV_FILE="${STEP_DEPLOY_ENV_FILE:-$HOME/step-gateway-trial/gateway-host.env}"
 DATA_DIR="${STEP_DEPLOY_DATA_DIR:-$HOME/step-gateway-data}"
 BACKUPS="${STEP_DEPLOY_BACKUPS:-$HOME/step-gateway-backups-predeploy}"
+ARCHIVE="${STEP_DEPLOY_ARCHIVE:-$HOME/step-gateway-backups-predeploy-archive}"  # backups past the newest 10 move here
 HISTORY="${STEP_DEPLOY_HISTORY:-$HOME/step-gateway-trial/deploy-history.log}"
 NODE_BIN="${STEP_DEPLOY_NODE_BIN:-$HOME/.local/node-v24/bin}"
 UNIT="${STEP_DEPLOY_UNIT:-step-gateway}"
@@ -101,7 +102,7 @@ say "deploy ${current:0:7} → ${sha:0:7} (npm ci: $([ $lock_changed = 1 ] && ec
 
 # 1. Backups: data (SQLite online backup) and the web build now being served, so a rollback needs no rebuild.
 run mkdir -p "$BACKUPS"
-run "$NODE_BIN/node" "$HOST_TREE/scripts/backup-workspace-data.mjs" backup --data "$DATA_DIR" --out "$BACKUPS" --keep 10 ||
+run "$NODE_BIN/node" "$HOST_TREE/scripts/backup-workspace-data.mjs" backup --data "$DATA_DIR" --out "$BACKUPS" --keep 10 --archive "$ARCHIVE" ||
   die "backup ข้อมูลไม่สำเร็จ ยังไม่ได้เปลี่ยนอะไร"
 if [ -d "$WEB_TREE/web/dist" ] && [ ! -d "$BACKUPS/web-dist-${web_current:0:7}" ]; then
   run cp -a "$WEB_TREE/web/dist" "$BACKUPS/web-dist-${web_current:0:7}"
