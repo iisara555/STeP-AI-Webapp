@@ -212,7 +212,13 @@ export function createAiProxy(options: AiProxyOptions) {
     const bearer = /^Bearer (\S{1,20000})$/.exec(header ?? '')?.[1];
     if (bearer && options.internal && bearer.startsWith('stepint.')) {
       const who = options.internal.verify(bearer);
-      if (who && (await options.invited()).has(who.email)) {
+      // A test account of budget.testing needs no invitation: with none it cannot sign in with Google anywhere, so only
+      // a token this server signs reaches its budget. Admin tokens always need the invitation.
+      const known =
+        who &&
+        ((await options.invited()).has(who.email) ||
+          (who.scope !== 'admin' && isTestUser(await settings(), who.email)));
+      if (who && known) {
         if (who.scope === 'admin') {
           if (!options.admins?.has(who.email)) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
           return { userId: who.userId, email: who.email, admin: true, adminOnly: true };
@@ -776,7 +782,7 @@ export function createAiProxy(options: AiProxyOptions) {
             quiet,
           );
           // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
-          // reasoning off, then on the model's emptyAnswerFallback. A provider error inside the stream before any
+          // reasoning off (or told to answer, after tool results), then on the model's emptyAnswerFallback. A provider error inside the stream before any
           // answer text (OpenRouter sends it as an event in a 200 stream) is asked again as it was, then on the
           // model's stand-in. Either way the client sees one stream that ends in an answer.
           const plan = result.empty
@@ -1817,14 +1823,33 @@ async function ownServerKey(path: string) {
   return /^[\x21-\x7e]{8,500}$/.test(text) ? text : undefined;
 }
 
-/** The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. */
+/** Harness says the same at its last tool round (compatible.js LAST_ROUND) from the Desktop release after 0.6.75. */
+const ANSWER_NOW =
+  '\n[No more tools are available for this question. Do not request tools: write the answer now from the results above, and say what remains unconfirmed.]';
+
+/**
+ * The tries after an empty answer: the same model with reasoning off, then its emptyAnswerFallback if set. An empty
+ * reply right after tool results is a model that wants to read on while tools are switched off: the provider drops the
+ * call it writes, with reasoning on or off (12 of 12 on 2026-12-26). Told in words to answer, it does (12 of 12), so
+ * those tries carry the words and leave reasoning as it was.
+ */
 function emptyAnswerPlan(input: Record<string, unknown>, model: AiModel, config: AiGatewayConfig) {
+  const told = input.tool_choice === 'none' ? answerNow(input) : undefined;
   const plan: { input: Record<string, unknown>; model: AiModel }[] = [
-    { input: { ...input, reasoning: { enabled: false } }, model },
+    { input: told ?? { ...input, reasoning: { enabled: false } }, model },
   ];
   const fallback = config.models.find((m) => m.id === model.emptyAnswerFallback);
-  if (fallback) plan.push({ input, model: fallback });
+  if (fallback) plan.push({ input: told ?? input, model: fallback });
   return plan;
+}
+
+/** The request with ANSWER_NOW at the end of its last tool result, or undefined when it does not end in one. */
+function answerNow(input: Record<string, unknown>) {
+  const messages = Array.isArray(input.messages) ? input.messages : [];
+  const last = messages.at(-1);
+  if (last?.role !== 'tool' || typeof last.content !== 'string') return undefined;
+  const content = last.content.endsWith(ANSWER_NOW) ? last.content : last.content + ANSWER_NOW;
+  return { ...input, messages: [...messages.slice(0, -1), { ...last, content }] };
 }
 
 /**

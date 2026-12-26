@@ -743,6 +743,24 @@ test('Cloud Workspace runtimes use a signed token in their owner name, revoked w
   }
 });
 
+test('a test account reaches its budget with a signed token only, without an invitation', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.budget.testing = { monthlyUsd: 4, users: ['eval@step.invalid'] };
+  const t = await setup(streamReply(), { settings, internalSecret: 'x'.repeat(40) });
+  const sign = internalTokens('x'.repeat(40), () => NOW);
+  try {
+    const eva = { userId: 'g9001', email: 'eval@step.invalid' };
+    assert.equal((await t.call('/v1/chat/completions', sign.sign(eva), ask())).status, 200);
+    assert.equal((await t.call('/v1/models', sign.signAdmin(eva))).status, 401, 'never as an administrator');
+    const stranger = sign.sign({ userId: 'g9002', email: 'nobody@step.invalid' });
+    assert.equal((await t.call('/v1/models', stranger)).status, 401);
+    await writeFile(t.settingsPath, JSON.stringify(SETTINGS));
+    assert.equal((await t.call('/v1/models', sign.sign(eva))).status, 401, 'off the list, no access');
+  } finally {
+    await t.close();
+  }
+});
+
 test('a broken settings file fails closed: no request goes to OpenRouter', async () => {
   const t = await setup();
   try {
@@ -1436,6 +1454,35 @@ test('an answer that is only reasoning is asked again with reasoning off, behind
       (v) => v.org.requests === 2,
     );
     assert.equal(totals.org.usd, 0.002, 'both calls are billed and counted');
+  } finally {
+    await t.close();
+  }
+});
+
+test('an empty answer after tool results with tools off is asked again with words that say to answer', async () => {
+  const settings = structuredClone(SETTINGS) as any;
+  settings.models.find((m: any) => m.id === 'step-chat').emptyAnswerFallback = 'step-long';
+  const t = await setup(emptyThenAnswer(2), { settings });
+  try {
+    const messages = [
+      { role: 'user', content: 'เริ่มที่ขั้นตอนอะไร' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'c1', type: 'function', function: { name: 'step_tool', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: 'ผลอ่านเอกสาร' },
+    ];
+    const body = { ...ask('step-chat'), messages, tool_choice: 'none' };
+    assert.match(await (await t.call('/v1/chat/completions', 'staff', body)).text(), /5 กม\./);
+    const chats = t.upstream.seen.filter((s) => s.path === '/chat/completions').map((s) => s.body);
+    assert.equal(chats.length, 3);
+    assert.equal(chats[0].messages[2].content, 'ผลอ่านเอกสาร', 'the first request goes as it came');
+    for (const again of chats.slice(1)) {
+      assert.match(JSON.stringify(again.messages[2].content), /ผลอ่านเอกสาร.*write the answer now/);
+      assert.notDeepEqual(again.reasoning, { enabled: false });
+    }
+    assert.equal(chats[2].model, 'anthropic/claude-sonnet-5.5');
   } finally {
     await t.close();
   }

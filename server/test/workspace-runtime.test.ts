@@ -193,6 +193,38 @@ test('the shared server stops idle runtimes after their last activity', async ()
   );
 });
 
+test('with little memory left a new runtime takes an idle one’s place or waits, and the first always starts', async () => {
+  let room = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { driver } = fakeDriver();
+  const start = driver.start.bind(driver);
+  driver.start = async (spec) => {
+    const handle = await start(spec);
+    handle.call = async () => (await held, {} as never);
+    return handle;
+  };
+  await withManager(
+    async (manager) => {
+      const [a, b, c] = await Promise.all(['A', 'B', 'C'].map((name) => manager.create('alice', { name })));
+      await manager.start('alice', a.id);
+      assert.equal(manager.stats().running, 1, 'nothing of ours to stop: one may start');
+      await manager.start('alice', b.id);
+      assert.equal((await manager.get('alice', a.id)).state, 'stopped', 'the idle one gave its place');
+      const busy = manager.newConversation('alice', b.id);
+      for (let i = 0; i < 100 && !manager.stats().busy; i++) await new Promise((done) => setTimeout(done, 5));
+      await assert.rejects(() => manager.start('alice', c.id), code('RUNTIME_CAPACITY'));
+      room = true;
+      await manager.start('alice', c.id);
+      assert.equal(manager.stats().running, 2);
+      assert.equal(manager.stats().memoryHolds, 2);
+      release();
+      await busy;
+    },
+    { driver, maxRunning: 10, memoryRoom: () => room },
+  );
+});
+
 test('at capacity the least recently used free slot is reclaimed without interrupting an active call', async () => {
   let clock = 0;
   let release!: () => void;

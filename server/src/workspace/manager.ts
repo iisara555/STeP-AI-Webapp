@@ -51,6 +51,11 @@ export type RuntimeManagerOptions = {
   /** Admission limit. At capacity, an inactive runtime can give its slot to a new request. */
   maxRunning?: number;
   /**
+   * Whether the machine has memory for one more runtime. While it says no, a new runtime takes an inactive one's
+   * place or waits in the queue, whatever maxRunning allows; the first runtime always starts. Not set = never asked.
+   */
+  memoryRoom?: () => boolean;
+  /**
    * Optional FIFO waiting timeout (ms) when all runtime slots are busy (PERF-003).
    * 0 (default) rejects immediately with RUNTIME_CAPACITY; production Gateway enables waiting.
    */
@@ -106,6 +111,8 @@ export type RuntimeStats = {
   /** Since the Gateway started: runtimes started, and idle ones stopped early to free a slot (churn at capacity). */
   starts: number;
   evictions: number;
+  /** Starts since the Gateway started that found too little free memory and had to take a place or wait. */
+  memoryHolds: number;
   /** Runtimes started ahead of a first question because the app was opened. */
   prewarms: number;
   /** Older chats shown from saved history without starting a runtime. */
@@ -118,6 +125,7 @@ export class RuntimeManager {
   private readonly waiters: SlotWaiter[] = [];
   private starts = 0;
   private evictions = 0;
+  private memoryHolds = 0;
   private historyReads = 0;
   private prewarms = 0;
   private readonly prewarmShare: number;
@@ -128,6 +136,7 @@ export class RuntimeManager {
   private readonly dataRoot: string;
   private readonly driver: RuntimeDriver;
   private readonly maxRunning: number;
+  private readonly memoryRoom: () => boolean;
   private readonly queueTimeoutMs: number;
   private readonly maxQueued: number;
   private readonly touchFlushMs: number;
@@ -143,6 +152,7 @@ export class RuntimeManager {
     dataRoot,
     driver,
     maxRunning = 8,
+    memoryRoom = () => true,
     queueTimeoutMs = 0,
     maxQueued = 64,
     touchFlushMs = 30_000,
@@ -155,6 +165,7 @@ export class RuntimeManager {
     this.dataRoot = dataRoot;
     this.driver = driver;
     this.maxRunning = maxRunning;
+    this.memoryRoom = memoryRoom;
     this.queueTimeoutMs = Math.max(0, queueTimeoutMs);
     this.maxQueued = Math.max(0, maxQueued);
     this.touchFlushMs = Math.max(0, touchFlushMs);
@@ -209,7 +220,13 @@ export class RuntimeManager {
     if (epoch !== this.admissionEpoch(actor)) throw new WorkspaceError('UNAUTHENTICATED');
   }
 
-  private async startRecord(record: WorkspaceRecord, epoch: number, deadline?: number): Promise<Workspace> {
+  /** `freed`: an inactive runtime was just stopped for this start, so it takes that memory without asking again. */
+  private async startRecord(
+    record: WorkspaceRecord,
+    epoch: number,
+    deadline?: number,
+    freed = false,
+  ): Promise<Workspace> {
     this.checkAdmission(record.ownerId, epoch);
     const key = this.key(record);
     const current = this.live.get(key);
@@ -222,7 +239,10 @@ export class RuntimeManager {
       await current.starting;
       return this.view(record);
     }
-    if (this.running() >= this.maxRunning) {
+    const full = this.running() >= this.maxRunning;
+    const lowMemory = !full && !freed && this.lowMemory();
+    if (full || lowMemory) {
+      if (lowMemory && deadline === undefined) this.memoryHolds++;
       const stopping = [...this.live.values()].find((entry) => entry.stopping)?.stopping;
       if (stopping) await stopping;
       else {
@@ -232,6 +252,7 @@ export class RuntimeManager {
         if (candidate) {
           this.evictions++;
           await this.stopKey(candidate[0]);
+          return this.startRecord(record, epoch, deadline, true);
         } else {
           const until = deadline ?? this.now() + this.queueTimeoutMs;
           const remaining = until - this.now();
@@ -515,6 +536,7 @@ export class RuntimeManager {
       queued: this.waiters.length,
       starts: this.starts,
       evictions: this.evictions,
+      memoryHolds: this.memoryHolds,
       historyReads: this.historyReads,
       prewarms: this.prewarms,
     };
@@ -526,7 +548,7 @@ export class RuntimeManager {
    */
   prewarm(actor: string, workspaceId: string) {
     if (!this.prewarmShare || this.closing || this.waiters.length) return;
-    if (this.running() >= Math.floor(this.maxRunning * this.prewarmShare)) return;
+    if (this.running() >= Math.floor(this.maxRunning * this.prewarmShare) || this.lowMemory()) return;
     void (async () => {
       const record = await readRecord(this.dataRoot, actor, workspaceId);
       if (this.live.has(this.key(record))) return;
@@ -585,10 +607,16 @@ export class RuntimeManager {
     });
   }
 
+  /** Too little memory for another runtime. With none running the limit cannot be ours to relieve, so one may start. */
+  private lowMemory() {
+    return this.running() > 0 && !this.memoryRoom();
+  }
+
   private notifyWaiters() {
     if (!this.waiters.length) return;
     const hasCapacity =
-      this.running() < this.maxRunning || [...this.live].some(([id, entry]) => this.inactive(id, entry));
+      (this.running() < this.maxRunning && !this.lowMemory()) ||
+      [...this.live].some(([id, entry]) => this.inactive(id, entry));
     if (!hasCapacity) return;
     const next = this.waiters.shift();
     next?.wake();

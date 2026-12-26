@@ -36,6 +36,9 @@ Gateway จะปิด runtime ที่ว่างนานสุดให้
 1. **`STEP_MAX_RUNNING` ≥ คนที่ใช้งานพร้อมกันสูงสุดที่คาด + 20%** production ตั้ง 100 แล้ว (2026-12-12 08:54 UTC,
    rollback = `cp -p ~/step-gateway-trial/gateway-host.env.bak-20261212-cap100 ~/step-gateway-trial/gateway-host.env`
    แล้ว `systemctl --user restart step-gateway`) ข้อจำกัดถัดไปคือ CPU ตอนคนเข้าพร้อมกันมาก ไม่ใช่ RAM
+   runtime หนึ่งตัวใช้จริง ~225 MB แต่โตได้ถึง 1 GB เพดาน 100 จึงเกิน RAM ได้ถ้าหลายตัวทำงานหนักพร้อมกัน Gateway จึงเปิดตัวใหม่เมื่อ
+   RAM ว่างของเครื่องยังเหลืออย่างน้อย `STEP_MIN_FREE_MEMORY_MB` (ไม่ตั้ง = 10% ของ RAM, `0` = ปิด) ถ้าต่ำกว่านั้นตัวใหม่แทนที่ตัวที่ว่าง
+   หรือเข้าคิวรอ ไม่หยุดงานที่กำลังทำ ดูจำนวนครั้งที่ `memory-holds=` ใน log `runtimes`
 2. ลด idle เป็น 10–15 นาทีได้ถ้าต้องการคืน RAM เร็วขึ้น แต่จะเพิ่ม cold start ของคนที่กลับมาหลังพักนาน (แลกกัน)
 3. เฝ้าดู: log `runtimes running=… queued=… starts=… evictions=…` ที่ Gateway เขียนนาทีละครั้ง (PR #189,
    `journalctl --user -u step-gateway | grep runtimes`) ถ้า evictions เพิ่มเกิน ~1 ครั้ง/นาทีในชั่วโมงทำงาน = เพดานต่ำไป
