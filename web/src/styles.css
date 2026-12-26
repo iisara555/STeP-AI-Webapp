@@ -5781,18 +5781,90 @@ button.row-hit:active {
   color: var(--on-accent);
   font-weight: 600;
 }
-.learning-fix-optin {
-  display: flex;
-  align-items: center;
+/* 👎 on an answer: the reason row under it (in place of a dialog). */
+.answer-fix-row {
+  display: grid;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  font-size: var(--text-sm);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  max-width: 560px;
+}
+.answer-fix-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.answer-fix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 3px var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: none;
   color: var(--text);
+  font-size: var(--text-sm);
+}
+.answer-fix-chip[aria-pressed='true'] {
+  border-color: var(--text);
+  background: var(--selected);
+}
+.answer-fix-note {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: var(--text-sm);
+}
+.answer-fix-row > .answer-fix-learn {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--muted);
   cursor: pointer;
 }
-.learning-fix-optin input {
+.answer-fix-learn input {
   width: auto;
   margin: 0;
+}
+.answer-fix-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+}
+.answer-fix-report,
+.answer-fix-report:hover {
+  margin-right: auto;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+/* An answer asked again: ‹ 2/2 › to look back, and what the new one was asked for. */
+.answer-pager {
+  display: inline-flex;
+  align-items: center;
+  margin-right: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.answer-pager-count {
+  min-width: 2.4em;
+  text-align: center;
+}
+.answer-pager button:disabled {
+  opacity: 0.35;
+}
+.answer-redo-note {
+  margin: 0 0 var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 /* Export waits while the AI writes; a draft with blanks says what the file will carry. */
 .export-waiting {

@@ -1132,18 +1132,18 @@ test('the same screens run on the Gateway: the answer streams, survives a reload
   await remember.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
   await expect(remember).toHaveCount(0);
 
-  // As on Desktop: the answer keeps its thinking (folded) and how long it took, and can be rated. "ต้องแก้" with a
-  // note asks for a better answer in the same conversation.
+  // As on Desktop: the answer keeps its thinking (folded) and how long it took, and can be rated. "ต้องแก้" opens a
+  // reason row under the answer; a note there asks for a better answer in the same conversation.
   await expect(page.getByText('แสดงความคิด')).toBeVisible();
   await expect(page.getByText(/^ใช้เวลา \d+:\d\d$/)).toBeVisible();
   const good = page.getByRole('button', { name: 'ดี', exact: true });
   await good.click();
   await expect(good).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
-  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
-  await fix.getByRole('textbox').fill('สรุปเป็นตาราง');
+  const fix = page.getByRole('form', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox', { name: 'บอกเพิ่ม' }).fill('สรุปเป็นตาราง');
   const revision = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/runs'));
-  await fix.getByRole('button', { name: 'แก้คำตอบ' }).click();
+  await fix.getByRole('button', { name: 'ตอบใหม่' }).click();
   expect((await revision).postDataJSON().text).toBe('แก้คำตอบก่อนหน้าตามนี้: สรุปเป็นตาราง');
   await expect(page.getByRole('button', { name: 'ต้องแก้', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -1387,9 +1387,9 @@ test('“แจ้งปัญหา / เสนอแนะ” goes to the admi
   await expect(page.getByText('(คำตอบสังเคราะห์)', { exact: false })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('button', { name: 'หยุดงาน' })).toHaveCount(0, { timeout: 10000 });
   await page.getByRole('button', { name: 'ต้องแก้', exact: true }).click();
-  const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
-  await fix.getByRole('textbox').fill('ชื่อทีมในคำตอบไม่ถูก');
-  await fix.getByRole('button', { name: 'คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน' }).click();
+  const fix = page.getByRole('form', { name: 'คำตอบนี้ต้องแก้อะไร' });
+  await fix.getByRole('textbox', { name: 'บอกเพิ่ม' }).fill('ชื่อทีมในคำตอบไม่ถูก');
+  await fix.getByRole('button', { name: 'แจ้งปัญหาแอป' }).click();
   report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
   await expect(report.getByRole('radio', { name: 'คำตอบไม่ถูกต้อง' })).toBeChecked();
   await expect(report.getByRole('textbox')).toHaveValue('ชื่อทีมในคำตอบไม่ถูก');
@@ -1849,9 +1849,9 @@ test('administrators view answer ratings and manage feedback without breaking an
 
     // Named feedback with attached AI answer via the "ต้องแก้" shortcut.
     await page.getByRole('button', { name: 'ต้องแก้', exact: true }).first().click();
-    const fix = page.getByRole('dialog', { name: 'คำตอบนี้ต้องแก้อะไร' });
-    await fix.getByRole('textbox').fill('คำตอบตัวเลขงบคลาดเคลื่อน');
-    await fix.getByRole('button', { name: 'คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน' }).click();
+    const fix = page.getByRole('form', { name: 'คำตอบนี้ต้องแก้อะไร' });
+    await fix.getByRole('textbox', { name: 'บอกเพิ่ม' }).fill('คำตอบตัวเลขงบคลาดเคลื่อน');
+    await fix.getByRole('button', { name: 'แจ้งปัญหาแอป' }).click();
     let report = page.getByRole('dialog', { name: 'แจ้งปัญหา / เสนอแนะ' });
     await expect(report.getByRole('radio', { name: 'คำตอบไม่ถูกต้อง' })).toBeChecked();
     await report.getByRole('checkbox', { name: 'แนบคำตอบของ AI ข้อนี้ไปด้วย' }).check();

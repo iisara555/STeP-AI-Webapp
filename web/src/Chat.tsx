@@ -165,11 +165,8 @@ const QUICK_STARTS = [
   },
 ];
 const DraftExport = lazy(() => import('./DraftExport.tsx').then((m) => ({ default: m.DraftExport })));
-/** Desktop's request to answer again (desktop/electron/memory.ts REVISE_REQUEST, app-dialogs.tsx). */
-const reviseRequest = (note: string, answer: string, latest: boolean) => {
-  const first = (answer.split('\n').find((line) => line.trim()) || '').trim().slice(0, 80);
-  return `แก้คำตอบก่อนหน้าตามนี้: ${note}` + (latest || !first ? '' : `\n(คำตอบที่ขึ้นต้นว่า “${first}”)`);
-};
+import { reviseRequest } from './answer-versions.ts';
+import { AnswerFixRow, type AnswerFix } from './AnswerFixRow.tsx';
 import { DraftHintBar } from './DraftHintBar.tsx';
 import { BrowserPanel } from './BrowserPanel.tsx';
 const DraftEditor = lazy(() => import('./DraftEditor.tsx').then((m) => ({ default: m.DraftEditor })));
@@ -476,8 +473,6 @@ export function Chat({
   const [source, setSource] = useState<{ title: string; body: string } | null>(null),
     [remember, setRemember] = useState<ChatMessage | null>(null),
     [fixing, setFixing] = useState<ChatMessage | null>(null),
-    [fixNote, setFixNote] = useState(''),
-    [fixLearn, setFixLearn] = useState(false),
     [learningTick, setLearningTick] = useState(0);
   const [documentTool, setDocumentTool] = useState<DocumentToolId | undefined>(() =>
     chatDocumentTool(initialToolCandidate, initialCached?.messages ?? []),
@@ -1723,11 +1718,39 @@ export function Chat({
     },
     [draftSessionId, fail, host, tenant],
   );
-  const fixAnswer = useCallback((message: ChatMessage) => {
-    setFixNote('');
-    setFixLearn(false);
-    setFixing(message);
-  }, []);
+  // 👎 opens the reason row under that answer; 👎 again closes it.
+  const fixAnswer = useCallback(
+    (message: ChatMessage) => setFixing((open) => (open?.id === message.id ? null : message)),
+    [],
+  );
+  const submitFix = async (answer: ChatMessage, fix: AnswerFix) => {
+    setFixing(null);
+    if (fix.learn && cloud && !host.demo) {
+      try {
+        await host.call('learning.create', {
+          kind: 'preference',
+          title: fix.note.length > 48 ? `${fix.note.slice(0, 48)}…` : fix.note,
+          rule: fix.note,
+          mode: 'pending',
+        });
+        setLearningTick((n) => n + 1);
+      } catch (err) {
+        fail(err);
+      }
+    }
+    if (!(await rate(answer, 'fix')) || !fix.redo || !fix.note || active || !session) return;
+    // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
+    const revised = reviseRequest(fix.note, answer.body, messages.indexOf(answer) === lastAnswer);
+    setText(revised);
+    void preview(session.id, revised);
+  };
+  // ↻ on the newest answer: the same request again, through the same preview as any message.
+  const redoAnswer = (answer: ChatMessage) => {
+    if (active || !session) return;
+    const revised = reviseRequest('ตอบใหม่อีกครั้ง', answer.body, true);
+    setText(revised);
+    void preview(session.id, revised);
+  };
   const removeSession = async () => {
     if (!session) return;
     const id = session.id;
@@ -2209,6 +2232,31 @@ export function Chat({
               onOpenDraft={openDraft}
               onRate={rate}
               onFix={fixAnswer}
+              fixing={
+                fixing
+                  ? {
+                      id: fixing.id,
+                      row: (
+                        <AnswerFixRow
+                          key={fixing.id}
+                          canLearn={cloud && !host.demo}
+                          canRedo={!active && Boolean(session)}
+                          onClose={() => setFixing(null)}
+                          onSubmit={(fix) => void submitFix(fixing, fix)}
+                          {...(onReport && session && typeof fixing.index === 'number'
+                            ? {
+                                onReport: (note: string) => {
+                                  onReport({ answerOf: session.id, index: fixing.index!, text: note });
+                                  setFixing(null);
+                                },
+                              }
+                            : {})}
+                        />
+                      ),
+                    }
+                  : undefined
+              }
+              {...(!active && session ? { onRedo: redoAnswer } : {})}
               onRemember={setRemember}
               onReuse={reusePrompt}
               latestActivity={
@@ -3362,73 +3410,6 @@ export function Chat({
           ) : (
             <pre className="source-text">{source.body}</pre>
           )}
-        </Modal>
-      )}
-      {fixing && (
-        <Modal title="คำตอบนี้ต้องแก้อะไร" onClose={() => setFixing(null)}>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const answer = fixing,
-                note = fixNote.trim(),
-                proposeLesson = cloud && !host.demo && fixLearn;
-              setFixing(null);
-              if (proposeLesson && note.length >= 4) {
-                try {
-                  await host.call('learning.create', {
-                    kind: 'preference',
-                    title: note.length > 48 ? `${note.slice(0, 48)}…` : note,
-                    rule: note,
-                    mode: 'pending',
-                  });
-                  setLearningTick((n) => n + 1);
-                } catch (err) {
-                  fail(err);
-                }
-              }
-              if (!(await rate(answer, 'fix')) || !note || active || !session) return;
-              // As on Desktop, a note asks for a better answer now; the web still shows what goes to the AI first.
-              const revised = reviseRequest(note, answer.body, messages.indexOf(answer) === lastAnswer);
-              setText(revised);
-              void preview(session.id, revised);
-            }}
-          >
-            <label>
-              บอกสั้น ๆ ว่าควรแก้อะไร เช่น “สรุปเป็นตาราง” หรือ “ใช้ภาษาทางการกว่านี้”
-              <textarea
-                autoFocus
-                rows={3}
-                maxLength={1000}
-                value={fixNote}
-                placeholder="เช่น สรุปเป็นตาราง ตัดให้สั้นลง หรือใช้ภาษาทางการกว่านี้"
-                onChange={(e) => setFixNote(e.target.value)}
-              />
-            </label>
-            {cloud && !host.demo && fixNote.trim().length >= 4 && (
-              <label className="learning-fix-optin">
-                <input type="checkbox" checked={fixLearn} onChange={(e) => setFixLearn(e.target.checked)} />
-                <span>เสนอบันทึกเป็นบทเรียนถาวรสำหรับงานถัดไป (รอฉันอนุมัติ)</span>
-              </label>
-            )}
-            {onReport && session && typeof fixing.index === 'number' && (
-              <button
-                type="button"
-                className="feedback-report"
-                onClick={() => {
-                  onReport({ answerOf: session.id, index: fixing.index, text: fixNote.trim() });
-                  setFixing(null);
-                }}
-              >
-                คำตอบผิดหรือแอปมีปัญหา? แจ้งผู้ดูแลแอปแทน
-              </button>
-            )}
-            <footer>
-              <button type="button" onClick={() => setFixing(null)}>
-                ยกเลิก
-              </button>
-              <button className="primary">{fixNote.trim() && !active ? 'แก้คำตอบ' : 'ส่งความเห็น'}</button>
-            </footer>
-          </form>
         </Modal>
       )}
       {remember && (

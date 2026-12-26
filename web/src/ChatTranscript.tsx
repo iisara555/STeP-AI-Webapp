@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, DocumentRecord, SourceRef } from '../../packages/harness-core/src/contracts.ts';
 import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/document-output.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
@@ -11,7 +11,20 @@ import { isDocumentTool } from '../../packages/harness-core/src/document-context
 import { extractUserMessageImages } from './chat-images.ts';
 import { WorkspaceImageCard } from './WorkspaceImageCard.tsx';
 import type { Host } from './host.ts';
-import { BookOpen, Bookmark, Check, Copy, FileText, Pencil, ThumbsDown, ThumbsUp } from './icons.tsx';
+import {
+  BookOpen,
+  Bookmark,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileText,
+  Pencil,
+  RotateCcw,
+  ThumbsDown,
+  ThumbsUp,
+} from './icons.tsx';
+import { answerVersions } from './answer-versions.ts';
 import { formatElapsed } from './run-clock.ts';
 
 // Desktop's folded "แสดงความคิด" above an answer; loaded with the first answer that kept any.
@@ -49,6 +62,10 @@ type Props = {
   onOpenDraft: (draft: { text: string; sourceIndex?: number }) => void;
   onRate: (message: ChatMessage, rating: 'good' | 'fix' | null) => Promise<boolean>;
   onFix: (message: ChatMessage) => void;
+  /** The answer whose 👎 row is open, and the row itself (drawn under that answer's buttons). */
+  fixing?: { id: string; row: ReactNode };
+  /** Ask the newest answer again (↻). Absent while a run is going. */
+  onRedo?: (message: ChatMessage) => void;
   onRemember: (message: ChatMessage) => void;
   onReuse?: (text: string) => void;
   latestActivity?: { steps: readonly ActivityStep[]; tools?: readonly ToolCall[]; endedAt: number };
@@ -77,10 +94,14 @@ export const ChatTranscript = memo(function ChatTranscript({
   onOpenDraft,
   onRate,
   onFix,
+  fixing,
+  onRedo,
   onRemember,
   onReuse,
   latestActivity,
 }: Props) {
+  /** Which version an answer with earlier versions shows, by the newest answer's id (default: the newest). */
+  const [picked, setPicked] = useState<Record<string, number>>({});
   const [copied, setCopied] = useState('');
   const copy = async (id: string, text: string) => {
     try {
@@ -123,20 +144,33 @@ export const ChatTranscript = memo(function ChatTranscript({
       scroller.scrollTop = scroller.scrollHeight - fromBottom.current;
     fromBottom.current = null;
   }, [shown]);
-  let asked = NaN;
-  const turns = messages.map((m, index) => {
-    if (m.role === 'user') asked = Date.parse(m.created_at);
-    if (index < start) return null;
+  const versions = answerVersions(messages);
+  const askedAt: number[] = [];
+  let lastAsked = NaN;
+  for (const [i, msg] of messages.entries()) {
+    if (msg.role === 'user') lastAsked = Date.parse(msg.created_at);
+    askedAt[i] = lastAsked;
+  }
+  const turns = messages.map((slot, index) => {
+    if (index < start || versions.hidden.has(index)) return null;
+    const group = versions.groups.get(index);
+    const version = group ? Math.min(picked[slot.id] ?? group.length - 1, group.length - 1) : 0;
+    const shownAt = group ? group[version]! : index;
+    const m = messages[shownAt]!;
+    const asked = askedAt[shownAt]!;
+    const redoNote = group ? versions.notes.get(shownAt) : undefined;
+    const turnTo = (next: number) => setPicked((all) => ({ ...all, [slot.id]: next }));
     const document =
       m.role === 'assistant'
         ? documentParts(m.body, isDocumentTool(m.documentTool) ? m.documentTool : documentTool)
         : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
-    const showActivity = index === latest && !m.thinking && latestActivity;
+    // The steps belong to the newest version only.
+    const showActivity = index === latest && shownAt === index && !m.thinking && latestActivity;
     return (
       <article
-        key={m.id}
+        key={slot.id}
         className={
           'message ' + (m.role === 'user' ? 'user' : 'assistant') + (index === latest ? ' latest' : '')
         }
@@ -191,6 +225,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           </>
         ) : m.role === 'assistant' ? (
           <>
+            {redoNote && <p className="answer-redo-note">{'ตอบใหม่: ' + redoNote}</p>}
             {showActivity && <ChatActivityTimeline {...showActivity} active={false} />}
             {Boolean(m.thinking) && (
               <Suspense fallback={null}>
@@ -275,6 +310,31 @@ export const ChatTranscript = memo(function ChatTranscript({
         {m.role === 'assistant' && (
           // As on Desktop: copy and feedback are icons; the one action that moves the answer on has a name.
           <div className="message-actions">
+            {group && (
+              <span className="answer-pager" role="group" aria-label="คำตอบแต่ละครั้ง">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="คำตอบก่อนหน้า"
+                  disabled={version === 0}
+                  onClick={() => turnTo(version - 1)}
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <span className="answer-pager-count" aria-live="polite">
+                  {version + 1}/{group.length}
+                </span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="คำตอบถัดไป"
+                  disabled={version === group.length - 1}
+                  onClick={() => turnTo(version + 1)}
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </span>
+            )}
             {!document && (
               <>
                 <button
@@ -310,18 +370,29 @@ export const ChatTranscript = memo(function ChatTranscript({
                     <ThumbsUp size={15} />
                   </button>
                   <button
-                    className={'icon-button' + (m.feedback === 'fix' ? ' active' : '')}
+                    className={'icon-button' + (m.feedback === 'fix' || fixing?.id === m.id ? ' active' : '')}
                     aria-label="ต้องแก้"
                     aria-pressed={m.feedback === 'fix'}
+                    aria-expanded={fixing?.id === m.id}
                     title="คำตอบนี้ต้องแก้"
                     onClick={() => {
-                      if (m.feedback === 'fix') return void onRate(m, null);
+                      if (m.feedback === 'fix' && fixing?.id !== m.id) return void onRate(m, null);
                       onFix(m);
                     }}
                   >
                     <ThumbsDown size={15} />
                   </button>
                 </>
+              )}
+              {onRedo && index === latest && !m.draftSummary && (
+                <button
+                  className="icon-button"
+                  aria-label="ตอบใหม่"
+                  title="ตอบใหม่"
+                  onClick={() => onRedo(m)}
+                >
+                  <RotateCcw size={15} />
+                </button>
               )}
               <button
                 className="icon-button"
@@ -339,6 +410,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             )}
           </div>
         )}
+        {m.role === 'assistant' && fixing?.id === m.id && fixing.row}
       </article>
     );
   });
