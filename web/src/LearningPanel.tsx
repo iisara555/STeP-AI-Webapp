@@ -118,14 +118,13 @@ export function LearningPanel({
           <div className="card-grid">
             {pending.map((item) => (
               <article key={item.id} className="memory-card learning-card learning-pending">
-                <div className="card-top">
-                  <span className="badge">{KIND_LABELS[item.kind]}</span>
-                  <span className="badge">รออนุมัติ</span>
-                </div>
                 <h2>{item.title}</h2>
                 <p>{item.rule}</p>
                 <footer>
-                  <span>เสนออัตโนมัติจากแชต</span>
+                  <span className="meta">
+                    <span>{KIND_LABELS[item.kind]}</span>
+                    <span>เสนออัตโนมัติจากแชต</span>
+                  </span>
                   <div className="inline-actions">
                     <button
                       type="button"
@@ -158,14 +157,14 @@ export function LearningPanel({
           <div className="card-grid">
             {active.map((item) => (
               <article key={item.id} className="memory-card learning-card">
-                <div className="card-top">
-                  <span className="badge">{KIND_LABELS[item.kind]}</span>
-                  <span className="small muted">ใช้แล้ว {item.usageCount} ครั้ง</span>
-                </div>
                 <h2>{item.title}</h2>
                 <p>{item.rule}</p>
                 <footer>
-                  <span>{item.source === 'auto' ? 'อนุมัติจากข้อเสนอ' : 'สร้างเอง'}</span>
+                  <span className="meta">
+                    <span>{KIND_LABELS[item.kind]}</span>
+                    <span>{item.source === 'auto' ? 'อนุมัติจากข้อเสนอ' : 'สร้างเอง'}</span>
+                    <span>ใช้แล้ว {item.usageCount} ครั้ง</span>
+                  </span>
                   <div className="inline-actions">
                     {item.revisions.length > 0 && (
                       <button

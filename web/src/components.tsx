@@ -220,10 +220,9 @@ export function Busy({ label = 'กำลังโหลด' }: { label?: string
     </span>
   );
 }
+/** Private is the normal case, so only a shared item carries a tag (badges mark exceptions). */
 export function Visibility({ shared = false }: { shared?: boolean }) {
-  return (
-    <span className={'badge ' + (shared ? 'shared' : '')}>{shared ? 'แชร์ใน workspace' : 'ส่วนตัว'}</span>
-  );
+  return shared ? <span className="badge shared">แชร์ใน workspace</span> : null;
 }
 export const bytes = (n: number) =>
   new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(n / 1000000) + ' MB';

@@ -13,7 +13,7 @@ const lifetime = (m: Memory) =>
   !m.expires_at
     ? 'ไม่หมดอายุ'
     : Date.parse(m.expires_at) <= Date.now()
-      ? 'หมดอายุแล้ว · ไม่ถูกใช้'
+      ? 'หมดอายุแล้ว ไม่ถูกใช้'
       : 'ใช้ได้อีก ' + daysLeft(m.expires_at) + ' วัน';
 export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewProps) {
   const [editing, setEditing] = useState<Memory | 'new' | null>(null),
@@ -92,21 +92,23 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
           )}
           <div className="card-grid">
             {rows.map((m) => (
-              <article className="memory-card" key={m.id}>
-                <div className="card-top">
-                  <span className="badge">{kindLabel(m.kind)}</span>
-                  <Visibility shared={m.visibility === 'workspace'} />
-                </div>
+              <article
+                className={m.owner_id === data.user.id ? 'memory-card row-hit-host' : 'memory-card'}
+                key={m.id}
+              >
                 <h2>{m.title}</h2>
                 <p>{m.body}</p>
                 <footer>
-                  <span>
-                    {m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'} ·{' '}
-                    {lifetime(m)}
+                  <span className="meta">
+                    <span>{kindLabel(m.kind)}</span>
+                    <span>{m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'}</span>
+                    <span>{lifetime(m)}</span>
+                    <Visibility shared={m.visibility === 'workspace'} />
                   </span>
                   {m.owner_id === data.user.id && (
                     <div className="inline-actions">
                       <button
+                        className="row-hit"
                         aria-label={'แก้ไข ' + m.title}
                         onClick={() => {
                           setChangeLifetime(false);
@@ -189,7 +191,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
             {editing !== 'new' && (
               <>
                 <p className="small muted">
-                  อายุเดิม · {lifetime(editing)} · การแก้ข้อความจะคงวันหมดอายุเดิม
+                  {lifetime(editing)} แก้ข้อความแล้ววันหมดอายุยังเท่าเดิม
                 </p>
                 <label className="checkbox-row">
                   <input

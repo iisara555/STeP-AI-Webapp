@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
+import { BookOpen, ChevronRight, History, Pencil, Plus, RefreshCw, RotateCcw, Search } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
 import { Busy, Modal, Segmented } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
@@ -280,7 +280,7 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
               </label>
               <div className="document-list">
                 {docs.map((doc) => (
-                  <article key={doc.id} className="document-row">
+                  <article key={doc.id} className="document-row row-hit-host">
                     <div className="document-icon">
                       <BookOpen size={22} />
                     </div>
@@ -304,8 +304,14 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
                           แก้ไข
                         </button>
                       )}
-                      <button disabled={opening} onClick={() => void openDocument(doc.id)}>
-                        เปิดอ่าน
+                      <button
+                        className="icon-button row-hit"
+                        disabled={opening}
+                        aria-label={'เปิดอ่าน ' + doc.title}
+                        title="เปิดอ่าน"
+                        onClick={() => void openDocument(doc.id)}
+                      >
+                        <ChevronRight size={17} />
                       </button>
                     </div>
                   </article>

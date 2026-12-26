@@ -233,36 +233,25 @@ export function Documents({
       <div className={previewDoc ? 'document-workspace has-preview' : 'document-workspace'}>
         <div className="document-list">
           {rows.map((d) => (
-            <article key={d.id} className="document-row">
+            <article key={d.id} className="document-row row-hit-host">
               <div className="document-icon">
                 {d.mime.startsWith('image/') ? <ImageIcon size={24} /> : <FileText size={24} />}
               </div>
               <div className="document-info">
-                <h2>
-                  {(cloud || host.demo) && d.status === 'ready' ? (
-                    <button
-                      type="button"
-                      className="text-link document-open-link"
-                      onClick={() => setPreviewId(d.id)}
-                    >
-                      {d.name}
-                    </button>
-                  ) : (
-                    d.name
-                  )}
-                </h2>
+                <h2>{d.name}</h2>
                 <p>
                   <Visibility shared={d.visibility === 'workspace'} />
                   <span>{d.source_kind === 'drive' ? 'ต้นฉบับอยู่ใน Google Drive' : bytes(d.bytes)}</span>
-                  <span>
-                    {d.status === 'ready'
-                      ? 'พร้อมใช้'
-                      : d.status === 'uploading'
+                  {/* Ready is the normal state; only a document that is not ready says so. */}
+                  {d.status !== 'ready' && (
+                    <span>
+                      {d.status === 'uploading'
                         ? 'ยังอัปโหลดไม่เสร็จ'
                         : d.status === 'processing'
                           ? 'กำลังอ่านเอกสาร'
                           : 'ต้องตรวจสอบ'}
-                  </span>
+                    </span>
+                  )}
                 </p>
               </div>
               <div className="inline-actions">
@@ -285,6 +274,7 @@ export function Documents({
                     {(cloud || host.demo) && (
                       <button
                         type="button"
+                        className="row-hit"
                         aria-label={'ดูไฟล์ ' + d.name}
                         title="ดูไฟล์"
                         onClick={() => setPreviewId(d.id)}

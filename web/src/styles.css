@@ -3063,15 +3063,6 @@ summary {
   flex-wrap: wrap;
   margin: var(--space-2-5) 0 var(--space-3-5);
 }
-.card-top {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2-5);
-  margin-bottom: var(--space-3);
-  color: var(--muted);
-}
 .memory-card footer {
   width: 100%;
   display: flex;
@@ -3131,6 +3122,44 @@ summary {
 .document-row button {
   font-size: var(--text-xs);
   padding: var(--space-1-5) var(--space-2);
+}
+/* A whole row or card is one target: the row's main button stretches over it, other controls sit above.
+   No filter/transform on that button, or the stretched area would shrink to the button. */
+.row-hit-host {
+  position: relative;
+}
+.row-hit-host:hover {
+  background: var(--hover);
+}
+.row-hit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.row-hit-host :is(button, a, input, select, summary, label):not(.row-hit) {
+  position: relative;
+  z-index: 1;
+}
+button.row-hit,
+button.row-hit:hover:not(:disabled),
+button.row-hit:active {
+  filter: none;
+  transform: none;
+}
+.row-hit:focus-visible {
+  outline: none;
+}
+.row-hit:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+/* Facts about an item, spaced apart instead of joined with a dot. */
+.meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
 }
 .history-results {
   display: grid;

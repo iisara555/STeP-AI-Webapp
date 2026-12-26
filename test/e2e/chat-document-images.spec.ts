@@ -30,7 +30,7 @@ test('Documents supports uploading and previewing images cleanly including fulls
   await expect(page.getByRole('heading', { name: 'เอกสาร', exact: true })).toBeVisible();
 
   await page.locator('input[type="file"]').setInputFiles(samplePngPayload('ภาพตัวอย่าง.png'));
-  await expect(page.getByRole('button', { name: 'ภาพตัวอย่าง.png', exact: true })).toBeVisible({
+  await expect(page.getByRole('button', { name: 'ดูไฟล์ ภาพตัวอย่าง.png', exact: true })).toBeVisible({
     timeout: 10_000,
   });
 

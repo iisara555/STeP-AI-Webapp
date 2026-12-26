@@ -69,7 +69,6 @@ export function History({
           {busy ? <Busy label="กำลังค้น" /> : 'ค้นหา'}
         </button>
       </form>
-      <p className="small muted">แสดงไม่เกิน 50 ผลต่อการค้น · งานล่าสุดแสดงจาก 200 รายการล่าสุด</p>
       <div className="history-results">
         {rows.map((s) => (
           <button key={s.id} onClick={() => onOpen(s)}>
@@ -78,7 +77,6 @@ export function History({
               <strong>{s.title}</strong>
               <Visibility shared={s.visibility === 'workspace'} />
             </div>
-            <span>เปิดงาน</span>
           </button>
         ))}
       </div>

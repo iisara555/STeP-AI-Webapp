@@ -417,5 +417,6 @@ test('memories record their Desktop type and lifetime', async ({ page }) => {
   await page.getByRole('button', { name: 'ยืนยันและบันทึก' }).click();
   const card = page.locator('.memory-card', { hasText: 'โครงการตัวอย่าง' });
   await expect(card.getByText('บริบทโครงการ')).toBeVisible();
-  await expect(card.getByText('พิมพ์เอง · ใช้ได้อีก 30 วัน')).toBeVisible();
+  await expect(card.getByText('พิมพ์เอง', { exact: true })).toBeVisible();
+  await expect(card.getByText('ใช้ได้อีก 30 วัน', { exact: true })).toBeVisible();
 });

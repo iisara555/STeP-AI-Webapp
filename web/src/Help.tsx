@@ -80,7 +80,7 @@ export function Help({ onOpen }: { onOpen: (page: string) => void }) {
                 <h2>{f.title}</h2>
                 <small>{f.category}</small>
               </div>
-              <span className="badge">{FEATURE_STATUS[f.status as FeatureStatus]}</span>
+              {f.status !== 'web' && <span className="badge">{FEATURE_STATUS[f.status as FeatureStatus]}</span>}
             </header>
             <p>
               <strong>Desktop:</strong> {f.desktop}
