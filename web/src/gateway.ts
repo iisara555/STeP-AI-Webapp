@@ -1372,6 +1372,17 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'assistant.restore':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/restore`);
+          case 'assistant.mail': {
+            if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
+            const action = String(input.action ?? '');
+            const body =
+              action === 'undo'
+                ? { action }
+                : action === 'tone'
+                  ? { action, tone: String(input.tone ?? ''), text: String(input.text ?? '') }
+                  : { action, text: String(input.text ?? '') };
+            return request('POST', `/api/assistant/suggestions/${input.id}/mail`, body);
+          }
           case 'assistant.snooze':
             if (!/^[a-f0-9]{32}$/.test(String(input.id))) throw new ApiError('ACCESS_DENIED');
             return request('POST', `/api/assistant/suggestions/${input.id}/snooze`, {

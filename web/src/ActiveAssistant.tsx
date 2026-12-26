@@ -6,6 +6,7 @@ import type { HomeAssistant } from './home-intro.tsx';
 import { priorities } from './assistant-priorities.ts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
+import type { MailHandlers } from './AssistantMailReply.tsx';
 import { FEED_VISIBLE, KIND_LABELS, feedOrder, headline, urgentCount } from './assistant-feed.ts';
 import { parseAssistantCommand } from './assistant-command.ts';
 import type {
@@ -101,6 +102,9 @@ function fallbackDraftText(item: ActiveAssistantState['suggestions'][number]) {
   ].join('\n');
 }
 
+/** How long a send from an email card waits in the browser, with "เลิกส่ง", before it goes to Gmail. */
+export const MAIL_SEND_HOLD_MS = 10_000;
+
 export function useActiveAssistant(
   host: Host,
   account: string | undefined,
@@ -135,25 +139,63 @@ export function useActiveAssistant(
       version.current++;
     };
   }, [host, account]);
+  /** True when the change went through (the new state is shown); false when it failed or another one was running. */
   async function update(action: string, input: Record<string, unknown> = {}) {
-    if (updating.current) return;
+    if (updating.current) return false;
     updating.current = true;
     const request = ++version.current;
     setBusy(true);
     try {
       const next = await host.call<ActiveAssistantState>(action, input);
       if (request === version.current) setState(next);
+      return true;
     } catch (error) {
       if (request === version.current) onError(error);
+      return false;
     } finally {
       updating.current = false;
       if (request === version.current) setBusy(false);
     }
   }
+  /** An email card's tone: the rewritten text only, the cards stay as they are. Undefined after an error. */
+  const retone = async (id: string, tone: string, text: string) => {
+    try {
+      return (await host.call<{ text: string }>('assistant.mail', { id, action: 'tone', tone, text })).text;
+    } catch (error) {
+      onError(error);
+      return undefined;
+    }
+  };
+
+  // Gmail has no unsend, so a send from a card waits here first: "เลิกส่ง" in that time means nothing left the
+  // browser. It lives with the app, not the card, so closing the assistant panel does not drop it.
+  const [sending, setSending] = useState<{ id: string; until: number }>();
+  const sendTimer = useRef<number>(undefined);
+  const sendLater = (id: string, text: string) => {
+    window.clearTimeout(sendTimer.current);
+    setSending({ id, until: Date.now() + MAIL_SEND_HOLD_MS });
+    sendTimer.current = window.setTimeout(async () => {
+      // Another change still running would make update() skip this one; wait for it rather than lose the send.
+      for (let wait = 0; updating.current && wait < 40; wait++) await new Promise((r) => setTimeout(r, 250));
+      await update('assistant.mail', { id, action: 'send', text });
+      setSending(undefined);
+    }, MAIL_SEND_HOLD_MS);
+  };
+  const cancelSend = () => {
+    window.clearTimeout(sendTimer.current);
+    setSending(undefined);
+  };
+  useEffect(() => () => window.clearTimeout(sendTimer.current), []);
 
   /** Counts a press of a card's main button. Best effort: the work itself never waits for it. */
   const act = (id: string) => void host.call('assistant.act', { id }).catch(() => undefined);
-  return { state: account && owner === account ? state : undefined, busy, update, act };
+  return {
+    state: account && owner === account ? state : undefined,
+    busy,
+    update,
+    act,
+    mail: { retone, sending, sendLater, cancelSend },
+  };
 }
 
 function readableBrief(state: ActiveAssistantState) {
@@ -356,6 +398,7 @@ export function ActiveAssistantCard({
   activity = 'idle',
   update,
   act,
+  mail,
   onDraft,
   onRun,
   onHelp,
@@ -367,6 +410,8 @@ export function ActiveAssistantCard({
   activity?: MascotActivity;
   update: ReturnType<typeof useActiveAssistant>['update'];
   act?: (id: string) => void;
+  /** Reply from an email card itself (draft, send after a hold, tone). Without it the cards work as before. */
+  mail?: ReturnType<typeof useActiveAssistant>['mail'];
   onDraft: (text: string) => void;
   onRun?: (prompt: string, title?: string) => void;
   /** Phones: the how-to guide sits with the other header icons instead of floating over the inbox. */
@@ -467,6 +512,18 @@ export function ActiveAssistantCard({
         kind: item.kind,
       }),
   };
+  const mailOn: MailHandlers | undefined =
+    mail && state.can && (state.can.draft || state.can.send)
+      ? {
+          can: state.can,
+          sending: mail.sending,
+          draft: (item, text) => update('assistant.mail', { id: item.id, action: 'draft', text }),
+          send: (item, text) => mail.sendLater(item.id, text),
+          cancel: mail.cancelSend,
+          undo: (item) => void update('assistant.mail', { id: item.id, action: 'undo' }),
+          retone: (item, tone, text) => mail.retone(item.id, tone, text),
+        }
+      : undefined;
   const runCommand = async () => {
     const parsed = parseAssistantCommand(command);
     if (!parsed) return;
@@ -561,6 +618,7 @@ export function ActiveAssistantCard({
               open={index === 0}
               fallback={fallbackDraftText(item)}
               on={on}
+              mail={mailOn}
             />
           ))}
         </ul>

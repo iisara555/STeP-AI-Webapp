@@ -327,6 +327,8 @@ const STATUS: Record<string, number> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
   GOOGLE_WRITE_DISABLED: 403,
+  ASSISTANT_MAIL_DONE: 409,
+  ASSISTANT_TONE_FAILED: 503,
   GOOGLE_WRITE_CANCELLED: 409,
   BROWSER_ACTIONS_DISABLED: 403,
   BROWSER_NOT_ALLOWED: 409,
@@ -2955,6 +2957,28 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       'POST',
       /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/restore$/,
       async ({ who, params: [id] }) => assistantService().restore(who.userId, who.email, id),
+    ],
+    [
+      'POST',
+      /^\/api\/assistant\/suggestions\/([a-f0-9]{32})\/mail$/,
+      async ({ req, who, params: [id] }) => {
+        const text = z.string().min(1).max(4000);
+        const input = parseBody(
+          z.discriminatedUnion('action', [
+            z.strictObject({ action: z.enum(['draft', 'send']), text }),
+            z.strictObject({ action: z.literal('undo') }),
+            z.strictObject({
+              action: z.literal('tone'),
+              tone: z.enum(['formal', 'brief', 'friendly']),
+              text,
+            }),
+          ]),
+          await readJson(req),
+        );
+        if (input.action !== 'tone' && adminPolicy && !adminPolicy.readSync().tools.googleWrite)
+          throw new GatewayError('GOOGLE_WRITE_DISABLED');
+        return assistantService().mail(who.userId, who.email, id, input);
+      },
     ],
     [
       'POST',

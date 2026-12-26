@@ -5,6 +5,7 @@ import type {
   ActiveAssistantAutomationId,
   ActiveAssistantBrief,
   ActiveAssistantFollowUp,
+  ActiveAssistantMailTone,
   ActiveAssistantMuteRule,
   ActiveAssistantPreparedPack,
   ActiveAssistantQuietHours,
@@ -40,6 +41,8 @@ const MAX_FOLLOWUPS = 20;
 const MAX_MAIL_FETCH = 6;
 const MAX_TASK_LISTS = 3;
 const MAX_AUTO_PREP = 2;
+/** An email card's "ส่งแล้ว" line outlives the card (two days) a little, then goes. */
+const MAIL_DONE_DAYS = 3;
 const DELTA_SWEEP_INTERVAL_MS = 30 * MINUTE;
 const IMMINENT_MEETING_WINDOW_MS = 60 * MINUTE;
 const IMMINENT_RETRY_INTERVAL_MS = 10 * MINUTE;
@@ -127,6 +130,11 @@ const Suggestion = z.object({
       waitingOn: z.string().optional(),
       sessionId: z.string().optional(),
       orgDate: z.enum(['holiday', 'deadline', 'event']).optional(),
+      // Kept on the server for a reply from the card (never sent to the browser): the Gmail message, the address
+      // to answer (Reply-To, else From) and its Message-ID for threading.
+      messageId: z.string().optional(),
+      replyTo: z.string().optional(),
+      inReplyTo: z.string().optional(),
     })
     .optional(),
   actions: z.array(Action).optional(),
@@ -233,6 +241,17 @@ const Settings = z.object({
     .default({}),
   /** Senders the person said "ไม่ต้อง" to: never offered again. */
   muteOffersDeclined: z.array(z.string().max(320)).max(200).default([]),
+  /** Email cards answered from the card: a Gmail draft (its id, for เลิกทำ) or a sent reply. Pruned with the card. */
+  mailDone: z
+    .record(
+      z.string(),
+      z.object({
+        state: z.enum(['drafted', 'sent']),
+        draftId: z.string().max(200).optional(),
+        at: z.string(),
+      }),
+    )
+    .default({}),
   /** What the assistant did on its own, for "สิ่งที่ผู้ช่วยทำล่าสุด": the person's own file, 7 days, 30 entries. */
   activity: z
     .array(z.object({ at: z.string(), kind: z.enum(['check', 'prep', 'nudge']), text: z.string().max(200) }))
@@ -414,6 +433,8 @@ function hasStaleSettings(settings: Settings, nowMs: number): boolean {
   if (pruneStats(structuredClone(settings.stats), nowMs)) return true;
   if (Object.values(settings.senderHides).some((h) => Date.parse(h.last) < nowMs - SENDER_HIDES_DAYS * DAY))
     return true;
+  if (Object.values(settings.mailDone).some((m) => Date.parse(m.at) < nowMs - MAIL_DONE_DAYS * DAY))
+    return true;
   return false;
 }
 
@@ -421,6 +442,12 @@ function pruneSettings(settings: Settings, nowMs: number): boolean {
   const nowIso = new Date(nowMs).toISOString();
   const followUpCutoffIso = new Date(nowMs - FOLLOWUP_MAX_OVERDUE_MS).toISOString();
   let changed = false;
+
+  for (const [id, done] of Object.entries(settings.mailDone))
+    if (Date.parse(done.at) < nowMs - MAIL_DONE_DAYS * DAY) {
+      delete settings.mailDone[id];
+      changed = true;
+    }
 
   const nextSuggestions = settings.suggestions.filter((item) => !expired(item, nowIso));
   if (nextSuggestions.length !== settings.suggestions.length) {
@@ -543,8 +570,23 @@ function kindOf(settings: Settings, id: string): StoredSuggestion['kind'] | unde
   );
 }
 
-const stripInternal = ({ expiresAt: _expiresAt, ...rest }: StoredSuggestion): ActiveAssistantSuggestion =>
-  rest;
+const stripInternal = ({
+  expiresAt: _expiresAt,
+  meta,
+  ...rest
+}: StoredSuggestion): ActiveAssistantSuggestion => {
+  if (!meta) return rest;
+  const { messageId: _m, inReplyTo: _i, ...shown } = meta;
+  return { ...rest, meta: shown };
+};
+
+/** An email card the person already answered from the card shows that, so it folds to one line. */
+function withMailDone(
+  item: ActiveAssistantSuggestion,
+  done: { state: 'drafted' | 'sent'; at: string } | undefined,
+): ActiveAssistantSuggestion {
+  return done && item.kind === 'email-reply' ? { ...item, mail: { state: done.state, at: done.at } } : item;
+}
 
 /** A card with what the organization's AI prepared for it: a reply draft, or points to prepare for a meeting. */
 function withPrepared(item: ActiveAssistantSuggestion, prepared?: Prepared): ActiveAssistantSuggestion {
@@ -729,6 +771,19 @@ const headerValue = (headers: unknown, name: string) => {
   const hit = headers.find((h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === name);
   return cleanText(hit?.value, 240);
 };
+
+/** The one address a reply goes to, from a Reply-To or From header ("ชื่อ <a@b.c>" or a bare address). */
+export function replyAddress(header: string): string | undefined {
+  // A header naming several people is not a reply the card can make safely: that reply goes through the chat.
+  if ((header.match(/@/g) ?? []).length !== 1) return undefined;
+  const bracket = header.match(/<([^<>\s]+@[^<>\s]+)>/)?.[1];
+  const bare = header.match(/[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)?.[0];
+  const address = (bracket ?? bare ?? '').trim();
+  return /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(address) &&
+    address.length <= 254
+    ? address
+    : undefined;
+}
 
 const TOPIC_STOPWORDS = new Set([
   'ประชุม',
@@ -956,12 +1011,16 @@ export class ActiveAssistant {
   private readonly file: UserJsonFile<Settings>;
   private currentSweep?: Promise<void>;
   private readonly runningUsers = new Map<string, Promise<void>>();
+  private readonly mailing = new Set<string>();
   private readonly now: () => number;
 
   constructor(
     private readonly options: {
       dataRoot: string;
-      google?: Pick<GoogleService, 'connection' | 'read'> & Partial<Pick<GoogleService, 'readMeeting'>>;
+      google?: Pick<GoogleService, 'connection' | 'read'> &
+        Partial<Pick<GoogleService, 'readMeeting' | 'write'>>;
+      /** The administrator's "AI แก้ไข Google ได้" switch; off = cards never write to Google either. */
+      googleWriteAllowed?: () => boolean;
       invited: (email: string) => Promise<boolean>;
       audit: Audit;
       now?: () => number;
@@ -993,7 +1052,7 @@ export class ActiveAssistant {
   private async grantInfo(
     userId: string,
     email: string,
-  ): Promise<{ grant: string; sources: ActiveAssistantSource[] } | undefined> {
+  ): Promise<{ grant: string; sources: ActiveAssistantSource[]; services: string[] } | undefined> {
     if (!this.options.google) return;
     const connection = await this.options.google.connection(userId);
     if (connection?.email !== email || !(await this.options.invited(email))) return;
@@ -1005,7 +1064,7 @@ export class ActiveAssistant {
     if (connection.services.includes('tasks-read') || connection.services.includes('tasks'))
       sources.push('tasks');
     if (!sources.length) return;
-    return { grant: connection.activeReadGeneration, sources };
+    return { grant: connection.activeReadGeneration, sources, services: connection.services };
   }
 
   private resolvedAutomations(settings: Settings): AutomationsMap {
@@ -1180,8 +1239,12 @@ export class ActiveAssistant {
       brief: settings.brief ?? null,
       ...(this.muteOffer(settings) ? { muteOffer: this.muteOffer(settings) } : {}),
       activity: settings.activity,
+      can: this.mailCan(info.services, toggles),
       suggestions: visible.map((item) =>
-        withCountdown(withPrepared(stripInternal(item), prepared?.get(item.id)), nowMs),
+        withMailDone(
+          withCountdown(withPrepared(stripInternal(item), prepared?.get(item.id)), nowMs),
+          settings.mailDone[item.id],
+        ),
       ),
     };
   }
@@ -1409,6 +1472,138 @@ export class ActiveAssistant {
       if (kind) bumpStat(settings.stats, this.now(), kind, 'acted');
     });
     if (kind) this.options.audit({ actor: userId, action: 'assistant.act', outcome: kind });
+    return this.state(userId, email);
+  }
+
+  /** What an email card may do with the person's own Gmail: their connected services and the admin's switch. */
+  private mailCan(services: string[], toggles: AutomationsMap) {
+    const write = Boolean(this.options.google?.write) && (this.options.googleWriteAllowed?.() ?? true);
+    return {
+      draft: write && services.includes('gmail-draft'),
+      send: write && services.includes('gmail-send'),
+      tone: Boolean(this.options.prep) && toggles['ai-prep'],
+    };
+  }
+
+  /**
+   * A reply from an email card itself: a Gmail draft (and taking it back), sending it, or rewriting the text in
+   * another tone. The person sees the recipient and the full text on the card and presses the button for this one
+   * action: that press is the per-action confirmation (ADR 0002); nothing is remembered for the next card. The text
+   * sent is exactly the text the browser shows. A send is held in the browser for 10 seconds before it reaches
+   * this call, so "เลิกส่ง" never needs Gmail; once Gmail has it, it cannot be called back.
+   */
+  async mail(
+    userId: string,
+    email: string,
+    id: string,
+    input:
+      | { action: 'draft' | 'send'; text: string }
+      | { action: 'undo' }
+      | { action: 'tone'; tone: ActiveAssistantMailTone; text: string },
+  ): Promise<ActiveAssistantState | { text: string }> {
+    const [settings, info] = await Promise.all([this.file.read(userId), this.grantInfo(userId, email)]);
+    const enabled = Boolean(
+      info && settings.consent?.grant === info.grant && settings.consent.email === email,
+    );
+    const card = settings.suggestions.find((item) => item.id === id && item.kind === 'email-reply');
+    if (!enabled || !info || !card || expired(card, new Date(this.now()).toISOString()))
+      throw new GatewayError('NOT_FOUND');
+    const can = this.mailCan(info.services, this.resolvedAutomations(settings));
+    const audit = (outcome: string, code?: string) =>
+      this.options.audit({
+        actor: userId,
+        action: 'assistant.mail',
+        outcome,
+        ...(code ? { code } : {}),
+      });
+    if (input.action === 'tone') {
+      if (!can.tone || !this.options.prep) throw new GatewayError('NOT_FOUND');
+      const text = await this.options.prep.retone(userId, {
+        subject: card.meta?.subject ?? card.title ?? '',
+        text: input.text,
+        tone: input.tone,
+      });
+      if (!text) throw new GatewayError('ASSISTANT_TONE_FAILED');
+      return { text };
+    }
+    const write = this.options.google?.write;
+    // One Gmail write per card at a time: a double press or a second tab must not send the reply twice.
+    const lock = `${userId}\n${id}`;
+    if (this.mailing.has(lock)) throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
+    this.mailing.add(lock);
+    try {
+      return await this.mailWrite(userId, email, id, card, settings.mailDone[id], can, input, write, audit);
+    } finally {
+      this.mailing.delete(lock);
+    }
+  }
+
+  private async mailWrite(
+    userId: string,
+    email: string,
+    id: string,
+    card: StoredSuggestion,
+    done: Settings['mailDone'][string] | undefined,
+    can: { draft: boolean; send: boolean },
+    input: { action: 'draft' | 'send'; text: string } | { action: 'undo' },
+    write: GoogleService['write'] | undefined,
+    audit: (outcome: string, code?: string) => void,
+  ) {
+    if (input.action === 'undo') {
+      if (!write || !can.draft || done?.state !== 'drafted' || !done.draftId)
+        throw new GatewayError('INVALID_INPUT');
+      try {
+        await write(userId, { operation: 'gmail.drafts.delete', params: { draftId: done.draftId } });
+      } catch (error) {
+        audit('undo:failed', codeOf(error));
+        throw error;
+      }
+      await this.file.change(userId, (latest) => {
+        if (latest.mailDone[id]?.draftId === done.draftId) delete latest.mailDone[id];
+      });
+      audit('undone');
+      return this.state(userId, email);
+    }
+    const allowed = input.action === 'draft' ? can.draft : can.send;
+    if (!write || !allowed) throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    if (done?.state === 'sent' || (input.action === 'draft' && done?.state === 'drafted'))
+      throw new GatewayError('ASSISTANT_MAIL_DONE');
+    const text = input.text.replace(/\r\n?/g, '\n').trim();
+    const to = card.meta?.replyTo;
+    if (!text || text.length > 4000 || text.includes('\0') || !to) throw new GatewayError('INVALID_INPUT');
+    const subject = cleanText(card.meta?.subject ?? card.title ?? '', 190);
+    const body = {
+      to: [to],
+      subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+      text,
+      ...(card.meta?.threadId ? { threadId: card.meta.threadId } : {}),
+      ...(card.meta?.inReplyTo ? { inReplyTo: card.meta.inReplyTo } : {}),
+    };
+    let result: unknown;
+    try {
+      result = await write(userId, {
+        operation: input.action === 'draft' ? 'gmail.draft' : 'gmail.send',
+        body,
+      });
+    } catch (error) {
+      audit(`${input.action}:failed`, codeOf(error));
+      throw error;
+    }
+    const draftId = (result as { id?: unknown } | null)?.id;
+    const at = new Date(this.now()).toISOString();
+    await this.file.change(userId, (latest) => {
+      latest.mailDone[id] =
+        input.action === 'draft'
+          ? { state: 'drafted', ...(typeof draftId === 'string' ? { draftId } : {}), at }
+          : { state: 'sent', at };
+      bumpStat(latest.stats, this.now(), 'email-reply', 'acted');
+    });
+    // A reply sent after a draft was made from the card: the draft would only confuse the person in Gmail.
+    if (input.action === 'send' && done?.state === 'drafted' && done.draftId)
+      await write(userId, { operation: 'gmail.drafts.delete', params: { draftId: done.draftId } }).catch(
+        () => undefined,
+      );
+    audit(input.action === 'draft' ? 'drafted' : 'sent');
     return this.state(userId, email);
   }
 
@@ -1823,6 +2018,8 @@ export class ActiveAssistant {
           const from = headerValue(msg?.headers, 'from') || 'ผู้ส่งไม่ระบุชื่อ';
           const receivedAt = headerValue(msg?.headers, 'date') || '';
           const snippet = cleanText(msg?.text, 160);
+          const replyTo = replyAddress(headerValue(msg?.headers, 'reply-to') || from);
+          const inReplyTo = headerValue(msg?.headers, 'message-id').match(/^<[^<>\s]{3,240}>$/)?.[0];
 
           if (unreadImportantEmails.length < 5) {
             unreadImportantEmails.push({
@@ -1862,6 +2059,9 @@ export class ActiveAssistant {
                 subject,
                 ...(receivedAt ? { receivedAt } : {}),
                 ...(typeof msg?.threadId === 'string' ? { threadId: msg.threadId } : {}),
+                messageId,
+                ...(replyTo ? { replyTo } : {}),
+                ...(inReplyTo ? { inReplyTo } : {}),
               },
               actions: [
                 { id: 'draft-email', label: 'ร่างอีเมลตอบกลับ', prompt, autoSubmit: false },

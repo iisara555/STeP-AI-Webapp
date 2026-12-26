@@ -927,6 +927,157 @@
   color: inherit;
   text-decoration: underline;
 }
+/* An email card answered from the card: editable AI draft, tone, the send hold, and the folded result. */
+.mail-draft {
+  display: grid;
+  gap: var(--space-1-5);
+  margin-top: var(--space-1);
+}
+.mail-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.mail-draft-label {
+  font-size: var(--text-sm);
+  color: var(--accent-ink);
+}
+.mail-tone {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--hover);
+}
+.mail-tone button {
+  padding: 2px var(--space-2-5);
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  min-height: 0;
+  line-height: 1.7;
+}
+.mail-tone button[aria-checked='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px var(--shadow-soft);
+}
+.mail-draft-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  transition: border-color var(--motion) var(--ease-out);
+}
+.mail-draft-box:focus-within {
+  border-color: var(--line-strong);
+}
+.mail-draft-to {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.mail-draft-to span {
+  color: var(--muted);
+  margin-right: var(--space-1);
+}
+.mail-draft-box textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 0;
+  outline: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.7;
+  field-sizing: content;
+  min-height: 0;
+  box-shadow: none;
+}
+.mail-hold {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-1-5);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--hover);
+  font-size: var(--text-sm);
+  overflow: hidden;
+}
+.mail-hold > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.mail-done :is(a, button) {
+  white-space: nowrap;
+}
+.mail-hold b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mail-hold-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: calc(var(--left) * 100%);
+  background: var(--accent);
+  transition: width 1s linear;
+}
+.mail-done {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.mail-done > svg {
+  color: var(--success);
+}
+.mail-done > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mail-done :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  text-decoration: none;
+}
+.mail-done :is(a, button):hover {
+  color: var(--text);
+}
+.mail-tone button:disabled {
+  opacity: 0.6;
+}
+.mail-draft[aria-busy='true'] textarea {
+  opacity: 0.6;
+}
+.assistant-card.is-folded {
+  padding-block: var(--space-2-5);
+}
+.assistant-card.is-folded .assistant-card-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--muted);
+}
 @container assistant (max-width: 420px) {
   .assistant-card {
     grid-template-columns: 62px minmax(0, 1fr);
@@ -954,6 +1105,9 @@
   }
   .assistant-undo {
     animation: none;
+  }
+  .mail-hold-bar {
+    transition: none;
   }
 }
 .assistant-pack-ai {
