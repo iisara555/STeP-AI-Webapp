@@ -58,7 +58,7 @@ export function DraftHistory({
           </select>
         </label>
       ) : (
-        <p>ยังไม่มีเวอร์ชันก่อนหน้า</p>
+        <p className="muted">ยังไม่มีเวอร์ชันก่อนหน้า</p>
       )}
       {pending !== undefined && <Skeleton label="กำลังโหลดเวอร์ชัน" />}
       {error && <p role="alert">เปิดเวอร์ชันนี้ไม่ได้ กรุณาลองอีกครั้ง</p>}

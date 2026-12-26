@@ -348,6 +348,28 @@ summary {
     opacity: 0.45;
   }
 }
+/* A question asked inside an open sheet, at its foot, in place of a second dialog. */
+.inline-confirm {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 -8px 24px var(--shadow-card);
+}
+.inline-confirm p {
+  margin: 0;
+  flex: 1 1 220px;
+  font-size: var(--text-sm);
+}
 .swap {
   display: inline-grid;
 }

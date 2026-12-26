@@ -165,9 +165,10 @@ test('an unfinished recording is offered only to the account that made it, and n
   await expect(recovery).toBeVisible();
 
   // Refusing the question keeps the old recording and starts nothing.
-  const asked = page.waitForEvent('dialog');
   await page.getByRole('button', { name: 'เริ่มอัดเสียง' }).click();
-  expect((await asked).message()).toContain('ทิ้งเสียงที่อัดค้างไว้');
+  const asked = page.getByRole('alertdialog');
+  await expect(asked).toContainText('ทิ้งเสียงที่อัดค้างไว้');
+  await asked.getByRole('button', { name: 'ยกเลิก' }).click();
   await expect(recovery).toBeVisible();
   await expect(page.getByText('กำลังบันทึกเสียง')).toHaveCount(0);
 });

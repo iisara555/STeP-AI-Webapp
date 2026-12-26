@@ -85,7 +85,17 @@ import { DictationButton } from './DictationButton.tsx';
 import { mayCarryPictures, picturesOf, visionImages, type VisionImage } from './vision-images.ts';
 import { shrinkPhoto } from './shrink-photo.ts';
 import { runClock } from './run-clock.ts';
-import { Busy, FreeTierNote, MEMORY_KINDS, Modal, Segmented, Visibility, Meta, Swap, Skeleton } from './components.tsx';
+import {
+  Busy,
+  FreeTierNote,
+  MEMORY_KINDS,
+  Modal,
+  Segmented,
+  Visibility,
+  Meta,
+  Swap,
+  Skeleton,
+} from './components.tsx';
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
@@ -3258,7 +3268,9 @@ export function Chat({
                 </span>
               </label>
             ))}
-            {!visibleDocs.length && <p>ยังไม่มีเอกสารที่พร้อมใช้ เพิ่มเอกสารจากเมนู “เอกสาร” ได้ครับ</p>}
+            {!visibleDocs.length && (
+              <p className="muted">ยังไม่มีเอกสารที่พร้อมใช้ เพิ่มได้จากเมนู “เอกสาร”</p>
+            )}
           </div>
           <footer>
             <button className="primary" onClick={() => setShowFiles(false)}>

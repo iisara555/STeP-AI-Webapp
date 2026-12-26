@@ -116,7 +116,7 @@ export function WorkspaceFiles({
           ))}
         </ul>
       ) : (
-        <p className="small muted">ยังไม่มีเอกสารใน Workspace นี้</p>
+        <p className="muted">ยังไม่มีเอกสารใน Workspace นี้</p>
       )}
       {deleting && (
         <DeleteDocumentDialog

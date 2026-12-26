@@ -2470,8 +2470,9 @@ test(
     await sheet.getByLabel('กำหนดส่ง').fill('20 ธ.ค.');
     await sheet.getByText('เสร็จแล้ว', { exact: true }).click();
     await sheet.getByLabel('รูปแบบสรุป').selectOption('email');
-    page.once('dialog', (d) => d.accept());
     await sheet.getByText('สรุปใหม่', { exact: true }).click();
+    // The question is asked inside the sheet, not in a browser dialog on top of it.
+    await sheet.getByRole('alertdialog').getByRole('button', { name: 'แทนที่สรุปเดิม' }).click();
     await expect(sheet.getByLabel('แก้ไขสรุป')).toHaveValue('สวัสดีทีมงาน');
     await expect(sheet.getByRole('status')).toContainText('บันทึกแล้ว');
     await sheet.getByRole('button', { name: 'โน้ตของฉัน' }).click();
@@ -2570,8 +2571,8 @@ test(
     } finally {
       await other.close();
     }
-    page.once('dialog', (d) => d.accept());
     await sheet.getByRole('button', { name: 'ลบโน้ต' }).click();
+    await sheet.getByRole('alertdialog').getByRole('button', { name: 'ลบโน้ตนี้' }).click();
     await expect(sheet.getByText('งานที่แยกจากโน้ตจะปรากฏที่นี่')).toBeVisible();
     await sheet.getByText('โน้ตของฉัน', { exact: true }).click();
     await expect(sheet.getByText('เริ่มจดโน้ตแรก')).toBeVisible();

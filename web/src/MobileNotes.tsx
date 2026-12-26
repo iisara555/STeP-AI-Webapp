@@ -31,7 +31,7 @@ import {
   type NoteTaskPreview,
   type SavedNote,
 } from '../../packages/harness-core/src/ai-note.ts';
-import { Modal, Meta } from './components.tsx';
+import { Meta, Modal, useInlineConfirm } from './components.tsx';
 import { ApiError, type Host } from './host.ts';
 import { transcribeNote } from './meeting-audio.ts';
 import NoteTaskPicker from './NoteTaskPicker.tsx';
@@ -104,6 +104,7 @@ export default function MobileNotes({
   onMinimize?: () => void;
   onRecordingStatus?: (status: RecorderStatus) => void;
 }) {
+  const { ask: confirm, bar: confirmBar } = useInlineConfirm();
   const [view, show] = useState<View>('library');
   const [note, set] = useState<NoteBody>(empty);
   const [saved, version] = useState<Pick<SavedNote, 'id' | 'revision'>>();
@@ -186,11 +187,18 @@ export default function MobileNotes({
       return;
     }
     if (!note.original.trim() || note.original.length > NOTE_CHARS || saveError) {
-      if (window.confirm('กลับโดยไม่เก็บการแก้ไขล่าสุดหรือไม่'))
-        void perform('กำลังปิด', async () => {
-          await writing.current;
-          finish();
-        });
+      void confirm({
+        question: 'กลับโดยไม่เก็บการแก้ไขล่าสุดหรือไม่',
+        action: 'กลับโดยไม่เก็บ',
+        danger: true,
+      }).then(
+        (ok) =>
+          ok &&
+          void perform('กำลังปิด', async () => {
+            await writing.current;
+            finish();
+          }),
+      );
       return;
     }
     void perform('บันทึกโน้ต', async () => {
@@ -218,7 +226,14 @@ export default function MobileNotes({
       onMinimize();
       return;
     }
-    if ((dirty || clip || active) && !window.confirm('ปิดและทิ้งสิ่งที่ยังไม่ได้บันทึกหรือไม่')) return;
+    if (dirty || clip || active) {
+      void confirm({
+        question: 'ปิดและทิ้งสิ่งที่ยังไม่ได้บันทึกหรือไม่',
+        action: 'ปิดและทิ้ง',
+        danger: true,
+      }).then((ok) => ok && onClose());
+      return;
+    }
     onClose();
   };
   useEffect(
@@ -328,7 +343,14 @@ export default function MobileNotes({
       fail('');
       return;
     }
-    if (clip && !window.confirm('ทิ้งเสียงที่ยังไม่ได้ถอดหรือไม่')) return;
+    if (clip) {
+      void confirm({
+        question: 'ทิ้งเสียงที่ยังไม่ได้ถอดหรือไม่',
+        action: 'ทิ้งเสียงนี้',
+        danger: true,
+      }).then((ok) => ok && reset('library'));
+      return;
+    }
     reset('library');
   }
   function opened(body: NoteBody) {
@@ -390,7 +412,12 @@ export default function MobileNotes({
     }
   }
   function remove() {
-    if (!saved || !window.confirm('ลบโน้ตและเช็กลิสต์นี้ถาวรหรือไม่')) return;
+    if (!saved) return;
+    void confirm({ question: 'ลบโน้ตและเช็กลิสต์นี้ถาวรหรือไม่', action: 'ลบโน้ตนี้', danger: true }).then(
+      (ok) => ok && removeNow(),
+    );
+  }
+  function removeNow() {
     void perform('ลบโน้ต', async () => {
       await writing.current;
       await host.call('aiNote.remove', { ...currentVersion.current });
@@ -401,8 +428,16 @@ export default function MobileNotes({
   function analyze() {
     const text = note.source === 'voice' && clean ? cleanSpeech(note.original) : note.original;
     if (!text.trim()) return fail('เพิ่มข้อความก่อนสรุป');
-    if (note.summary && !window.confirm('ให้ AI ขององค์กรสรุปใหม่แทนที่สรุปเดิมไหม งานที่แก้ไว้จะยังอยู่'))
+    if (note.summary) {
+      void confirm({
+        question: 'ให้ AI ขององค์กรสรุปใหม่แทนที่สรุปเดิมไหม งานที่แก้ไว้จะยังอยู่',
+        action: 'แทนที่สรุปเดิม',
+      }).then((ok) => ok && analyzeNow(text));
       return;
+    }
+    analyzeNow(text);
+  }
+  function analyzeNow(text: string) {
     void perform('กำลังสรุป', async () => {
       const result = await host.call<NoteAnalysis>('aiNote.analyze', { text, mode: note.mode });
       const tasks = note.tasks.length
@@ -681,6 +716,7 @@ export default function MobileNotes({
                 onAudio={audio}
                 onStatus={onRecordingStatus}
                 onMinimize={onMinimize}
+                confirm={confirm}
               />
             ))}
           {view === 'link' && (
@@ -987,6 +1023,7 @@ export default function MobileNotes({
           </button>
         </div>
       )}
+      {confirmBar}
     </Modal>
   );
 }

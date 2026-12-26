@@ -531,8 +531,8 @@ body:has(.dialog-backdrop) .toasts {
 .rich-text .chat-alert {
   margin: var(--space-3-5) 0;
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--alert-tone, var(--line-strong));
+  /* The tone shows in the title and a soft fill, not as a coloured stripe down the left edge. */
+  border: 1px solid color-mix(in srgb, var(--alert-tone, var(--muted)) 28%, var(--line));
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--alert-tone, var(--muted)) 8%, var(--paper));
 }

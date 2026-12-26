@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X, AlertCircle, Copy, LoaderCircle } from './icons.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ApiError } from './host.ts';
@@ -142,6 +142,45 @@ export function Modal({
       {children}
     </dialog>
   );
+}
+export type ConfirmAsk = { question: string; action: string; danger?: boolean };
+/** Asks inside the open sheet, at its foot, instead of stacking a browser dialog on top of it. `bar` is placed in
+    the sheet; `ask` resolves true when the person picks the action. */
+export function useInlineConfirm() {
+  const [pending, setPending] = useState<(ConfirmAsk & { resolve: (ok: boolean) => void }) | null>(null);
+  const ask = useCallback(
+    (question: ConfirmAsk) =>
+      new Promise<boolean>((resolve) =>
+        setPending((current) => {
+          current?.resolve(false);
+          return { ...question, resolve };
+        }),
+      ),
+    [],
+  );
+  const settle = (ok: boolean) => {
+    pending?.resolve(ok);
+    setPending(null);
+  };
+  const bar = pending ? (
+    <div className="inline-confirm" role="alertdialog" aria-label={pending.question}>
+      <p>{pending.question}</p>
+      <div className="inline-actions">
+        <button type="button" onClick={() => settle(false)}>
+          ยกเลิก
+        </button>
+        <button
+          type="button"
+          className={pending.danger ? 'danger' : 'primary'}
+          autoFocus
+          onClick={() => settle(true)}
+        >
+          {pending.action}
+        </button>
+      </div>
+    </div>
+  ) : null;
+  return { ask, bar };
 }
 export function ErrorNotice({
   error,

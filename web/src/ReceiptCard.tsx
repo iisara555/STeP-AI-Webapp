@@ -137,7 +137,9 @@ export function ReceiptCard({
               </label>
             );
           })}
-        {id !== 'type' && id !== 'signature' && !checks.length && <p>ยังไม่มีข้อมูล ดูจากต้นฉบับ</p>}
+        {id !== 'type' && id !== 'signature' && !checks.length && (
+          <p className="muted">ยังไม่มีข้อมูล ดูจากต้นฉบับ</p>
+        )}
         {id === 'buyer' && (
           <>
             <span className="receipt-row-note">ต้องเป็น</span>

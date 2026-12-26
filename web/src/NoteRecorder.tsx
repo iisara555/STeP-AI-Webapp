@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, Mic, Minimize2, Pause, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
+import type { ConfirmAsk } from './components.tsx';
 import { audioAccept } from './meeting-audio.ts';
 import {
   clearVoiceDraft,
@@ -32,6 +33,7 @@ export default function NoteRecorder({
   onActive,
   onStatus,
   onMinimize,
+  confirm,
 }: {
   /** The signed-in account; an unfinished recording is kept for this person only. */
   owner: string;
@@ -40,6 +42,8 @@ export default function NoteRecorder({
   onActive: (active: boolean) => void;
   onStatus?: (status: RecorderStatus) => void;
   onMinimize?: () => void;
+  /** Asks inside the open notes sheet rather than in a browser dialog on top of it. */
+  confirm: (question: ConfirmAsk) => Promise<boolean>;
 }) {
   const recording = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -294,10 +298,18 @@ export default function NoteRecorder({
     // Only one unfinished recording is kept; a new one replaces it, so ask first.
     const leftover = pendingDraft ?? (await loadVoiceDraft(owner));
     if (!live.current) return;
-    if (leftover && !window.confirm('เริ่มอัดใหม่จะทิ้งเสียงที่อัดค้างไว้ ต้องการอัดใหม่หรือไม่')) {
+    if (
+      leftover &&
+      !(await confirm({
+        question: 'เริ่มอัดใหม่จะทิ้งเสียงที่อัดค้างไว้ ต้องการอัดใหม่หรือไม่',
+        action: 'อัดใหม่',
+        danger: true,
+      }))
+    ) {
       setPendingDraft(leftover);
       return;
     }
+    if (!live.current) return;
     set('asking');
     fail('');
     setNotice('');
