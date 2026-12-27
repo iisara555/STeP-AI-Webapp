@@ -11,7 +11,16 @@
 - **คำสั่ง AI (`google-tool.ts`):** ลำดับแบบ clasp (create → getContent → updateContent → versions.create → deployments.create) manifest ครบ timeZone Asia/Bangkok, V8, oauthScopes น้อยที่สุด เว็บแอปตั้งต้น DOMAIN + USER_ACCESSING ห้ามใส่รหัสลับในโค้ด AI รันสคริปต์หรืออนุญาตสิทธิ์ให้ไม่ได้ ต้องบอกให้พนักงานเปิดหน้าแก้โค้ด รันครั้งแรกและกดอนุญาตเอง `GOOGLE_SCRIPT_API_OFF` (403 ของ Google เมื่อบัญชียังไม่เปิด API) บอกลิงก์ script.google.com/home/usersettings
 - **ทดสอบ:** `server/test/apps-script.test.ts` (8: บริการ/คำสั่ง, คำสั่ง AI, เตือน manifest, การ์ด push, merge, hash ไม่ตรงไม่เขียน, ใบรับไม่มีโค้ด, API ปิด, สำรองใน Workspace), `server/test/gateway-google.test.ts` (การ์ด deploy อ่าน manifest ของเวอร์ชัน ไม่ deploy ก่อนตอบการ์ด)
 - **ต้องทำเองก่อนใช้จริง:** (1) เปิด Apps Script API ใน Google Cloud project ของ OAuth client ของ Gateway (2) ถ้าหน้า consent ระบุ scope ให้เพิ่ม script.projects / script.deployments / script.processes (3) แต่ละคนเปิด “Google Apps Script API” ที่ script.google.com/home/usersettings ครั้งเดียว (4) Apps Script ต้องเปิดใน Admin console (ค่าเริ่มต้นเปิด) ดู `docs/apps-script.md`
-- **ยังไม่ได้:** ลองกับบัญชี Google จริง, deploy :10000, สวิตช์ผู้ดูแล (ตอนนี้ใช้สวิตช์ “ให้ AI เขียน Google” เดิม), วันที่ใน มีอะไรใหม่ (n 21) ต้องตรงวันขึ้น :10000
+- **ยังไม่ได้:** ลองกับบัญชี Google จริง, deploy :10000, สวิตช์ผู้ดูแล (ตอนนี้ใช้สวิตช์ “ให้ AI เขียน Google” เดิม), วันที่ใน มีอะไรใหม่ (n 22) ต้องตรงวันขึ้น :10000
+
+## 2026-12-27 · Engine 0.6.78: Skill การตลาด 3 ตัวบนเว็บ
+
+- **ที่มา:** เจ้าของสั่ง "ออกเลย" (ออก Desktop รุ่นใหม่และเปิด Skill การตลาดบน :10000 โดยไม่รอวัดผลกับ AI จริง)
+- **pin:** `harness` → `desktop-v0.6.78` (61f3937) (Harness #569 + #570: `step-copywriting` แทน `underdog-creative-ops`, `innovation-positioning`, `media-crisis-comms`)
+- **เปิดบนเว็บ:** `WEB_DRAFT_SKILLS` เอา `underdog-creative-ops` ออก (Harness ถอดแล้ว) เพิ่ม 3 ตัวใหม่ ยังเป็นฉบับร่าง ชื่อไทยตาม Desktop `skill-display.ts` ใน `packages/harness-core/src/skill-labels.ts`
+- **Skill ที่ผู้ดูแลเผยแพร่จากเว็บ:** อยู่ใน `STEP_DATA_ROOT/skills-org/` ไม่ถูกแตะโดยการขยับ pin ฉบับเว็บยังทับฉบับ Harness ชื่อเดียวกัน
+- **ทดสอบ:** `server/test/gateway.test.ts` ตรวจว่า 3 ตัวขึ้นรายการ เป็นฉบับร่าง ชื่อไทยถูก อ่านได้ ใช้ได้ และ underdog หายไป
+- **มีอะไรใหม่:** n 21
 
 ## 2026-12-27 · หิมะบน iPhone: กองไม่ลอยตอนคีย์บอร์ดขึ้น ปัดด้วยนิ้วได้
 
