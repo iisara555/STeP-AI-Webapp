@@ -1312,3 +1312,85 @@ test('Active reads meetings missing description or location, after title/time ed
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test('an Apps Script deploy card says who the version web app opens to, read from that version', async () => {
+  const scope =
+    'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/script.projects https://www.googleapis.com/auth/script.deployments https://www.googleapis.com/auth/script.processes';
+  const base = fakeGoogle({ scope });
+  const scriptId = '1SyntheticScriptIdForDeployCard_abcdefghij';
+  const deploys: string[] = [];
+  const fetcher = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url === `https://script.googleapis.com/v1/projects/${scriptId}/content?versionNumber=4`)
+      return json({
+        scriptId,
+        files: [
+          {
+            name: 'appsscript',
+            type: 'JSON',
+            source: JSON.stringify({ webapp: { access: 'ANYONE_ANONYMOUS', executeAs: 'USER_DEPLOYING' } }),
+          },
+        ],
+      });
+    if (url === `https://script.googleapis.com/v1/projects/${scriptId}/deployments`) {
+      deploys.push(String(init?.body));
+      return json({ deploymentId: 'AKfycbSynthetic', entryPoints: [] });
+    }
+    return base.fetcher(input, init);
+  }) as typeof fetch;
+  const { dataRoot, service, audit } = await setup({ ...base, fetcher });
+  const people: Record<string, Identity> = {
+    alice: { userId: 'alice', email: 'alice@step.example', admin: false },
+  };
+  const authenticate: Authenticator = async (h) => people[h?.replace(/^Bearer /, '') ?? ''] ?? null;
+  const runtime = heldDriver();
+  const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
+  const runs = new RunService(manager, (e) => audit.push(e));
+  const server = createGateway({ manager, runs, authenticate, audit: (e) => audit.push(e), google: service });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(origin + path, {
+      method,
+      headers: { authorization: 'Bearer alice', 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  try {
+    await connect(service, ['apps-script']);
+    const ws = await (await call('POST', '/api/workspaces', { name: 'งาน' })).json();
+    const run = await (
+      await call('POST', `/api/workspaces/${ws.id}/runs`, { text: 'deploy สคริปต์' })
+    ).json();
+    while (runtime.asks.length < 1) await new Promise((done) => setTimeout(done, 5));
+    const pending = runtime.host('googleWrite', {
+      sessionId: run.sessionId,
+      operation: 'appscript.deployments.create',
+      params: { scriptId },
+      body: { versionNumber: 4, manifestFileName: 'appsscript', description: 'ทดลอง' },
+    });
+    let questions: { id: string; question: string }[] = [];
+    for (let i = 0; i < 40 && questions.length === 0; i++) {
+      questions = await (await call('GET', `/api/workspaces/${ws.id}/questions`)).json();
+      if (!questions.length) await new Promise((done) => setTimeout(done, 5));
+    }
+    assert.equal(questions.length, 1);
+    assert.match(questions[0].question, /^ยืนยันติดตั้ง \(Deploy\) Google Apps Script/);
+    assert.match(questions[0].question, /ใช้เวอร์ชัน: 4/);
+    assert.match(questions[0].question, /⚠️ คนนอกองค์กรเปิดเว็บแอปนี้ได้/);
+    assert.equal(deploys.length, 0, 'nothing is deployed before the card is answered');
+    await call('POST', `/api/workspaces/${ws.id}/questions/${questions[0].id}`, {
+      sessionId: run.sessionId,
+      answer: 'ยืนยันดำเนินการ',
+    });
+    assert.deepEqual(await pending, { deploymentId: 'AKfycbSynthetic', entryPoints: [] });
+    assert.equal(JSON.parse(deploys[0]).versionNumber, 4);
+    runtime.answer(run.sessionId, 'ติดตั้งแล้ว');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await manager.shutdown();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

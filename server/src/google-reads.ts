@@ -21,6 +21,8 @@ export const CLOUD_GOOGLE_SERVICES = {
   'gmail-send': ['gmail.send'],
   'drive-read': ['drive.readonly'],
   drive: ['drive.file', 'documents', 'spreadsheets', 'presentations'],
+  /** Desktop's `appscript`: write code, versions and deployments of the person's own Apps Script projects. */
+  'apps-script': ['script.projects', 'script.deployments', 'script.processes'],
 } as const;
 export type CloudGoogleService = keyof typeof CLOUD_GOOGLE_SERVICES;
 
@@ -46,6 +48,14 @@ export const GOOGLE_READS: Record<string, CloudGoogleService> = {
   'sheets.values.batchGet': 'drive-read',
   'slides.get': 'drive-read',
   'slides.pages.get': 'drive-read',
+  // Apps Script (no read-only choice: one service, reads run without a card like every other read)
+  'appscript.projects.get': 'apps-script',
+  'appscript.projects.getContent': 'apps-script',
+  'appscript.versions.list': 'apps-script',
+  'appscript.versions.get': 'apps-script',
+  'appscript.deployments.list': 'apps-script',
+  'appscript.deployments.get': 'apps-script',
+  'appscript.processes.list': 'apps-script',
 };
 
 /** Services that permit each supported Cloud Workspace Google operation (reads and writes). */
@@ -103,6 +113,21 @@ export const GOOGLE_OPERATION_SERVICES: Record<string, readonly CloudGoogleServi
   'slides.create': ['drive'],
   'slides.appendTextSlide': ['drive'],
   'slides.batchUpdate': ['drive'],
+  // Apps Script, Desktop's operations (google-extended-operations.ts). appscript.run is left out: it needs the script's
+  // own Cloud project and broad Drive scopes, so staff run a script in its editor or by its trigger instead.
+  'appscript.projects.get': ['apps-script'],
+  'appscript.projects.getContent': ['apps-script'],
+  'appscript.versions.list': ['apps-script'],
+  'appscript.versions.get': ['apps-script'],
+  'appscript.deployments.list': ['apps-script'],
+  'appscript.deployments.get': ['apps-script'],
+  'appscript.processes.list': ['apps-script'],
+  'appscript.projects.create': ['apps-script'],
+  'appscript.projects.updateContent': ['apps-script'],
+  'appscript.versions.create': ['apps-script'],
+  'appscript.deployments.create': ['apps-script'],
+  'appscript.deployments.update': ['apps-script'],
+  'appscript.deployments.delete': ['apps-script'],
 };
 
 export const EXTRA_GOOGLE_CATALOG: { operation: string; params: string[]; body: string[]; write: boolean }[] =

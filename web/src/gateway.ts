@@ -91,6 +91,7 @@ const GOOGLE_LABELS: Record<string, string> = {
   'gmail-send': 'Gmail',
   'drive-read': 'Drive',
   drive: 'Drive',
+  'apps-script': 'Apps Script',
 };
 export const CLOUD_TENANT = 'cloud';
 

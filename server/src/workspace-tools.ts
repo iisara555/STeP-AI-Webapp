@@ -38,6 +38,7 @@ import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { resolveWorkspaceFile, shownWorkspaceFile, workspaceFilePaths } from './workspace-file-references.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
+import { APPS_SCRIPT_NOTES, scriptBackupName, scriptEditorUrl } from './apps-script.ts';
 import {
   bestSnippet,
   parseTeamsDirectoryMarkdown,
@@ -1436,7 +1437,13 @@ export function workspaceToolsHost(
             if (body !== undefined) throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
             if (target === 'calendar.events')
               return { operation: target, data: await readCalendarEvents(google.read, params, signal) };
-            return { operation: target, data: await google.read(target, params) };
+            try {
+              return { operation: target, data: await google.read(target, params) };
+            } catch (error) {
+              const note = error instanceof Error ? APPS_SCRIPT_NOTES[error.message] : undefined;
+              if (note) return { operation: target, code: (error as Error).message, note };
+              throw error;
+            }
           }
           if (!google.write) throw new Error('GOOGLE_WRITE_DISABLED');
           // Validate payload shape before bothering the user with a confirmation card.
@@ -1455,15 +1462,47 @@ export function workspaceToolsHost(
             if (answer === null || answer.trim() !== 'ยืนยันดำเนินการ')
               throw new Error('GOOGLE_WRITE_CANCELLED');
           }
+          // Before a content update, the project's code as it is now, kept in the Workspace after the update lands:
+          // the way back for files that were never saved as a version.
+          let before: string | undefined;
+          if (target === 'appscript.projects.updateContent' && typeof params?.scriptId === 'string') {
+            const current = (await google
+              .read('appscript.projects.getContent', { scriptId: params.scriptId })
+              .catch(() => undefined)) as { files?: unknown } | undefined;
+            const text = Array.isArray(current?.files)
+              ? JSON.stringify({ scriptId: params.scriptId, files: current.files }, null, 2)
+              : undefined;
+            if (text && Buffer.byteLength(text, 'utf8') <= MAX_ARTIFACT_BYTES) before = text;
+          }
           try {
+            const data = await google.write(target, params, body);
+            const backup =
+              before && typeof params?.scriptId === 'string'
+                ? await saveArtifact(options.filesDir, scriptBackupName(params.scriptId), before).catch(
+                    () => undefined,
+                  )
+                : undefined;
+            // A new Apps Script project: the link the employee opens to run it once and allow its permissions.
+            const scriptId =
+              target.startsWith('appscript.') &&
+              (typeof params?.scriptId === 'string'
+                ? params.scriptId
+                : typeof (data as { scriptId?: unknown } | null)?.scriptId === 'string'
+                  ? String((data as { scriptId: string }).scriptId)
+                  : undefined);
             return {
               operation: target,
               confirmed: true,
-              data: await google.write(target, params, body),
+              data,
+              ...(scriptId ? { editUrl: scriptEditorUrl(scriptId) } : {}),
+              ...(backup ? { backup } : {}),
             };
           } catch (error) {
             // Held back by the Gateway's action journal: tell the AI plainly, so it can tell the employee what to do.
-            const held = error instanceof Error ? EXTERNAL_ACTION_NOTES[error.message] : undefined;
+            const held =
+              error instanceof Error
+                ? (EXTERNAL_ACTION_NOTES[error.message] ?? APPS_SCRIPT_NOTES[error.message])
+                : undefined;
             if (held)
               return { operation: target, written: false, code: (error as Error).message, note: held };
             throw error;

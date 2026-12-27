@@ -2800,3 +2800,33 @@ test(
     );
   },
 );
+
+test('Google settings adds Apps Script to a ready connection without disconnecting first', async ({
+  page,
+}, testInfo) => {
+  await signInCloud(page);
+  await page.route('**/api/google', (route) =>
+    route.fulfill({ json: { configured: true, status: 'ready', services: ['calendar-read'] } }),
+  );
+  const asked: string[][] = [];
+  await page.route('**/api/google/connect', (route) => {
+    asked.push(route.request().postDataJSON().services);
+    return route.fulfill({ json: { url: APP + '/?google=synthetic' } });
+  });
+  await page.goto(APP);
+  await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).first().click();
+  await page
+    .getByRole('tablist', { name: 'หมวดการตั้งค่า' })
+    .getByRole('tab', { name: /Google/ })
+    .click();
+  const again = page.getByRole('button', { name: 'อนุญาตตามที่เลือก' });
+  await expect(again).toHaveCount(0);
+  await page.getByRole('checkbox', { name: 'เขียนและติดตั้ง Google Apps Script' }).check();
+  await expect(page.getByRole('link', { name: /เปิด Google Apps Script API/ })).toHaveAttribute(
+    'href',
+    'https://script.google.com/home/usersettings',
+  );
+  await page.screenshot({ path: testInfo.outputPath('apps-script-settings.png'), fullPage: true });
+  await again.click();
+  await expect.poll(() => asked).toEqual([['calendar-read', 'apps-script']]);
+});

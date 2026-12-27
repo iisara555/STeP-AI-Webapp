@@ -52,7 +52,10 @@ const CLOUD_GOOGLE: [string, string][] = [
   ['gmail-send', 'ส่งอีเมลผ่าน Gmail'],
   ['drive-read', 'อ่านไฟล์ใน Google Drive'],
   ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides และ Drive'],
+  ['apps-script', 'เขียนและติดตั้ง Google Apps Script'],
 ];
+/** The choices differ from what Google granted: connecting again asks Google for the new set. */
+const sameServices = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
 type Usage = {
   runs: { input_tokens: number; output_tokens: number; reserved_cents: number; status: string }[];
   visibleBytes: number;
@@ -203,7 +206,7 @@ export function SettingsView({
       key: 'google',
       title: 'Google Workspace',
       icon: Link2,
-      terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive',
+      terms: 'ปฏิทิน อีเมล ไฟล์ เชื่อมต่อ พัก Calendar Tasks Gmail Drive Apps Script สคริปต์ clasp',
     },
     {
       key: 'apps',
@@ -568,6 +571,16 @@ export function SettingsView({
                             <CheckCircle2 size={15} aria-label="อนุญาตแล้ว" />
                           )}
                         </label>
+                        {id === 'apps-script' && chosen.includes(id) && (
+                          <a
+                            className="small"
+                            href="https://script.google.com/home/usersettings"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            เปิด Google Apps Script API ในบัญชีก่อน (ครั้งเดียว)
+                          </a>
+                        )}
                       </li>
                     ))
                   ) : (
@@ -590,6 +603,12 @@ export function SettingsView({
                 <div className="inline-actions">
                   {google?.status === 'ready' ? (
                     <>
+                      {cloud && !sameServices(chosen, google.services ?? []) && (
+                        <button className="primary" disabled={busy} onClick={() => void connect()}>
+                          <Link2 size={16} />
+                          อนุญาตตามที่เลือก
+                        </button>
+                      )}
                       <button disabled={busy} onClick={() => void control('paused')}>
                         <Pause size={16} />
                         หยุดการใช้ข้อมูลบัญชี
