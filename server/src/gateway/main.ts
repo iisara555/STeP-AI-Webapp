@@ -52,6 +52,7 @@ import { Presence } from './presence.ts';
 import { PhotoCache } from './photos.ts';
 import { bangkokDay } from './thai-time.ts';
 import { probePythonSandbox, PythonSandbox, pythonSandboxConfig } from './python-sandbox.ts';
+import { webAppsEnabled } from './web-apps.ts';
 import { loadConnectorConfig, McpConnectors } from './mcp-connectors.ts';
 
 const env = (name: string, fallback?: string) => {
@@ -98,6 +99,16 @@ const browserFilesOn = (() => {
   }
   return value === 'on';
 })();
+// Web pages the AI writes, opened in the chat (docs/web-apps.md). Needs the reverse proxy's /gateway/apps/ block.
+const webAppsOn = (() => {
+  try {
+    return webAppsEnabled(process.env);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+})();
+if (webAppsOn) console.log('Web pages: on');
 if (browserActionsMode !== 'off' && (!browserActionsToken || !process.env.STEP_BROWSER_URL?.trim())) {
   console.error('STEP_BROWSER_ACTIONS เปิดได้เมื่อตั้ง STEP_BROWSER_URL และ STEP_BROWSER_ACTION_TOKEN');
   process.exit(2);
@@ -174,6 +185,7 @@ const grant = (ownerId: string) => ({
   ...(browserActions?.enabledFor(ownerId) ? { browserActions: true } : {}),
   ...(pythonSandbox?.enabled() ? { python: true } : {}),
   ...(browserActions?.filesFor(ownerId) ? { browserFiles: true } : {}),
+  ...(webAppsOn ? { webApps: true } : {}),
   ...(mcpConnectors ? { connectors: mcpConnectors.list() } : {}),
   ...runtimeToken(ownerId),
 });
@@ -559,6 +571,7 @@ const server = createGateway({
   ...(research ? { research } : {}),
   ...(browserActions ? { browserActions } : {}),
   ...(pythonSandbox ? { pythonSandbox } : {}),
+  ...(webAppsOn ? { webApps: true } : {}),
   ...(mcpConnectors ? { mcpConnectors } : {}),
   ...(vault ? { vault } : {}),
   externalActionJournal: runStore,

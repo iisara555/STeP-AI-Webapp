@@ -22,6 +22,8 @@ export type StoredFile = { name: string; bytes: number; modifiedAt: string; mime
 export type WorkspaceFilePreview =
   | SafeFilePreview
   | { kind: 'text'; text: string; markdown: boolean; truncated: boolean }
+  /** A web page the AI made (artifact_save): its code; `app` when the chat may open it (web-apps.ts). */
+  | { kind: 'html'; text: string; truncated: boolean; app?: boolean }
   | { kind: 'pdf'; bytes: number };
 
 export type FileLimits = {
@@ -305,6 +307,12 @@ export class FileStore {
           markdown: ext === '.md',
           truncated,
         };
+      }
+      if (ext === '.html') {
+        if (size > Math.min(this.limits.fileBytes, 2 * 1024 * 1024)) throw new GatewayError('FILE_LIMIT');
+        const raw = (await handle.readFile()).toString('utf8');
+        const MAX_CHARS = 400_000;
+        return { kind: 'html', text: raw.slice(0, MAX_CHARS), truncated: raw.length > MAX_CHARS };
       }
       if (['.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx', '.pptx'].includes(ext)) {
         if (size > this.limits.fileBytes) throw new GatewayError('FILE_TOO_LARGE');

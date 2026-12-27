@@ -16,9 +16,12 @@ export function WorkspaceFiles({
   fileWorkspaceId,
   requestedFileName,
   onClearRequestedFile,
+  onAskFix,
   refresh,
   fail,
 }: Pick<ViewProps, 'host' | 'data' | 'tenant' | 'refresh' | 'fail'> & {
+  /** Puts a request to fix a web page in this chat's composer. */
+  onAskFix?: (text: string) => void;
   workspaceId: string | null;
   fileWorkspaceId?: string;
   requestedFileName?: string | null;
@@ -57,6 +60,7 @@ export function WorkspaceFiles({
           name={preview.name}
           path={preview.object_path}
           host={host}
+          {...(onAskFix ? { onAskFix } : {})}
           onClose={() => {
             setPreviewId(null);
             onClearRequestedFile?.();
