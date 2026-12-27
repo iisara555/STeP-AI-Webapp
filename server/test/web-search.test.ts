@@ -8,9 +8,12 @@ import {
   localSearchUrl,
   passages,
   publicRequest,
+  rankForQuestion,
   runWebFirst,
   searchingAdapter,
   searchQuery,
+  siteName,
+  sourceKind,
   webEvidence,
 } from '../src/web-search/evidence.ts';
 import { rankResults, SearchFront, searchServer, trustedDomain } from '../src/web-search/service.ts';
@@ -293,6 +296,51 @@ test('evidence keeps the lines that answer the question and stays within its siz
       }),
     /WEB_SEARCH_NO_RESULTS/,
   );
+});
+
+test("a question about a product reads its maker's own site first and marks forums and social posts weak", async () => {
+  assert.equal(siteName('api-docs.deepseek.com'), 'deepseek');
+  assert.equal(siteName('step.cmu.ac.th'), 'cmu');
+  assert.equal(siteName('www.example.co.th'), 'example');
+  const result = (url: string, trusted = false) => {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    return { title: host, url, snippet: 'สรุป', domain: host, trusted };
+  };
+  const query = 'DeepSeek V4.1 Flash 1214 benchmark';
+  assert.equal(sourceKind(result('https://api-docs.deepseek.com/news'), query), 'maker');
+  // A look-alike name is not the maker; a generic word in the question does not make a site the maker.
+  assert.equal(sourceKind(result('https://deepseekguide.example.net/v4'), query), 'plain');
+  assert.equal(sourceKind(result('https://www.news.com/'), 'news DeepSeek'), 'plain');
+  assert.equal(sourceKind(result('https://www.reddit.com/r/x'), query), 'weak');
+  assert.equal(sourceKind(result('https://pantip.com/topic/1'), query), 'weak');
+  assert.equal(sourceKind(result('https://www.bot.or.th/th', true), query), 'official');
+  const results = [
+    result('https://www.reddit.com/r/LocalLLaMA/1'),
+    result('https://ai-review.example.com/deepseek-v4'),
+    result('https://api-docs.deepseek.com/news/v4'),
+    result('https://www.facebook.com/groups/x'),
+  ];
+  assert.deepEqual(
+    rankForQuestion(results, query).map((x) => x.kind),
+    ['maker', 'plain', 'weak', 'weak'],
+  );
+  const pages: string[] = [];
+  const evidence = await webEvidence(query, new AbortController().signal, {
+    url: 'http://127.0.0.1:8890',
+    fetchJson: async () => ({ query, cached: false, at: '', results }),
+    fetchPage: async (url) => {
+      pages.push(url);
+      return { url, text: '<p>DeepSeek V4.1 Flash 1214 benchmark 2026 score 71</p>' };
+    },
+  });
+  // The two pages read in full are the maker's and the plain review, never the forum.
+  assert.deepEqual(pages, [
+    'https://api-docs.deepseek.com/news/v4',
+    'https://ai-review.example.com/deepseek-v4',
+  ]);
+  assert.match(evidence, /\(https:\/\/api-docs\.deepseek\.com\/news\/v4\) \[maker\]/);
+  assert.match(evidence, /reddit\.com\/r\/LocalLLaMA\/1\) \[weak\]/);
+  assert.match(evidence, /\[weak\] marks forums/);
 });
 
 test('the searching adapter answers only the engine search call and passes every other call through', async () => {
