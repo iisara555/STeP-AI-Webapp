@@ -88,6 +88,8 @@ export type EngineOptions = {
     python?: import('./workspace-tools.ts').WorkspaceToolsOptions['python'];
     pythonHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['pythonHost'];
     browserFiles?: import('./workspace-tools.ts').WorkspaceToolsOptions['browserFiles'];
+    /** Web pages the AI makes open in the chat; only changes what the AI is told (artifact_save does the work). */
+    webApps?: () => boolean;
     connectors?: import('./workspace-tools.ts').WorkspaceToolsOptions['connectors'];
     mcpHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['mcpHost'];
     scheduleHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['scheduleHost'];
@@ -234,6 +236,7 @@ export async function createEngine({
                 taskBrowser: Boolean(workspaceTools.browserHost && workspaceTools.browserActions?.()),
                 python: Boolean(workspaceTools.pythonHost && workspaceTools.python?.()),
                 browserFiles: Boolean(workspaceTools.browserFiles?.()),
+                webApps: Boolean(workspaceTools.webApps?.()),
                 connectors: workspaceTools.mcpHost ? (workspaceTools.connectors?.() ?? []) : [],
                 schedules: Boolean(workspaceTools.scheduleHost),
               }),

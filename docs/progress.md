@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-27 · AI ทำหน้าเว็บ/แอปเล็ก ๆ แล้วเปิดลองข้างแชต
+
+- **ที่มา:** เจ้าของเลือกต่อยอด "เขียนโค้ดจากไอเดีย" ให้ AI ทำหน้าเว็บเล็ก ๆ (รวมฉาก 3D) แล้วเปิดลองในแชตได้ รายละเอียดใน `docs/web-apps.md`
+- **AI:** ใช้ `artifact_save` (kind html) ที่มีอยู่แล้ว ไม่มีชื่อเครื่องมือใหม่ ไม่แก้ Harness ไม่ขยับ pin คำสั่งใน `server/src/workspace/web-app-instructions.ts` ใส่เมื่อ `STEP_WEB_APPS=on` เท่านั้น (grant `webApps` ของ runtime)
+- **Gateway (`server/src/gateway/web-apps.ts`):** `GET /apps/<ws>/<name>.html` ส่งหน้าของเจ้าของไฟล์พร้อม CSP `sandbox` (origin ทึบ) ไม่มีเครือข่าย ไม่มีฟอร์ม ฝังได้แค่ใน `STEP_APP_ORIGIN` ใส่ prelude (storage ในหน่วยความจำ, alert ในหน้า, ส่งข้อผิดพลาดให้แชต) และ import map, เปลี่ยนลิงก์ CDN ของ three.js/Chart.js เป็นของเซิร์ฟเวอร์ `/apps/lib/...` (ไม่ต้องล็อกอิน, CORS `*`) preview ของ `.html` เป็น `kind: 'html'` (+`app: true` เมื่อเปิด)
+- **เว็บ:** การ์ด "หน้าเว็บ" ปุ่ม ▶ เปิดลอง (`WorkspaceFileCard`), แผงเอกสารรันหน้าใน `WebAppFrame` (sandbox ซ้ำ) มีเริ่มใหม่ เต็มจอ ดูโค้ด และ "ให้ AI แก้" เมื่อหน้ามีข้อผิดพลาด หน้า ผลงาน เปิดได้เหมือนกัน ลิงก์ `.html` ใน chat-file-links เป็นการ์ดแล้ว (เดิมเป็นข้อความ)
+- **dependency:** three 0.188.0, chart.js 4.6.4 (+@kurkle/color) ใน `server` (MIT, `docs/third-party-notices/web-app-libraries.md`) lockfile แก้ด้วยมือ (npm install เขียนใหม่ ~2,400 บรรทัด)
+- **nginx:** `frame-src 'self'` ใน `deploy/homelab`, `deploy/production`, `web/public/_headers` และ block `/gateway/apps/` ใน production (ไม่ใส่ CSP ของหน้าหลัก) ไฟล์จริงของ :10000 (`~/step-gateway-trial/nginx.conf`) ไม่อยู่ใน git ต้องแก้ตอน deploy ตาม `docs/web-apps.md`
+- **ทดสอบ:** `server/test/web-apps.test.ts` (prelude/import map/CDN, header, ไลบรารีนอกรายการ = 404, เจ้าของเท่านั้น, เปิดเป็นแท็บ = 403, ปิดแล้ว = 404), `test/chat-file-links.test.ts`, `test/media-csp.test.ts`, `test/e2e/chat-web-app.spec.ts` (Chromium จริง: three 188 + OrbitControls ขึ้น, `self.origin` = null, fetch ถูกบล็อก, ดูโค้ด, ข้อผิดพลาด → ให้ AI แก้) และลองแยกด้วย header nginx จริงของ :10000: คุกกี้/หน้าต่างแอป/fetch/รูปภายนอก/popup ถูกบล็อก Chart.js จาก CDN ขึ้น
+- **มีอะไรใหม่:** n 22 (วันที่ต้องตรงวันขึ้น :10000)
+- **ยังไม่ได้:** deploy (แก้ nginx + env ต้องให้เจ้าของอนุมัติ), ลองกับ AI จริงว่าเขียนหน้าตามคำสั่ง, Safari บน iPhone, Desktop (ยังไม่รันหน้า html ของ artifact_save)
+
 ## 2026-12-27 · Engine 0.6.78: Skill การตลาด 3 ตัวบนเว็บ
 
 - **ที่มา:** เจ้าของสั่ง "ออกเลย" (ออก Desktop รุ่นใหม่และเปิด Skill การตลาดบน :10000 โดยไม่รอวัดผลกับ AI จริง)

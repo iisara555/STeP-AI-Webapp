@@ -146,6 +146,7 @@ const engine = await createEngine({
           python: () => grant?.python === true && !syntheticBaseUrl,
           pythonHost: (params) => hostCall('python', params),
           browserFiles: () => grant?.browserFiles === true,
+          webApps: () => grant?.webApps === true,
           // Apps outside Google: the Gateway holds every token and asks the employee (gateway/mcp-connectors.ts).
           connectors: () =>
             runSource.getStore() !== 'local' && !syntheticBaseUrl ? (grant?.connectors ?? []) : [],

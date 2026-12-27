@@ -3090,6 +3090,11 @@ export function Chat({
                 fileWorkspaceId={fileWorkspaceId}
                 requestedFileName={previewFileName}
                 onClearRequestedFile={() => setPreviewFileName(null)}
+                onAskFix={(request) => {
+                  setText(request);
+                  writeUnsent(session.id, request);
+                  composer.current?.focus();
+                }}
                 refresh={refresh}
                 fail={fail}
               />

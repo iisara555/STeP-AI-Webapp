@@ -6,7 +6,18 @@ import { Empty, Segmented, Skeleton, bytes } from './components.tsx';
 import { DeleteDocumentDialog } from './DeleteDocumentDialog.tsx';
 import { FilePreviewPane } from './FilePreviewPane.tsx';
 import { WorkspaceMediaCard } from './WorkspaceMediaCard.tsx';
-import { Download, FileAudio, FileText, MessageSquare, Search, Shapes, Trash2, Video, X } from './icons.tsx';
+import {
+  AppWindow,
+  Download,
+  FileAudio,
+  FileText,
+  MessageSquare,
+  Search,
+  Shapes,
+  Trash2,
+  Video,
+  X,
+} from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 import {
   artifactFilters,
@@ -76,7 +87,9 @@ function Tile({ item }: { item: Artifact }) {
         ? Video
         : item.kind === 'media'
           ? FileAudio
-          : FileText;
+          : /\.html$/i.test(item.name)
+            ? AppWindow
+            : FileText;
   return (
     <div className={'artifact-thumb ' + item.kind} aria-hidden="true">
       <Icon size={26} />

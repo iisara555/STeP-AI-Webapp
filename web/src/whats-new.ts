@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 22,
+    date: '2026-12-27',
+    items: [
+      'ให้ AI ทำหน้าเว็บหรือแอปเล็ก ๆ เช่นเครื่องคิดเลข แบบทดสอบ กราฟ หรือฉาก 3 มิติ แล้วกด ▶ เปิดลองข้างแชตได้ทันที',
+    ],
+  },
+  {
     n: 21,
     date: '2026-12-27',
     items: [
