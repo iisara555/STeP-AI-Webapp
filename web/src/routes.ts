@@ -9,6 +9,7 @@ export const pagePaths = {
   'document-tools': '/document-tools',
   media: '/media',
   history: '/history',
+  artifacts: '/artifacts',
   help: '/help',
 } as const;
 export type Page = keyof typeof pagePaths;

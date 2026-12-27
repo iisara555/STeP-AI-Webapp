@@ -81,6 +81,7 @@ import { useWhatsNew } from './WhatsNew.tsx';
 import { SetupWizard, SETUP_VERSION } from './SetupWizard.tsx';
 // Tool pages load on first open (or idle/hover prefetch), so the first screen does not wait for Word/Desktop bundles.
 const Documents = lazy(pageLoaders.documents);
+const Artifacts = lazy(pageLoaders.artifacts);
 const Memories = lazy(pageLoaders.memory);
 const ReceiptView = lazy(pageLoaders.receipt);
 const SettingsView = lazy(pageLoaders.settings);
@@ -1310,6 +1311,18 @@ export function App() {
                     setSession(s);
                     changePage('chat');
                   }}
+                />
+              )}
+              {page === 'artifacts' && (
+                <Artifacts
+                  {...props}
+                  onOpenTask={(s) => {
+                    setSession(s);
+                    changePage('chat');
+                  }}
+                  onUseInChat={(text) =>
+                    void prepareWork({ title: 'งานจากผลงานเดิม', draft: '', message: text })
+                  }
                 />
               )}
               {page === 'help' && <Help onOpen={(p) => changePage(p as Page)} />}

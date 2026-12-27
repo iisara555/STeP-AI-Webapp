@@ -59,6 +59,7 @@ import {
   ScanText as StillScanText,
   Search as StillSearch,
   Share2 as StillShare2,
+  Shapes as StillShapes,
   ShieldCheck as StillShieldCheck,
   SlidersHorizontal as StillSlidersHorizontal,
   Sun as StillSun,
@@ -219,6 +220,7 @@ export const SlidersHorizontal = /* @__PURE__ */ animated(
 );
 export const Sun = /* @__PURE__ */ animated(StillSun, 'Sun', 'turn');
 export const Sparkles = /* @__PURE__ */ animated(StillSparkles, 'Sparkles', 'pulse');
+export const Shapes = /* @__PURE__ */ animated(StillShapes, 'Shapes', 'pulse');
 export const Square = /* @__PURE__ */ animated(StillSquare, 'Square', 'pulse');
 export const Table = /* @__PURE__ */ animated(StillTable, 'Table', 'pulse');
 export const Trash2 = /* @__PURE__ */ animated(StillTrash2, 'Trash2', 'turn');

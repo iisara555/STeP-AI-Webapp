@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 16,
+    date: '2026-12-27',
+    items: [
+      'เมนู ผลงาน ในแถบซ้าย รวมไฟล์ รูปภาพ และร่างเอกสารที่ AI เคยทำให้ เปิดดู ดาวน์โหลด หรือกลับไปที่งานเดิมได้',
+    ],
+  },
+  {
     n: 15,
     date: '2026-12-27',
     items: [

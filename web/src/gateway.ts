@@ -27,6 +27,7 @@ import { FileCache, InFlightMap, RamCache } from './ram-cache.ts';
 import { organizationDomain } from './sign-in-account.ts';
 import { sendFile, type UploadOptions } from './upload-request.ts';
 import type { Page } from './routes.ts';
+import { toArtifact, type GatewayArtifact } from './artifacts.ts';
 
 const isRunEffort = (value: unknown): value is RunEffort => RUN_EFFORTS.some((effort) => effort === value);
 
@@ -64,9 +65,13 @@ export const GATEWAY_PAGES: ReadonlySet<Page> = new Set([
   'settings',
   'receipt',
   'schedules',
+  'artifacts',
 ]);
-/** Pages only the Gateway can serve: scheduled tasks need a server that keeps time. */
-const CLOUD_ONLY_PAGES: ReadonlySet<Page> = new Set(['schedules']);
+/**
+ * Pages only the Gateway can serve: scheduled tasks need a server that keeps time, ผลงาน reads what the AI made in
+ * the person's Workspaces.
+ */
+const CLOUD_ONLY_PAGES: ReadonlySet<Page> = new Set(['schedules', 'artifacts']);
 
 export const pageAvailable = (page: Page) =>
   gatewayConfig() ? GATEWAY_PAGES.has(page) : !CLOUD_ONLY_PAGES.has(page);
@@ -1089,6 +1094,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(answer ? { answer } : {}),
             });
           }
+          case 'artifacts.list':
+            return (await request<{ items: GatewayArtifact[] }>('GET', '/api/artifacts')).items.map(
+              toArtifact,
+            );
           case 'session.search': {
             const query = String(input.query ?? '').toLowerCase();
             return (await snapshot()).sessions
