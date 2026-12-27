@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 21,
+    date: '2026-12-27',
+    items: [
+      'Skill การตลาดใหม่ 3 ตัว (ฉบับร่าง): เขียนคำโฆษณาและคิดแคมเปญ วางจุดยืนทางการตลาดของสินค้านวัตกรรม และสื่อสารภาวะวิกฤตและติดต่อสื่อ Skill เขียนคำโฆษณามาแทน Underdog Ops',
+    ],
+  },
+  {
     n: 20,
     date: '2026-12-27',
     items: [
