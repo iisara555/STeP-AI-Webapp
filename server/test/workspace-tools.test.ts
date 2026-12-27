@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, serverPolicy, type Runtime } from '../src/engine.ts';
-import { workspaceInstructions, workspaceToolsHost } from '../src/workspace-tools.ts';
+import { UNSURE_SEARCH_RULE, workspaceInstructions, workspaceToolsHost } from '../src/workspace-tools.ts';
 import { runtimeEnv } from '../src/workspace/process-driver.ts';
 import { withGoogle } from '../src/google-tool.ts';
 import { verifyWorkbookStructure } from '../src/workbook-verification.ts';
@@ -435,6 +435,19 @@ test('a blocked route stops every Workspace tool', async () => {
     engine.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('with web search on, a public fact the AI is not sure of is searched before it answers', () => {
+  const privacy = (text: string) => ({ action: 'pass' as const, redactedText: text });
+  const on = workspaceInstructions('/nonexistent', privacy as any, { webEnabled: true });
+  const off = workspaceInstructions('/nonexistent', privacy as any, { webEnabled: false });
+  assert.ok(on.includes(UNSURE_SEARCH_RULE));
+  assert.match(UNSURE_SEARCH_RULE, /call web_search in this turn before you answer/);
+  assert.match(UNSURE_SEARCH_RULE, /\[maker\][\s\S]*\[official\][\s\S]*\[weak\]/);
+  // STeP's own rules still come from STeP documents.
+  assert.match(UNSURE_SEARCH_RULE, /never use the web instead of STeP documents/);
+  assert.ok(!off.includes(UNSURE_SEARCH_RULE));
+  assert.match(off, /say you cannot check it now instead of guessing/);
 });
 
 test("the instructions name this Workspace's own files, without names the privacy check would change", async () => {
