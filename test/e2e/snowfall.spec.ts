@@ -98,3 +98,70 @@ test('at Songkran water falls instead, with its own switch', async ({ page }, te
   await toggle.click();
   await expect(page.locator('canvas.snowfall')).toHaveCount(0);
 });
+
+test('the snow keeps its shape and place when the screen height changes (a phone keyboard)', async ({
+  page,
+}, testInfo) => {
+  await page.clock.setFixedTime(new Date('2026-12-24T10:00:00'));
+  await page.goto('/?demo=1');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+  const snow = page.locator('canvas.snowfall');
+  await expect(snow).toBeAttached();
+  const fit = () =>
+    snow.evaluate((el: HTMLCanvasElement) => {
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      return {
+        cssHeight: Math.round(rect.height),
+        viewport: window.innerHeight,
+        // Drawing buffer and box must agree, or flakes turn into ovals and piles drift off the message box.
+        bufferMatches:
+          Math.abs(el.height / ratio - rect.height) < 1.5 && Math.abs(el.width / ratio - rect.width) < 1.5,
+      };
+    });
+  const size = page.viewportSize()!;
+  for (const height of [Math.round(size.height * 0.55), size.height]) {
+    await page.setViewportSize({ width: size.width, height });
+    await page.waitForTimeout(700);
+    const now = await fit();
+    expect(now.cssHeight).toBe(now.viewport);
+    expect(now.bufferMatches).toBe(true);
+  }
+  if (testInfo.project.name === 'mobile' && SHOTS)
+    await page.screenshot({ path: `${SHOTS}/snow-mobile-fixed.png` });
+});
+
+test('a finger dragged along the message box sweeps its snow away', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'touch only');
+  await page.clock.setFixedTime(new Date('2026-12-24T10:00:00'));
+  await page.goto('/?demo=1');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(800);
+  const box = (await page.locator('.conversation-col .composer').boundingBox())!;
+  const snowAbove = () =>
+    page.locator('canvas.snowfall').evaluate((el: HTMLCanvasElement, b) => {
+      const ratio = el.width / el.getBoundingClientRect().width;
+      const data = el
+        .getContext('2d')!
+        .getImageData((b.x + 30) * ratio, (b.y - 16) * ratio, (b.width - 60) * ratio, 16 * ratio).data;
+      let alpha = 0;
+      for (let i = 3; i < data.length; i += 4) alpha += data[i];
+      return alpha;
+    }, box);
+  const before = await snowAbove();
+  expect(before).toBeGreaterThan(0);
+  const cdp = await page.context().newCDPSession(page);
+  const y = box.y - 4;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
+  for (let n = 1; n <= 20; n++) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: box.x + 10 + ((box.width - 20) * n) / 20, y }],
+    });
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(100);
+  const after = await snowAbove();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect(after).toBeLessThan(before * 0.5);
+});
