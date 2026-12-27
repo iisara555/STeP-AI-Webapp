@@ -10,10 +10,13 @@ export function DeleteDocumentDialog({
   tenant,
   refresh,
   fail,
+  title = 'ลบเอกสาร',
   onClose,
 }: Pick<ViewProps, 'host' | 'tenant' | 'refresh' | 'fail'> & {
   file: Pick<DocumentRecord, 'id' | 'name' | 'source_kind'>;
   cloud: boolean;
+  /** The dialog's heading and its button; ผลงาน says ลบไฟล์, since most of what it lists are pictures and speech. */
+  title?: string;
   onClose: (deleted: boolean) => void;
 }) {
   const pending = useRef(false);
@@ -40,7 +43,7 @@ export function DeleteDocumentDialog({
     onClose(true);
   };
   return (
-    <Modal title="ลบเอกสาร" onClose={cancel}>
+    <Modal title={title} onClose={cancel}>
       <p>
         {cloud
           ? `ลบ “${file.name}” ออกจาก Workspace ของคุณ`
@@ -53,7 +56,7 @@ export function DeleteDocumentDialog({
           ยกเลิก
         </button>
         <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-          <Swap busy={busy} label="ลบเอกสาร" busyLabel="กำลังลบ" />
+          <Swap busy={busy} label={title} busyLabel="กำลังลบ" />
         </button>
       </footer>
     </Modal>
