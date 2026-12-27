@@ -185,7 +185,7 @@ export function MediaStudio({
       <div className="page-heading">
         <div>
           <h1>สื่อภายใน</h1>
-          <p>เตรียมเนื้อหาและสร้างภาพจริงผ่าน STeP AI Gateway (OpenRouter ZDR)</p>
+          <p>เตรียมเนื้อหาและสร้างภาพประกอบด้วย AI ขององค์กร</p>
         </div>
         <Art scene="media" />
       </div>
@@ -351,7 +351,7 @@ export function MediaStudio({
             <p className="small muted">
               {catalog === null
                 ? 'กำลังตรวจสอบโมเดลสร้างภาพ…'
-                : 'องค์กรยังไม่ได้เปิดโมเดลสร้างภาพใน AI Gateway (ยังสร้าง Prompt ด้านล่างได้ตามปกติ)'}
+                : 'องค์กรยังไม่ได้เปิดการสร้างภาพ (ยังสร้าง Prompt ด้านล่างได้ตามปกติ)'}
             </p>
           )}
 
@@ -431,7 +431,7 @@ export function MediaStudio({
           )}
 
           <p className="small muted">
-            ใช้สี STeP #FFC709 / #231F20 ห้ามวาดโลโก้ใหม่ ตรวจภาษา ฟอนต์ และข้อมูลก่อนเผยแพร่
+            ใช้สีเหลืองและดำของ STeP ห้ามวาดโลโก้ใหม่ ตรวจภาษา ฟอนต์ และข้อมูลก่อนเผยแพร่
           </p>
           {result.missing.length > 0 && !customPrompt.trim() && (
             <p role="status">ยังขาด: {result.missing.join(', ')}</p>
@@ -468,8 +468,7 @@ export function MediaStudio({
             </button>
           </div>
           <p className="small muted">
-            ข้อความคำอธิบายภาพถูกตรวจสอบข้อมูลส่วนบุคคล (Privacy Gate) ก่อนส่งไปยัง OpenRouter Zero Data
-            Retention
+            ระบบตรวจข้อมูลส่วนบุคคลในคำอธิบายภาพก่อนส่งให้ AI และผู้ให้บริการ AI ไม่เก็บข้อความไว้
           </p>
           <details>
             <summary>ดู Prompt</summary>

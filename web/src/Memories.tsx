@@ -61,6 +61,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
       </div>
       {cloud && (
         <Segmented
+          className="page-tabs"
           label="หมวดความจำและการเรียนรู้"
           value={section}
           onChange={setSection}

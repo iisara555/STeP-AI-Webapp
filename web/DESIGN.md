@@ -190,8 +190,8 @@ Two brand colours (STeP CI) and a set of warm neutrals chosen for legibility, no
 
 ### Hierarchy
 
-- **Display** (600, 30px, 1.45, -0.015em): the home welcome promise only; 24px under 670px. Its second line is highlighted with a yellow-wash underlay (`linear-gradient(transparent 62%, accent-soft 62%)`).
-- **Headline** (600, 22px, 1.5): page `h1`.
+- **Display** (600, 24-28px `clamp(--text-xl, 2.2vw, --text-2xl)`, 1.45, no negative tracking so Thai marks never collide): the home welcome promise only. Its key words carry a yellow-wash underlay (`linear-gradient(transparent 62%, accent-soft 62%)`).
+- **Headline**: the page `h1` in the 78px title header is 14px/600 (`--text-base`) with a 12px muted line under it. Owner 2026-12-23: the web's current sizes are right; do not raise them when polishing.
 - **Title** (600, 17px, 1.6; 15px for `h3`; 18px in dialog headers): section headings.
 - **Body** (400, 14px, 1.7): default; composer and source text run 14px/1.85 and 13px/1.85.
 - **Body dense** (13px): rows, menus, cards, dialog copy, page subtitles. The most-used size.
@@ -207,7 +207,7 @@ Two brand colours (STeP CI) and a set of warm neutrals chosen for legibility, no
 A fixed application frame (`100dvh`, no page scroll) with three panes:
 
 - **Title bar** (40px; 52px on coarse pointers): STeP app menu, rail toggle, workspace switcher, centred command bar (max 460px, Ctrl/⌘+K), account items at the end.
-- **Sidebar** (246px; folds to a 60px icon rail): STeP symbol + MAKE INNOVATION SIMPLE, a plain bordered เริ่มงานใหม่ (yellow is kept for the one main action of the page in view), task search, task filter, dated task groups, folding เครื่องมือ, การตั้งค่า, profile.
+- **Sidebar** (246px; folds to a 60px icon rail): STeP symbol, a yellow เริ่มงานใหม่ (as on Desktop; it is a second yellow beside each page's own main button, an open question), tools (no heading), dated task groups, profile with the settings button at the foot.
 - **Main pane**: 78px title header, page content centred to 1100px (chat column 760px) with 26px gutters, docked composer, 28px status bar.
 - **Draft pane** (`clamp(320px, 34%, 460px)`, 320px under 1150px) beside the conversation, with its own 78px header aligned to the main header.
 
@@ -268,6 +268,15 @@ Softly rounded and consistent: inputs 6px, buttons and rows 7px, inner chips/com
 
 `background: var(--selected)` plus `box-shadow: inset 3px 0 0 var(--accent)`: a 3px yellow bar on the left edge of the current task, the current tool, and the focused command-palette row. It is the only place yellow marks location, and it is shared across all three so "you are here" reads the same everywhere.
 
+### Page frame, tabs, disclosures, selects, empty states
+
+- **Page frame:** the 78px title header spans the pane; the page's content starts at the 26px gutter and stops at 1100px. A page that wraps its header in its own box marks that box `.page-frame` (receipts, ผลงาน, schedules), so the header still spans the pane.
+- **Bottom bars:** a bar that sticks to the bottom of a page (settings save) reaches past the page's bottom room (`--page-end`), so nothing shows below it.
+- **Tabs:** a page's own sections use underlined tabs (`.settings-tabs`, `.page-tabs`: 3px yellow line on the open one). The pill `Segmented` control is for filters inside a section, not for page sections.
+- **Disclosures:** every `<summary>` uses the icon set's chevron (right when closed, down when open), never the browser's ▶. A summary that draws its own chevron sets `list-style: none`.
+- **Selects:** field selects use the same chevron at the right; borderless selects in the title bar, composer pills and suggestions keep the browser's own.
+- **Empty states:** nothing here yet = a hand-drawn illustration; nothing matched a search or filter = a small icon.
+
 ### Composer and draft pane
 
 Composer: 10px frame on surface with a paper textarea (14px/1.85), pill toggles and selects for context, a 30px yellow send square. Draft pane: paper, 78px header with gold icon, title, a Markdown toolbar of borderless 12px buttons, the editor (focus = inset 2px focus ring), and source chips.
@@ -283,9 +292,9 @@ Lucide drawings throughout. The folded rail uses lucide-animated icons (shared w
 ### Deliberate web deviations from Desktop
 
 - Workspace switcher lives in the title bar.
-- Extra tools: เอกสาร, ความจำ, ค้นงานเก่า. No งานตั้งเวลา.
+- Extra tools: เอกสาร, ความจำ, ค้นงานเก่า, ผลงาน (what AI made).
 - The draft pane has a Markdown toolbar instead of Desktop's rich-text editor.
-- No model picker (the organization manages the model).
+- The composer's "AI ขององค์กร" select picks among the models the organization allows; there is no provider key or sign-in on the web.
 - A consent preview (what AI will read) is shown before any AI call.
 - Demo mode shows a yellow-wash chip "ตัวอย่าง · ไม่ใช่ข้อมูลจริง" in the status bar.
 

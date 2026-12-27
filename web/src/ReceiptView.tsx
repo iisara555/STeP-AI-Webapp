@@ -708,7 +708,7 @@ export function ReceiptView({ host, data, tenant, refresh, fail }: ViewProps) {
   );
 
   return (
-    <div className="receipt-app-shell">
+    <div className="receipt-app-shell page-frame">
       <div className="page-heading">
         <div>
           <h1>ผู้ช่วยเบิกจ่าย</h1>
