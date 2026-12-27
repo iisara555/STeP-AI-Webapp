@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-27 · Engine 0.6.78: Skill การตลาด 3 ตัวบนเว็บ
+
+- **ที่มา:** เจ้าของสั่ง "ออกเลย" (ออก Desktop รุ่นใหม่และเปิด Skill การตลาดบน :10000 โดยไม่รอวัดผลกับ AI จริง)
+- **pin:** `harness` → `desktop-v0.6.78` (61f3937) (Harness #569 + #570: `step-copywriting` แทน `underdog-creative-ops`, `innovation-positioning`, `media-crisis-comms`)
+- **เปิดบนเว็บ:** `WEB_DRAFT_SKILLS` เอา `underdog-creative-ops` ออก (Harness ถอดแล้ว) เพิ่ม 3 ตัวใหม่ ยังเป็นฉบับร่าง ชื่อไทยตาม Desktop `skill-display.ts` ใน `packages/harness-core/src/skill-labels.ts`
+- **Skill ที่ผู้ดูแลเผยแพร่จากเว็บ:** อยู่ใน `STEP_DATA_ROOT/skills-org/` ไม่ถูกแตะโดยการขยับ pin ฉบับเว็บยังทับฉบับ Harness ชื่อเดียวกัน
+- **ทดสอบ:** `server/test/gateway.test.ts` ตรวจว่า 3 ตัวขึ้นรายการ เป็นฉบับร่าง ชื่อไทยถูก อ่านได้ ใช้ได้ และ underdog หายไป
+- **มีอะไรใหม่:** n 21
+
 ## 2026-12-27 · หิมะบน iPhone: กองไม่ลอยตอนคีย์บอร์ดขึ้น ปัดด้วยนิ้วได้
 
 - **อาการ (เจ้าของส่งภาพ iPhone):** แตะช่องพิมพ์แล้วกองหิมะลอยกลางจอ เกล็ดแบนเป็นวงรี บางจังหวะกองทับขอบล่างของช่องพิมพ์ และปัดด้วยนิ้วไม่ได้

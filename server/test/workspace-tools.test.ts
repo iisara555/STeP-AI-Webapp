@@ -302,56 +302,58 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     const republished: any = await run('skill', 'meeting-summary');
     assert.match(republished.text, /^ฉบับที่ผู้ดูแลแก้จากเว็บ/);
     // Batch skill resource loading (args.resources) and templates/*.md match Desktop's skill-resource manifest.
-    const fullUnderdog: any = await run('skill', 'underdog-creative-ops');
-    assert.ok(fullUnderdog.availableResources?.references?.includes('references/underdog-brand-and-team.md'));
-    assert.ok(fullUnderdog.availableResources?.templates?.includes('templates/handoff-brief-template.md'));
-    const singleTemplate: any = await run('skill', 'underdog-creative-ops', {
+    const fullCopywriting: any = await run('skill', 'step-copywriting');
+    assert.ok(
+      fullCopywriting.availableResources?.references?.includes('references/quality-and-handoff-gates.md'),
+    );
+    assert.ok(fullCopywriting.availableResources?.templates?.includes('templates/handoff-brief-template.md'));
+    const singleTemplate: any = await run('skill', 'step-copywriting', {
       resource: 'templates/handoff-brief-template.md',
     });
     assert.equal(singleTemplate.resource, 'templates/handoff-brief-template.md');
     assert.ok(singleTemplate.text.length > 100);
-    const batch: any = await run('skill', 'underdog-creative-ops', {
-      resources: ['references/underdog-brand-and-team.md', 'templates/handoff-brief-template.md'],
+    const batch: any = await run('skill', 'step-copywriting', {
+      resources: ['references/quality-and-handoff-gates.md', 'templates/handoff-brief-template.md'],
     });
     assert.equal(batch.resources.length, 2);
-    assert.ok(batch.text.includes('## references/underdog-brand-and-team.md'));
+    assert.ok(batch.text.includes('## references/quality-and-handoff-gates.md'));
     assert.ok(batch.text.includes('## templates/handoff-brief-template.md'));
     await assert.rejects(
-      () => run('skill', 'underdog-creative-ops', { resource: 'scripts/audit_output.py' }),
+      () => run('skill', 'step-copywriting', { resource: 'scripts/audit_output.py' }),
       /INVALID_SKILL_RESOURCE/,
     );
     await assert.rejects(
-      () => run('skill', 'underdog-creative-ops', { resource: 'references/../SKILL.md' }),
+      () => run('skill', 'step-copywriting', { resource: 'references/../SKILL.md' }),
       /INVALID_SKILL_RESOURCE/,
     );
     await assert.rejects(
-      () => run('skill', 'underdog-creative-ops', { resource: 'references/./underdog-brand-and-team.md' }),
+      () => run('skill', 'step-copywriting', { resource: 'references/./quality-and-handoff-gates.md' }),
       /INVALID_SKILL_RESOURCE/,
     );
     await assert.rejects(
       () =>
-        run('skill', 'underdog-creative-ops', {
+        run('skill', 'step-copywriting', {
           resource: 'templates/handoff-brief-template.md',
-          resources: ['references/underdog-brand-and-team.md'],
+          resources: ['references/quality-and-handoff-gates.md'],
         }),
       /INVALID_INPUT/,
     );
     await assert.rejects(
-      () => run('skill', '', { action: 'catalog', resources: ['references/underdog-brand-and-team.md'] }),
+      () => run('skill', '', { action: 'catalog', resources: ['references/quality-and-handoff-gates.md'] }),
       /INVALID_INPUT/,
     );
     await assert.rejects(
       () =>
-        run('skill', 'underdog-creative-ops', {
+        run('skill', 'step-copywriting', {
           resources: ['a', 'b', 'c', 'd', 'e'],
         }),
       /INVALID_INPUT/,
     );
-    await assert.rejects(() => run('skill', 'underdog-creative-ops', { resources: [] }), /INVALID_INPUT/);
+    await assert.rejects(() => run('skill', 'step-copywriting', { resources: [] }), /INVALID_INPUT/);
     // Mixed batch with scripts/* skips the unreadable script instead of dropping valid Markdown resources.
-    const mixed: any = await run('skill', 'underdog-creative-ops', {
+    const mixed: any = await run('skill', 'step-copywriting', {
       resources: [
-        'references/underdog-brand-and-team.md',
+        'references/quality-and-handoff-gates.md',
         'templates/handoff-brief-template.md',
         'scripts/audit_output.py',
       ],
@@ -361,13 +363,13 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
     assert.ok(mixed.note?.includes('references/*.md'));
     assert.ok(!mixed.text.includes('BANNED_AI_PHRASES: tuple'));
     await assert.rejects(
-      () => run('skill', 'underdog-creative-ops', { resources: ['scripts/audit_output.py'] }),
+      () => run('skill', 'step-copywriting', { resources: ['scripts/audit_output.py'] }),
       /INVALID_SKILL_RESOURCE/,
     );
     await assert.rejects(
       () =>
-        run('skill', 'underdog-creative-ops', {
-          resources: ['references/underdog-brand-and-team.md', 'references/../SKILL.md'],
+        run('skill', 'step-copywriting', {
+          resources: ['references/quality-and-handoff-gates.md', 'references/../SKILL.md'],
         }),
       /INVALID_SKILL_RESOURCE/,
     );
@@ -388,7 +390,7 @@ test('the Workspace host reads only this Workspace, only text, and never runs ot
       engine.harness,
       { filesDir: files, privacy: (text) => ({ action: 'pass', redactedText: text }) },
     );
-    labelHost.activity?.('skill underdog-creative-ops');
+    labelHost.activity?.('skill step-copywriting');
     labelHost.activity?.('reference receipt-buyer-identity');
     labelHost.activity?.('files');
     assert.deepEqual(seenActivities, [
