@@ -36,7 +36,8 @@ export function useSnow() {
   return { on, setSnow, season: inSnowSeason(new Date()) };
 }
 
-type Puff = { x: number; y: number; vx: number; vy: number; r: number; life: number };
+/** A clump of swept snow: a round ball that flies off the pointer, then drops and is gone. */
+type Clump = { x: number; y: number; vx: number; vy: number; r: number; life: number };
 
 const BRUSH = 22;
 
@@ -64,12 +65,25 @@ function flakeSprite(core: string, edge: string) {
   return sprite;
 }
 
-/** The message box, when one is on screen: snow settles on its top edge, inside its rounded corners. */
-function composerLedge(height: number) {
-  const box = document.querySelector<HTMLElement>('.composer');
+type Zone = { left: number; top: number; width: number; bottom: number };
+
+/** Snow falls only in the chat zone: the conversation column, under its title row. Elsewhere there is none. */
+function chatZone(): Zone | null {
+  const col = document.querySelector<HTMLElement>('.conversation-col');
+  if (!col) return null;
+  const rect = col.getBoundingClientRect();
+  const bar = col.querySelector<HTMLElement>(':scope > .topbar');
+  const top = Math.max(rect.top, bar ? bar.getBoundingClientRect().bottom : rect.top);
+  if (rect.width < 120 || rect.bottom - top < 120) return null;
+  return { left: rect.left, top, width: rect.width, bottom: rect.bottom };
+}
+
+/** The message box, when one is in the zone: snow settles on its top edge, inside its rounded corners. */
+function composerLedge(zone: Zone) {
+  const box = document.querySelector<HTMLElement>('.conversation-col .composer');
   if (!box) return null;
   const rect = box.getBoundingClientRect();
-  if (rect.width < 80 || rect.top < 40 || rect.top > height - 20) return null;
+  if (rect.width < 80 || rect.top < zone.top + 30 || rect.top > zone.bottom - 20) return null;
   const radius = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
   const inset = Math.min(rect.width / 4, radius * 0.7);
   return { left: rect.left + inset, top: rect.top + 0.5, width: rect.width - inset * 2 };
@@ -108,12 +122,22 @@ function drawPile(ctx: CanvasRenderingContext2D, pile: Pile, dark: boolean) {
   ctx.stroke();
 }
 
-function makeFlake(width: number, height: number, anywhere: boolean): Flake {
+function drawClump(ctx: CanvasRenderingContext2D, c: Clump, dark: boolean) {
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+  ctx.fillStyle = dark ? 'rgb(244, 247, 252)' : 'rgb(255, 255, 255)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = dark ? 'rgba(200, 212, 230, 0.9)' : 'rgba(150, 172, 206, 0.9)';
+  ctx.stroke();
+}
+
+function makeFlake(zone: Zone, anywhere: boolean): Flake {
   // Depth 0 = far (small, slow, faint), 1 = near.
   const depth = Math.random() ** 1.6;
   return {
-    x: Math.random() * width,
-    y: anywhere ? Math.random() * height : -6,
+    x: zone.left + Math.random() * zone.width,
+    y: anywhere ? zone.top + Math.random() * (zone.bottom - zone.top) : zone.top - 6,
     r: 0.8 + depth * 2.4,
     speed: 14 + depth * 34,
     sway: 6 + Math.random() * 18,
@@ -122,7 +146,7 @@ function makeFlake(width: number, height: number, anywhere: boolean): Flake {
   };
 }
 
-/** Quiet falling snow over the page. Never takes clicks, stops under reduced motion and in a hidden tab. */
+/** Quiet falling snow over the chat zone. Never takes clicks, stops under reduced motion and in a hidden tab. */
 export function Snowfall() {
   const { on } = useSnow();
   const [still, setStill] = useState(() =>
@@ -154,12 +178,32 @@ export function Snowfall() {
       themeAt = 0,
       ledgeAt = 0,
       ground: Pile | null = null,
-      puffs: Puff[] = [],
+      clumps: Clump[] = [],
+      carry = 0,
       pointer: { x: number; y: number } | null = null,
       swept: { x: number; y: number } | null = null,
-      shelf: Pile | null = null;
-    const findShelf = () => {
-      const ledge = composerLedge(height);
+      shelf: Pile | null = null,
+      zone: Zone | null = null;
+    const findZone = () => {
+      const next = chatZone();
+      if (!next) {
+        zone = null;
+        flakes = [];
+        ground = shelf = null;
+        clumps = [];
+        return;
+      }
+      const moved = !zone || Math.abs(zone.left - next.left) > 1 || Math.abs(zone.width - next.width) > 1;
+      zone = next;
+      const z = next;
+      const want = flakeCount(z.width, z.bottom - z.top);
+      if (moved) flakes = [];
+      flakes = flakes.slice(0, want);
+      while (flakes.length < want) flakes.push(makeFlake(z, true));
+      ground = follow(ground, z.left, z.bottom, z.width, () =>
+        makePile(z.left, z.bottom, z.width, width < 600 ? 16 : 22, 0.75, 3),
+      );
+      const ledge = composerLedge(z);
       shelf = ledge
         ? follow(shelf, ledge.left, ledge.top, ledge.width, () =>
             makePile(ledge.left, ledge.top, ledge.width, width < 600 ? 12 : 16, 0.75, 7),
@@ -173,13 +217,7 @@ export function Snowfall() {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      const want = flakeCount(width, height);
-      flakes = flakes.slice(0, want);
-      while (flakes.length < want) flakes.push(makeFlake(width, height, true));
-      ground = follow(ground, 0, height, width, () =>
-        makePile(0, height, width, width < 600 ? 16 : 22, 0.75, 3),
-      );
-      findShelf();
+      findZone();
     };
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
@@ -197,11 +235,17 @@ export function Snowfall() {
       ctx.clearRect(0, 0, width, height);
       const t = now / 1000;
       if (now - ledgeAt > 500) {
-        findShelf();
+        findZone();
         if (ground) settle(ground);
         if (shelf) settle(shelf);
         ledgeAt = now;
       }
+      if (!zone) return;
+      const z = zone;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(z.left, z.top, z.width, z.bottom - z.top);
+      ctx.clip();
       brush();
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
@@ -232,31 +276,32 @@ export function Snowfall() {
             landed = true;
           }
         }
-        if (landed || f.y - f.r > height) {
-          flakes[i] = makeFlake(width, height, false);
+        if (landed || f.y - f.r > z.bottom) {
+          flakes[i] = makeFlake(z, false);
           continue;
         }
         const size = f.r * 4;
         ctx.globalAlpha = f.alpha;
         ctx.drawImage(dark ? darkFlake : lightFlake, x - size / 2, f.y - size / 2, size, size);
       }
-      for (let i = puffs.length - 1; i >= 0; i--) {
-        const p = puffs[i];
-        p.vy += 260 * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.life -= dt * 1.4;
-        if (p.life <= 0 || p.y > height) {
-          puffs.splice(i, 1);
-          continue;
-        }
-        const size = p.r * 4;
-        ctx.globalAlpha = Math.max(0, p.life) * 0.9;
-        ctx.drawImage(dark ? darkFlake : lightFlake, p.x - size / 2, p.y - size / 2, size, size);
-      }
       ctx.globalAlpha = 1;
       if (shelf) drawPile(ctx, shelf, dark);
       if (ground) drawPile(ctx, ground, dark);
+      for (let i = clumps.length - 1; i >= 0; i--) {
+        const c = clumps[i];
+        c.vy += 520 * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.life -= dt * 0.8;
+        if (c.life <= 0 || c.y - c.r > z.bottom) {
+          clumps.splice(i, 1);
+          continue;
+        }
+        ctx.globalAlpha = Math.min(1, c.life * 2.5);
+        drawClump(ctx, c, dark);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
     };
     // The pointer sweeps snow away. Listening only, never capturing, so every click still reaches the page.
     const move = (e: PointerEvent) => {
@@ -266,17 +311,22 @@ export function Snowfall() {
       pointer = null;
       swept = null;
     };
-    const kick = (x: number, amount: number, top: number) => {
-      const count = Math.min(10, Math.round(amount / 6));
-      for (let n = 0; n < count && puffs.length < 80; n++)
-        puffs.push({
-          x: x + (Math.random() - 0.5) * BRUSH,
-          y: top - Math.random() * 6,
-          vx: (Math.random() - 0.5) * 120,
-          vy: -40 - Math.random() * 90,
-          r: 0.8 + Math.random() * 1.6,
+    // Swept snow gathers until there is enough for a ball, so one stroke throws a few round clumps.
+    const kick = (x: number, amount: number, top: number, push: number) => {
+      carry += amount;
+      while (carry > 0 && clumps.length < 40) {
+        const r = (width < 600 ? 2.2 : 2.8) + Math.random() * (width < 600 ? 2.4 : 3.4);
+        if (carry < r * r * 1.4) break;
+        carry -= r * r * 1.4;
+        clumps.push({
+          x: x + (Math.random() - 0.5) * BRUSH * 0.6,
+          y: top - r,
+          vx: Math.max(-170, Math.min(170, push * 6)) + (Math.random() - 0.5) * 60,
+          vy: -50 - Math.random() * 70,
+          r,
           life: 1,
         });
+      }
     };
     const brush = () => {
       if (!pointer) return;
@@ -289,10 +339,11 @@ export function Snowfall() {
         for (const pile of [shelf, ground]) {
           if (!pile) continue;
           const removed = sweep(pile, x, y, BRUSH);
-          if (removed > 0) kick(x, removed, pile.top - surfaceAt(pile, x));
+          if (removed > 0) kick(x, removed, pile.top - surfaceAt(pile, x), (pointer.x - from.x) / steps);
         }
       }
       swept = pointer;
+      if (carry > 0) carry *= 0.9;
     };
     resize();
     window.addEventListener('resize', resize);

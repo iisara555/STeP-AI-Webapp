@@ -10,6 +10,22 @@ test('snow falls in season, never takes a click, and turns off in Settings', asy
   const snow = page.locator('canvas.snowfall');
   await expect(snow).toBeAttached();
   expect(await snow.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+  // Snow stays in the chat zone: nothing is drawn over the title bar (or the sidebar on a computer).
+  await page.waitForTimeout(800);
+  const outside = await snow.evaluate((el: HTMLCanvasElement, wide) => {
+    const ctx = el.getContext('2d')!;
+    const ratio = el.width / window.innerWidth;
+    const zone = document.querySelector('.conversation-col')!.getBoundingClientRect();
+    const sum = (x: number, y: number, w: number, h: number) => {
+      if (w <= 0 || h <= 0) return 0;
+      const data = ctx.getImageData(x * ratio, y * ratio, w * ratio, h * ratio).data;
+      let alpha = 0;
+      for (let i = 3; i < data.length; i += 4) alpha += data[i];
+      return alpha;
+    };
+    return sum(0, 0, window.innerWidth, 30) + (wide ? sum(0, 0, zone.left - 1, window.innerHeight) : 0);
+  }, testInfo.project.name === 'desktop');
+  expect(outside).toBe(0);
   // The composer under the snow still takes typing.
   await input.click();
   await input.fill('ทดสอบ');
