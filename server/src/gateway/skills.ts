@@ -51,7 +51,9 @@ export const WEB_DRAFT_SKILLS = new Set([
   'sustainable-event',
   'step-calendar-scheduler',
   'creative-unit-lead',
-  'underdog-creative-ops',
+  'step-copywriting',
+  'innovation-positioning',
+  'media-crisis-comms',
 ]);
 /** Same folder as engine.ts's HARNESS_ROOT; not imported, so the Gateway's type check stays out of the engine. */
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');

@@ -9,7 +9,17 @@
 - **dependency:** three 0.188.0, chart.js 4.6.4 (+@kurkle/color) ใน `server` (MIT, `docs/third-party-notices/web-app-libraries.md`) lockfile แก้ด้วยมือ (npm install เขียนใหม่ ~2,400 บรรทัด)
 - **nginx:** `frame-src 'self'` ใน `deploy/homelab`, `deploy/production`, `web/public/_headers` และ block `/gateway/apps/` ใน production (ไม่ใส่ CSP ของหน้าหลัก) ไฟล์จริงของ :10000 (`~/step-gateway-trial/nginx.conf`) ไม่อยู่ใน git ต้องแก้ตอน deploy ตาม `docs/web-apps.md`
 - **ทดสอบ:** `server/test/web-apps.test.ts` (prelude/import map/CDN, header, ไลบรารีนอกรายการ = 404, เจ้าของเท่านั้น, เปิดเป็นแท็บ = 403, ปิดแล้ว = 404), `test/chat-file-links.test.ts`, `test/media-csp.test.ts`, `test/e2e/chat-web-app.spec.ts` (Chromium จริง: three 188 + OrbitControls ขึ้น, `self.origin` = null, fetch ถูกบล็อก, ดูโค้ด, ข้อผิดพลาด → ให้ AI แก้) และลองแยกด้วย header nginx จริงของ :10000: คุกกี้/หน้าต่างแอป/fetch/รูปภายนอก/popup ถูกบล็อก Chart.js จาก CDN ขึ้น
+- **มีอะไรใหม่:** n 22 (วันที่ต้องตรงวันขึ้น :10000)
 - **ยังไม่ได้:** deploy (แก้ nginx + env ต้องให้เจ้าของอนุมัติ), ลองกับ AI จริงว่าเขียนหน้าตามคำสั่ง, Safari บน iPhone, Desktop (ยังไม่รันหน้า html ของ artifact_save)
+
+## 2026-12-27 · Engine 0.6.78: Skill การตลาด 3 ตัวบนเว็บ
+
+- **ที่มา:** เจ้าของสั่ง "ออกเลย" (ออก Desktop รุ่นใหม่และเปิด Skill การตลาดบน :10000 โดยไม่รอวัดผลกับ AI จริง)
+- **pin:** `harness` → `desktop-v0.6.78` (61f3937) (Harness #569 + #570: `step-copywriting` แทน `underdog-creative-ops`, `innovation-positioning`, `media-crisis-comms`)
+- **เปิดบนเว็บ:** `WEB_DRAFT_SKILLS` เอา `underdog-creative-ops` ออก (Harness ถอดแล้ว) เพิ่ม 3 ตัวใหม่ ยังเป็นฉบับร่าง ชื่อไทยตาม Desktop `skill-display.ts` ใน `packages/harness-core/src/skill-labels.ts`
+- **Skill ที่ผู้ดูแลเผยแพร่จากเว็บ:** อยู่ใน `STEP_DATA_ROOT/skills-org/` ไม่ถูกแตะโดยการขยับ pin ฉบับเว็บยังทับฉบับ Harness ชื่อเดียวกัน
+- **ทดสอบ:** `server/test/gateway.test.ts` ตรวจว่า 3 ตัวขึ้นรายการ เป็นฉบับร่าง ชื่อไทยถูก อ่านได้ ใช้ได้ และ underdog หายไป
+- **มีอะไรใหม่:** n 21
 
 ## 2026-12-27 · หิมะบน iPhone: กองไม่ลอยตอนคีย์บอร์ดขึ้น ปัดด้วยนิ้วได้
 
