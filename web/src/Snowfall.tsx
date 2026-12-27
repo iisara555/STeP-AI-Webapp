@@ -277,29 +277,51 @@ export function Snowfall() {
       if (moved) flakes = [];
       flakes = flakes.slice(0, want);
       while (flakes.length < want) flakes.push(makeFlake(z, true, water));
-      ground = follow(ground, z.left, z.bottom, z.width, () =>
-        water
-          ? makePile(z.left, z.bottom, z.width, width < 600 ? 12 : 16, 0.65, 3, true)
-          : makePile(z.left, z.bottom, z.width, width < 600 ? 16 : 22, 0.75, 3),
-      );
+      // On a phone the chat zone ends under the bottom bar, so a pile there sits on the bar's labels; like the Claude
+      // app, a phone keeps just the pile on the message box.
+      const phone = z.width < 600;
+      ground = phone
+        ? null
+        : follow(ground, z.left, z.bottom, z.width, () =>
+            water
+              ? makePile(z.left, z.bottom, z.width, 16, 0.65, 3, true)
+              : makePile(z.left, z.bottom, z.width, 22, 0.75, 3),
+          );
       // Water does not settle on the message box; it splashes off it.
       const box = composerLedge(z);
       splash = water ? box : null;
       const ledge = water ? null : box;
       shelf = ledge
         ? follow(shelf, ledge.left, ledge.top, ledge.width, () =>
-            makePile(ledge.left, ledge.top, ledge.width, width < 600 ? 12 : 16, 0.75, 7),
+            makePile(ledge.left, ledge.top, ledge.width, width < 600 ? 14 : 16, 0.75, 7),
           )
         : null;
     };
+    // Size the drawing to the canvas's real box, not to 100vh or innerHeight: on an iPhone the keyboard changes those
+    // at different moments, which stretched the snow and left the piles floating mid-screen.
+    let boxLeft = 0,
+      boxTop = 0;
     const resize = () => {
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
+      const rect = canvas.getBoundingClientRect();
+      width = rect.width || window.innerWidth;
+      height = rect.height || window.innerHeight;
+      boxLeft = rect.left;
+      boxTop = rect.top;
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      // Draw in page (client) coordinates, whatever the canvas's own offset.
+      ctx.setTransform(ratio, 0, 0, ratio, -boxLeft * ratio, -boxTop * ratio);
       findZone();
+    };
+    const boxMoved = () => {
+      const rect = canvas.getBoundingClientRect();
+      return (
+        Math.abs(rect.width - width) > 0.5 ||
+        Math.abs(rect.height - height) > 0.5 ||
+        Math.abs(rect.left - boxLeft) > 0.5 ||
+        Math.abs(rect.top - boxTop) > 0.5
+      );
     };
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
@@ -314,9 +336,10 @@ export function Snowfall() {
         dark = isDark();
         themeAt = now;
       }
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(boxLeft, boxTop, width, height);
       const t = now / 1000;
       if (now - ledgeAt > 500) {
+        if (boxMoved()) resize();
         findZone();
         if (ground && !water) settle(ground);
         if (shelf) settle(shelf);
@@ -425,6 +448,16 @@ export function Snowfall() {
       pointer = null;
       swept = null;
     };
+    // A finger lifts: stop sweeping (a mouse keeps hovering, so it keeps its place).
+    const lift = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') leave();
+    };
+    // On a phone a drag soon turns into scrolling and the browser stops sending pointer moves; touch moves keep
+    // coming, so a finger can sweep the snow while the page scrolls.
+    const touch = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t) pointer = { x: t.clientX, y: t.clientY };
+    };
     // Swept snow gathers until there is enough for a ball, so one stroke throws a few round clumps.
     const kick = (x: number, amount: number, top: number, push: number) => {
       carry += amount;
@@ -462,20 +495,37 @@ export function Snowfall() {
       if (carry > 0) carry *= 0.9;
     };
     resize();
+    const viewport = window.visualViewport;
     window.addEventListener('resize', resize);
+    viewport?.addEventListener('resize', resize);
+    viewport?.addEventListener('scroll', resize);
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerdown', move, { passive: true });
+    window.addEventListener('pointerup', lift, { passive: true });
+    window.addEventListener('pointercancel', lift, { passive: true });
+    window.addEventListener('touchstart', touch, { passive: true });
+    window.addEventListener('touchmove', touch, { passive: true });
+    window.addEventListener('touchend', leave, { passive: true });
+    window.addEventListener('touchcancel', leave, { passive: true });
     document.documentElement.addEventListener('pointerleave', leave);
     window.addEventListener('blur', leave);
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
+      viewport?.removeEventListener('resize', resize);
+      viewport?.removeEventListener('scroll', resize);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerdown', move);
+      window.removeEventListener('pointerup', lift);
+      window.removeEventListener('pointercancel', lift);
+      window.removeEventListener('touchstart', touch);
+      window.removeEventListener('touchmove', touch);
+      window.removeEventListener('touchend', leave);
+      window.removeEventListener('touchcancel', leave);
       document.documentElement.removeEventListener('pointerleave', leave);
       window.removeEventListener('blur', leave);
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(boxLeft, boxTop, width, height);
     };
   }, [on, still, season]);
 

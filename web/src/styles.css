@@ -4687,8 +4687,9 @@ button.row-hit:active {
 .snowfall {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
+  /* % of the fixed containing block (the layout viewport), not 100vh, which iOS keeps tall when the keyboard opens. */
+  width: 100%;
+  height: 100%;
   z-index: 39;
   pointer-events: none;
 }
