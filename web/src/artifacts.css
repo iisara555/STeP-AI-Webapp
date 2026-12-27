@@ -185,3 +185,10 @@
     position: static;
   }
 }
+/* The pane's header already names the file, so the player keeps only its download button. */
+.artifact-media-pane .workspace-media-card figcaption {
+  justify-content: flex-end;
+}
+.artifact-media-pane .workspace-media-card figcaption > span {
+  display: none;
+}

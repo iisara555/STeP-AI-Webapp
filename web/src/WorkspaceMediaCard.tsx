@@ -1,9 +1,88 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { resolveWorkspaceMediaPath } from './chat-images.ts';
 import { Skeleton } from './components.tsx';
-import { Download } from './icons.tsx';
+import { Download, Pause, Play } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
+
+const clock = (s: number) => {
+  const t = Number.isFinite(s) && s > 0 ? Math.round(s) : 0;
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+
+/**
+ * The app's own speech player. Chrome's built-in audio controls draw over themselves and miss clicks when the page is
+ * zoomed (the STeP menu's ขยาย/ย่อ sets CSS zoom on the page), so speech gets a play button, a seek bar and the time.
+ */
+function AudioPlayer({ src, label }: { src: string; label: string }) {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [at, setAt] = useState(0);
+  const [length, setLength] = useState(0);
+  // Kept out of the page: speed extensions put a badge on every <audio> they find, over its top-left corner, which
+  // here is the play button.
+  useEffect(() => {
+    const a = new Audio();
+    a.preload = 'metadata';
+    const on: Record<string, () => void> = {
+      play: () => setPlaying(true),
+      pause: () => setPlaying(false),
+      ended: () => setPlaying(false),
+      timeupdate: () => setAt(a.currentTime),
+      loadedmetadata: () => setLength(a.duration),
+      durationchange: () => setLength(a.duration),
+    };
+    for (const [event, run] of Object.entries(on)) a.addEventListener(event, run);
+    a.src = src;
+    audio.current = a;
+    return () => {
+      for (const [event, run] of Object.entries(on)) a.removeEventListener(event, run);
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+      audio.current = null;
+    };
+  }, [src]);
+  const toggle = () => {
+    const a = audio.current;
+    if (!a) return;
+    if (a.paused) {
+      if (a.ended || a.currentTime >= a.duration) a.currentTime = 0;
+      void a.play().catch(() => setPlaying(false));
+    } else a.pause();
+  };
+  return (
+    <div className="audio-player" role="group" aria-label={label}>
+      <button
+        type="button"
+        className="audio-player-toggle"
+        aria-label={playing ? 'หยุดเสียง' : 'เล่นเสียง'}
+        onClick={toggle}
+      >
+        {playing ? <Pause size={16} /> : <Play size={16} />}
+      </button>
+      <input
+        type="range"
+        aria-label="ตำแหน่งเสียง"
+        min={0}
+        max={length || 0}
+        step={0.01}
+        value={Math.min(at, length || 0)}
+        disabled={!length}
+        style={{ '--played': length ? `${(Math.min(at, length) / length) * 100}%` : '0%' } as CSSProperties}
+        onChange={(e) => {
+          const a = audio.current;
+          if (!a) return;
+          a.currentTime = Number(e.target.value);
+          setAt(a.currentTime);
+        }}
+      />
+      <span className="audio-player-time">
+        {clock(at)} / {clock(length)}
+      </span>
+    </div>
+  );
+}
 
 /** Speech or a video the AI made in the Workspace, played in the chat; the file stays in เอกสาร. */
 export function WorkspaceMediaCard({
@@ -89,7 +168,7 @@ export function WorkspaceMediaCard({
     <figure ref={card} className={`workspace-media-card ${kind}`}>
       {url ? (
         kind === 'audio' ? (
-          <audio controls preload="metadata" src={url} aria-label={label || name} />
+          <AudioPlayer src={url} label={label || name} />
         ) : (
           <video controls playsInline preload="metadata" src={url} aria-label={label || name} />
         )

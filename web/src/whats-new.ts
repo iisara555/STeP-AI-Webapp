@@ -14,6 +14,16 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 19,
+    date: '2026-12-27',
+    items: ['ลบไฟล์ในหน้า ผลงาน ได้จากปุ่มถังขยะบนการ์ด'],
+  },
+  {
+    n: 18,
+    date: '2026-12-27',
+    items: ['ตัวเล่นเสียงใหม่ในแชตและหน้า ผลงาน กดเล่นได้แม้มีส่วนขยายปรับความเร็วใน Chrome'],
+  },
+  {
     n: 17,
     date: '2026-12-27',
     items: [
