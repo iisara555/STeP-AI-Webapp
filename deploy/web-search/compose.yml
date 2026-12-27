@@ -41,6 +41,9 @@ services:
       STEP_SEARXNG_URL: http://127.0.0.1:8080
       STEP_WEB_SEARCH_HOST: 0.0.0.0
       STEP_WEB_SEARCH_PORT: '8890'
+      # One keyless engine per search, in turn (docs/web-search.md); each must be enabled in searxng/settings.yml.
+      STEP_WEB_SEARCH_ENGINES: ${STEP_WEB_SEARCH_ENGINES:-}
+      STEP_WEB_SEARCH_CACHE_HOURS: ${STEP_WEB_SEARCH_CACHE_HOURS:-6}
       # Shared bearer token (set in host .env, chmod 600) required on GET /search (SEC-002).
       NODE_ENV: production
       STEP_WEB_SEARCH_TOKEN: ${STEP_WEB_SEARCH_TOKEN:?configure the search sidecar token}
