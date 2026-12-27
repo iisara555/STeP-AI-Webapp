@@ -117,6 +117,74 @@ test('without an official page in the results, the front asks once more within g
   );
 });
 
+test('one engine per search in turn; a blocked engine rests and the next one answers', async () => {
+  const time = clock();
+  const asked: string[] = [];
+  const blocked = new Set(['google cse']);
+  const front = new SearchFront({
+    searxngUrl: 'http://127.0.0.1:8888',
+    engines: ['google cse', 'brave', 'mojeek'],
+    minGapMs: 0,
+    restMs: 60_000,
+    now: time.now,
+    sleep: time.sleep,
+    log: () => {},
+    fetchJson: async (url) => {
+      const engine = new URL(url).searchParams.get('engines')!;
+      asked.push(engine);
+      return blocked.has(engine)
+        ? { results: [], unresponsive_engines: [[engine, 'Suspended: too many requests']] }
+        : { results: [{ title: engine, url: `https://${engine}.example.com/`, content: '' }] };
+    },
+  });
+  const first = await front.search('model release notes');
+  assert.deepEqual(asked, ['google cse', 'brave'], 'blocked engine skipped to the next, no go.th retry');
+  assert.equal(first.results[0].title, 'brave');
+  asked.length = 0;
+  await front.search('second question');
+  assert.deepEqual(asked, ['brave'], 'the rotation moves on');
+  asked.length = 0;
+  await front.search('third question');
+  assert.deepEqual(asked, ['mojeek'], 'google cse is resting and is not asked');
+  time.advance(61_000);
+  blocked.clear();
+  asked.length = 0;
+  await front.search('fourth question');
+  assert.deepEqual(asked, ['google cse'], 'after its rest the engine is asked again');
+  const stats = front.stats();
+  assert.equal(stats.searches, 4);
+  assert.deepEqual(stats.engines['google cse'], { ok: 1, blocked: 1 });
+  assert.equal(JSON.stringify(stats).includes('question'), false, 'stats never hold query text');
+});
+
+test('every engine blocked is a failure the AI can report, not an empty result, and is not cached', async () => {
+  const time = clock();
+  let calls = 0;
+  const front = new SearchFront({
+    searxngUrl: 'http://127.0.0.1:8888',
+    minGapMs: 0,
+    now: time.now,
+    sleep: time.sleep,
+    log: () => {},
+    fetchJson: async () => {
+      calls++;
+      return { results: [], unresponsive_engines: [['duckduckgo', 'timeout']] };
+    },
+  });
+  await assert.rejects(front.search('วันหยุด 2570'), /WEB_SEARCH_UNAVAILABLE/);
+  await assert.rejects(front.search('วันหยุด 2570'), /WEB_SEARCH_UNAVAILABLE/);
+  assert.equal(calls, 2, 'one call each, no site:go.th retry after a failure, nothing cached');
+  assert.equal(front.stats().failed, 2);
+  // An honest empty answer (engines answered, nothing found) stays an empty result.
+  const quiet = new SearchFront({
+    searxngUrl: 'http://127.0.0.1:8888',
+    minGapMs: 0,
+    log: () => {},
+    fetchJson: async () => ({ results: [], unresponsive_engines: [] }),
+  });
+  assert.deepEqual((await quiet.search('nothing here')).results, []);
+});
+
 test('the search front answers JSON on loopback and reports codes, never the query', async () => {
   const front = new SearchFront({
     searxngUrl: 'http://127.0.0.1:8888',
@@ -134,6 +202,8 @@ test('the search front answers JSON on loopback and reports codes, never the que
     assert.equal(bad.status, 400);
     assert.deepEqual(await bad.json(), { error: 'WEB_SEARCH_QUERY_LIMIT' });
     assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
+    const stats = (await (await fetch(`http://127.0.0.1:${port}/stats`)).json()) as any;
+    assert.equal(stats.searches, 1, 'a refused query is not counted');
     assert.equal((await fetch(`http://127.0.0.1:${port}/search`, { method: 'POST' })).status, 405);
   } finally {
     server.close();
