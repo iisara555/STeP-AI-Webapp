@@ -13,6 +13,18 @@ export type SearchResult = {
 };
 export type SearchAnswer = { query: string; results: SearchResult[]; cached: boolean; at: string };
 
+/** Counts only, never query text: what /stats reports and the daily log line says. */
+export type SearchStats = {
+  day: string;
+  searches: number;
+  cached: number;
+  upstream: number;
+  failed: number;
+  busy: number;
+  /** Per engine: answered with results, and blocked or timed out. */
+  engines: Record<string, { ok: number; blocked: number }>;
+};
+
 export type SearchServiceOptions = {
   /** SearXNG on loopback, for example http://127.0.0.1:8888. */
   searxngUrl: string;
@@ -26,6 +38,18 @@ export type SearchServiceOptions = {
   perMinute?: number;
   /** A caller waits at most this long for its turn, then gets WEB_SEARCH_BUSY instead of queueing forever. */
   maxWaitMs?: number;
+  /**
+   * SearXNG engine names asked one at a time, in turn. The server shares the university's address, and a keyless
+   * engine blocks an address that searches often; asking one engine per search spreads the load so each sees a
+   * fraction of it. Empty: SearXNG's own enabled engines, all at once.
+   */
+  engines?: string[];
+  /** How many engines one search tries before it reports WEB_SEARCH_UNAVAILABLE. */
+  enginesPerSearch?: number;
+  /** A blocked engine rests this long, doubling on each block in a row up to restMaxMs. */
+  restMs?: number;
+  restMaxMs?: number;
+  log?: (line: string) => void;
   fetchJson?: (url: string, signal: AbortSignal) => Promise<any>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -99,11 +123,26 @@ export function rankResults(raw: any[], trusted: string[] = DEFAULT_TRUSTED, lim
   return [...results.filter((r) => r.trusted), ...results.filter((r) => !r.trusted)].slice(0, limit);
 }
 
+const THAI = /[\u0e00-\u0e7f]/;
+const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const emptyStats = (day: string): SearchStats => ({
+  day,
+  searches: 0,
+  cached: 0,
+  upstream: 0,
+  failed: 0,
+  busy: 0,
+  engines: {},
+});
+
 export class SearchFront {
   private cache = new Map<string, { at: number; answer: SearchAnswer }>();
   private inflight = new Map<string, Promise<SearchAnswer>>();
   private calls: number[] = [];
   private queue: Promise<void> = Promise.resolve();
+  private next = 0;
+  private rest = new Map<string, { until: number; strikes: number }>();
+  private today: SearchStats;
   private readonly o: Required<Omit<SearchServiceOptions, 'fetchJson'>> & {
     fetchJson: NonNullable<SearchServiceOptions['fetchJson']>;
   };
@@ -119,6 +158,11 @@ export class SearchFront {
       minGapMs: 2000,
       perMinute: 20,
       maxWaitMs: 15_000,
+      engines: [],
+      enginesPerSearch: 3,
+      restMs: 10 * 60 * 1000,
+      restMaxMs: 6 * 60 * 60 * 1000,
+      log: (line) => console.log(line),
       now: Date.now,
       sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
       fetchJson: async (url, signal) => {
@@ -128,6 +172,52 @@ export class SearchFront {
       },
       ...options,
     };
+    this.today = emptyStats(utcDay(this.o.now()));
+  }
+
+  /** Today's counts (UTC day) and which engines are resting. When the day changes, the old day goes to the log. */
+  stats() {
+    this.roll();
+    const now = this.o.now();
+    const resting = Object.fromEntries(
+      [...this.rest]
+        .filter(([, r]) => r.until > now)
+        .map(([name, r]) => [name, Math.ceil((r.until - now) / 1000)]),
+    );
+    return { ...this.today, rotation: this.o.engines, resting };
+  }
+
+  private roll() {
+    const day = utcDay(this.o.now());
+    if (day === this.today.day) return;
+    if (this.today.searches) this.o.log(`web search day ${JSON.stringify(this.today)}`);
+    this.today = emptyStats(day);
+  }
+
+  private tally(engine: string, ok: boolean) {
+    const row = (this.today.engines[engine] ??= { ok: 0, blocked: 0 });
+    if (ok) row.ok++;
+    else row.blocked++;
+  }
+
+  /** The engines to try for one search: the next ones in turn that are not resting. */
+  private pick() {
+    const names = this.o.engines;
+    const now = this.o.now();
+    const order = names.map((_, i) => names[(this.next + i) % names.length]);
+    this.next = (this.next + 1) % Math.max(names.length, 1);
+    const awake = order.filter((name) => (this.rest.get(name)?.until ?? 0) <= now);
+    // Everything resting: try the one whose rest ends first rather than fail without asking.
+    const chosen = awake.length
+      ? awake
+      : [...order].sort((a, b) => this.rest.get(a)!.until - this.rest.get(b)!.until).slice(0, 1);
+    return chosen.slice(0, Math.max(1, this.o.enginesPerSearch));
+  }
+
+  private block(engine: string) {
+    const strikes = (this.rest.get(engine)?.strikes ?? 0) + 1;
+    const ms = Math.min(this.o.restMs * 2 ** (strikes - 1), this.o.restMaxMs);
+    this.rest.set(engine, { until: this.o.now() + ms, strikes });
   }
 
   /** Waits for a free slot under both limits; refuses when the wait would be longer than maxWaitMs. */
@@ -152,28 +242,74 @@ export class SearchFront {
     return mine;
   }
 
-  private async upstream(query: string, signal: AbortSignal) {
-    await this.turn();
+  private async upstream(query: string, signal: AbortSignal): Promise<SearchResult[]> {
+    if (!this.o.engines.length) return this.ask(query, '', signal);
+    for (const engine of this.pick()) {
+      if (signal.aborted) throw new Error('CANCELLED');
+      try {
+        const results = await this.ask(query, engine, signal);
+        this.tally(engine, true);
+        this.rest.delete(engine);
+        return results;
+      } catch (error) {
+        if ((error as Error)?.message !== 'WEB_SEARCH_UNAVAILABLE') throw error;
+        this.tally(engine, false);
+        this.block(engine);
+      }
+    }
+    throw new Error('WEB_SEARCH_UNAVAILABLE');
+  }
+
+  /** One call to SearXNG, with one engine or SearXNG's own enabled set. */
+  private async ask(query: string, engine: string, signal: AbortSignal) {
+    try {
+      await this.turn();
+    } catch (error) {
+      this.today.busy++;
+      throw error;
+    }
+    this.today.upstream++;
     const url = new URL('/search', this.o.searxngUrl);
     url.searchParams.set('q', query);
     url.searchParams.set('format', 'json');
     url.searchParams.set('language', 'th');
     url.searchParams.set('safesearch', '1');
-    const body = await this.o.fetchJson(url.href, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
-    return rankResults(body?.results, this.o.trusted);
+    if (engine) url.searchParams.set('engines', engine);
+    let body: any;
+    try {
+      body = await this.o.fetchJson(url.href, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new Error('WEB_SEARCH_UNAVAILABLE');
+    }
+    const results = rankResults(body?.results, this.o.trusted);
+    // No results because the engine was blocked, suspended or timed out is a failure, not an empty web: the next
+    // engine gets the question, and at the end the AI is told it could not check instead of "nothing found".
+    if (!results.length && Array.isArray(body?.unresponsive_engines) && body.unresponsive_engines.length)
+      throw new Error('WEB_SEARCH_UNAVAILABLE');
+    return results;
   }
 
   async search(value: unknown, signal: AbortSignal = new AbortController().signal): Promise<SearchAnswer> {
     const query = normalizeQuery(value);
     const key = query.toLowerCase();
+    this.roll();
+    this.today.searches++;
     const hit = this.cache.get(key);
-    if (hit && this.o.now() - hit.at < this.o.cacheMs) return { ...hit.answer, cached: true };
+    if (hit && this.o.now() - hit.at < this.o.cacheMs) {
+      this.today.cached++;
+      return { ...hit.answer, cached: true };
+    }
     const running = this.inflight.get(key);
     if (running) return running;
     const job = (async () => {
-      let results = await this.upstream(query, signal);
-      // No official page in the first page of results: ask once more within government sites only.
-      if (!results.some((r) => r.trusted) && !/\bsite:/i.test(query)) {
+      let results = await this.upstream(query, signal).catch((error) => {
+        this.today.failed++;
+        throw error;
+      });
+      // A Thai question with no official page in the first results: ask once more within government sites only.
+      // Other questions (a product, a foreign site) rarely have a go.th answer, and each call wears the engines out.
+      if (!results.some((r) => r.trusted) && THAI.test(query) && !/\bsite:/i.test(query)) {
         const official = await this.upstream(query + ' site:go.th', signal).catch(() => []);
         const urls = new Set(results.map((r) => r.url));
         results = [...official.filter((r) => r.trusted && !urls.has(r.url)).slice(0, 3), ...results].slice(
@@ -223,10 +359,12 @@ export function searchServer(front: SearchFront, options: { authToken?: string }
     const url = new URL(req.url || '/', 'http://127.0.0.1');
     if (req.method !== 'GET') return reply(res, 405, { error: 'METHOD_NOT_ALLOWED' });
     if (url.pathname === '/healthz') return reply(res, 200, { ok: true });
-    if (url.pathname !== '/search') return reply(res, 404, { error: 'NOT_FOUND' });
+    if (url.pathname !== '/search' && url.pathname !== '/stats')
+      return reply(res, 404, { error: 'NOT_FOUND' });
     if (options.authToken && !matchesBearer(req.headers.authorization, options.authToken)) {
       return reply(res, 401, { error: 'UNAUTHENTICATED' });
     }
+    if (url.pathname === '/stats') return reply(res, 200, front.stats());
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     try {
