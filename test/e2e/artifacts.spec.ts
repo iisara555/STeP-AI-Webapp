@@ -47,4 +47,19 @@ test('ผลงาน lists the file the AI made, opens it beside the list and g
   await card.getByRole('button', { name: /^ไปที่งาน / }).click();
   await expect(page).toHaveURL(APP + '/');
   await expect(page.locator('.workspace-file-card')).toContainText('synthetic-report.docx');
+
+  // Deleting asks once, removes the file from the Workspace and leaves ผลงาน empty again.
+  await page.goto(APP + '/artifacts');
+  await card.getByRole('button', { name: 'ดู synthetic-report.docx' }).click();
+  await card.getByRole('button', { name: 'ลบ synthetic-report.docx' }).click();
+  const dialog = page.getByRole('dialog', { name: 'ลบไฟล์' });
+  await expect(dialog).toContainText('synthetic-report.docx');
+  if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/artifacts-delete-${info.project.name}.png` });
+  await dialog.getByRole('button', { name: 'ลบไฟล์' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'ดูไฟล์ synthetic-report.docx' })).toHaveCount(0);
+  await expect(page.getByText('ยังไม่มีผลงาน')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('ยังไม่มีผลงาน')).toBeVisible();
 });

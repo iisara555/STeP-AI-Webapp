@@ -3,9 +3,10 @@ import type { Conversation } from '../../packages/harness-core/src/contracts.ts'
 import { DOCUMENT_TOOLS } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import type { ViewProps } from './App.tsx';
 import { Empty, Segmented, Skeleton, bytes } from './components.tsx';
+import { DeleteDocumentDialog } from './DeleteDocumentDialog.tsx';
 import { FilePreviewPane } from './FilePreviewPane.tsx';
 import { WorkspaceMediaCard } from './WorkspaceMediaCard.tsx';
-import { Download, FileAudio, FileText, MessageSquare, Search, Shapes, Video, X } from './icons.tsx';
+import { Download, FileAudio, FileText, MessageSquare, Search, Shapes, Trash2, Video, X } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 import {
   artifactFilters,
@@ -88,6 +89,8 @@ function Tile({ item }: { item: Artifact }) {
 export function Artifacts({
   host,
   data,
+  tenant,
+  refresh,
   fail,
   onOpenTask,
   onUseInChat,
@@ -99,6 +102,7 @@ export function Artifacts({
   const [filter, setFilter] = useState<'all' | ArtifactKind>('all');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Artifact | null>(null);
+  const [deleting, setDeleting] = useState<Artifact | null>(null);
   const pane = useRef<HTMLDivElement>(null);
   // On a narrow screen the preview sits under the list: bring it into view when a card opens it.
   useEffect(() => {
@@ -222,6 +226,17 @@ export function Artifacts({
                               <Download size={15} />
                             </button>
                           )}
+                          {item.path && (
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={'ลบ ' + item.name}
+                              title="ลบ"
+                              onClick={() => setDeleting(item)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
                         </div>
                       )}
                     </li>
@@ -278,6 +293,25 @@ export function Artifacts({
               ? 'ลองคำค้นที่สั้นลง'
               : 'เมื่อ AI ทำไฟล์ Word PDF PowerPoint Excel รูปภาพ เสียง หรือร่างเอกสารให้ จะเก็บไว้ที่นี่'
           }
+        />
+      )}
+      {deleting?.path && (
+        <DeleteDocumentDialog
+          file={{ id: deleting.path, name: deleting.name, source_kind: 'upload' }}
+          cloud
+          title="ลบไฟล์"
+          host={host}
+          tenant={tenant}
+          refresh={refresh}
+          fail={fail}
+          onClose={(deleted) => {
+            const gone = deleting;
+            setDeleting(null);
+            if (!deleted) return;
+            // Leaves at once; the list is read again when เอกสาร changes.
+            setItems((list) => list?.filter((i) => i.path !== gone.path) ?? list);
+            setOpen((current) => (current?.path === gone.path ? null : current));
+          }}
         />
       )}
     </div>
