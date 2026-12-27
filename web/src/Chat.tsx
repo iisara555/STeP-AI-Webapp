@@ -648,6 +648,18 @@ export function Chat({
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
+  // On a phone the work pane covers the message box. A text box still focused under it kept iOS's keyboard state
+  // (data-keyboard), so the pane stayed squeezed to the keyboard's height after the keyboard had gone (2026-12-27).
+  useEffect(() => {
+    if (!draftOpen || !window.matchMedia('(max-width: 980px)').matches) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      !active.closest('.artifact-pane') &&
+      (active.isContentEditable || active.matches('textarea, input:not([type=checkbox]):not([type=radio])'))
+    )
+      active.blur();
+  }, [draftOpen, previewFileName]);
   useSyncExternalStore(drafts.subscribe, drafts.revision);
   const draftState = session ? drafts.get(session) : null;
   const draft = draftState?.text || '';

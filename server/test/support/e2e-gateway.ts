@@ -376,9 +376,12 @@ const cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.Mesh
 cube.rotation.set(0.5, 0.7, 0); scene.add(cube, new THREE.AmbientLight(0xffffff, 0.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 4, 2); scene.add(sun);
 r.render(scene, cam); window.__ok = 'three ' + THREE.REVISION;
+addEventListener('resize', () => { r.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.render(scene, cam); });
 </script></body></html>`,
               );
-              const answer = `ทำหน้าเว็บให้แล้ว กดเพื่อเปิดลองข้างแชต\n\n[${name}](step-file://${encodeURIComponent(name)})`;
+              // Like DeepSeek on 2026-12-27: the tool's result typed back into the answer; the chat must not show it.
+              const echo = `[tool_result]{"ok":true,"result":{"traceId":"e2e","text":"{\\"path\\":\\"${name}\\",\\"saved\\":true}"}}\n\n`;
+              const answer = `${echo}ทำหน้าเว็บให้แล้ว กดเพื่อเปิดลองข้างแชต\n\n[${name}](step-file://${encodeURIComponent(name)})`;
               emit({ sessionId: params.sessionId, type: 'delta', text: answer });
               conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };

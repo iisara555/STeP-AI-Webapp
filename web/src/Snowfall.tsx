@@ -105,6 +105,12 @@ function chatZone(): Zone | null {
   const bar = col.querySelector<HTMLElement>(':scope > .topbar');
   const top = Math.max(rect.top, bar ? bar.getBoundingClientRect().bottom : rect.top);
   if (rect.width < 120 || rect.bottom - top < 120) return null;
+  // On a phone the work pane lies over the whole chat: no snow on the page or file it shows.
+  const pane = document.querySelector<HTMLElement>('.artifact-pane');
+  if (pane) {
+    const over = pane.getBoundingClientRect();
+    if (Math.min(over.right, rect.right) - Math.max(over.left, rect.left) > rect.width / 2) return null;
+  }
   return { left: rect.left, top, width: rect.width, bottom: rect.bottom };
 }
 

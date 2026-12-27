@@ -2620,7 +2620,19 @@ details.work-plan li.done small:not(.work-plan-comment) {
   background: var(--paper);
 }
 .artifact-documents .workspace-file-preview .tool-actions {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.file-preview-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.file-preview-name > button {
+  flex: none;
 }
 .artifact-documents .workspace-file-preview .tool-actions button {
   min-height: 44px;
@@ -4588,8 +4600,9 @@ button.row-hit:active {
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
     padding-bottom: env(safe-area-inset-bottom);
   }
+  /* The tabs are 44 px touch targets in a 2 px tray: a 46 px header cut them. */
   .artifact-header {
-    height: 46px;
+    height: 52px;
   }
   .draft-tools button {
     min-width: 44px;
@@ -4613,7 +4626,7 @@ button.row-hit:active {
     padding-inline: var(--space-1);
   }
   [data-keyboard='open'] .artifact-header {
-    height: 44px;
+    height: 48px;
   }
   .titlebar-app,
   .titlebar-icon,
@@ -5411,6 +5424,20 @@ button.row-hit:active {
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface);
+}
+/* In the work pane the page takes the height left under its header, phone or desktop, instead of a share of the screen. */
+.artifact-documents:has(.web-app-stage) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.artifact-documents .workspace-file-preview:has(.web-app-stage) {
+  flex: 1 0 auto;
+}
+.artifact-documents .web-app-stage {
+  flex: 1 0 320px;
+  height: auto;
 }
 .web-app-stage:fullscreen {
   height: 100vh;

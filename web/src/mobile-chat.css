@@ -26,6 +26,10 @@
   padding-inline: 16px;
   gap: 0;
 }
+/* The work pane starts under the phone bar, which is taller (64 px) than the 52 px the pane assumed: its tabs went under it. */
+:root:not([data-keyboard='open']):has(.mobile-bar) .artifact-pane {
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
 .mobile-bar .titlebar-start {
   display: contents;
 }
