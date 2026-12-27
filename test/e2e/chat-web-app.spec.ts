@@ -27,6 +27,9 @@ test('a web page the AI made opens beside the chat and runs in its own closed fr
   await expect(card).toContainText('synthetic-cube.html');
   await expect(card).toContainText('หน้าเว็บ');
   if (SHOT_DIR) await card.screenshot({ path: `${SHOT_DIR}/web-app-card-${info.project.name}.png` });
+  // The answer had the tool's result typed back into it: the employee reads only the words.
+  await expect(page.locator('.conversation')).toContainText('ทำหน้าเว็บให้แล้ว');
+  await expect(page.locator('.conversation')).not.toContainText(/tool_result|traceId/);
 
   await card.getByRole('button', { name: 'เปิดลอง synthetic-cube.html' }).click();
   const pane = page.getByRole('region', { name: 'ดูไฟล์ synthetic-cube.html' });
@@ -50,6 +53,19 @@ test('a web page the AI made opens beside the chat and runs in its own closed fr
     ),
   ).toBe('blocked');
   await expect(frameEl).toHaveClass(/loaded/);
+  // One way out of the file (back to the list); the pane keeps the only ✕. On a phone the tabs sit under the bar,
+  // not behind it, and the page fills the pane's height.
+  await expect(pane.getByRole('button', { name: 'กลับไปรายการไฟล์' })).toBeVisible();
+  await expect(pane.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' })).toHaveCount(0);
+  if (info.project.name === 'mobile') {
+    const bar = (await page.locator('header.titlebar').boundingBox())!;
+    const tabs = (await page.locator('.artifact-tabs').boundingBox())!;
+    expect(tabs.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+    const stage = (await pane.locator('.web-app-stage').boundingBox())!;
+    const shown = page.viewportSize()!.height;
+    expect(stage.y + stage.height).toBeLessThanOrEqual(shown);
+    expect(stage.y + stage.height).toBeGreaterThan(shown - 40);
+  }
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/web-app-open-${info.project.name}.png` });
 
   await pane.getByRole('button', { name: 'ดูโค้ด' }).click();

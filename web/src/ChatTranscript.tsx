@@ -4,6 +4,7 @@ import { parseDocumentOutput } from '../../packages/harness-core/vendor/desktop/
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 import { AnswerCheck } from './AnswerCheck.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
+import { withoutToolEcho } from './visible-stream.ts';
 import { ChatActivityTimeline } from './ChatActivityTimeline.tsx';
 import { userMessageCopyText, type ActivityStep, type ToolCall } from './chat-activity.ts';
 import { officialDraft } from './official-draft.ts';
@@ -157,6 +158,7 @@ export const ChatTranscript = memo(function ChatTranscript({
     const version = group ? Math.min(picked[slot.id] ?? group.length - 1, group.length - 1) : 0;
     const shownAt = group ? group[version]! : index;
     const m = messages[shownAt]!;
+    const answerText = m.role === 'assistant' ? withoutToolEcho(m.body) : m.body;
     const asked = askedAt[shownAt]!;
     const redoNote = group ? versions.notes.get(shownAt) : undefined;
     const turnTo = (next: number) => setPicked((all) => ({ ...all, [slot.id]: next }));
@@ -233,7 +235,7 @@ export const ChatTranscript = memo(function ChatTranscript({
               </Suspense>
             )}
             <ChatAnswer
-              text={m.body}
+              text={answerText}
               fromAI
               host={host}
               workspaceId={workspaceId}
@@ -339,7 +341,7 @@ export const ChatTranscript = memo(function ChatTranscript({
               <>
                 <button
                   className="icon-button"
-                  onClick={() => void copy(m.id, m.body)}
+                  onClick={() => void copy(m.id, answerText)}
                   aria-label={copied === m.id ? 'คัดลอกแล้ว' : 'คัดลอก'}
                   title="คัดลอก"
                 >
@@ -349,7 +351,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                   <button
                     className="message-open"
                     title="เปิดในผลงาน"
-                    onClick={() => onOpenDraft({ text: m.body })}
+                    onClick={() => onOpenDraft({ text: answerText })}
                   >
                     <FileText size={15} />
                     เปิดในผลงาน

@@ -96,6 +96,11 @@
   border-bottom: 1px solid var(--zone-line);
 }
 
+/* The file's own header sticks over the pane: same colour as the pane, not a box of its own. */
+:root[data-theme='dark'] .artifact-documents .workspace-file-preview > header {
+  background: var(--zone-panel);
+}
+
 :root[data-theme='dark'] .composer {
   background: var(--zone-elevated);
   border-color: var(--zone-line-strong);
@@ -178,6 +183,10 @@
   :root[data-theme='system'] .artifact-header {
     background: #13161e;
     border-bottom: 1px solid var(--zone-line);
+  }
+
+  :root[data-theme='system'] .artifact-documents .workspace-file-preview > header {
+    background: var(--zone-panel);
   }
 
   :root[data-theme='system'] .composer {

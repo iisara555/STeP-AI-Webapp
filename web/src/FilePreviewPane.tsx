@@ -158,6 +158,7 @@ export function FilePreviewPane({
   onUseInChat,
   onAskFix,
   onClose,
+  back,
   fail,
 }: {
   name: string;
@@ -167,6 +168,8 @@ export function FilePreviewPane({
   /** Puts a request to fix a web page's error in the chat (the chat's own composer); else onUseInChat. */
   onAskFix?: (text: string) => void;
   onClose: () => void;
+  /** Inside a pane that has its own close: closing the preview goes back to the file list (an arrow, not a second ✕). */
+  back?: boolean;
   fail: (err: unknown) => void;
 }) {
   const [rawMarkdown, setRawMarkdown] = useState(false);
@@ -222,9 +225,22 @@ export function FilePreviewPane({
   return (
     <section className="file-preview workspace-file-preview" aria-label={`ดูไฟล์ ${name}`}>
       <header>
-        <strong title={name}>
-          <FileText size={15} /> {name}
-        </strong>
+        <div className="file-preview-name">
+          {back && (
+            <button
+              type="button"
+              className="icon"
+              onClick={onClose}
+              aria-label="กลับไปรายการไฟล์"
+              title="กลับ"
+            >
+              <ChevronLeft size={17} />
+            </button>
+          )}
+          <strong title={name}>
+            <FileText size={15} /> {name}
+          </strong>
+        </div>
         <div className="tool-actions">
           {data && onUseInChat && (
             <button
@@ -308,9 +324,11 @@ export function FilePreviewPane({
             <Download size={14} />
             ดาวน์โหลด
           </button>
-          <button type="button" className="icon" onClick={onClose} aria-label="ปิดตัวอย่างไฟล์" title="ปิด">
-            <X size={16} />
-          </button>
+          {!back && (
+            <button type="button" className="icon" onClick={onClose} aria-label="ปิดตัวอย่างไฟล์" title="ปิด">
+              <X size={16} />
+            </button>
+          )}
         </div>
       </header>
 

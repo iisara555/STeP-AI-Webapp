@@ -61,6 +61,7 @@ export function WorkspaceFiles({
           path={preview.object_path}
           host={host}
           {...(onAskFix ? { onAskFix } : {})}
+          back
           onClose={() => {
             setPreviewId(null);
             onClearRequestedFile?.();

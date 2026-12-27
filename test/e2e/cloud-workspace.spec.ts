@@ -685,7 +685,7 @@ test(
       const download = await downloaded;
       expect(download.suggestedFilename()).toBe(fileName);
       expect(await readFile((await download.path())!)).toEqual(workbookBytes);
-      await preview.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+      await preview.getByRole('button', { name: 'กลับไปรายการไฟล์' }).click();
 
       const remove = files.getByRole('button', { name: 'ลบ ' + fileName });
       const confirm = page.getByRole('dialog', { name: 'ลบเอกสาร' });
@@ -763,7 +763,7 @@ test('the right-hand files tab previews PDF, Word, PowerPoint, images and text',
     await files.getByRole('button', { name: 'ดูไฟล์ ' + name, exact: true }).click();
     return files.getByRole('region', { name: 'ดูไฟล์ ' + name, exact: true });
   };
-  const close = () => files.getByRole('button', { name: 'ปิดตัวอย่างไฟล์' }).click();
+  const close = () => files.getByRole('button', { name: 'กลับไปรายการไฟล์' }).click();
   await expect(await open('memo.docx')).toContainText('ข้อความในเอกสาร Word');
   await close();
   await expect(await open('slides.pptx')).toContainText('ข้อความในสไลด์');
