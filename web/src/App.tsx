@@ -185,6 +185,7 @@ export function App() {
     if (!isNarrow || !viewport) return;
     const root = document.documentElement;
     let blurTimer: number | undefined;
+    let openCheck: number | undefined;
     const focusTimers: number[] = [];
     let baselineHeight = Math.max(window.innerHeight, root.clientHeight, viewport.height);
     let baselineWidth = Math.round(viewport.width || window.innerWidth);
@@ -233,7 +234,14 @@ export function App() {
       });
       baselineHeight = next.baselineHeight;
       baselineWidth = next.baselineWidth;
-      if (!next.open) return clear();
+      if (!next.open) {
+        window.clearInterval(openCheck);
+        openCheck = undefined;
+        return clear();
+      }
+      // iOS does not always send a last viewport event once the keyboard has gone (a swipe down, the Done key);
+      // without it the page stayed squeezed to the keyboard's height. Look again while the keyboard counts as open.
+      if (openCheck === undefined) openCheck = window.setInterval(sync, 400);
       root.style.setProperty('--keyboard-height', next.height + 'px');
       root.style.setProperty('--keyboard-top', next.top + 'px');
       root.dataset.keyboard = 'open';
@@ -273,6 +281,7 @@ export function App() {
     document.addEventListener('focusout', onFocusOut);
     return () => {
       window.clearTimeout(blurTimer);
+      window.clearInterval(openCheck);
       clearFocusTimers();
       viewport.removeEventListener('resize', sync);
       viewport.removeEventListener('scroll', sync);
