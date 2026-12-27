@@ -71,3 +71,30 @@ test('no snow outside the season or when motion is reduced', async ({ page }) =>
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('canvas.snowfall')).toHaveCount(0);
 });
+
+test('at Songkran water falls instead, with its own switch', async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date('2027-04-13T10:00:00'));
+  await page.goto('/?demo=1');
+  await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('canvas.snowfall')).toBeAttached();
+  if (SHOTS) {
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${SHOTS}/songkran-${testInfo.project.name}-light.png` });
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${SHOTS}/songkran-${testInfo.project.name}-dark.png` });
+  }
+  if (testInfo.project.name === 'mobile') {
+    await page.getByRole('button', { name: 'เมนู STeP' }).click();
+    await page.getByRole('menuitem', { name: 'การตั้งค่า' }).click();
+  } else {
+    await page.getByRole('button', { name: 'การตั้งค่า', exact: true }).click();
+  }
+  await page.getByRole('searchbox', { name: 'ค้นหาการตั้งค่า' }).fill('สงกรานต์');
+  await page.getByRole('region', { name: 'ผลค้นหาการตั้งค่า' }).getByRole('button').first().click();
+  const toggle = page.getByRole('switch', { name: 'ละอองน้ำสงกรานต์' });
+  await expect(toggle).toBeChecked();
+  await expect(page.getByRole('switch', { name: 'หิมะตก' })).toHaveCount(0);
+  await toggle.click();
+  await expect(page.locator('canvas.snowfall')).toHaveCount(0);
+});

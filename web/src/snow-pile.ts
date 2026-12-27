@@ -29,14 +29,15 @@ export function makePile(
   max: number,
   fill: number,
   seed = 1,
+  flat = false,
 ): Pile {
   const count = Math.max(2, Math.ceil(width / CELL) + 1);
   const heights = new Float32Array(count);
   const caps = new Float32Array(count);
-  const taper = Math.min(count / 2, Math.max(3, Math.round(count * 0.08)));
+  const taper = Math.min(count / 2, Math.max(flat ? 2 : 3, Math.round(count * (flat ? 0.02 : 0.08))));
   for (let i = 0; i < count; i++) {
     const edge = Math.min(1, Math.min(i, count - 1 - i) / taper);
-    caps[i] = max * wobble(i, seed) * Math.sqrt(edge);
+    caps[i] = max * (flat ? 1 : wobble(i, seed)) * Math.sqrt(edge);
     heights[i] = caps[i] * fill;
   }
   return { left, top, width, heights, caps };
@@ -110,4 +111,35 @@ export function sweep(pile: Pile, x: number, y: number, radius: number): number 
     }
   }
   return removed;
+}
+
+/**
+ * Water finds its level: neighbours even out, and every column is drawn toward the pool's mean, so a hole swept in
+ * the water closes in about a second. The total stays the same (as far as the caps allow).
+ */
+export function flow(pile: Pile, rate = 0.9, pull = 0.03) {
+  const h = pile.heights;
+  for (let i = 1; i < h.length; i++) {
+    const move = (h[i] - h[i - 1]) * rate * 0.5;
+    const hi = move > 0 ? i : i - 1;
+    const lo = move > 0 ? i - 1 : i;
+    const take = Math.min(Math.abs(move), Math.max(0, pile.caps[lo] - h[lo]));
+    h[hi] -= take;
+    h[lo] += take;
+  }
+  let total = 0;
+  for (let i = 0; i < h.length; i++) total += h[i];
+  const mean = total / h.length;
+  let after = 0;
+  for (let i = 0; i < h.length; i++) {
+    h[i] = Math.min(pile.caps[i], h[i] + (mean - h[i]) * pull);
+    after += h[i];
+  }
+  // Pulling toward the mean can shave a capped column; hand that back evenly so no water is lost.
+  const lost = total - after;
+  if (lost > 1e-6) {
+    let room = 0;
+    for (let i = 0; i < h.length; i++) room += pile.caps[i] - h[i];
+    if (room > 0) for (let i = 0; i < h.length; i++) h[i] += (lost * (pile.caps[i] - h[i])) / room;
+  }
 }

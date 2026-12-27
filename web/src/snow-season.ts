@@ -1,21 +1,27 @@
-// Falling snow is a seasonal decoration only. The choice is kept in this browser; nothing about the account or its
-// work is stored.
+// Seasonal decorations over the chat (snow at the year's end, water at Songkran). Only the on/off choice is kept,
+// in this browser; nothing about the account or its work is stored.
 
-export const SNOW_KEY = 'step-snow';
+export type Season = 'snow' | 'songkran';
 
-/** 1 December to 6 January, by the device's own date. */
-export function inSnowSeason(date: Date): boolean {
-  const month = date.getMonth();
-  return month === 11 || (month === 0 && date.getDate() <= 6);
+export const SEASON_KEYS: Record<Season, string> = { snow: 'step-snow', songkran: 'step-songkran' };
+export const SEASON_LABELS: Record<Season, string> = { snow: 'หิมะตก', songkran: 'ละอองน้ำสงกรานต์' };
+
+/** Snow 1 December to 6 January; Songkran water 10 to 16 April. By the device's own date. */
+export function seasonOn(date: Date): Season | null {
+  const month = date.getMonth(),
+    day = date.getDate();
+  if (month === 11 || (month === 0 && day <= 6)) return 'snow';
+  if (month === 3 && day >= 10 && day <= 16) return 'songkran';
+  return null;
 }
 
-/** On by default in season; the person can turn it off (or back on) in Settings. */
-export function snowWanted(saved: string | null, date: Date): boolean {
-  if (!inSnowSeason(date)) return false;
-  return saved !== 'off';
+/** On by default in its season; the person can turn each season off (or back on) in Settings. */
+export function effectWanted(season: Season | null, saved: string | null): boolean {
+  return season !== null && saved !== 'off';
 }
 
-/** Fewer flakes on small screens, so a phone stays calm and cheap to draw. */
-export function flakeCount(width: number, height: number): number {
-  return Math.round(Math.min(90, Math.max(18, (width * height) / 16000)));
+/** Fewer flakes on small screens, so a phone stays calm and cheap to draw. Water drops are fewer still. */
+export function flakeCount(width: number, height: number, season: Season = 'snow'): number {
+  const count = Math.min(90, Math.max(18, (width * height) / 16000));
+  return Math.round(season === 'songkran' ? Math.max(12, count * 0.55) : count);
 }

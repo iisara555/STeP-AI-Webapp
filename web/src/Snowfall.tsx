@@ -1,22 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { flakeCount, inSnowSeason, SNOW_KEY, snowWanted } from './snow-season.ts';
-import { CELL, follow, land, makePile, settle, surfaceAt, sweep, type Pile } from './snow-pile.ts';
+import { effectWanted, flakeCount, SEASON_KEYS, seasonOn, type Season } from './snow-season.ts';
+import { CELL, flow, follow, land, makePile, settle, surfaceAt, sweep, type Pile } from './snow-pile.ts';
 
-const CHANGE = 'step-snow-change';
+const CHANGE = 'step-season-change';
 
-function savedChoice(): string | null {
+function savedChoice(season: Season | null): string | null {
+  if (!season) return null;
   try {
-    return localStorage.getItem(SNOW_KEY);
+    return localStorage.getItem(SEASON_KEYS[season]);
   } catch {
     return null;
   }
 }
 
-/** Whether snow falls now, and a setter for Settings. Every user of the hook sees the same value. */
-export function useSnow() {
-  const [on, setOn] = useState(() => snowWanted(savedChoice(), new Date()));
+/** The season's decoration (if any), whether it is on, and a setter for Settings. All users see the same value. */
+export function useSeasonEffect() {
+  const read = () => {
+    const season = seasonOn(new Date());
+    return { season, on: effectWanted(season, savedChoice(season)) };
+  };
+  const [state, setState] = useState(read);
   useEffect(() => {
-    const sync = () => setOn(snowWanted(savedChoice(), new Date()));
+    const sync = () => setState(read());
     window.addEventListener(CHANGE, sync);
     window.addEventListener('storage', sync);
     return () => {
@@ -24,20 +29,24 @@ export function useSnow() {
       window.removeEventListener('storage', sync);
     };
   }, []);
-  const setSnow = useCallback((value: boolean) => {
+  const setOn = useCallback((value: boolean) => {
+    const season = seasonOn(new Date());
+    if (!season) return;
     try {
-      localStorage.setItem(SNOW_KEY, value ? 'on' : 'off');
+      localStorage.setItem(SEASON_KEYS[season], value ? 'on' : 'off');
     } catch {
       /* Without storage the choice lasts until reload. */
     }
-    setOn(value);
+    setState({ season, on: value });
     window.dispatchEvent(new Event(CHANGE));
   }, []);
-  return { on, setSnow, season: inSnowSeason(new Date()) };
+  return { ...state, setOn };
 }
 
-/** A clump of swept snow: a round ball that flies off the pointer, then drops and is gone. */
+/** A clump of swept snow (or a drop of splashed water): a ball that flies off, then drops and is gone. */
 type Clump = { x: number; y: number; vx: number; vy: number; r: number; life: number };
+/** A ring where a drop met the water. */
+type Ripple = { x: number; y: number; life: number };
 
 const BRUSH = 22;
 
@@ -65,6 +74,27 @@ function flakeSprite(core: string, edge: string) {
   return sprite;
 }
 
+/** A water drop: rounded below, pointed above, with a small highlight. Drawn once and scaled. */
+function dropSprite(colour: string) {
+  const sprite = document.createElement('canvas');
+  sprite.width = 16;
+  sprite.height = 24;
+  const ctx = sprite.getContext('2d');
+  if (!ctx) return sprite;
+  ctx.beginPath();
+  ctx.moveTo(8, 1);
+  ctx.bezierCurveTo(9.5, 7, 15, 11, 15, 16);
+  ctx.arc(8, 16, 7, 0, Math.PI);
+  ctx.bezierCurveTo(1, 11, 6.5, 7, 8, 1);
+  ctx.fillStyle = colour;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(5.5, 16.5, 1.6, 2.6, -0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fill();
+  return sprite;
+}
+
 type Zone = { left: number; top: number; width: number; bottom: number };
 
 /** Snow falls only in the chat zone: the conversation column, under its title row. Elsewhere there is none. */
@@ -89,15 +119,19 @@ function composerLedge(zone: Zone) {
   return { left: rect.left + inset, top: rect.top + 0.5, width: rect.width - inset * 2 };
 }
 
-function tracePile(ctx: CanvasRenderingContext2D, pile: Pile, close: boolean) {
+function tracePile(ctx: CanvasRenderingContext2D, pile: Pile, close: boolean, wave?: (x: number) => number) {
   const h = pile.heights;
+  const y = (i: number) => {
+    const x = pile.left + i * CELL;
+    return pile.top - h[i] - (wave && h[i] > 0.5 ? wave(x) * Math.min(1, h[i] / 4) : 0);
+  };
   ctx.beginPath();
-  ctx.moveTo(pile.left, pile.top - h[0]);
+  ctx.moveTo(pile.left, y(0));
   for (let i = 1; i < h.length - 1; i++) {
     const x = pile.left + i * CELL;
-    ctx.quadraticCurveTo(x, pile.top - h[i], x + CELL / 2, pile.top - (h[i] + h[i + 1]) / 2);
+    ctx.quadraticCurveTo(x, y(i), x + CELL / 2, (y(i) + y(i + 1)) / 2);
   }
-  ctx.lineTo(pile.left + (h.length - 1) * CELL, pile.top - h[h.length - 1]);
+  ctx.lineTo(pile.left + (h.length - 1) * CELL, y(h.length - 1));
   if (close) {
     ctx.lineTo(pile.left + (h.length - 1) * CELL, pile.top);
     ctx.lineTo(pile.left, pile.top);
@@ -122,6 +156,42 @@ function drawPile(ctx: CanvasRenderingContext2D, pile: Pile, dark: boolean) {
   ctx.stroke();
 }
 
+/** Songkran: a shallow, gently moving pool of water along the bottom of the chat. */
+function drawWater(ctx: CanvasRenderingContext2D, pile: Pile, dark: boolean, t: number) {
+  const wave = (x: number) => Math.sin(x * 0.045 + t * 2.2) * 1.2 + Math.sin(x * 0.11 - t * 1.4) * 0.6;
+  tracePile(ctx, pile, true, wave);
+  const deep = pile.top - Math.max(...pile.caps);
+  const fill = ctx.createLinearGradient(0, deep, 0, pile.top);
+  fill.addColorStop(0, dark ? 'rgba(110, 185, 245, 0.30)' : 'rgba(64, 160, 230, 0.22)');
+  fill.addColorStop(1, dark ? 'rgba(70, 150, 230, 0.48)' : 'rgba(40, 140, 215, 0.38)');
+  ctx.fillStyle = fill;
+  ctx.fill();
+  tracePile(ctx, pile, false, wave);
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = dark ? 'rgba(170, 220, 255, 0.9)' : 'rgba(40, 140, 215, 0.75)';
+  ctx.stroke();
+}
+
+function drawRipple(ctx: CanvasRenderingContext2D, r: Ripple, dark: boolean) {
+  const grow = 1 - r.life;
+  ctx.beginPath();
+  ctx.ellipse(r.x, r.y, 2 + grow * 12, 0.8 + grow * 3, 0, 0, Math.PI * 2);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = dark ? `rgba(190, 230, 255, ${r.life * 0.8})` : `rgba(40, 140, 215, ${r.life * 0.7})`;
+  ctx.stroke();
+}
+
+function drawDrop(ctx: CanvasRenderingContext2D, c: Clump, dark: boolean) {
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+  ctx.fillStyle = dark ? 'rgba(120, 195, 250, 0.85)' : 'rgba(50, 150, 225, 0.75)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(c.x - c.r * 0.35, c.y - c.r * 0.35, Math.max(0.6, c.r * 0.3), 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+  ctx.fill();
+}
+
 function drawClump(ctx: CanvasRenderingContext2D, c: Clump, dark: boolean) {
   ctx.beginPath();
   ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
@@ -132,23 +202,24 @@ function drawClump(ctx: CanvasRenderingContext2D, c: Clump, dark: boolean) {
   ctx.stroke();
 }
 
-function makeFlake(zone: Zone, anywhere: boolean): Flake {
+function makeFlake(zone: Zone, anywhere: boolean, water: boolean): Flake {
   // Depth 0 = far (small, slow, faint), 1 = near.
   const depth = Math.random() ** 1.6;
   return {
     x: zone.left + Math.random() * zone.width,
     y: anywhere ? zone.top + Math.random() * (zone.bottom - zone.top) : zone.top - 6,
     r: 0.8 + depth * 2.4,
-    speed: 14 + depth * 34,
-    sway: 6 + Math.random() * 18,
+    // Water falls faster and straighter than snow, but stays calm enough to read under.
+    speed: water ? 70 + depth * 110 : 14 + depth * 34,
+    sway: water ? 1 + Math.random() * 3 : 6 + Math.random() * 18,
     phase: Math.random() * Math.PI * 2,
     alpha: 0.35 + depth * 0.5,
   };
 }
 
-/** Quiet falling snow over the chat zone. Never takes clicks, stops under reduced motion and in a hidden tab. */
+/** Quiet seasonal snow (or Songkran water) over the chat zone. Never takes clicks, stops under reduced motion and in a hidden tab. */
 export function Snowfall() {
-  const { on } = useSnow();
+  const { on, season } = useSeasonEffect();
   const [still, setStill] = useState(() =>
     Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
   );
@@ -166,6 +237,9 @@ export function Snowfall() {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!on || still || !canvas || !ctx) return;
+    const water = season === 'songkran';
+    const darkDrop = dropSprite('rgba(140, 205, 255, 1)');
+    const lightDrop = dropSprite('rgba(40, 140, 215, 1)');
     // On a white page a white flake vanishes, so light mode uses a cool blue-grey.
     const darkFlake = flakeSprite('rgba(255, 255, 255, 1)', 'rgba(255, 255, 255, 0)');
     const lightFlake = flakeSprite('rgba(150, 172, 206, 1)', 'rgba(150, 172, 206, 0)');
@@ -179,11 +253,13 @@ export function Snowfall() {
       ledgeAt = 0,
       ground: Pile | null = null,
       clumps: Clump[] = [],
+      ripples: Ripple[] = [],
       carry = 0,
       pointer: { x: number; y: number } | null = null,
       swept: { x: number; y: number } | null = null,
       shelf: Pile | null = null,
-      zone: Zone | null = null;
+      zone: Zone | null = null,
+      splash: { left: number; top: number; width: number } | null = null;
     const findZone = () => {
       const next = chatZone();
       if (!next) {
@@ -191,19 +267,25 @@ export function Snowfall() {
         flakes = [];
         ground = shelf = null;
         clumps = [];
+        ripples = [];
         return;
       }
       const moved = !zone || Math.abs(zone.left - next.left) > 1 || Math.abs(zone.width - next.width) > 1;
       zone = next;
       const z = next;
-      const want = flakeCount(z.width, z.bottom - z.top);
+      const want = flakeCount(z.width, z.bottom - z.top, season ?? 'snow');
       if (moved) flakes = [];
       flakes = flakes.slice(0, want);
-      while (flakes.length < want) flakes.push(makeFlake(z, true));
+      while (flakes.length < want) flakes.push(makeFlake(z, true, water));
       ground = follow(ground, z.left, z.bottom, z.width, () =>
-        makePile(z.left, z.bottom, z.width, width < 600 ? 16 : 22, 0.75, 3),
+        water
+          ? makePile(z.left, z.bottom, z.width, width < 600 ? 12 : 16, 0.65, 3, true)
+          : makePile(z.left, z.bottom, z.width, width < 600 ? 16 : 22, 0.75, 3),
       );
-      const ledge = composerLedge(z);
+      // Water does not settle on the message box; it splashes off it.
+      const box = composerLedge(z);
+      splash = water ? box : null;
+      const ledge = water ? null : box;
       shelf = ledge
         ? follow(shelf, ledge.left, ledge.top, ledge.width, () =>
             makePile(ledge.left, ledge.top, ledge.width, width < 600 ? 12 : 16, 0.75, 7),
@@ -236,7 +318,7 @@ export function Snowfall() {
       const t = now / 1000;
       if (now - ledgeAt > 500) {
         findZone();
-        if (ground) settle(ground);
+        if (ground && !water) settle(ground);
         if (shelf) settle(shelf);
         ledgeAt = now;
       }
@@ -247,6 +329,7 @@ export function Snowfall() {
       ctx.rect(z.left, z.top, z.width, z.bottom - z.top);
       ctx.clip();
       brush();
+      if (water && ground) flow(ground);
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
         const before = f.y;
@@ -261,6 +344,21 @@ export function Snowfall() {
         const x = f.x + Math.sin(t * 0.6 + f.phase) * f.sway;
         // Only near (bigger) flakes settle on the message box; far ones fall past it.
         let landed = false;
+        if (splash && f.r >= 1.6 && x > splash.left && x < splash.left + splash.width) {
+          if (before < splash.top && f.y >= splash.top) {
+            // A drop that hits the message box breaks into a couple of tiny drops.
+            for (let n = 0; n < 2 && clumps.length < 40; n++)
+              clumps.push({
+                x,
+                y: splash.top - 1,
+                vx: (Math.random() - 0.5) * 120,
+                vy: -60 - Math.random() * 60,
+                r: 0.8 + Math.random() * 0.8,
+                life: 0.7,
+              });
+            landed = true;
+          }
+        }
         if (shelf && f.r >= 1.6) {
           const depth = surfaceAt(shelf, x);
           const surface = shelf.top - depth;
@@ -272,21 +370,36 @@ export function Snowfall() {
         if (!landed && ground) {
           const depth = surfaceAt(ground, x);
           if (depth >= 0 && f.y >= ground.top - depth) {
-            land(ground, x, f.r);
+            land(ground, x, f.r, water ? 0.5 : 1);
+            if (water && ripples.length < 30) ripples.push({ x, y: ground.top - depth, life: 1 });
             landed = true;
           }
         }
         if (landed || f.y - f.r > z.bottom) {
-          flakes[i] = makeFlake(z, false);
+          flakes[i] = makeFlake(z, false, water);
           continue;
         }
-        const size = f.r * 4;
         ctx.globalAlpha = f.alpha;
-        ctx.drawImage(dark ? darkFlake : lightFlake, x - size / 2, f.y - size / 2, size, size);
+        if (water) {
+          const w = 2.6 + f.r * 2;
+          ctx.drawImage(dark ? darkDrop : lightDrop, x - w / 2, f.y - w * 1.5, w, w * 1.5);
+        } else {
+          const size = f.r * 4;
+          ctx.drawImage(dark ? darkFlake : lightFlake, x - size / 2, f.y - size / 2, size, size);
+        }
       }
       ctx.globalAlpha = 1;
       if (shelf) drawPile(ctx, shelf, dark);
-      if (ground) drawPile(ctx, ground, dark);
+      if (ground) {
+        if (water) drawWater(ctx, ground, dark, t);
+        else drawPile(ctx, ground, dark);
+      }
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const r = ripples[i];
+        r.life -= dt * 1.5;
+        if (r.life <= 0) ripples.splice(i, 1);
+        else drawRipple(ctx, r, dark);
+      }
       for (let i = clumps.length - 1; i >= 0; i--) {
         const c = clumps[i];
         c.vy += 520 * dt;
@@ -298,7 +411,8 @@ export function Snowfall() {
           continue;
         }
         ctx.globalAlpha = Math.min(1, c.life * 2.5);
-        drawClump(ctx, c, dark);
+        if (water) drawDrop(ctx, c, dark);
+        else drawClump(ctx, c, dark);
       }
       ctx.globalAlpha = 1;
       ctx.restore();
@@ -315,7 +429,9 @@ export function Snowfall() {
     const kick = (x: number, amount: number, top: number, push: number) => {
       carry += amount;
       while (carry > 0 && clumps.length < 40) {
-        const r = (width < 600 ? 2.2 : 2.8) + Math.random() * (width < 600 ? 2.4 : 3.4);
+        const r = water
+          ? 1.4 + Math.random() * 2
+          : (width < 600 ? 2.2 : 2.8) + Math.random() * (width < 600 ? 2.4 : 3.4);
         if (carry < r * r * 1.4) break;
         carry -= r * r * 1.4;
         clumps.push({
@@ -361,7 +477,7 @@ export function Snowfall() {
       window.removeEventListener('blur', leave);
       ctx.clearRect(0, 0, width, height);
     };
-  }, [on, still]);
+  }, [on, still, season]);
 
   if (!on || still) return null;
   return <canvas ref={canvasRef} className="snowfall" aria-hidden="true" />;

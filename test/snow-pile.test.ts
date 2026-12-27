@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { follow, land, makePile, settle, surfaceAt, sweep } from '../web/src/snow-pile.ts';
+import { flow, follow, land, makePile, settle, surfaceAt, sweep } from '../web/src/snow-pile.ts';
 
 test('a pile is rounded at both ends and never grows past its cap', () => {
   const pile = makePile(0, 800, 400, 14, 0);
@@ -49,4 +49,15 @@ test('the pointer clears the snow it passes through and leaves the rest', () => 
   assert.equal(surfaceAt(pile, 200), 0);
   assert.equal(pile.heights[10], before[10], 'far columns untouched');
   assert.equal(sweep(pile, 200, 300, 20), 0, 'a pointer high above does nothing');
+});
+
+test('water finds its level without making water', () => {
+  const pool = makePile(0, 500, 200, 12, 0, 1, true);
+  for (let n = 0; n < 30; n++) land(pool, 100, 3);
+  const before = pool.heights.reduce((a, b) => a + b, 0);
+  for (let n = 0; n < 400; n++) flow(pool);
+  const after = pool.heights.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(before - after) < 1e-2);
+  const inner = Array.from(pool.heights.slice(5, -5));
+  assert.ok(Math.max(...inner) - Math.min(...inner) < 0.5, 'nearly flat');
 });
