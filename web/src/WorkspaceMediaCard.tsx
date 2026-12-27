@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { resolveWorkspaceMediaPath } from './chat-images.ts';
 import { Skeleton } from './components.tsx';
-import { Download } from './icons.tsx';
+import { Download, Pause, Play } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 
 /** Speech or a video the AI made in the Workspace, played in the chat; the file stays in เอกสาร. */
@@ -26,6 +26,21 @@ export function WorkspaceMediaCard({
   const [url, setUrl] = useState('');
   const [blob, setBlob] = useState<Blob | null>(null);
   const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  // The app's own play button, beside the name: a browser extension (a speed badge) can sit on the player's own ▶
+  // and take its clicks, as one did on ผลงาน (2026-12-27).
+  const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
+  const toggle = () => {
+    const el = media.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => setPlaying(false));
+    else el.pause();
+  };
+  const follow = {
+    onPlay: () => setPlaying(true),
+    onPause: () => setPlaying(false),
+    onEnded: () => setPlaying(false),
+  };
   // Fetched only when it is about to be seen, as pictures are.
   const card = useRef<HTMLElement>(null);
   const [near, setNear] = useState(false);
@@ -89,9 +104,17 @@ export function WorkspaceMediaCard({
     <figure ref={card} className={`workspace-media-card ${kind}`}>
       {url ? (
         kind === 'audio' ? (
-          <audio controls preload="metadata" src={url} aria-label={label || name} />
+          <audio ref={media} controls preload="metadata" src={url} aria-label={label || name} {...follow} />
         ) : (
-          <video controls playsInline preload="metadata" src={url} aria-label={label || name} />
+          <video
+            ref={media}
+            controls
+            playsInline
+            preload="metadata"
+            src={url}
+            aria-label={label || name}
+            {...follow}
+          />
         )
       ) : (
         <div className="workspace-image-loading">
@@ -99,6 +122,18 @@ export function WorkspaceMediaCard({
         </div>
       )}
       <figcaption>
+        {url && (
+          <button
+            type="button"
+            className="icon-button workspace-media-toggle"
+            aria-label={`${playing ? 'หยุด' : 'เล่น'}${what} ${name}`}
+            aria-pressed={playing}
+            title={playing ? 'หยุด' : 'เล่น'}
+            onClick={toggle}
+          >
+            {playing ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+        )}
         <span>{name}</span>
         {blob && (
           <button

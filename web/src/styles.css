@@ -3877,6 +3877,8 @@ button.row-hit:active {
   font-size: var(--text-sm);
 }
 .workspace-media-card figcaption span {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
