@@ -354,6 +354,35 @@ function scriptedDriver(): RuntimeDriver {
               conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
               return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
             }
+            // A web page the AI made (artifact_save, kind html): the chat opens it in its closed frame.
+            const webApp = /__E2E_WEB_APP__(:error)?/.exec(String(params.text || ''));
+            if (webApp) {
+              const broken = Boolean(webApp[1]);
+              const name = broken ? 'synthetic-broken.html' : 'synthetic-cube.html';
+              await writeFile(
+                join(filesDir, name),
+                broken
+                  ? '<!DOCTYPE html><html><head></head><body><p>หน้าทดลอง</p><script>missingFunction();</script></body></html>'
+                  : `<!DOCTYPE html><html lang="th"><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#fffdf5;font-family:system-ui}p{position:fixed;top:12px;left:16px;margin:0}</style></head>
+<body><p>ลูกบาศก์ทดลอง ลากเพื่อหมุน</p><script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+r.setSize(innerWidth, innerHeight); document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+cam.position.set(2.4, 1.8, 3); new OrbitControls(cam, r.domElement);
+const cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4), new THREE.MeshStandardMaterial({ color: 0xf5c518 }));
+cube.rotation.set(0.5, 0.7, 0); scene.add(cube, new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 4, 2); scene.add(sun);
+r.render(scene, cam); window.__ok = 'three ' + THREE.REVISION;
+</script></body></html>`,
+              );
+              const answer = `ทำหน้าเว็บให้แล้ว กดเพื่อเปิดลองข้างแชต\n\n[${name}](step-file://${encodeURIComponent(name)})`;
+              emit({ sessionId: params.sessionId, type: 'delta', text: answer });
+              conversation.messages.push({ role: 'assistant', text: answer, at: new Date().toISOString() });
+              return { sessionId: params.sessionId, status: 'review', answer, sources: [] };
+            }
             if (String(params.text || '').includes('__E2E_RICH_QUESTION__')) {
               const abort = new AbortController();
               running.set(params.sessionId, () => abort.abort());
@@ -880,6 +909,7 @@ createGateway({
   authenticate,
   audit,
   origin: ORIGIN,
+  webApps: true,
   skills: skillLibrary(undefined, e2eSkillPublisher),
   skillPublisher: e2eSkillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),

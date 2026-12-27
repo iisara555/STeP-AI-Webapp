@@ -1683,7 +1683,14 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('POST', '/api/admin/skills/restore', { version: input.version });
           case 'document.preview': {
             const { workspaceId, encoded } = splitDocument(input.id);
-            return request('GET', `/api/workspaces/${workspaceId}/files/${encoded}/preview`);
+            const preview = (await request(
+              'GET',
+              `/api/workspaces/${workspaceId}/files/${encoded}/preview`,
+            )) as { kind?: string; app?: boolean } & Record<string, unknown>;
+            // A web page the AI made runs in the Gateway's closed frame (server/src/gateway/web-apps.ts).
+            return preview?.kind === 'html' && preview.app
+              ? { ...preview, appUrl: `${options.baseUrl}/apps/${workspaceId}/${encoded}` }
+              : preview;
           }
           // The conversation's task browser (docs/browser-actions.md): its tabs, a picture of one, the employee's
           // own take-over input and closing a tab.

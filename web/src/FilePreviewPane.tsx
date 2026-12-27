@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Eye, FileText, ChevronLeft, ChevronRight, Search, X } from './icons.tsx';
+import {
+  Download,
+  Eye,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from './icons.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { isImageFileName } from './chat-images.ts';
 import { Modal, Skeleton } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
+import { WebAppFrame } from './WebAppFrame.tsx';
 
 type PreviewBlock =
   | { kind: 'heading' | 'paragraph'; text: string }
@@ -14,10 +26,12 @@ type WorkspacePreviewData =
   | { kind: 'document' | 'sheet' | 'slides'; blocks: PreviewBlock[]; truncated: boolean }
   | { kind: 'image'; url: string }
   | { kind: 'text'; text: string; markdown: boolean; truncated: boolean }
+  /** A web page the AI made; `appUrl` when it may run here (the Gateway's closed frame), else its code only. */
+  | { kind: 'html'; text: string; truncated: boolean; appUrl?: string }
   | { kind: 'pdf'; bytes: number };
 
 function previewBlocksText(data: WorkspacePreviewData): string {
-  if (data.kind === 'text') return data.text;
+  if (data.kind === 'text' || data.kind === 'html') return data.text;
   if (data.kind === 'image' || data.kind === 'pdf') return '';
   return data.blocks
     .map((b) =>
@@ -142,6 +156,7 @@ export function FilePreviewPane({
   path,
   host,
   onUseInChat,
+  onAskFix,
   onClose,
   fail,
 }: {
@@ -149,11 +164,18 @@ export function FilePreviewPane({
   path: string;
   host: Host;
   onUseInChat?: (text: string) => void;
+  /** Puts a request to fix a web page's error in the chat (the chat's own composer); else onUseInChat. */
+  onAskFix?: (text: string) => void;
   onClose: () => void;
   fail: (err: unknown) => void;
 }) {
   const [rawMarkdown, setRawMarkdown] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [showCode, setShowCode] = useState(false);
+  const [restart, setRestart] = useState(0);
+  const [appError, setAppError] = useState('');
+  const appRef = useRef<HTMLDivElement>(null);
+  const askFix = onAskFix ?? onUseInChat;
   const [preview, setPreview] = useState<WorkspacePreviewData | 'loading' | 'unsupported' | 'error'>(
     'loading',
   );
@@ -162,6 +184,7 @@ export function FilePreviewPane({
     let fallbackUrl = '';
     setPreview('loading');
     setLightboxOpen(false);
+    setAppError('');
     void host.call<WorkspacePreviewData>('document.preview', { id: path }).then(
       (result) => {
         if (active) setPreview(result);
@@ -194,6 +217,7 @@ export function FilePreviewPane({
     [host, path],
   );
   const data = typeof preview === 'object' ? preview : null;
+  const app = data?.kind === 'html' && data.appUrl && !showCode ? data.appUrl : null;
 
   return (
     <section className="file-preview workspace-file-preview" aria-label={`ดูไฟล์ ${name}`}>
@@ -237,6 +261,38 @@ export function FilePreviewPane({
             <button type="button" className="quiet" onClick={() => setRawMarkdown((v) => !v)}>
               {rawMarkdown ? 'ดูแบบจัดรูปแบบ' : 'ดูข้อความดิบ'}
             </button>
+          )}
+          {data?.kind === 'html' && data.appUrl && (
+            <>
+              {!showCode && (
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="เริ่มหน้าเว็บใหม่"
+                  title="เริ่มใหม่"
+                  onClick={() => {
+                    setAppError('');
+                    setRestart((n) => n + 1);
+                  }}
+                >
+                  <RotateCcw size={15} />
+                </button>
+              )}
+              {!showCode && typeof document !== 'undefined' && document.fullscreenEnabled && (
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={`เต็มจอ ${name}`}
+                  title="เต็มจอ"
+                  onClick={() => void appRef.current?.requestFullscreen?.().catch(() => {})}
+                >
+                  <Maximize2 size={15} />
+                </button>
+              )}
+              <button type="button" className="quiet" onClick={() => setShowCode((v) => !v)}>
+                {showCode ? 'ดูหน้าเว็บ' : 'ดูโค้ด'}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -300,6 +356,36 @@ export function FilePreviewPane({
             </Modal>
           )}
         </>
+      ) : data.kind === 'html' ? (
+        app ? (
+          <>
+            {appError && (
+              <p className="web-app-error small" role="status">
+                <span>หน้านี้ทำงานไม่ครบ: {appError}</span>
+                {askFix && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => askFix(`หน้าเว็บ ${name} มีข้อผิดพลาด "${appError}" ช่วยแก้ให้ใช้งานได้`)}
+                  >
+                    <Sparkles size={14} />
+                    ให้ AI แก้
+                  </button>
+                )}
+              </p>
+            )}
+            <div className="web-app-stage" ref={appRef}>
+              <WebAppFrame name={name} url={app} reload={restart} onError={setAppError} />
+            </div>
+          </>
+        ) : (
+          <div className="file-preview-body text">
+            <pre className="file-preview-raw">{data.text}</pre>
+            {data.truncated && (
+              <p className="muted small">ไฟล์ยาว แสดงเฉพาะส่วนต้น ดาวน์โหลดเพื่อดูทั้งหมด</p>
+            )}
+          </div>
+        )
       ) : data.kind === 'pdf' ? (
         <PdfCanvasPreview loadBytes={loadPdfBytes} fail={fail} />
       ) : data.kind === 'text' ? (

@@ -37,6 +37,14 @@ import { codeOf, DEFAULT_QUOTAS, GatewayError, type Quotas, type RunService } fr
 import type { ResearchLimits } from './research-limits.ts';
 import type { BrowserActions } from './browser-actions.ts';
 import type { PythonSandbox } from './python-sandbox.ts';
+import {
+  appFrameRequestAllowed,
+  appLibraryFile,
+  appPageHeaders,
+  MAX_APP_PAGE_BYTES,
+  prepareAppPage,
+  sendAppLibrary,
+} from './web-apps.ts';
 import type { McpConnectors } from './mcp-connectors.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
@@ -175,6 +183,8 @@ export type GatewayOptions = {
   browserActions?: BrowserActions;
   /** The AI's Python in a closed box (python-sandbox.ts); unset = the tool is not offered. */
   pythonSandbox?: PythonSandbox;
+  /** Web pages the AI writes open in the chat to try (web-apps.ts, STEP_WEB_APPS); off = they are code only. */
+  webApps?: boolean;
   /** Apps outside Google (docs/mcp-connectors.md); without it a runtime's `mcp` request is refused. */
   mcpConnectors?: McpConnectors;
   /** Each person's saved web sign-ins, locked by their own PIN (docs/browser-actions.md); none: no Vault. */
@@ -2502,7 +2512,27 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     [
       'GET',
       new RegExp(`^/api/workspaces/${WS}/files/([^/]+)/preview$`),
-      async ({ who, params }) => fileStore().preview(who.userId, params[0], fileName(params[1])),
+      async ({ who, params }) => {
+        const preview = await fileStore().preview(who.userId, params[0], fileName(params[1]));
+        // A web page the AI made: the chat opens it in its closed frame when pages are on, else shows its code.
+        return preview.kind === 'html' && options.webApps ? { ...preview, app: true } : preview;
+      },
+    ],
+    [
+      'GET',
+      new RegExp(`^/apps/${WS}/([^/]+)$`),
+      async ({ req, res, who, params }) => {
+        if (!options.webApps) throw new GatewayError('NOT_FOUND');
+        if (!appFrameRequestAllowed(req.headers)) throw new GatewayError('FORBIDDEN');
+        const name = fileName(params[1]);
+        if (!/\.html$/i.test(name)) throw new GatewayError('FILE_UNSUPPORTED');
+        const raw = await fileStore().read(who.userId, params[0], name, MAX_APP_PAGE_BYTES);
+        const page = Buffer.from(prepareAppPage(raw.toString('utf8')), 'utf8');
+        res.removeHeader('X-Frame-Options');
+        res.writeHead(200, appPageHeaders(origin, page.length));
+        res.end(page);
+        return undefined;
+      },
     ],
     [
       'GET',
@@ -3878,6 +3908,10 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         );
         return res.end();
       }
+      // Libraries for the AI's web pages (three.js, Chart.js): public package files, loaded by a page whose
+      // origin is opaque (Origin: null), so before the origin check and without a sign-in.
+      if (req.method === 'GET' && options.webApps && url.pathname.startsWith('/apps/lib/'))
+        return sendAppLibrary(res, await appLibraryFile(url.pathname));
       const requestOrigin = req.headers.origin;
       if (requestOrigin !== undefined) {
         if (!origin || requestOrigin !== origin) throw new GatewayError('ORIGIN_DENIED');

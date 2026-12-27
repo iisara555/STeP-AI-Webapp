@@ -103,6 +103,8 @@ export const ProviderGrant = EndpointGrant.extend({
   python: z.boolean().optional(),
   /** The task browser may also attach this person's Workspace files to forms and keep downloads (STEP_BROWSER_FILES). */
   browserFiles: z.boolean().optional(),
+  /** The AI may make web pages that open in the chat (gateway/web-apps.ts, STEP_WEB_APPS). */
+  webApps: z.boolean().optional(),
   /** Apps outside Google the administrator set up (gateway/mcp-connectors.ts): names only, never a token. */
   connectors: z
     .array(

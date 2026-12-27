@@ -81,6 +81,7 @@ import {
   runGoogle,
 } from './google-tool.ts';
 import { mcpInstructions, runMcpTool, type ConnectorInfo, type McpHost } from './workspace/mcp-tool.ts';
+import { WEB_APP_INSTRUCTIONS } from './workspace/web-app-instructions.ts';
 
 type PrivacyResult = { action: string; redactedText?: string };
 export type BrowserRenderFn = (
@@ -305,6 +306,7 @@ export function workspaceInstructions(
     taskBrowser?: boolean;
     browserFiles?: boolean;
     python?: boolean;
+    webApps?: boolean;
     mediaEnabled?: boolean;
     connectors?: ConnectorInfo[];
     memory?: boolean;
@@ -327,6 +329,7 @@ export function workspaceInstructions(
       ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
       : '\nImage generation (image_generate) is currently disabled in this environment.') +
     (options.python ? PYTHON_INSTRUCTIONS : '') +
+    (options.webApps ? WEB_APP_INSTRUCTIONS : '') +
     (options.mediaEnabled
       ? MEDIA_INSTRUCTIONS
       : '\nSpeech and video (media_create) are unavailable in this environment.') +

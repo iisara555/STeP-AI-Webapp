@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import type { DocumentRecord } from '../../packages/harness-core/src/contracts.ts';
 import { officeFileKind } from './chat-file-links.ts';
-import { Download, Eye, FileText, Table } from './icons.tsx';
+import { AppWindow, Download, Eye, FileText, Play, Table } from './icons.tsx';
 import { saveBlob, type Host } from './host.ts';
 
-const KIND_LABEL = { word: 'Word', pdf: 'PDF', slides: 'PowerPoint', sheet: 'Excel' } as const;
+const KIND_LABEL = {
+  word: 'Word',
+  pdf: 'PDF',
+  slides: 'PowerPoint',
+  sheet: 'Excel',
+  web: 'หน้าเว็บ',
+} as const;
 
 /** Where a Workspace file is stored: its synced record when there is one, else the Workspace folder by name. */
 export function workspaceFilePath(
@@ -47,7 +53,9 @@ export function WorkspaceFileCard({
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
   const kind = officeFileKind(fileName);
   const path = workspaceFilePath(fileName, workspaceId, documents);
-  const Icon = kind === 'sheet' ? Table : FileText;
+  const Icon = kind === 'sheet' ? Table : kind === 'web' ? AppWindow : FileText;
+  const OpenIcon = kind === 'web' ? Play : Eye;
+  const openLabel = kind === 'web' ? 'เปิดลอง' : 'เปิดดู';
   const download = async () => {
     if (!path || state === 'busy') return;
     setState('busy');
@@ -73,11 +81,11 @@ export function WorkspaceFileCard({
         <button
           type="button"
           className="icon-button"
-          aria-label={`เปิดดู ${fileName}`}
-          title="เปิดดู"
+          aria-label={`${openLabel} ${fileName}`}
+          title={openLabel}
           onClick={() => onPreviewFile(fileName)}
         >
-          <Eye size={17} />
+          <OpenIcon size={17} />
         </button>
       )}
       <button

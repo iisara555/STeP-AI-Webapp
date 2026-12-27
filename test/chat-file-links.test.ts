@@ -3,28 +3,30 @@ import test from 'node:test';
 import { extractStepFileLinks, officeFileKind, safeStepFileName } from '../web/src/chat-file-links.ts';
 import { workspaceFilePath } from '../web/src/WorkspaceFileCard.tsx';
 
-test('office-file links in an answer become cards; pictures and unsafe names stay as they are', () => {
+test('office-file and web-page links in an answer become cards; pictures and unsafe names stay as they are', () => {
   const answer = [
     'ทำไฟล์ให้แล้ว',
     `[รายงาน.docx](step-file://${encodeURIComponent('รายงาน.docx')})`,
     '[สไลด์ (2).pptx](step-file://สไลด์ (2).pptx)',
     '![ภาพ](step-file://ภาพ.png)',
     '[ไม่ปลอดภัย](step-file://../x.pdf)',
-    '[สคริปต์](step-file://a.html)',
+    '[หน้าเว็บ](step-file://a.html)',
+    '[สคริปต์](step-file://a.js)',
   ].join('\n');
   assert.deepEqual(
     extractStepFileLinks(answer).map((m) => m.fileName),
-    ['รายงาน.docx', 'สไลด์ (2).pptx'],
+    ['รายงาน.docx', 'สไลด์ (2).pptx', 'a.html'],
   );
   const first = extractStepFileLinks(answer)[0];
   assert.equal(answer.slice(first.index, first.index + first.length).startsWith('[รายงาน.docx]'), true);
   assert.equal(safeStepFileName('.hidden.pdf'), null);
   assert.equal(safeStepFileName('%E0%A4'), null);
-  assert.deepEqual(['a.docx', 'a.PDF', 'a.pptx', 'a.xlsx'].map(officeFileKind), [
+  assert.deepEqual(['a.docx', 'a.PDF', 'a.pptx', 'a.xlsx', 'a.html'].map(officeFileKind), [
     'word',
     'pdf',
     'slides',
     'sheet',
+    'web',
   ]);
 });
 
