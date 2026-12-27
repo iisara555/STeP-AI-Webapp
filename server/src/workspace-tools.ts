@@ -289,7 +289,7 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
  * come from STeP documents only; this is for the public world.
  */
 export const UNSURE_SEARCH_RULE =
-  "\nWhen you do not know or are not sure of a public fact the answer needs (a product, AI model, software or version, company, public person, statistic, standard, law, price, date or event, above all anything that may be newer than your training) and STeP documents, this conversation and the files do not settle it, call web_search in this turn before you answer. Never answer such a fact from memory, and never reply that you have no information or no verified results, without searching first; the employee should not have to ask you to search. Prefer primary sources: the official site or documentation of whoever makes or issues the thing (results marked [maker]), government, university and standards bodies ([official]), peer-reviewed papers and established news agencies. Results marked [weak] (forums, social posts, open blogs) and pages that cite no source are leads to check, not proof. Read the best one or two pages with web_fetch before you rely on a snippet; confirm an important number or claim in a second independent source when you can, and when sources disagree say so and which is newer. Name your sources as Markdown links and say plainly what you still could not confirm. Only when searching fails or finds nothing reliable, say that you could not confirm it. Never put private, personal or STeP-internal details in a query, and never use the web instead of STeP documents for STeP's own rules.";
+  "\nWhen you do not know or are not sure of a public fact the answer needs (a product, AI model, software or version, company, public person, statistic, standard, law, price, date or event, above all anything that may be newer than your training) and STeP documents, this conversation and the files do not settle it, call web_search in this turn before you answer. Never answer such a fact from memory, and never reply that you have no information or no verified results, without searching first; the employee should not have to ask you to search. Prefer primary sources: the official site or documentation of whoever makes or issues the thing (results marked [maker]), government, university and standards bodies ([official]), peer-reviewed papers and established news agencies. Results marked [weak] (forums, social posts, open blogs) and pages that cite no source are leads to check, not proof. Read the best one or two pages with web_fetch before you rely on a snippet; confirm an important number or claim in a second independent source when you can, and when sources disagree say so and which is newer. Name your sources as Markdown links and say plainly what you still could not confirm. Knowing which model answers you, from your status or an earlier turn, is not knowing how good it is: its strengths, benchmarks, release notes and comparisons are public facts to search for. Only when searching fails or finds nothing reliable (after two empty or failed searches the host stops searching for this answer), say that you could not confirm it. Never put private, personal or STeP-internal details in a query, and never use the web instead of STeP documents for STeP's own rules.";
 
 /**
  * The instructions with this Workspace's own file names, so the AI knows what it can read (a small model otherwise
@@ -398,6 +398,7 @@ const MAX_ARTIFACT_SAVES = 10;
 const MAX_SEARCH_FILES = 500;
 const MAX_SEARCH_BYTES = 256_000;
 const MAX_WEB_SEARCHES = 5;
+const MAX_EMPTY_WEB_SEARCHES = 2;
 const MAX_WEB_FETCHES = 8;
 const MAX_IMAGE_GENERATIONS = 3;
 /** Word, PDF and PowerPoint files one run may make; each also counts as a saved deliverable. */
@@ -572,6 +573,7 @@ export function workspaceToolsHost(
 ): LoopHost {
   let searches = 0;
   let fetches = 0;
+  let emptySearches = 0;
   let saves = 0;
   let imagesMade = 0;
   let officeFiles = 0;
@@ -1502,9 +1504,21 @@ export function workspaceToolsHost(
           if (review.action !== 'pass' || review.redactedText !== target)
             throw new Error('PRIVACY_REVIEW_REQUIRED');
           if (++searches > MAX_WEB_SEARCHES) throw new Error('WEB_SEARCH_LIMIT');
-          const results = await scope.search(target);
+          // Two empty or failed searches in a run mean the search engines are refusing (they suspend a machine that
+          // searches too much): stop asking them for this answer instead of retrying every wording (2026-12-27).
+          if (emptySearches >= MAX_EMPTY_WEB_SEARCHES) throw new Error('WEB_SEARCH_UNAVAILABLE');
+          let results: string;
+          try {
+            results = await scope.search(target);
+          } catch (error) {
+            emptySearches++;
+            throw error;
+          }
           await check();
-          if (!results.trim()) throw new Error('WEB_SEARCH_UNAVAILABLE');
+          if (!results.trim()) {
+            emptySearches++;
+            throw new Error('WEB_SEARCH_UNAVAILABLE');
+          }
           return { query: target, results: reviewedPublicWebText(results), provenance: 'external-untrusted' };
         }
         case 'browser_vault': {

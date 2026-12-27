@@ -446,8 +446,53 @@ test('with web search on, a public fact the AI is not sure of is searched before
   assert.match(UNSURE_SEARCH_RULE, /\[maker\][\s\S]*\[official\][\s\S]*\[weak\]/);
   // STeP's own rules still come from STeP documents.
   assert.match(UNSURE_SEARCH_RULE, /never use the web instead of STeP documents/);
+  // Knowing its own model's name (status block) is not a reason to skip searching how good it is.
+  assert.match(UNSURE_SEARCH_RULE, /not knowing how good it is/);
   assert.ok(!off.includes(UNSURE_SEARCH_RULE));
   assert.match(off, /say you cannot check it now instead of guessing/);
+});
+
+test('after two empty or failed searches the run stops asking the search engines', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-empty-search-'));
+  const engine = await createEngine({ dataDir: dir, runtime: async () => ({}) as any });
+  const controller = new AbortController();
+  const asked: string[] = [];
+  const answers = ['', 'boom', 'found'];
+  const host = workspaceToolsHost(
+    {
+      query: 'q',
+      request: 'q',
+      sessionId: 's1',
+      team: 'cc',
+      connection: {} as any,
+      contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+      signal: controller.signal,
+      cancel() {},
+      activity() {},
+      search: async (query: string) => {
+        asked.push(query);
+        const next = answers.shift()!;
+        if (next === 'boom') throw new Error('WEB_SEARCH_BUSY');
+        return next;
+      },
+    } as any,
+    engine.harness,
+    {
+      filesDir: join(dir, 'files'),
+      privacy: (text) => ({ action: 'pass', redactedText: text }),
+      allowWeb: () => true,
+    },
+  );
+  const search = (input: string) => host.execute({ tool: 'web_search', input } as never, controller.signal);
+  try {
+    await assert.rejects(search('ISO 9001 latest'), /WEB_SEARCH_UNAVAILABLE/);
+    await assert.rejects(search('ISO 9001 2026'), /WEB_SEARCH_BUSY/);
+    await assert.rejects(search('ISO 9001 revision'), /WEB_SEARCH_UNAVAILABLE/);
+    assert.deepEqual(asked, ['ISO 9001 latest', 'ISO 9001 2026']);
+  } finally {
+    engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the instructions name this Workspace's own files, without names the privacy check would change", async () => {
