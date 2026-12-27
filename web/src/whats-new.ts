@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 16,
+    date: '2026-12-27',
+    items: ['หิมะตกและกองในหน้าแชตช่วงปลายปีถึง 6 ม.ค. เลื่อนเมาส์หรือลากนิ้วกวาดได้ ปิดได้ที่การตั้งค่า'],
+  },
+  {
     n: 15,
     date: '2026-12-27',
     items: [
