@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 18,
+    date: '2026-12-27',
+    items: ['ตัวเล่นเสียงใหม่ในแชตและหน้า ผลงาน กดเล่นได้แม้ย่อหรือขยายหน้าจอ'],
+  },
+  {
     n: 17,
     date: '2026-12-27',
     items: [
