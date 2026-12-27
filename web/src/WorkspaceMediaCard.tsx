@@ -15,10 +15,34 @@ const clock = (s: number) => {
  * zoomed (the STeP menu's ขยาย/ย่อ sets CSS zoom on the page), so speech gets a play button, a seek bar and the time.
  */
 function AudioPlayer({ src, label }: { src: string; label: string }) {
-  const audio = useRef<HTMLAudioElement>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
   const [length, setLength] = useState(0);
+  // Kept out of the page: speed extensions put a badge on every <audio> they find, over its top-left corner, which
+  // here is the play button.
+  useEffect(() => {
+    const a = new Audio();
+    a.preload = 'metadata';
+    const on: Record<string, () => void> = {
+      play: () => setPlaying(true),
+      pause: () => setPlaying(false),
+      ended: () => setPlaying(false),
+      timeupdate: () => setAt(a.currentTime),
+      loadedmetadata: () => setLength(a.duration),
+      durationchange: () => setLength(a.duration),
+    };
+    for (const [event, run] of Object.entries(on)) a.addEventListener(event, run);
+    a.src = src;
+    audio.current = a;
+    return () => {
+      for (const [event, run] of Object.entries(on)) a.removeEventListener(event, run);
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+      audio.current = null;
+    };
+  }, [src]);
   const toggle = () => {
     const a = audio.current;
     if (!a) return;
@@ -29,17 +53,6 @@ function AudioPlayer({ src, label }: { src: string; label: string }) {
   };
   return (
     <div className="audio-player" role="group" aria-label={label}>
-      <audio
-        ref={audio}
-        preload="metadata"
-        src={src}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setLength(e.currentTarget.duration)}
-        onDurationChange={(e) => setLength(e.currentTarget.duration)}
-      />
       <button
         type="button"
         className="audio-player-toggle"

@@ -63,13 +63,12 @@ test('speech plays from the app’s own player with the page zoomed out', async 
 
   const player = page.getByRole('group', { name: 'speech-0a1b2c.mp3' });
   await expect(player).toContainText('0:00 / 0:02');
-  await expect(page.locator('audio[controls]')).toHaveCount(0);
   await player.getByRole('button', { name: 'เล่นเสียง' }).click();
   await expect(player.getByRole('button', { name: 'หยุดเสียง' })).toBeVisible();
   if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/audio-player-${info.project.name}.png` });
-  await expect
-    .poll(() => page.locator('.audio-player audio').evaluate((a: HTMLAudioElement) => a.currentTime))
-    .toBeGreaterThan(0);
+  // No <audio> in the page for speed extensions to badge over the play button.
+  await expect(page.locator('audio')).toHaveCount(0);
+  await expect(player).toContainText('0:01 / 0:02');
   // Played to the end, the button offers play again and starts from the beginning.
   await expect(player.getByRole('button', { name: 'เล่นเสียง' })).toBeVisible({ timeout: 5_000 });
   await player.getByRole('slider', { name: 'ตำแหน่งเสียง' }).fill('1');

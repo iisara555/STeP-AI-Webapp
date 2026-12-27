@@ -3872,9 +3872,6 @@ button.row-hit:active {
   border-radius: var(--radius-pill);
   background: var(--paper);
 }
-.audio-player audio {
-  display: none;
-}
 .audio-player-toggle {
   flex-shrink: 0;
   display: grid;
