@@ -406,6 +406,27 @@ export class RuntimeManager {
   }
 
   /**
+   * One conversation for the web's ผลงาน list: the copy the runtime saved after its last change, or, for a chat with
+   * no copy yet, a running runtime's own answer. Never wakes a stopped runtime; null when there is nothing to read.
+   */
+  async conversationForList(
+    actor: string,
+    workspaceId: string,
+    sessionId: string,
+  ): Promise<SavedConversation | null> {
+    const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
+    const record = await readRecord(this.dataRoot, actor, workspaceId);
+    const copy = await readSavedConversation(this.dataRoot, record.ownerId, record.id, ref.sessionId);
+    if (copy?.messages) return copy;
+    const key = this.key(record);
+    const entry = this.live.get(key);
+    if (!entry?.handle || entry.state !== 'running' || entry.stopping) return copy;
+    const handle = entry.handle;
+    const messages = await this.withActivity(key, () => handle.call('messages', ref));
+    return { ...copy, messages };
+  }
+
+  /**
    * One part of a conversation from the copy the runtime saved, when the Workspace is stopped (or stopping), so that
    * opening an older chat does not start a runtime; undefined when the runtime has to answer.
    */

@@ -40,6 +40,7 @@ import type { PythonSandbox } from './python-sandbox.ts';
 import type { McpConnectors } from './mcp-connectors.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
+import { listArtifacts } from './artifacts.ts';
 import { SaveMemory, type MemoryStore } from './memories.ts';
 import { MemoryToolCall, type MemoryTool } from './memory-tool.ts';
 import { NoteTaskExports, noteTaskConfirmation } from './note-tasks.ts';
@@ -1886,6 +1887,24 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       },
     ],
     ['GET', /^\/api\/usage$/, async ({ who }) => usageOf(who.userId, who.email)],
+    // ผลงาน: what the AI made for this person, from their own Workspaces only (artifacts.ts).
+    [
+      'GET',
+      /^\/api\/artifacts$/,
+      async ({ who }) => ({
+        items: files
+          ? await listArtifacts(
+              {
+                workspaces: (actor) => manager.list(actor),
+                conversations: (actor, ws) => manager.conversations(actor, ws),
+                history: (actor, ws, sid) => manager.conversationForList(actor, ws, sid),
+                files: (actor, ws) => files.list(actor, ws),
+              },
+              who.userId,
+            )
+          : [],
+      }),
+    ],
     [
       'GET',
       /^\/api\/presence$/,

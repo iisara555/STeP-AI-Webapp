@@ -12,6 +12,7 @@ export const pageLoaders = {
   help: () => import('./Help.tsx').then((m) => ({ default: m.Help })),
   schedules: () => import('./Schedules.tsx').then((m) => ({ default: m.Schedules })),
   history: () => import('./History.tsx').then((m) => ({ default: m.History })),
+  artifacts: () => import('./Artifacts.tsx').then((m) => ({ default: m.Artifacts })),
 };
 
 type LazyPage = keyof typeof pageLoaders;

@@ -23,6 +23,7 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  Shapes,
   SlidersHorizontal,
   Trash2,
   X,
@@ -53,6 +54,7 @@ import { MessageSquareIcon } from './animated-icons/message-square.tsx';
 import { PlusIcon } from './animated-icons/plus.tsx';
 import { ReceiptIcon } from './animated-icons/receipt.tsx';
 import { SearchIcon } from './animated-icons/search.tsx';
+import { ShapesIcon } from './animated-icons/shapes.tsx';
 import { SlidersHorizontalIcon } from './animated-icons/sliders-horizontal.tsx';
 
 type Handle = { startAnimation: () => void; stopAnimation: () => void };
@@ -67,6 +69,8 @@ const allTools: { id: Page; label: string; icon: LucideIcon; motion: AnimatedIco
   { id: 'documents', label: 'เอกสาร', icon: FolderOpen, motion: FolderOpenIcon },
   { id: 'memory', label: 'ความจำ', icon: Brain, motion: BrainIcon },
   { id: 'history', label: 'ค้นงานเก่า', icon: HistoryStill, motion: HistoryIcon },
+  // ผลงาน: what the AI made, like Artifacts in Claude's sidebar (Cloud Workspace only).
+  { id: 'artifacts', label: 'ผลงาน', icon: Shapes, motion: ShapesIcon },
   { id: 'schedules', label: 'งานตั้งเวลา', icon: CalendarClock, motion: CalendarClockIcon },
 ];
 /** The tools this build serves; Cloud Workspace mode shows only what the Gateway supports (gateway.ts). */
@@ -76,13 +80,16 @@ export const tools = allTools.filter((t) => pageAvailable(t.id));
  * height; documents, memory and the old-task search stay one step away in the STeP menu, Ctrl+K and the task menu.
  */
 const DESKTOP_TOOLS: Page[] = ['document-tools', 'media', 'skills', 'receipt'];
-/** As on Desktop, the tools sit at the top under เริ่มงานใหม่, scheduled tasks last (Cloud: Desktop's four + schedules). */
+/**
+ * As on Desktop, the tools sit at the top under เริ่มงานใหม่, scheduled tasks last (Cloud: Desktop's four, then the
+ * web's ผลงาน and schedules).
+ */
 const listedTools = tools.filter((t) =>
-  cloudMode() ? [...DESKTOP_TOOLS, 'schedules'].includes(t.id) : true,
+  cloudMode() ? [...DESKTOP_TOOLS, 'artifacts', 'schedules'].includes(t.id) : true,
 );
 /** Desktop's folded sidebar: its four tools with scheduled tasks before the receipt helper. */
 const railTools = cloudMode()
-  ? (['document-tools', 'media', 'skills', 'schedules', 'receipt'] as Page[])
+  ? (['document-tools', 'media', 'skills', 'artifacts', 'schedules', 'receipt'] as Page[])
       .map((id) => tools.find((t) => t.id === id))
       .filter((t): t is (typeof tools)[number] => Boolean(t))
   : tools;
