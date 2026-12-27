@@ -4610,6 +4610,22 @@ button.row-hit:active {
   font-size: var(--text-sm);
   font-weight: 500;
 }
+.snow-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  max-width: 320px;
+}
+/* Seasonal snow: above the page, below menus and dialogs, never takes a click. */
+.snowfall {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 39;
+  pointer-events: none;
+}
 .draft-sources {
   padding: var(--space-1-5) var(--space-5);
   font-size: var(--text-xs);

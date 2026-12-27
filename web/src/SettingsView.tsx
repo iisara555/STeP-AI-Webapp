@@ -23,6 +23,7 @@ import type { AiService, Membership } from '../../packages/harness-core/src/cont
 import type { ViewProps } from './App.tsx';
 import { Busy, FreeTierNote, Modal, bytes, number } from './components.tsx';
 import { FontStyleChoice, ThemeChoice, useFontStyle, type Theme } from './ThemeSelect.tsx';
+import { useSnow } from './Snowfall.tsx';
 import { OpenRouterTrial } from './OpenRouterTrial.tsx';
 import { ProfileSettings } from './ProfileSettings.tsx';
 import { PushSettings } from './PushSettings.tsx';
@@ -101,6 +102,7 @@ export function SettingsView({
     [chosen, setChosen] = useState<string[]>(['calendar-read', 'tasks-read']),
     [notice, setNotice] = useState('');
   const [fontStyle, setFontStyle] = useFontStyle();
+  const snow = useSnow();
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const own = data.memberships.find((m) => m.tenant_id === tenant),
     org = data.tenants.find((t) => t.id === tenant)!,
@@ -194,7 +196,7 @@ export function SettingsView({
       title: 'บัญชีและองค์กร',
       icon: Users,
       terms:
-        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ แจ้งเตือน มือถือ push theme font account tour',
+        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ แจ้งเตือน มือถือ push theme font account tour หิมะ snow',
     },
     {
       key: 'google',
@@ -382,6 +384,17 @@ export function SettingsView({
                   <span aria-hidden="true">แบบอักษรภาษาไทย</span>
                   <FontStyleChoice fontStyle={fontStyle} onChange={setFontStyle} />
                 </div>
+                {snow.season && (
+                  <label className="theme-field snow-field">
+                    <span>หิมะตก</span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={snow.on}
+                      onChange={(e) => snow.setSnow(e.target.checked)}
+                    />
+                  </label>
+                )}
                 <div className="account-actions">
                   {onSetupWizard && (
                     <button onClick={onSetupWizard}>
