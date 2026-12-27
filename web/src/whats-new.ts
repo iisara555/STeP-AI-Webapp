@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 23,
+    date: '2026-12-27',
+    items: [
+      'ให้ AI เขียน Google Apps Script แล้วอัปโหลดและติดตั้ง (Deploy) ด้วยบัญชี Google ของคุณได้ เปิดได้ที่ ตั้งค่า › Google ทุกขั้นถามยืนยันก่อน',
+    ],
+  },
+  {
     n: 22,
     date: '2026-12-27',
     items: [

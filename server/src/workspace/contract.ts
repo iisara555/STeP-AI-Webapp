@@ -271,10 +271,11 @@ export const AskInput = z.object({
             'gmail-send',
             'drive-read',
             'drive',
+            'apps-script',
           ]),
         )
         .min(1)
-        .max(9),
+        .max(10),
     })
     .optional(),
   /**

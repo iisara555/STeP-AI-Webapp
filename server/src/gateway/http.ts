@@ -72,6 +72,7 @@ import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { scheduleHost } from './schedule-host.ts';
 import { GoogleServices, type GoogleService } from './google.ts';
+import { manifestFacts } from '../apps-script.ts';
 import { BriefSettings, type MorningBriefService } from './morning-brief.ts';
 import {
   FollowUpInputSchema,
@@ -437,6 +438,8 @@ const STATUS: Record<string, number> = {
   INVALID_GOOGLE_INPUT: 400,
   GOOGLE_POLICY_BLOCKED: 403,
   GOOGLE_RATE_LIMIT: 429,
+  GOOGLE_SCRIPT_API_OFF: 403,
+  GOOGLE_SOURCE_CHANGED: 409,
   GOOGLE_BUSY: 503,
   GOOGLE_NOT_ALLOWED: 403,
   GOOGLE_SERVICE_ERROR: 502,
@@ -776,7 +779,24 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     };
     const prior = options.externalActionJournal?.externalActionState(actionKey);
     if (prior === 'pending') throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
-    const confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
+    let confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
+    // Deploying an Apps Script version: who the web app opens to comes from that version's own manifest.
+    if (
+      request.operation === 'appscript.deployments.create' ||
+      request.operation === 'appscript.deployments.update'
+    ) {
+      const manifest = await googleService().scriptVersionManifest(
+        ownerId,
+        request.params?.scriptId,
+        request.body?.versionNumber,
+      );
+      const facts = manifestFacts(manifest);
+      const lines =
+        manifest === undefined
+          ? ['อ่านการตั้งค่าของเวอร์ชันนี้ไม่ได้ ตรวจในหน้าแก้โค้ดก่อนยืนยัน']
+          : [...facts.warnings, ...facts.lines];
+      if (lines.length) confirmPrompt += '\n• ' + lines.join('\n• ');
+    }
     const approveValue = prior ? 'ทำซ้ำอีกครั้ง' : 'ยืนยันดำเนินการ';
     const approved = await runs.confirmHostAction(ownerId, workspaceId, write.data.sessionId, runId, {
       question: prior ? `${repeatWarning(prior)}\n${confirmPrompt}` : confirmPrompt,

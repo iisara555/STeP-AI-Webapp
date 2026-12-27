@@ -18,13 +18,14 @@ import {
   type CloudGoogleService,
 } from '../google-reads.ts';
 import { googleMailContent } from '../../../harness/desktop/electron/google-mail.ts';
+import { googleScriptContentHash, mergeScriptContent, scriptApiOff, updateReceipt } from '../apps-script.ts';
 
 const AUTH = 'https://www.googleapis.com/auth/';
 export { CLOUD_GOOGLE_SERVICES, type CloudGoogleService };
 export const GoogleServices = z
   .array(z.enum(Object.keys(CLOUD_GOOGLE_SERVICES) as [CloudGoogleService, ...CloudGoogleService[]]))
   .min(1)
-  .max(9);
+  .max(10);
 const READS = GOOGLE_READS;
 
 export type GoogleStatus = 'none' | 'ready' | 'paused' | 'reauth_required';
@@ -67,6 +68,8 @@ export class GoogleService {
     { userId: string; email: string; verifier: string; services: CloudGoogleService[]; expires: number }
   >();
   private readonly tokens = new Map<string, { token: string; expires: number; connectedAt: string }>();
+  /** Apps Script content updates in flight, by person and project, so two never merge over each other. */
+  private readonly scriptWrites = new Map<string, Promise<void>>();
 
   constructor(private readonly options: GoogleOptions) {
     if (options.tokenKey.length !== 32) throw new Error('STEP_GOOGLE_TOKEN_KEY');
@@ -264,7 +267,29 @@ export class GoogleService {
       );
       return this.authorizedRead(userId, request.operation, url.href, activeReadGeneration);
     }
-    return this.authorizedRead(userId, request.operation, invocation.url, activeReadGeneration);
+    const data = await this.authorizedRead(userId, request.operation, invocation.url, activeReadGeneration);
+    // As Desktop: the hash of the whole project, which a later content update must name (no blind overwrite).
+    return request.operation === 'appscript.projects.getContent'
+      ? { ...(data as object), contentHash: googleScriptContentHash(data) }
+      : data;
+  }
+
+  /**
+   * The manifest of one Apps Script version, so the deploy card can say who the web app opens to and which
+   * permissions it runs with. Undefined when it cannot be read; the card then says so.
+   */
+  async scriptVersionManifest(userId: string, scriptId: unknown, versionNumber: unknown) {
+    if (typeof scriptId !== 'string' || !Number.isSafeInteger(versionNumber)) return undefined;
+    try {
+      const content = (await this.read(userId, {
+        operation: 'appscript.projects.getContent',
+        params: { scriptId, versionNumber },
+      })) as { files?: { name?: unknown; type?: unknown; source?: unknown }[] };
+      const manifest = content.files?.find((f) => f.name === 'appsscript' && f.type === 'JSON');
+      return typeof manifest?.source === 'string' ? manifest.source : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Only the assistant may request an individual invitation. No new tool or general Google operation. */
@@ -331,16 +356,7 @@ export class GoogleService {
         this.tokens.delete(userId);
         continue;
       }
-      if (!reply.ok)
-        throw new GatewayError(
-          reply.status === 401
-            ? 'GOOGLE_REAUTH_REQUIRED'
-            : reply.status === 403
-              ? 'GOOGLE_POLICY_BLOCKED'
-              : reply.status === 429
-                ? 'GOOGLE_RATE_LIMIT'
-                : 'GOOGLE_SERVICE_ERROR',
-        );
+      if (!reply.ok) throw await googleFailure(reply);
       return { ok: true as const };
     }
   }
@@ -371,16 +387,7 @@ export class GoogleService {
         this.tokens.delete(userId);
         continue;
       }
-      if (!response.ok)
-        throw new GatewayError(
-          response.status === 401
-            ? 'GOOGLE_REAUTH_REQUIRED'
-            : response.status === 403
-              ? 'GOOGLE_POLICY_BLOCKED'
-              : response.status === 429
-                ? 'GOOGLE_RATE_LIMIT'
-                : 'GOOGLE_SERVICE_ERROR',
-        );
+      if (!response.ok) throw await googleFailure(response);
       const text = await response.text();
       if (text.length > RESULT_LIMIT) throw new GatewayError('GOOGLE_RESULT_TOO_LARGE');
       try {
@@ -411,14 +418,77 @@ export class GoogleService {
     if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
     if (!allowed.some((service) => stored.services.includes(service)))
       throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    const preflight = (
+      invocation as { preflight?: { url: string; contentHash: string; deleteFiles: string[] } }
+    ).preflight;
+    if (preflight) {
+      // An Apps Script content update (Desktop's rule): the project must still be what the AI read, Google replaces
+      // every file, so the unchanged ones are carried over here. One update per project at a time.
+      const key = JSON.stringify([userId, request.params?.scriptId]);
+      const before = this.scriptWrites.get(key) ?? Promise.resolve();
+      const run = before.then(async () => {
+        const current = (await this.authorizedRead(
+          userId,
+          'appscript.projects.getContent',
+          preflight.url,
+        )) as { files?: unknown };
+        let hash: string;
+        try {
+          hash = googleScriptContentHash(current);
+        } catch {
+          throw new GatewayError('GOOGLE_SERVICE_ERROR');
+        }
+        if (hash !== preflight.contentHash) throw new GatewayError('GOOGLE_SOURCE_CHANGED');
+        let merged;
+        try {
+          merged = mergeScriptContent(
+            current,
+            (invocation.body as { files: { name: string; type: string; source: string }[] }).files,
+            preflight.deleteFiles,
+          );
+        } catch {
+          throw new GatewayError('INVALID_GOOGLE_INPUT');
+        }
+        await this.send(userId, stored, invocation.url, invocation.method, JSON.stringify(merged));
+        return updateReceipt(String(request.params?.scriptId), request.body as never, merged);
+      });
+      const settled = run.then(
+        () => {},
+        () => {},
+      );
+      this.scriptWrites.set(key, settled);
+      void settled.then(() => {
+        if (this.scriptWrites.get(key) === settled) this.scriptWrites.delete(key);
+      });
+      return run;
+    }
     const serializedBody =
       typeof invocation.payload === 'string'
         ? invocation.payload
         : invocation.body !== undefined
           ? JSON.stringify(invocation.body)
           : undefined;
-    const contentType =
-      invocation.contentType || (serializedBody !== undefined ? 'application/json' : undefined);
+    return this.send(
+      userId,
+      stored,
+      invocation.url,
+      invocation.method,
+      serializedBody,
+      invocation.contentType,
+    );
+  }
+
+  /** One write request with the person's token, asked again once with a fresh token if Google says it expired. */
+  private async send(
+    userId: string,
+    stored: Stored,
+    url: string,
+    method: string,
+    serializedBody: string | undefined,
+    givenType?: string,
+  ): Promise<unknown> {
+    const invocation = { url, method };
+    const contentType = givenType || (serializedBody !== undefined ? 'application/json' : undefined);
     for (let attempt = 0; ; attempt++) {
       const token = await this.accessToken(userId, stored);
       const response = await this.fetch(invocation.url, {
@@ -435,16 +505,7 @@ export class GoogleService {
         this.tokens.delete(userId);
         continue;
       }
-      if (!response.ok)
-        throw new GatewayError(
-          response.status === 401
-            ? 'GOOGLE_REAUTH_REQUIRED'
-            : response.status === 403
-              ? 'GOOGLE_POLICY_BLOCKED'
-              : response.status === 429
-                ? 'GOOGLE_RATE_LIMIT'
-                : 'GOOGLE_SERVICE_ERROR',
-        );
+      if (!response.ok) throw await googleFailure(response);
       if (response.status === 204) return { ok: true };
       const text = await response.text();
       if (text.length > RESULT_LIMIT) throw new GatewayError('GOOGLE_RESULT_TOO_LARGE');
@@ -517,6 +578,20 @@ export class GoogleService {
     decipher.setAuthTag(raw.subarray(12, 28));
     return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
   }
+}
+
+/** Google's refusal as a Gateway code. Only Apps Script's own 403 is read, to tell "API not turned on" apart. */
+async function googleFailure(response: Response) {
+  if (response.status === 401) return new GatewayError('GOOGLE_REAUTH_REQUIRED');
+  if (response.status === 403) {
+    if (response.url.startsWith('https://script.googleapis.com/') || response.url === '') {
+      const text = await response.text().catch(() => '');
+      if (scriptApiOff(403, text.slice(0, 20_000))) return new GatewayError('GOOGLE_SCRIPT_API_OFF');
+    }
+    return new GatewayError('GOOGLE_POLICY_BLOCKED');
+  }
+  if (response.status === 429) return new GatewayError('GOOGLE_RATE_LIMIT');
+  return new GatewayError('GOOGLE_SERVICE_ERROR');
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');

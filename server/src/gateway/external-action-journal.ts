@@ -56,6 +56,9 @@ export const NOT_APPLIED_GOOGLE_WRITE_CODES = new Set([
   'GOOGLE_SCOPE_MISSING',
   'GOOGLE_POLICY_BLOCKED',
   'GOOGLE_RATE_LIMIT',
+  // Apps Script: refused before the content update (preflight) or by Google before anything changed.
+  'GOOGLE_SCRIPT_API_OFF',
+  'GOOGLE_SOURCE_CHANGED',
 ]);
 
 /** What the AI is told (and passes on to the employee) when a Google write is held back. */

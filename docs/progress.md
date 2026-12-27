@@ -1,5 +1,18 @@
 # Progress
 
+## 2026-12-27 · AI เขียนและติดตั้ง Google Apps Script (แบบ clasp) ด้วยบัญชีของพนักงานเอง
+
+- **ที่มา:** เจ้าของอยากให้ AI เขียนสคริปต์ของ Google ได้ดีและ deploy ผ่าน clasp ได้ (2026-12-27)
+- **ทาง:** clasp คือตัวห่อ Apps Script API อยู่แล้ว เว็บจึงเรียก API เดียวกันด้วย token ของคนนั้นที่ Gateway ถืออยู่ ไม่ติดตั้ง clasp และไม่มีไฟล์ `.clasprc.json` บนเซิร์ฟเวอร์ ใช้คำสั่ง `appscript.*` ที่ Desktop มีอยู่แล้วใน Harness (`google-extended-operations.ts`) ผ่านเครื่องมือ `google_workspace` เดิม จึงไม่ต้องแก้ Harness หรือขยับ pin
+- **บริการ Google ใหม่ `apps-script`** (`server/src/google-reads.ts`): scope `script.projects`, `script.deployments`, `script.processes` เหมือน `appscript` ของ Desktop คำสั่งอ่าน: projects.get/getContent, versions.list/get, deployments.list/get, processes.list เขียน: projects.create (ผูกกับ Sheet/Doc ได้ด้วย parentId), projects.updateContent, versions.create, deployments.create/update/delete ไม่เปิด `appscript.run` (ต้องใช้ Cloud project ของสคริปต์และ scope Drive กว้าง) ตั้งค่า › Google มีช่อง “เขียนและติดตั้ง Google Apps Script” + ลิงก์เปิด Apps Script API และปุ่ม “อนุญาตตามที่เลือก” เมื่อเลือกต่างจากที่อนุญาตไว้ (เดิมต้องยกเลิกแล้วเชื่อมใหม่)
+- **push แบบ Desktop (`server/src/gateway/google.ts`):** updateContent ส่งเฉพาะไฟล์ที่เปลี่ยน + `expectedContentHash` จาก getContent Gateway อ่านโปรเจกต์ล่าสุดก่อน ถ้า hash ไม่ตรง = `GOOGLE_SOURCE_CHANGED` ไม่เขียนทับ รวมไฟล์อื่นไว้ (Google แทนที่ทั้งโปรเจกต์) ทีละคำสั่งต่อโปรเจกต์ AI ได้ใบรับไม่มีโค้ด ฝั่ง runtime เก็บโค้ดก่อนแก้เป็น `apps-script-backup-<id>-<เวลา>.json` ใน Workspace (ย้อนกลับได้แม้ไม่เคยทำ version) และแนบลิงก์หน้าแก้โค้ด
+- **การ์ดยืนยัน (`server/src/apps-script.ts`):** ทุกการเขียนผ่านการ์ด SEC-001 เดิม การ์ด push บอกไฟล์และจำนวนบรรทัด สิทธิ์ที่สคริปต์จะขอ (ภาษาไทย) ใครเปิดเว็บแอปได้ การ์ด deploy อ่าน manifest ของเวอร์ชันนั้นจาก Google เอง เตือน ⚠️ บรรทัดแรกเมื่อเปิดให้คนนอก (ANYONE/ANYONE_ANONYMOUS) โดยเฉพาะเมื่อรันด้วยสิทธิ์ผู้ติดตั้ง เตือนเท่านั้น ไม่บล็อก
+- **ย้อนกลับ:** deployments.update ให้ deployment เดิม (ลิงก์เดิม) ชี้เวอร์ชันเก่า หรือ push โค้ดจากไฟล์สำรอง
+- **คำสั่ง AI (`google-tool.ts`):** ลำดับแบบ clasp (create → getContent → updateContent → versions.create → deployments.create) manifest ครบ timeZone Asia/Bangkok, V8, oauthScopes น้อยที่สุด เว็บแอปตั้งต้น DOMAIN + USER_ACCESSING ห้ามใส่รหัสลับในโค้ด AI รันสคริปต์หรืออนุญาตสิทธิ์ให้ไม่ได้ ต้องบอกให้พนักงานเปิดหน้าแก้โค้ด รันครั้งแรกและกดอนุญาตเอง `GOOGLE_SCRIPT_API_OFF` (403 ของ Google เมื่อบัญชียังไม่เปิด API) บอกลิงก์ script.google.com/home/usersettings
+- **ทดสอบ:** `server/test/apps-script.test.ts` (8: บริการ/คำสั่ง, คำสั่ง AI, เตือน manifest, การ์ด push, merge, hash ไม่ตรงไม่เขียน, ใบรับไม่มีโค้ด, API ปิด, สำรองใน Workspace), `server/test/gateway-google.test.ts` (การ์ด deploy อ่าน manifest ของเวอร์ชัน ไม่ deploy ก่อนตอบการ์ด)
+- **ต้องทำเองก่อนใช้จริง:** (1) เปิด Apps Script API ใน Google Cloud project ของ OAuth client ของ Gateway (2) ถ้าหน้า consent ระบุ scope ให้เพิ่ม script.projects / script.deployments / script.processes (3) แต่ละคนเปิด “Google Apps Script API” ที่ script.google.com/home/usersettings ครั้งเดียว (4) Apps Script ต้องเปิดใน Admin console (ค่าเริ่มต้นเปิด) ดู `docs/apps-script.md`
+- **ยังไม่ได้:** ลองกับบัญชี Google จริง, deploy :10000, สวิตช์ผู้ดูแล (ตอนนี้ใช้สวิตช์ “ให้ AI เขียน Google” เดิม), วันที่ใน มีอะไรใหม่ (n 23) ต้องตรงวันขึ้น :10000
+
 ## 2026-12-27 · AI ทำหน้าเว็บ/แอปเล็ก ๆ แล้วเปิดลองข้างแชต
 
 - **ที่มา:** เจ้าของเลือกต่อยอด "เขียนโค้ดจากไอเดีย" ให้ AI ทำหน้าเว็บเล็ก ๆ (รวมฉาก 3D) แล้วเปิดลองในแชตได้ รายละเอียดใน `docs/web-apps.md`
