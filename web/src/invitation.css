@@ -1,0 +1,98 @@
+/* An invitation letter's recipients and QR links: Desktop's own register (invitation-links.tsx) in the web's forms. */
+.invitation-links {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+/* The page already says what the register is for; Desktop's paragraph names a Desktop panel. */
+.invitation-links > legend + .muted {
+  display: none;
+}
+.invitation-links legend,
+.invitation-mode legend {
+  padding: 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.invitation-links label {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.invitation-links input,
+.invitation-links select {
+  width: 100%;
+  min-width: 0;
+}
+.invitation-links img {
+  display: block;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.invitation-links p {
+  margin: 0;
+}
+.invitation-recipient-row {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.invitation-recipient-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.invitation-recipient-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-2-5);
+}
+.invitation-recipient-grid label.wide {
+  grid-column: 1 / -1;
+}
+.invitation-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-3) 0;
+  padding: 0;
+  border: 0;
+}
+.invitation-mode legend {
+  float: left;
+  padding: 0;
+}
+.invitation-mode label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.invitation-mode input {
+  width: auto;
+}
+.invitation-mode small {
+  flex-basis: 100%;
+}
+.invitation-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+}

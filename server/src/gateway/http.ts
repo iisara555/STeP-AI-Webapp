@@ -22,6 +22,7 @@ import {
   DraftEdit,
   DraftImageAdd,
   FormExport,
+  InvitationEdit,
   HostCalls,
   WorkspaceError,
   WorkspaceId,
@@ -2473,6 +2474,20 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/versions/([0-9]+)$`),
       async ({ who, params }) =>
         manager.draftVersion(who.userId, params[0], { sessionId: params[1], revision: Number(params[2]) }),
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/invitation$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(
+          InvitationEdit.omit({ sessionId: true }),
+          await readJson(req, DRAFT_BODY_LIMIT),
+        );
+        const saved = await manager.saveInvitation(who.userId, params[0], { sessionId: params[1], ...input });
+        // Who and where only: the register holds the guests' names.
+        audit({ actor: who.userId, action: 'draft.invitation', workspaceId: params[0], outcome: 'saved' });
+        return saved;
+      },
     ],
     [
       // A POST because the draft on screen comes with it, saved or not. The file goes back to its owner only.

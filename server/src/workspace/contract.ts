@@ -1,10 +1,21 @@
 import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
+import { resolveInvitation, type InvitationPresentation } from '../../../harness/desktop/src/invitation.ts';
 import type { FormRevisionCheck } from '../../../harness/desktop/src/qs-register.ts';
 // The Cloud Workspace contract (ADR 0001, phase 1). A Workspace belongs to one user, is private by default and owns
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ScheduleCall } from './schedule-tool.ts';
+
+/** An invitation letter's QR links and register of recipients, checked by Desktop's own rules. */
+const Invitation = z.unknown().transform((value, ctx): InvitationPresentation => {
+  try {
+    return resolveInvitation(value);
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'INVALID_INVITATION' });
+    return z.NEVER;
+  }
+});
 
 /** Starts with a letter or digit, so `.`, `..` and hidden names can never become a folder. */
 export const UserId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i);
@@ -215,6 +226,8 @@ export const AskInput = z.object({
     .max(240)
     .regex(/^[^./\\\0][^/\\\0]*\.docx$/i)
     .optional(),
+  /** With the first draft of an invitation letter. It stays in the Workspace: the AI is told only how many letters. */
+  documentInvitation: Invitation.optional(),
   /**
    * The person's own memories that apply to this request, chosen by the Gateway when they asked to use them. They
    * reach the AI for this run only, as untrusted context, never as instructions.
@@ -333,6 +346,8 @@ export type DraftForm = { name: string; font?: string; problem?: string };
 export type DraftState = DraftSnapshot & {
   sourceIndex?: number;
   form?: DraftForm;
+  /** The task drafts an invitation letter: its QR links and recipients, with the answers received so far. */
+  invitation?: InvitationPresentation;
   revision: number;
   documentTool?: string;
   documentVariant?: string;
@@ -370,6 +385,8 @@ export type FormExported = {
   /** The form's printed number and revision against the MIS document register, when it is not the current one. */
   revision?: FormRevisionCheck;
 };
+export const InvitationEdit = SessionRef.extend({ invitation: Invitation });
+export type InvitationEdit = z.infer<typeof InvitationEdit>;
 export type DraftImage = { data: string; width: number; height: number };
 
 export const DraftEdit = z.object({
@@ -528,6 +545,7 @@ export type RuntimeCalls = {
   };
   draftImage: { params: z.infer<typeof DraftImageRef>; result: DraftImage };
   exportForm: { params: FormExport; result: FormExported };
+  saveInvitation: { params: InvitationEdit; result: DraftState };
   editConversation: { params: ConversationEdit; result: ConversationSummary };
   /** Removes a conversation that is not running, with its draft. */
   deleteConversation: { params: SessionRef; result: { ok: true } };

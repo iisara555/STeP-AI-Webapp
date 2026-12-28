@@ -3,10 +3,12 @@ import { documentImageIds, markdownDocument, type DraftNode } from '../../harnes
 import {
   exportPdfHtml,
   type DocumentImage,
+  type InvitationQr,
 } from '../../packages/harness-core/vendor/desktop/document-export.ts';
 import { resolveDocumentLayout } from '../../packages/harness-core/vendor/desktop/document-layout.ts';
 import type { DocumentPresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import { invitationQrs } from './invitation-export.ts';
 import { draftImages, type DraftImageLoader } from './draft-images.ts';
 import { fontFaces, layoutOptions, type ExportChoice } from './DraftExport.tsx';
 
@@ -59,6 +61,21 @@ export function DraftPage({
       active = false;
     };
   }, [documentWithImages, hasImages, loadImage]);
+  const { invitation } = presentation;
+  const [qrs, setQrs] = useState<InvitationQr[]>([]);
+  useEffect(() => {
+    let active = true;
+    setQrs([]);
+    if (invitation)
+      void invitationQrs(invitation).then(
+        (drawn) => active && setQrs(drawn),
+        () => {},
+      );
+    return () => {
+      active = false;
+    };
+  }, [invitation]);
+  const garuda = Boolean(invitation || layout.garudaHeightCm);
   const images = assets?.document === documentWithImages ? assets?.images : undefined;
   const html = useMemo(() => {
     if (hasImages && !images) return '';
@@ -67,13 +84,14 @@ export function DraftPage({
         ...layoutOptions(documentTool, choice),
         document: richDocument,
         images,
+        qrs,
         presentation,
         fontFaces: fontFaces(),
-      }).replace('</style>', SCREEN_PAGE(Boolean(layout.garudaHeightCm)) + '</style>');
+      }).replace('</style>', SCREEN_PAGE(garuda) + '</style>');
     } catch {
       return '';
     }
-  }, [draft, richDocument, images, hasImages, documentTool, choice, presentation, layout.garudaHeightCm]);
+  }, [draft, richDocument, images, hasImages, documentTool, choice, presentation, qrs, garuda]);
   useEffect(() => {
     const element = frame.current;
     if (!element) return;

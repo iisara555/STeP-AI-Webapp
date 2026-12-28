@@ -80,25 +80,33 @@ export class InFlightMap {
 }
 
 /** App-scoped RAM cache for Chat state so returning from other pages renders at 0ms without keeping hidden DOM. */
-export type ChatViewCache<TSessionRead = unknown> = {
+export type ChatViewCache<TSessionRead = unknown, THandoff = unknown> = {
   sessions: RamCache<TSessionRead>;
   unsent: Map<string, string>;
   scrollTop: Map<string, number>;
+  /** What a document form prepared and the person has not sent yet, by task: its kind, recipients and files. */
+  handoffs: Map<string, THandoff>;
   clear: () => void;
 };
 
-export function createChatViewCache<TSessionRead = unknown>(): ChatViewCache<TSessionRead> {
+export function createChatViewCache<TSessionRead = unknown, THandoff = unknown>(): ChatViewCache<
+  TSessionRead,
+  THandoff
+> {
   const sessions = new RamCache<TSessionRead>({ maxEntries: 25, ttlMs: 60_000 });
   const unsent = new Map<string, string>();
   const scrollTop = new Map<string, number>();
+  const handoffs = new Map<string, THandoff>();
   return {
     sessions,
     unsent,
     scrollTop,
+    handoffs,
     clear() {
       sessions.clear();
       unsent.clear();
       scrollTop.clear();
+      handoffs.clear();
     },
   };
 }
