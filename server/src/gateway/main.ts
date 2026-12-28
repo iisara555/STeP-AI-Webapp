@@ -29,6 +29,8 @@ import { DEFAULT_FILE_LIMITS, FileStore } from './files.ts';
 import { MemoryStore } from './memories.ts';
 import { MemoryTool, memoryAutoDefault } from './memory-tool.ts';
 import { AiNotes } from './ai-notes.ts';
+import { SkillProposalStore } from './skill-proposals.ts';
+import { SkillWriter } from './skill-writer.ts';
 import { LearningStore } from './learning.ts';
 import { ProfileStore, runPreferences } from './profiles.ts';
 import { PushService } from './push.ts';
@@ -127,6 +129,7 @@ const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'),
   ttlMs: sessionTtlDays * 86_400_000,
 });
 const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
+const skillProposals = new SkillProposalStore(join(dataRoot, 'gateway-skill-proposals.sqlite'));
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
 // With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
@@ -613,6 +616,12 @@ const server = createGateway({
   skills,
   skillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
+  skillProposals,
+  skillWriter: new SkillWriter({
+    ai: grant,
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    reserve: (owner) => runs.reserveDaily(owner, emails.get(owner)),
+  }),
   memories,
   ...(memoryTool ? { memoryTool } : {}),
   learning,
@@ -796,6 +805,7 @@ const shutdown = () => {
       quotaStore.close();
       runStore.close();
       feedbackStore.close();
+      skillProposals.close();
       console.log('gateway drained');
       process.exit(0);
     }

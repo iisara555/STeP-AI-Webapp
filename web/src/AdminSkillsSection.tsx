@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { History, Pencil, Plus, RotateCcw, Search, Sparkles } from './icons.tsx';
 import type { ViewProps } from './App.tsx';
-import { Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
+import { ErrorNotice, Modal, Segmented, Meta, Swap, Skeleton } from './components.tsx';
 import { ChatAnswer } from './ChatAnswer.tsx';
 import { extractText } from './extract.ts';
+import { SkillReviewNotes, type SkillReview } from './StaffSkills.tsx';
 
 type AdminSkillSummary = {
   id: string;
@@ -28,6 +29,20 @@ type AdminSkillSource = {
   triggers: string[];
   managedOnWeb: boolean;
   withdrawn: boolean;
+};
+
+/** A Skill an employee offers to the organization, as they saw it when they sent it. */
+type SkillProposal = {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  instructions: string;
+  name: string;
+  team: string;
+  email: string;
+  createdAt: string;
+  review: SkillReview;
 };
 
 type SkillPublishVersion = {
@@ -78,6 +93,8 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
   const [note, setNote] = useState('');
   const [opening, setOpening] = useState(false);
   const [editing, setEditing] = useState<AdminSkillSource | 'new' | null>(null);
+  const [proposals, setProposals] = useState<SkillProposal[]>([]);
+  const [reviewing, setReviewing] = useState<SkillProposal | null>(null);
   const [history, setHistory] = useState<{ current?: number; versions: SkillPublishVersion[] } | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -91,6 +108,10 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
         setSkills(res.skills ?? []);
         setCurrentVersion(res.currentVersion);
         setCanManage(Boolean(res.canManage));
+        if (res.canManage)
+          return host.call<{ items: SkillProposal[] }>('adminSkills.proposals').then(({ items }) => {
+            if (active) setProposals(items);
+          });
       })
       .catch((err) => {
         if (active) fail(err);
@@ -124,6 +145,7 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
 
   const published = (message: string) => {
     setEditing(null);
+    setReviewing(null);
     setHistory(null);
     setNote(message);
     setReload((n) => n + 1);
@@ -177,6 +199,27 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
           </>
         )}
       </div>
+
+      {proposals.length > 0 && (
+        <section className="settings-card" aria-label="Skill ที่พนักงานเสนอ">
+          <h3>Skill ที่พนักงานเสนอ ({proposals.length})</h3>
+          {proposals.map((proposal) => (
+            <div key={proposal.id} className="knowledge-history-row">
+              <div>
+                <strong>{proposal.title}</strong>
+                <p className="small muted">
+                  <Meta
+                    items={[proposal.name || proposal.email, proposal.team, thaiDate(proposal.createdAt)]}
+                  />
+                </p>
+              </div>
+              <button aria-label={`ตรวจ ${proposal.title}`} onClick={() => setReviewing(proposal)}>
+                ตรวจ
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
 
       {!loading && (
         <div className="settings-card">
@@ -243,6 +286,17 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
         />
       )}
 
+      {reviewing && (
+        <SkillEditorModal
+          host={host}
+          fail={fail}
+          source={null}
+          proposal={reviewing}
+          onClose={() => setReviewing(null)}
+          onPublished={published}
+        />
+      )}
+
       {history && (
         <Modal title="ประวัติรุ่น Skill องค์กร" onClose={() => setHistory(null)}>
           <div className="knowledge-history">
@@ -295,28 +349,35 @@ function SkillEditorModal({
   host,
   fail,
   source,
+  proposal,
   onClose,
   onPublished,
 }: {
   host: ViewProps['host'];
   fail: ViewProps['fail'];
   source: AdminSkillSource | null;
+  /** The employee's proposal a new Skill starts from; publishing or declining it answers them. */
+  proposal?: SkillProposal;
   onClose: () => void;
   onPublished: (note: string) => void;
 }) {
-  const [key, setKey] = useState(source?.key ?? '');
-  const [title, setTitle] = useState(source?.title ?? '');
-  const [description, setDescription] = useState(source?.description ?? '');
+  const start = source ?? proposal;
+  const [key, setKey] = useState(start?.key ?? '');
+  const [title, setTitle] = useState(start?.title ?? '');
+  const [description, setDescription] = useState(start?.description ?? '');
   const [owner, setOwner] = useState(source?.owner ?? 'common');
   const [teams, setTeams] = useState((source?.teams ?? []).join(', '));
   const [triggers, setTriggers] = useState((source?.triggers ?? []).join(', '));
-  const [instructions, setInstructions] = useState(source?.instructions ?? '');
+  const [instructions, setInstructions] = useState(start?.instructions ?? '');
   const [publishNote, setPublishNote] = useState('');
   const [view, setView] = useState<'write' | 'preview'>('write');
-  const [busy, setBusy] = useState<'' | 'save' | 'withdraw' | 'import'>('');
+  const [busy, setBusy] = useState<'' | 'save' | 'withdraw' | 'import' | 'decline'>('');
   const [privacy, setPrivacy] = useState<string[]>([]);
   const [confirmed, setConfirmed] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  /** Why a proposal is declined, once "ไม่รับ" is pressed. */
+  const [reason, setReason] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const picker = useRef<HTMLInputElement>(null);
 
   const importFile = async (file?: File) => {
@@ -338,6 +399,7 @@ function SkillEditorModal({
 
   const save = async () => {
     setBusy('save');
+    setError(null);
     try {
       const res = await host.call<SaveResult>('adminSkills.save', {
         isEdit: Boolean(source),
@@ -350,6 +412,7 @@ function SkillEditorModal({
         triggers: splitList(triggers),
         ...(publishNote.trim() ? { note: publishNote.trim() } : {}),
         ...(confirmed ? { privacyConfirmed: true } : {}),
+        ...(proposal ? { proposalId: proposal.id } : {}),
       });
       if (!res.saved) {
         setPrivacy(res.privacy);
@@ -357,7 +420,20 @@ function SkillEditorModal({
       }
       onPublished(`เผยแพร่ Skill "${title.trim()}" แล้ว (รุ่น v${res.version})`);
     } catch (err) {
-      fail(err);
+      setError(err);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const decline = async () => {
+    setBusy('decline');
+    setError(null);
+    try {
+      await host.call('adminSkills.decline', { id: proposal!.id, note: (reason ?? '').trim() });
+      onPublished(`ไม่รับ Skill "${proposal!.title}" แล้ว`);
+    } catch (err) {
+      setError(err);
     } finally {
       setBusy('');
     }
@@ -384,10 +460,30 @@ function SkillEditorModal({
 
   return (
     <Modal
-      title={source ? `แก้ไข Skill: ${source.title}` : 'ออก Skill องค์กรใหม่'}
+      title={
+        proposal
+          ? `Skill ที่เสนอ: ${proposal.title}`
+          : source
+            ? `แก้ไข Skill: ${source.title}`
+            : 'ออก Skill องค์กรใหม่'
+      }
       onClose={onClose}
       className="wide knowledge-editor"
     >
+      {proposal && (
+        <>
+          <p className="small muted">
+            <Meta
+              items={[
+                'เสนอโดย ' + (proposal.name || proposal.email),
+                proposal.team,
+                proposal.name && proposal.email,
+              ]}
+            />
+          </p>
+          <SkillReviewNotes review={proposal.review} />
+        </>
+      )}
       <div className="knowledge-editor-row">
         <label>
           ชื่อ Skill
@@ -504,7 +600,24 @@ function SkillEditorModal({
           </label>
         </div>
       )}
+      {reason !== null && (
+        <label className="skill-decline">
+          เหตุผลถึงผู้เสนอ (ไม่บังคับ)
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </label>
+      )}
+      {error != null && <ErrorNotice error={error} onDismiss={() => setError(null)} />}
       <footer>
+        {proposal &&
+          (reason === null ? (
+            <button className="quiet" disabled={Boolean(busy)} onClick={() => setReason('')}>
+              ไม่รับ
+            </button>
+          ) : (
+            <button className="danger" disabled={Boolean(busy)} onClick={() => void decline()}>
+              <Swap busy={busy === 'decline'} label="ยืนยันไม่รับ" busyLabel="กำลังบันทึก…" />
+            </button>
+          ))}
         {source &&
           !source.withdrawn &&
           (withdrawing ? (

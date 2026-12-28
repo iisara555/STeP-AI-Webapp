@@ -16,6 +16,8 @@ import { DEFAULT_QUOTAS, RunService } from '../../src/gateway/runs.ts';
 import { ResearchLimits } from '../../src/gateway/research-limits.ts';
 import { skillLibrary } from '../../src/gateway/skills.ts';
 import { SkillPublisher } from '../../src/gateway/skill-publisher.ts';
+import { SkillProposalStore } from '../../src/gateway/skill-proposals.ts';
+import { SkillWriter } from '../../src/gateway/skill-writer.ts';
 import { FileStore } from '../../src/gateway/files.ts';
 import { MemoryStore } from '../../src/gateway/memories.ts';
 import { MemoryTool } from '../../src/gateway/memory-tool.ts';
@@ -769,6 +771,14 @@ const authenticate: Authenticator = async (header) => {
     await onboarding.seeTour(userId, 1000);
     return { userId, email: 'e2e@step.example', admin: false };
   }
+  // A fresh person each for their own Skills (test/e2e/staff-skills.spec.ts), past setup and tour.
+  const skillsActor = /^e2e-skills-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
+  if (skillsActor) {
+    const userId = `g9skills-${skillsActor}`;
+    await onboarding.seeSetup(userId, 1000);
+    await onboarding.seeTour(userId, 1000);
+    return { userId, email: 'e2e@step.example', admin: false };
+  }
   // A fresh person each for "มีอะไรใหม่" (test/e2e/whats-new.spec.ts), past setup and tour, no note seen yet.
   const whatsNewActor = /^e2e-whatsnew-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
   if (whatsNewActor) {
@@ -960,6 +970,36 @@ createGateway({
   skills: skillLibrary(undefined, e2eSkillPublisher),
   skillPublisher: e2eSkillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
+  skillProposals: new SkillProposalStore(join(dataRoot, 'gateway-skill-proposals.sqlite')),
+  // The Skill the AI writes in the browser checks: the task's first words as its title, under every Standard heading.
+  skillWriter: new SkillWriter({
+    ai: () => ({ baseUrl: 'http://127.0.0.1:9/v1', model: 'synthetic', publicSearch: false }),
+    reserve: () => {},
+    privacy: (text) => privacy.evaluatePrivacyGate(text),
+    fetch: async (_input, init) => {
+      const asked = JSON.parse(String(init?.body)).messages[1].content as string;
+      const title = /"task":"([^"]+)"/.exec(asked)?.[1] ?? /^# (.+)$/m.exec(asked)?.[1] ?? 'Skill ทดสอบ';
+      await new Promise((done) => setTimeout(done, 300));
+      const text = [
+        '---',
+        'name: synthetic-skill',
+        'description: ใช้เมื่อต้องทดสอบการร่าง Skill ด้วยข้อมูลสังเคราะห์',
+        'standardVersion: 2',
+        '---',
+        '',
+        `# ${title}`,
+        ...['Purpose', 'เมื่อควรใช้', 'Inputs', 'Source', 'Workflow', 'Output'].map(
+          (heading) => `\n## ${heading}\nเนื้อหาสังเคราะห์ของหัวข้อนี้`,
+        ),
+        '\n## Authority\nAI ร่างได้ ผู้ใช้ต้องยืนยันก่อนใช้',
+        '\n## Handoff\nหัวหน้างานตรวจ',
+        '\n## Guardrails\nห้ามส่งแทนผู้ใช้',
+      ].join('\n');
+      return Response.json({
+        choices: [{ finish_reason: 'stop', message: { content: `<skill_md>\n${text}\n</skill_md>` } }],
+      });
+    },
+  }),
   files,
   onboarding,
   adminPolicy: e2ePolicy,

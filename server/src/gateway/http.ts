@@ -98,7 +98,19 @@ import type { KnowledgeService } from './knowledge.ts';
 import { KNOWLEDGE_LIMITS } from './knowledge-editor.ts';
 import type { PacketExportFormat, ReceiptPacketService } from './receipt-packets.ts';
 import type { MeetingAudioService } from './meeting-audio.ts';
-import { ImportPersonalSkill, PERSONAL_SKILL_PREFIX, type PersonalSkillStore } from './personal-skills.ts';
+import {
+  Digest,
+  ImportPersonalSkill,
+  PERSONAL_SKILL_PREFIX,
+  ReplacePersonalSkill,
+  reviewSkill,
+  skillDigest,
+  skillFile,
+  skillFixes,
+  type PersonalSkillStore,
+} from './personal-skills.ts';
+import type { SkillProposalStore } from './skill-proposals.ts';
+import { DraftSkill, type SkillWriter } from './skill-writer.ts';
 import { isProfilePhoto, PROFILE_PHOTO_MAX_CHARS } from '../../../packages/harness-core/src/profile-photo.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
 
@@ -116,6 +128,10 @@ export type GatewayOptions = {
   skills?: SkillLibrary;
   skillPublisher?: SkillPublisher;
   personalSkills?: PersonalSkillStore;
+  /** The AI that drafts and restructures a person's own Skills; without it the web offers only a file or pasted text. */
+  skillWriter?: SkillWriter;
+  /** Skills employees offer to the organization, for the administrators to publish or decline. */
+  skillProposals?: SkillProposalStore;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
@@ -243,8 +259,11 @@ const SaveAdminSkill = z
     triggers: z.array(z.string().max(SKILL_LIMITS.triggerChars)).max(SKILL_LIMITS.triggers).default([]),
     note: z.string().max(SKILL_LIMITS.noteChars).optional(),
     privacyConfirmed: z.boolean().optional(),
+    /** The employee's proposal this publishes; it leaves the inbox and its proposer sees the result. */
+    proposalId: z.uuid().optional(),
   })
   .strict();
+const DeclineProposal = z.object({ note: z.string().trim().max(500).default('') });
 const SessionLoginBody = z.object({ credential: z.string().min(1).max(20_000) });
 /** Days counted in the member page's "recent" column. */
 const RECENT_DAYS = 30;
@@ -312,6 +331,8 @@ const RelevantQuery = z.object({ text: z.string().max(20_000) });
 /** A receipt result is small; this leaves room for Thai text in every field. */
 const REVIEW_BODY_LIMIT = 256 * 1024;
 const RCPT = '(rcpt_[0-9a-f]{32})';
+/** One of the caller's own Skills. */
+const MINE = '(personal-[a-z][a-z0-9-]{0,63})';
 
 const SaveDraft = DraftEdit.omit({ sessionId: true });
 const EditConversation = z
@@ -381,6 +402,14 @@ const STATUS: Record<string, number> = {
   PERSONAL_SKILL_EXISTS: 409,
   PERSONAL_SKILL_PRIVATE_TEXT: 400,
   PERSONAL_SKILL_LIMIT: 409,
+  PERSONAL_SKILL_CHANGED: 409,
+  SKILL_DRAFT_BUSY: 429,
+  SKILL_DRAFT_INVALID: 502,
+  SKILL_FIX_UNAVAILABLE: 409,
+  SKILL_PROPOSAL_REVIEW: 409,
+  SKILL_PROPOSAL_EXISTS: 409,
+  SKILL_PROPOSAL_LIMIT: 429,
+  SKILL_KEY_TAKEN: 409,
   FILE_NOT_FOUND: 404,
   DOCUMENT_TEMPLATE_NOT_FOUND: 404,
   DOCUMENT_TEMPLATE_MISMATCH: 400,
@@ -1188,19 +1217,39 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     return skillPublisher;
   };
 
+  /** One of the caller's own Skills; everyone else's is simply not there. */
+  const ownSkill = async (who: Identity, key: string) => {
+    const skill = await options.personalSkills?.get(who.userId, key);
+    if (!skill) throw new GatewayError('SKILL_NOT_FOUND');
+    return skill;
+  };
+  const proposalStore = () => {
+    if (!options.skillProposals) throw new GatewayError('NOT_FOUND');
+    return options.skillProposals;
+  };
+
   /** Publishes a new or updated org Skill after the privacy gate; flagged text waits for confirmation. */
   const saveAdminSkill = async (who: Identity, fixedKey: string | undefined, raw: unknown) => {
     adminOnly(who);
-    const body = parseBody(SaveAdminSkill, raw);
+    const { proposalId, ...body } = parseBody(SaveAdminSkill, raw);
     const key = fixedKey ?? body.key;
     const publisher = publisherService();
+    const [proposal] = proposalId ? proposalStore().pending(proposalId) : [];
+    if (proposalId) {
+      if (!proposal || fixedKey) throw new GatewayError('NOT_FOUND');
+      // Publishing a proposal adds a Skill; it never writes over one the organization already has.
+      const known = (await skills?.adminList?.())?.skills ?? [];
+      if (known.some((skill) => skill.skill_key === key)) throw new GatewayError('SKILL_KEY_TAKEN');
+    }
     if (knowledge) {
       const findings = await knowledge.privacyFindings(
         `${body.title}\n${body.description}\n${body.instructions}`,
       );
       if (findings.length && !body.privacyConfirmed) return { saved: false, privacy: findings };
     }
-    const result = await publisher.save({ ...body, key }, who.email, Boolean(fixedKey));
+    const note = body.note ?? (proposal ? `เสนอโดย ${proposal.name || proposal.email}` : undefined);
+    const result = await publisher.save({ ...body, key, note }, who.email, Boolean(fixedKey));
+    if (proposal) proposalStore().decide(proposal.id, who.email, { publishedKey: result.skill.key });
     audit({
       actor: who.userId,
       action: fixedKey ? 'skills.edit' : 'skills.publish',
@@ -2217,24 +2266,97 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ req, who }) => {
         if (!options.personalSkills) throw new GatewayError('NOT_FOUND');
         const input = parseBody(ImportPersonalSkill, await readJson(req, 120_000));
-        try {
-          const saved = await options.personalSkills.add(who.userId, input);
-          audit({ actor: who.userId, action: 'personal-skill.add', outcome: 'saved' });
-          return saved;
-        } catch (error) {
-          if (error instanceof Error && error.message === 'PACK_SKILL_INVALID')
-            throw new GatewayError('INVALID_INPUT');
-          throw error;
-        }
+        const saved = await options.personalSkills.add(who.userId, input);
+        audit({ actor: who.userId, action: 'personal-skill.add', outcome: 'saved' });
+        return saved;
+      },
+    ],
+    // "ให้ AI ร่างให้" and "ให้ AI แก้ตามมาตรฐาน": previews only; the person saves them with the routes above and below.
+    [
+      'POST',
+      /^\/api\/skills\/personal\/draft$/,
+      async ({ req, who }) => {
+        if (!options.skillWriter || !options.personalSkills) throw new GatewayError('NOT_FOUND');
+        const answers = parseBody(DraftSkill, await readJson(req, 120_000));
+        const taken = (await options.personalSkills.list(who.userId)).map((skill) => skill.skill_key);
+        const made = await options.skillWriter.draft(who.userId, answers, taken);
+        audit({ actor: who.userId, action: 'personal-skill.draft', outcome: made.review.status });
+        return made;
+      },
+    ],
+    [
+      'POST',
+      new RegExp(`^/api/skills/personal/${MINE}/fix$`),
+      async ({ who, params }) => {
+        if (!options.skillWriter) throw new GatewayError('NOT_FOUND');
+        const made = await options.skillWriter.fix(who.userId, await ownSkill(who, params[0]));
+        audit({ actor: who.userId, action: 'personal-skill.fix', outcome: made.review.status });
+        return made;
+      },
+    ],
+    [
+      'PUT',
+      new RegExp(`^/api/skills/personal/${MINE}$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(ReplacePersonalSkill, await readJson(req, 120_000));
+        await ownSkill(who, params[0]);
+        const saved = await options.personalSkills!.replace(who.userId, params[0], input);
+        audit({ actor: who.userId, action: 'personal-skill.edit', outcome: 'saved' });
+        return saved;
+      },
+    ],
+    [
+      'DELETE',
+      new RegExp(`^/api/skills/personal/${MINE}$`),
+      async ({ who, params }) => {
+        await ownSkill(who, params[0]);
+        const result = await options.personalSkills!.remove(who.userId, params[0]);
+        options.skillProposals?.withdraw(who.userId, params[0]);
+        audit({ actor: who.userId, action: 'personal-skill.remove', outcome: 'removed' });
+        return result;
+      },
+    ],
+    // "เสนอให้องค์กรใช้": exactly the text the person was looking at, with who offers it.
+    [
+      'POST',
+      new RegExp(`^/api/skills/personal/${MINE}/proposal$`),
+      async ({ req, who, params }) => {
+        const { digest } = parseBody(z.object({ digest: Digest }), await readJson(req));
+        const skill = await ownSkill(who, params[0]);
+        if (skillDigest(skill) !== digest) throw new GatewayError('PERSONAL_SKILL_CHANGED');
+        const profile = await profiles?.get(who.userId);
+        proposalStore().propose(
+          {
+            userId: who.userId,
+            name: profile?.display_name || who.name || '',
+            team: (profile?.team || '').toUpperCase(),
+            email: who.email,
+          },
+          skill,
+        );
+        audit({ actor: who.userId, action: 'skills.propose', outcome: 'sent' });
+        return { sent: true };
       },
     ],
     [
       'GET',
       /^\/api\/skills\/([a-z0-9][a-z0-9-]{0,80})$/,
       async ({ who, params }) => {
-        const skill = params[0].startsWith(PERSONAL_SKILL_PREFIX)
-          ? await options.personalSkills?.get(who.userId, params[0])
-          : await skills?.read(params[0]);
+        if (params[0].startsWith(PERSONAL_SKILL_PREFIX)) {
+          const own = await ownSkill(who, params[0]);
+          const text = skillFile(own);
+          const review = reviewSkill(text);
+          return {
+            ...own,
+            text,
+            digest: skillDigest(own),
+            review,
+            fixable: Boolean(options.skillWriter) && skillFixes(review).length > 0,
+            proposable: Boolean(options.skillProposals && skillPublisher) && review.status !== 'fail',
+            proposal: options.skillProposals?.state(who.userId, own),
+          };
+        }
+        const skill = await skills?.read(params[0]);
         if (!skill) throw new GatewayError('SKILL_NOT_FOUND');
         return skill;
       },
@@ -3649,6 +3771,25 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const result = await knowledgeService().editor.restore(version, who.email);
         audit({ actor: who.userId, action: 'knowledge.restore', outcome: `v${result.version}` });
         return result;
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/skill-proposals$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return { items: options.skillProposals?.pending() ?? [] };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/skill-proposals\/([0-9a-f-]{36})\/decline$/,
+      async ({ req, who, params }) => {
+        adminOnly(who);
+        const { note } = parseBody(DeclineProposal, await readJson(req));
+        proposalStore().decide(params[0], who.email, { note });
+        audit({ actor: who.userId, action: 'skills.proposal', outcome: 'declined' });
+        return { declined: true };
       },
     ],
     // Administrators publish and update organization Skills from the web without redeploying (skill-publisher.ts).
