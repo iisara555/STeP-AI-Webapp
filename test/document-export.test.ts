@@ -255,3 +255,30 @@ test('a blank the register fills is not listed on that letter as still to confir
   assert.equal(openLetter(text, draft, { rsvpUrl: '', venueUrl: '' }), text);
   assert.equal(openLetter(text, draft, undefined), text);
 });
+
+test('a register row never inherits a name or number from the source letter in Word or PDF', async () => {
+  const original = 'ที่ OLD_NUMBER\n\nเรื่อง งานทดสอบ\n\nเรียน OLD_NAME\n\nขอเชิญ';
+  const rows = [guest('', 'A/1'), guest('คนสอง', ''), guest('', '')];
+  const register = { ...invitation, recipients: rows };
+  const letters = invitationLetters(register, 'งาน');
+  assert.equal(letters.length, 2);
+  const zip = new JSZip();
+  for (const [i, l] of letters.entries()) {
+    const opts = {
+      documentTool: 'letter',
+      presentation: { invitation: l.invitation, pageNumber: 'none' as const },
+    };
+    zip.file(i + '.docx', (await exportDocx(original, opts)).bytes);
+    const html = exportPdfHtml(original, opts);
+    assert.doesNotMatch(html, /OLD_NAME|OLD_NUMBER/);
+    assert.match(html, /รอยืนยัน/);
+  }
+  const packed = await JSZip.loadAsync(await zip.generateAsync({ type: 'uint8array' }));
+  for (const file of Object.values(packed.files)) {
+    const { document } = await parts(await file.async('uint8array'));
+    assert.doesNotMatch(document, /OLD_NAME|OLD_NUMBER/);
+    assert.match(document, /รอยืนยัน/);
+  }
+  assert.match(openLetter(original, markdownDocument(original), register), /รอยืนยัน/);
+  assert.equal(invitationLetters({ ...invitation, recipients: [guest('', '')] }, 'งาน').length, 0);
+});

@@ -71,6 +71,13 @@ export type RegressionCase = {
   expect: Expect;
   examples: { bad: Partial<RunRecord>; good: Partial<RunRecord> };
 };
+export function selectedCases(cases: RegressionCase[], selection: string | undefined, withOpen: boolean) {
+  if (selection === undefined) return cases.filter((c) => withOpen || !c.open);
+  const ids = selection.split(',').map((s) => s.trim());
+  if (ids.some((id) => !id || !cases.some((c) => c.id === id)) || new Set(ids).size !== ids.length)
+    throw new Error('INVALID_CASE_SELECTION');
+  return cases.filter((c) => ids.includes(c.id));
+}
 export type Verdict = { pass: boolean; reasons: string[] };
 
 const RAW_TOOL_REQUEST = /^\s*\{\s*"(?:tool|name)"\s*:/m;
@@ -86,11 +93,14 @@ const listItems = (text: string) =>
 const searched = (r: Partial<RunRecord>) =>
   (r.searches?.length || 0) > 0 || (r.tools || []).some((t) => t.tool === 'web_search');
 
+// Synthetic grade examples may omit a status. The report requires a completed run record.
+const unfinished = (r: Partial<RunRecord>) =>
+  r.status !== undefined && r.status !== 'review' && r.status !== 'completed';
 /** Checks every case gets, from failures seen across many answers. */
 export function globalChecks(r: Partial<RunRecord>): string[] {
   const reasons: string[] = [];
   const answer = r.answer || '';
-  if (r.status === 'error' || r.code) return [`งานล้ม ${r.code || r.status}`];
+  if (unfinished(r) || r.code) return [`งานล้ม ${r.code || r.status}`];
   if (!answer.trim()) return ['ไม่มีคำตอบ'];
   // 2026-12-11 and 2026-12-20: raw {"tool":...} requests shown as the answer (Harness #508, #538).
   if (RAW_TOOL_REQUEST.test(answer)) reasons.push('คำตอบมีคำขอเครื่องมือดิบ {"tool":…}');
@@ -108,7 +118,7 @@ export function globalChecks(r: Partial<RunRecord>): string[] {
 export function grade(c: Pick<RegressionCase, 'expect'>, r: Partial<RunRecord>): Verdict {
   const e = c.expect;
   const reasons = globalChecks(r);
-  const failedRun = r.status === 'error' || Boolean(r.code) || !(r.answer || '').trim();
+  const failedRun = unfinished(r) || Boolean(r.code) || !(r.answer || '').trim();
   const answer = r.answer || '';
   const tools = r.tools || [];
   if (!failedRun) {

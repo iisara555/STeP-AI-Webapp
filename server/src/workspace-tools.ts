@@ -1466,22 +1466,25 @@ export function workspaceToolsHost(
           const name = /\(แก้ไข\)(?: \(\d+\))?$/.test(stem)
             ? stem.replace(/ \(\d+\)$/, '')
             : stem + ' (แก้ไข)';
-          const saved = await saveArtifact(options.filesDir, safeFileName(name + '.xlsx'), bytes);
           const before: { cell: string; value: unknown }[] = JSON.parse(value.before);
           const after: { cell: string; value: unknown }[] = JSON.parse(value.after);
           const numberToText = before
             .filter((cell, i) => typeof cell.value === 'number' && typeof after[i].value === 'string')
             .map((cell) => cell.cell);
+          // Any privacy refusal must happen before the file becomes visible.
+          const changes = before.map((cell, i) => ({
+            cell: cell.cell,
+            before: sanitizeValue(cell.value),
+            after: after[i].value,
+          }));
+          await check();
+          const saved = await saveArtifact(options.filesDir, safeFileName(name + '.xlsx'), bytes);
           return {
             path: saved,
             source: shown,
             saved: true,
             bytes: bytes.length,
-            changes: before.map((cell, i) => ({
-              cell: cell.cell,
-              before: sanitizeValue(cell.value),
-              after: after[i].value,
-            })),
+            changes,
             ...(numberToText.length ? { numberToText } : {}),
             recalculation: value.recalculation,
             humanConfirmed: false,

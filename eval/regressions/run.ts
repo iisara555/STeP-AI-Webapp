@@ -31,21 +31,20 @@ import {
 } from '../../server/src/web-search/evidence.ts';
 import { aboutTheAi, aiStatusBlock } from '../../server/src/workspace/ai-status.ts';
 import { CompatibleAdapter } from '../../harness/desktop/electron/providers.ts';
-import type { RegressionCase, RunRecord } from './grade.ts';
+import { selectedCases, type RegressionCase, type RunRecord } from './grade.ts';
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : undefined;
 };
 const here = import.meta.dirname;
-const only = (arg('cases') || '').split(',').filter(Boolean);
+const only = process.argv.includes('--cases') ? (arg('cases') ?? '') : undefined;
 const withOpen = process.argv.includes('--open');
 const gapMs = Number(arg('gap-ms') || 3000);
 const out = resolve(arg('out') || join(here, 'results', new Date().toISOString().replace(/[:.]/g, '-')));
 const suite = JSON.parse(await readFile(join(here, 'cases.json'), 'utf8'));
-const cases: RegressionCase[] = suite.cases.filter((c: RegressionCase) =>
-  only.length ? only.includes(c.id) : withOpen || !c.open,
-);
+const cases = selectedCases(suite.cases, only, withOpen);
+if (!cases.length) throw new Error('NO_CASES');
 const live = process.env.STEP_EVAL_APPROVE_LIVE === '1';
 if (live && !(process.env.STEP_EVAL_BASE_URL && process.env.STEP_EVAL_MODEL_ID))
   throw new Error('STEP_EVAL_BASE_URL_REQUIRED');
@@ -163,13 +162,17 @@ async function runCase(item: RegressionCase): Promise<RunRecord> {
     });
     for (const turn of item.turns || []) await engine.work.run(id, turn, '', true, undefined, 'chat');
     queries.length = 0;
+    const previousMessages = engine.store.session(id).messages.length;
     const started = Date.now();
     await engine.work.run(id, item.message, '', true, item.skill, 'chat');
     // The STeP answer check may finish after the answer; its flags belong to the result.
     await engine.work.settledChecks?.();
     const done = engine.store.session(id);
     const run = done.runs?.at(-1);
-    const assistant = done.messages.filter((m: any) => m.role === 'assistant').at(-1);
+    const assistant = done.messages
+      .slice(previousMessages)
+      .filter((m: any) => m.role === 'assistant')
+      .at(-1);
     return {
       case: item.id,
       status: done.status,
@@ -191,6 +194,9 @@ async function runCase(item: RegressionCase): Promise<RunRecord> {
 }
 
 await mkdir(out, { recursive: true });
+// An interrupted rerun must never be graded against leftover results from a previous run.
+const previous = await import('node:fs/promises').then((fs) => fs.readdir(out));
+if (previous.some((file) => file.endsWith('.json'))) throw new Error('RESULT_DIRECTORY_NOT_EMPTY');
 for (const [i, item] of cases.entries()) {
   if (live && i) await sleep(gapMs);
   process.stdout.write(`${item.id}${item.open ? ' (open)' : ''} … `);
@@ -209,7 +215,14 @@ for (const [i, item] of cases.entries()) {
 await writeFile(
   join(out, 'meta.json'),
   JSON.stringify(
-    { live, model, nativeLoop, cases: cases.length, finished: new Date().toISOString() },
+    {
+      live,
+      model,
+      nativeLoop,
+      cases: cases.length,
+      caseIds: cases.map((c) => c.id),
+      finished: new Date().toISOString(),
+    },
     null,
     2,
   ),

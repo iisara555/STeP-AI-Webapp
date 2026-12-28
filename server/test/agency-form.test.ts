@@ -177,3 +177,20 @@ test('the copy of a form goes away with its conversation', async () => {
     assert.equal(await copies(), 0);
   });
 });
+
+test('a mismatched replacement never silently exports the previous form', async () => {
+  await withForm(async ({ manager, ws, files, sessionId, draft }) => {
+    await writeFile(join(files, 'A.docx'), await memoForm());
+    await writeFile(join(files, 'B.docx'), await memoForm('ใบสมัครสมาชิก'));
+    await draft({ documentForm: 'A.docx' });
+    await draft({ documentForm: 'B.docx', text: 'แก้ไขและเปลี่ยนแบบฟอร์ม' });
+    const view = () => manager.draft('alice', ws, sessionId);
+    assert.deepEqual((await view()).form, { name: 'B.docx', problem: 'DOCUMENT_TEMPLATE_MISMATCH' });
+    await assert.rejects(
+      manager.exportForm('alice', ws, { sessionId, text: DRAFT, thaiBreaks: false }),
+      /DOCUMENT_TEMPLATE_NOT_FOUND/,
+    );
+    await draft({ documentForm: 'A.docx', text: 'กลับไปใช้แบบเดิม' });
+    assert.equal((await view()).form?.name, 'A.docx');
+  });
+});

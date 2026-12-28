@@ -10,6 +10,7 @@ import {
   InvitationRegister,
   invalidInvitationLinks,
 } from '../../harness/desktop/src/invitation-links.tsx';
+import { registerRows } from './invitation-export.ts';
 import { Modal } from './components.tsx';
 import './invitation.css';
 
@@ -90,7 +91,7 @@ export function InvitationRecipients({
 const summaryText = (invitation: InvitationPresentation) => {
   if (!invitation.recipients?.length) return 'หนังสือ 1 ฉบับ';
   const { letters, respondedLetters, declinedLetters, confirmedSeats } = invitationSummary(
-    invitation.recipients,
+    registerRows(invitation).recipients,
   );
   const answered = respondedLetters + declinedLetters;
   return (

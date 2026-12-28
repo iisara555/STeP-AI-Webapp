@@ -63,7 +63,7 @@ export class NoteTaskExports {
         text: [t.owner && 'ผู้รับผิดชอบ · ' + t.owner, t.due && 'กำหนดส่ง · ' + t.due]
           .filter(Boolean)
           .join('\n'),
-        state: this.journal.externalActionState(this.key(owner, id, t.key!)),
+        state: taskState(this.journal.externalActionState(this.key(owner, id, t.key!))),
       }));
     const data = { token: randomUUID(), email, lists, items };
     for (const [key, p] of this.pending) if (p.expires <= Date.now()) this.pending.delete(key);
@@ -108,7 +108,7 @@ export class NoteTaskExports {
         );
         results[item.key] = 'confirmed';
       } catch (e) {
-        results[item.key] = this.journal.externalActionState(key) ?? 'failed';
+        results[item.key] = taskState(this.journal.externalActionState(key)) ?? 'failed';
         if (e instanceof GatewayError && Object.keys(results).length === 1) throw e;
       } finally {
         this.audit({ actor: owner, action: 'google.write', outcome: results[item.key] ?? 'failed' });
@@ -117,4 +117,11 @@ export class NoteTaskExports {
     }
     return results;
   }
+}
+
+// Tasks have a single write. Only multi-step Forms can report partial completion.
+function taskState(
+  state: import('./external-action-journal.ts').ExternalActionState | undefined,
+): TaskExportState | undefined {
+  return state === 'partial' ? 'uncertain' : state;
 }

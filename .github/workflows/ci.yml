@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap ffmpeg fonts-thai-tlwg
       # Ubuntu hosted runners can restrict unprivileged user namespaces via AppArmor. This
       # ephemeral test VM must allow them so the actual sandbox isolation tests can run.
       - run: |

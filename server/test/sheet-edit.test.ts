@@ -263,3 +263,19 @@ test('a chat asks for the edit through the real engine and privacy check, and ge
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('a blocked before value leaves no edited copy behind', async () => {
+  await budget('blocked.xlsx', (book) => {
+    book.getWorksheet('งบ')!.getCell('A5').value = 'synthetic-blocked';
+  });
+  const existing = await readdir(files);
+  const edit = toolbox((text) => ({
+    action: text === 'synthetic-blocked' ? 'block-external' : 'pass',
+    redactedText: text,
+  }));
+  await assert.rejects(
+    edit('blocked.xlsx', { edits: [{ cell: 'A5', value: 'new' }] }),
+    /PRIVACY_REVIEW_REQUIRED/,
+  );
+  assert.deepEqual(await readdir(files), existing);
+});

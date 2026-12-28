@@ -3,13 +3,13 @@
  * failure still happens on main) are listed apart and do not count. With --against <older results dir>, each case
  * also says whether it got better or worse than that run.
  *
- *   npx tsx eval/regressions/report.ts <results dir> [--against <older results dir>] [--json <file>]
+ *   npx tsx eval/regressions/report.ts <results dir> [--cases id,id | --open] [--against <older results dir>] [--json <file>]
  *
  * Exits 1 when a case that is not open fails, so a release step can stop on it.
  */
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { grade, type RegressionCase, type RunRecord, type Verdict } from './grade.ts';
+import { selectedCases, grade, type RegressionCase, type RunRecord, type Verdict } from './grade.ts';
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -18,12 +18,28 @@ const arg = (name: string) => {
 const here = import.meta.dirname;
 const cases: RegressionCase[] = JSON.parse(await readFile(join(here, 'cases.json'), 'utf8')).cases;
 
-async function graded(dir: string) {
+const selection = process.argv.includes('--cases') ? (arg('cases') ?? '') : undefined;
+const requested = selectedCases(cases, selection, process.argv.includes('--open'));
+if (!requested.length) throw new Error('NO_CASES');
+async function graded(dir: string, baseline = false) {
   const files = new Set((await readdir(dir)).filter((f) => f.endsWith('.json') && f !== 'meta.json'));
-  const result = new Map<string, Verdict & { seconds?: number }>();
-  for (const item of cases) {
-    if (!files.has(`${item.id}.json`)) continue;
-    const record: RunRecord = JSON.parse(await readFile(join(dir, `${item.id}.json`), 'utf8'));
+  const result = new Map<string, Verdict & { seconds?: number; invalid?: boolean }>();
+  for (const item of requested) {
+    const path = item.id + '.json';
+    if (!files.has(path)) {
+      if (!baseline) result.set(item.id, { invalid: true, pass: false, reasons: ['ไม่มีผลทดสอบ'] });
+      continue;
+    }
+    const record: RunRecord = JSON.parse(await readFile(join(dir, path), 'utf8'));
+    if (record?.case !== item.id || typeof record.status !== 'string' || typeof record.answer !== 'string') {
+      if (!baseline)
+        result.set(item.id, {
+          invalid: true,
+          pass: false,
+          reasons: ['ข้อมูลผลทดสอบไม่ตรงกับกรณีหรือไม่ครบ'],
+        });
+      continue;
+    }
     result.set(item.id, { ...grade(item, record), seconds: record.seconds });
   }
   return result;
@@ -32,7 +48,7 @@ async function graded(dir: string) {
 const dir = process.argv[2];
 if (!dir || dir.startsWith('--')) throw new Error('RESULTS_DIR_REQUIRED');
 const now = await graded(dir);
-const before = arg('against') ? await graded(arg('against')!) : undefined;
+const before = arg('against') ? await graded(arg('against')!, true) : undefined;
 const change = (id: string, pass: boolean) => {
   const old = before?.get(id);
   if (!old) return '';
@@ -42,9 +58,10 @@ const rows: string[] = [];
 let passed = 0;
 let counted = 0;
 const failed: string[] = [];
-for (const item of cases) {
+for (const item of requested) {
   const v = now.get(item.id);
   if (!v) continue;
+  if (item.open && v.invalid) failed.push(item.id);
   if (!item.open) {
     counted++;
     if (v.pass) passed++;
@@ -61,4 +78,5 @@ if (arg('json'))
     arg('json')!,
     JSON.stringify({ passed, counted, failed, cases: Object.fromEntries(now) }, null, 2),
   );
-if (failed.length) process.exitCode = 1;
+if (!counted) console.log('เฉพาะกรณีที่ยังไม่แก้ ไม่ใช่ผลผ่านของชุดเต็ม');
+if (failed.length || (!counted && selection === undefined)) process.exitCode = 1;

@@ -25,6 +25,7 @@ import {
 import type { InvitationPresentation } from '../../packages/harness-core/vendor/desktop/invitation.ts';
 import {
   invitationLetters,
+  registerRows,
   invitationQrs,
   joinLetters,
   letterBlanks,
@@ -195,6 +196,8 @@ export function DraftExport({
     [making, setMaking] = useState('');
   const canUseForm = Boolean(form?.font && exportForm);
   const { invitation } = presentation;
+  const register = invitation?.recipients?.length && format !== 'md' ? registerRows(invitation) : undefined;
+  const emptyRegister = register?.recipients.length === 0;
   const intoForm = canUseForm && !standard && format === 'docx';
   const layout = resolveDocumentLayout(documentTool);
   // Blanks still in the draft travel with the file, as on Desktop: a "ร่าง" header and a last page that lists them.
@@ -215,7 +218,7 @@ export function DraftExport({
     setInfo(null);
   };
   const run = async () => {
-    if (busy || writing || !draft.trim() || (unresolvedImages && format !== 'md')) return;
+    if (busy || writing || emptyRegister || !draft.trim() || (unresolvedImages && format !== 'md')) return;
     setBusy(true);
     try {
       if (format === 'md') {
@@ -491,6 +494,12 @@ export function DraftExport({
           onError={onError}
         />
       )}
+      {register && register.skipped.length > 0 && (
+        <p role="alert" className="export-draft-note small">
+          ข้ามแถวที่ {register.skipped.join(', ')} เพราะไม่มีชื่อ ตำแหน่ง หรือเลขหนังสือ
+          {emptyRegister ? ' กรุณากรอกผู้รับก่อนส่งออก' : ' จะส่งออก ' + register.recipients.length + ' ฉบับ'}
+        </p>
+      )}
       {canUseForm && format === 'docx' && (
         <label className="export-form">
           จัดหน้า Word ตาม
@@ -565,7 +574,9 @@ export function DraftExport({
           data-word-step="export"
           className="primary"
           title={writing ? 'รอ AI เขียนเสร็จ' : undefined}
-          disabled={busy || writing || !draft.trim() || (unresolvedImages && format !== 'md')}
+          disabled={
+            busy || writing || emptyRegister || !draft.trim() || (unresolvedImages && format !== 'md')
+          }
           onClick={() => void run()}
         >
           <Download size={15} />

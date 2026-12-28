@@ -138,3 +138,30 @@ test('A4: the state is known before asking, and a repeat the employee confirmed 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a partially created form remembers the failed step across restarts and never creates a duplicate', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'step-partial-form-'));
+  const path = join(root, 'runs.sqlite');
+  let store = new RunStore(path);
+  try {
+    for (const step of ['questions', 'publish', 'access'] as const) {
+      const k = { ...key, digest: step };
+      let calls = 0;
+      const create = async () => {
+        calls++;
+        return { incomplete: step, editUrl: 'https://example.invalid/form/edit' };
+      };
+      const result = await executeJournaledAction(store, k, create, undefined, false, (r) => r.incomplete);
+      assert.equal(result.editUrl, 'https://example.invalid/form/edit');
+      store.close();
+      store = new RunStore(path);
+      assert.equal(store.externalActionState(k), 'partial');
+      assert.equal(store.partialStep(k), step);
+      await assert.rejects(executeJournaledAction(store, k, create, undefined, true), reviewRequired);
+      assert.equal(calls, 1);
+    }
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

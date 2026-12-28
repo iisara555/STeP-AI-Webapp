@@ -52,6 +52,7 @@ test('an employee has the AI draft a Skill, proposes it, and an administrator pu
   const mine = page.getByRole('dialog', { name: title });
   await mine.getByRole('button', { name: 'เสนอให้องค์กรใช้' }).click();
   await expect(mine.getByRole('alertdialog')).toContainText('ชื่อ ทีม และอีเมลของคุณ');
+  await expect(mine.getByRole('alertdialog')).toContainText('เฉพาะจำนวนรายการ');
   await shot(page, 'propose', info.project.name);
   await mine.getByRole('button', { name: 'ส่งให้ผู้ดูแล' }).click();
   await expect(mine.getByText('รอผู้ดูแลพิจารณา')).toBeVisible();
