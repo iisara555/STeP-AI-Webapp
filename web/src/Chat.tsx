@@ -918,8 +918,8 @@ export function Chat({
   }, [session?.id, tenant, host]);
   useEffect(() => {
     const received = prepared && prepared.sessionId === session?.id ? prepared : null;
-    if (received && !received.submit) cache.handoffs.set(received.sessionId, received);
-    // A prepared document not sent yet comes back whole when the person returns to its task.
+    // An invitation's recipients exist only here until the request is sent, so its task gets them back when reopened.
+    if (received?.documentInvitation && !received.submit) cache.handoffs.set(received.sessionId, received);
     const handoff = received ?? cache.handoffs.get(session?.id ?? '') ?? null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
     if (!handoff?.submit) setPending(null);

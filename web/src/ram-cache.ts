@@ -84,7 +84,7 @@ export type ChatViewCache<TSessionRead = unknown, THandoff = unknown> = {
   sessions: RamCache<TSessionRead>;
   unsent: Map<string, string>;
   scrollTop: Map<string, number>;
-  /** What a document form prepared and the person has not sent yet, by task: its kind, recipients and files. */
+  /** A prepared invitation the person has not sent yet, by task: its recipients, links and files. */
   handoffs: Map<string, THandoff>;
   clear: () => void;
 };
