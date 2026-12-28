@@ -8,6 +8,7 @@ import { Avatar, Segmented, number, Swap, Skeleton } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
 import { InviteEmail, isInviteEmail } from './InviteEmail.tsx';
+import { AiBudgetModal } from './AiBudget.tsx';
 import { ORG_KIND_WORDS, parseOrgDates, type OrgDateRow } from './org-calendar-lines.ts';
 
 /** Sizes the way the Gateway counts its limits (1 GB = 1024 MB), so a limit reads as a round number. */
@@ -1251,6 +1252,8 @@ type AdminUsageReport = {
     capUsd: number;
     spentThb?: number;
     requests: number;
+    /** Whether the budget can be set here (AI gateways from before that send none), and the operator's ceiling. */
+    budget?: { editable: boolean; userCapUsd: number; ceilingUsd?: number; thbPerUsd?: number };
     /** Prompt cache this month (AI gateways from before it was counted send none). */
     cache?: {
       inputTokens: number;
@@ -1509,6 +1512,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
   const [wsInput, setWsInput] = useState('');
   const [notice, setNotice] = useState('');
   const [newTeam, setNewTeam] = useState('');
+  const [budgetOpen, setBudgetOpen] = useState(false);
 
   const load = (targetMonth = month) => {
     setBusy(true);
@@ -1649,6 +1653,22 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
 
   return (
     <div className="admin-subpanel">
+      {budgetOpen && data?.org?.budget && (
+        <AiBudgetModal
+          host={host}
+          capUsd={data.org.capUsd}
+          spentUsd={data.org.spentUsd}
+          userCapUsd={data.org.budget.userCapUsd}
+          ceilingUsd={data.org.budget.ceilingUsd}
+          thbPerUsd={data.org.budget.thbPerUsd}
+          onClose={() => setBudgetOpen(false)}
+          onSaved={() => {
+            setBudgetOpen(false);
+            setNotice('บันทึกงบ AI แล้ว');
+            void load(month);
+          }}
+        />
+      )}
       <section className="settings-card">
         <div className="section-heading">
           <h3>การใช้จ่ายและปริมาณ AI รายเดือน</h3>
@@ -1699,6 +1719,12 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
                       </>
                     )}
                   </small>
+                  {/* The cap belongs to the running month; an older report only shows what was spent. */}
+                  {data.org.budget?.editable && data.month === bangkokMonthNow() && (
+                    <button type="button" className="metric-action" onClick={() => setBudgetOpen(true)}>
+                      ปรับงบ
+                    </button>
+                  )}
                 </div>
                 {data.org.cache && data.org.cache.inputTokens > 0 && (
                   <div className="metric">

@@ -796,6 +796,7 @@ const ai = createAiProxy({
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
   teamsFile: join(dataRoot, 'ai-teams.json'),
+  budgetFile: join(dataRoot, 'ai-budget.json'),
   ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
   fetch: async (url) => {

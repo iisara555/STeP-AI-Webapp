@@ -43,6 +43,7 @@ import {
   type ChosenTeams,
   type TeamsFile,
 } from './teams.ts';
+import { BudgetUpdate, readBudget, withBudget, writeBudget, type BudgetFile } from './budget.ts';
 import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -150,6 +151,8 @@ export type AiProxyOptions = {
   routingFile?: string;
   /** Teams an administrator set on the web admin page; replaces the settings file's departments when present. */
   teamsFile?: string;
+  /** Where the monthly budget set on the web admin page is kept; without it the page cannot change the budget. */
+  budgetFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -238,6 +241,7 @@ export function createAiProxy(options: AiProxyOptions) {
   }
 
   const teamsStore: TeamsFile | undefined = options.teamsFile ? readTeams(options.teamsFile) : undefined;
+  const budgetStore: BudgetFile | undefined = options.budgetFile ? readBudget(options.budgetFile) : undefined;
   async function settings() {
     let config: AiGatewayConfig;
     try {
@@ -250,7 +254,13 @@ export function createAiProxy(options: AiProxyOptions) {
       console.error('ai-teams.json ไม่ถูกต้อง ใช้หน่วยงานจากไฟล์ตั้งค่าแทน', (error as Error).name);
       return undefined;
     });
-    return saved ? withTeams(config, saved) : config;
+    if (saved) config = withTeams(config, saved);
+    // The same for a damaged budget file: the settings file's budget counts.
+    const budget = await budgetStore?.read().catch((error) => {
+      console.error('ai-budget.json ไม่ถูกต้อง ใช้งบจากไฟล์ตั้งค่าแทน', (error as Error).name);
+      return undefined;
+    });
+    return budget ? withBudget(config, budget) : config;
   }
 
   type StoredRouting = {
@@ -1332,6 +1342,12 @@ export function createAiProxy(options: AiProxyOptions) {
       org: {
         spentUsd: usd(spent.staffUsd),
         capUsd: config.budget.orgMonthlyUsd,
+        budget: {
+          editable: Boolean(options.budgetFile),
+          userCapUsd: config.budget.userMonthlyUsd,
+          ...(config.budget.orgMonthlyMaxUsd ? { ceilingUsd: config.budget.orgMonthlyMaxUsd } : {}),
+          ...(config.budget.thbPerUsd ? { thbPerUsd: config.budget.thbPerUsd } : {}),
+        },
         spentThb: thb(spent.staffUsd),
         requests: totals.org.requests,
         // Prompt cache this month: input tokens read from / written to the cache and the estimated saving.
@@ -1583,6 +1599,17 @@ export function createAiProxy(options: AiProxyOptions) {
           teams: next.teams.teams.map((t) => ({ id: t.id, name: t.name, members: t.members })),
           updatedAt: next.teams.updatedAt,
         });
+      }
+      if (req.method === 'PUT' && path === '/v1/admin/budget') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (!options.budgetFile) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งงบ');
+        const parsed = BudgetUpdate.safeParse(await readJson(req));
+        const ceilingUsd = (await settings()).budget.orgMonthlyMaxUsd ?? Infinity;
+        if (!parsed.success || parsed.data.orgMonthlyUsd > ceilingUsd)
+          throw new ProxyError(400, 'invalid_request', 'งบที่ตั้งไม่ถูกต้องหรือเกินเพดานของเซิร์ฟเวอร์');
+        const updatedAt = new Date(now()).toISOString();
+        await writeBudget(options.budgetFile, { ...parsed.data, updatedAt, updatedBy: who.email });
+        return send(res, 200, { ...parsed.data, updatedAt });
       }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');

@@ -3,6 +3,7 @@
 // Shows the organization, what the AI was used for, each department and each person (email, requests, spend). No
 // prompt or answer exists to show.
 import { resolve } from 'node:path';
+import { readBudget, withBudget } from './budget.ts';
 import { budgetSpend, configFile, isTestUser, UNASSIGNED, userCapUsd } from './config.ts';
 import { monthOf, UsageLedger } from './ledger.ts';
 import { readTeams, withTeams } from './teams.ts';
@@ -24,7 +25,12 @@ const fileConfig = await configFile(resolve(settings))();
 const teams = await readTeams(resolve(dataRoot, 'ai-teams.json'))
   .read()
   .catch(() => undefined);
-const config = teams ? withTeams(fileConfig, teams) : fileConfig;
+const teamConfig = teams ? withTeams(fileConfig, teams) : fileConfig;
+// The monthly budget set there counts first too.
+const budget = await readBudget(resolve(dataRoot, 'ai-budget.json'))
+  .read()
+  .catch(() => undefined);
+const config = budget ? withBudget(teamConfig, budget) : teamConfig;
 const totals = await new UsageLedger(resolve(dataRoot)).totals(month);
 const rate = config.budget.thbPerUsd;
 const money = (usd: number) =>

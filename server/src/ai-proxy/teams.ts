@@ -2,10 +2,10 @@
 // When the file exists its teams replace the settings file's `departments`, so usage can be split by team without
 // editing ai-gateway.json on the server. A team keeps the monthly caps the settings file gave a department with the
 // same id; the page itself never sets or changes a cap.
-import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { Department, type AiGatewayConfig } from './config.ts';
+import { readSettingsFile, writeSettingsFile, type SettingsFile } from './settings-file.ts';
 
 const Saved = z
   .object({
@@ -118,35 +118,8 @@ export function nextTeams(
   return { teams: Saved.parse({ teams, updatedAt: at, updatedBy: by }) };
 }
 
-export type TeamsFile = { read(): Promise<SavedTeams | undefined>; path: string };
+export type TeamsFile = SettingsFile<SavedTeams>;
 
 /** Read again whenever the file changes; no file = no web-set teams. An invalid file throws. */
-export function readTeams(path: string): TeamsFile {
-  let cached: { mtimeMs: number; size: number; teams: SavedTeams } | undefined;
-  return {
-    path,
-    async read() {
-      let info;
-      try {
-        info = await stat(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      }
-      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.teams;
-      const teams = Saved.parse(JSON.parse(await readFile(path, 'utf8')));
-      cached = { mtimeMs: info.mtimeMs, size: info.size, teams };
-      return teams;
-    },
-  };
-}
-
-export async function writeTeams(path: string, teams: SavedTeams) {
-  const temp = path + '.' + randomUUID();
-  try {
-    await writeFile(temp, JSON.stringify(teams, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    await rename(temp, path);
-  } finally {
-    await rm(temp, { force: true });
-  }
-}
+export const readTeams = (path: string): TeamsFile => readSettingsFile(path, Saved);
+export const writeTeams = (path: string, teams: SavedTeams) => writeSettingsFile(path, teams);
