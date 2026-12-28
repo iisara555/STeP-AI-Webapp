@@ -18,7 +18,14 @@ import type { PresenceMember, Workspace } from '../../packages/harness-core/src/
 import { THEMES, type Theme } from './ThemeSelect.tsx';
 export const mod =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
-export type MenuItem = { id: string; label: string; hint?: string; run: () => void; danger?: boolean };
+export type MenuItem = {
+  id: string;
+  label: string;
+  hint?: string;
+  badge?: number;
+  run: () => void;
+  danger?: boolean;
+};
 export type MenuGroup = { label: string; items: MenuItem[]; theme?: boolean };
 
 /**
@@ -42,6 +49,7 @@ export function TitleBar({
   onFeedback,
   onWhatsNew,
   whatsNewUnseen = false,
+  adminBadgeCount = 0,
   presence,
   canBack = false,
   canForward = false,
@@ -66,6 +74,8 @@ export function TitleBar({
   /** "มีอะไรใหม่": what changed on the web; a dot marks a note the person has not opened yet. */
   onWhatsNew?: () => void;
   whatsNewUnseen?: boolean;
+  /** Pending admin review items (e.g. employee Skill proposals): shows a dot on mobile's ⋯ menu. */
+  adminBadgeCount?: number;
   presence?: { people?: PresenceMember[] };
   canBack?: boolean;
   canForward?: boolean;
@@ -201,8 +211,10 @@ export function TitleBar({
             {compact ? (
               <>
                 <Ellipsis size={21} />
-                {/* On a phone "มีอะไรใหม่" sits in this menu, so its dot shows here too. */}
-                {onWhatsNew && whatsNewUnseen && <span className="unseen-dot" aria-hidden="true" />}
+                {/* On a phone "มีอะไรใหม่" and Settings sit in this menu, so their dot shows here too. */}
+                {((onWhatsNew && whatsNewUnseen) || adminBadgeCount > 0) && (
+                  <span className="unseen-dot" aria-hidden="true" />
+                )}
               </>
             ) : (
               <>
@@ -253,7 +265,17 @@ export function TitleBar({
                             item.run();
                           }}
                         >
-                          <span>{item.label}</span>
+                          <span className="titlebar-item-label">
+                            {item.label}
+                            {item.badge && item.badge > 0 ? (
+                              <span
+                                className="pending-count-badge"
+                                aria-label={`รอตรวจ ${item.badge} รายการ`}
+                              >
+                                {item.badge > 99 ? '99+' : item.badge}
+                              </span>
+                            ) : null}
+                          </span>
                           {item.hint && <kbd>{item.hint}</kbd>}
                         </button>
                       ))}

@@ -64,7 +64,17 @@ type KnowledgeOverview = {
   canManage: boolean;
 };
 
-export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail: ViewProps['fail'] }) {
+export function KnowledgeSection({
+  host,
+  fail,
+  pendingSkillProposals = 0,
+  onPendingSkillProposals,
+}: {
+  host: ViewProps['host'];
+  fail: ViewProps['fail'];
+  pendingSkillProposals?: number;
+  onPendingSkillProposals?: (count: number) => void;
+}) {
   const [overview, setOverview] = useState<KnowledgeOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'' | 'refresh' | 'reset'>('');
@@ -198,13 +208,28 @@ export function KnowledgeSection({ host, fail }: { host: ViewProps['host']; fail
             onChange={setSection}
             options={[
               { value: 'docs', label: 'เอกสารความรู้องค์กร' },
-              { value: 'skills', label: 'Skill องค์กร' },
+              {
+                value: 'skills',
+                label: (
+                  <>
+                    Skill องค์กร
+                    {pendingSkillProposals > 0 && (
+                      <span
+                        className="pending-count-badge"
+                        aria-label={`รอตรวจ ${pendingSkillProposals} รายการ`}
+                      >
+                        {pendingSkillProposals > 99 ? '99+' : pendingSkillProposals}
+                      </span>
+                    )}
+                  </>
+                ),
+              },
             ]}
           />
         </div>
       )}
       {overview?.canManage && section === 'skills' ? (
-        <AdminSkillsSection host={host} fail={fail} />
+        <AdminSkillsSection host={host} fail={fail} onPendingCountChange={onPendingSkillProposals} />
       ) : (
         <>
           <div className="settings-card">

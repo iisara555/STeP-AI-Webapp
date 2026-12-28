@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Blocks, Info, Search } from './icons.tsx';
 import type { Skill } from '../../packages/harness-core/src/contracts.ts';
-import { Empty, ErrorNotice, Modal, Swap, Skeleton } from './components.tsx';
+import { Empty, Modal, Skeleton } from './components.tsx';
 import type { ViewProps } from './App.tsx';
 import { cloudMode } from './gateway.ts';
+import { AddSkill, OwnSkill } from './StaffSkills.tsx';
 const cloud = cloudMode();
-// The import limit enforced by the Gateway's Workspace contract.
-const PERSONAL_SKILL_CHARS = 18_000;
 const scopeText = (value: unknown) => {
   const scope = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const lines: string[] = [];
@@ -40,42 +39,11 @@ export function SkillsHub({
   const [selected, setSelected] = useState<Skill | null>(null),
     [detail, setDetail] = useState<Skill | null>(null),
     [loading, setLoading] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [importError, setImportError] = useState<unknown>(null);
-  const [text, setText] = useState('');
-  const [fileName, setFileName] = useState('');
-  const [fileError, setFileError] = useState('');
+  const [own, setOwn] = useState<Skill | null>(null);
+  const [adding, setAdding] = useState(false);
+  /** A new number clears the form after a save; closing it keeps what was typed. */
+  const [form, setForm] = useState(0);
   const [saved, setSaved] = useState('');
-  const pickFile = async (file: File) => {
-    setFileError('');
-    try {
-      if (!/\.(?:md|markdown|txt)$/i.test(file.name) || file.size > PERSONAL_SKILL_CHARS * 4)
-        throw new Error('invalid');
-      const markdown = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-      if (!markdown.trim() || markdown.length > PERSONAL_SKILL_CHARS) throw new Error('invalid');
-      setText(markdown);
-      setFileName(file.name.slice(0, 120));
-    } catch {
-      setFileError('เลือกไฟล์ Markdown หรือ TXT แบบ UTF-8 ที่มีข้อความไม่เกิน 18,000 ตัวอักษร');
-    }
-  };
-  const importSkill = async () => {
-    setSaving(true);
-    setImportError(null);
-    try {
-      const skill = await host.call<Skill>('skill.import', { text, fileName });
-      setSaved(skill.skill_key);
-      setImporting(false);
-      setText('');
-      setFileName('');
-      await refresh().catch(fail);
-    } catch (error) {
-      setImportError(error);
-    } finally {
-      setSaving(false);
-    }
-  };
   const request = useRef(0);
   const skills = data.skills.filter(
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
@@ -111,14 +79,7 @@ export function SkillsHub({
           <p>ค้นหาตามงาน ทีม หรือคำที่ใช้เรียก แล้วตรวจขอบเขตก่อนเริ่ม</p>
         </div>
         {cloud && (
-          <button
-            className="primary"
-            type="button"
-            onClick={() => {
-              setImportError(null);
-              setImporting(true);
-            }}
-          >
+          <button className="primary" type="button" onClick={() => setAdding(true)}>
             เพิ่ม Skill ของฉัน
           </button>
         )}
@@ -178,7 +139,7 @@ export function SkillsHub({
               <h2>{s.title}</h2>
               <button
                 className="skill-info"
-                onClick={() => void inspect(s)}
+                onClick={() => (s.metadata.personal === true ? setOwn(s) : void inspect(s))}
                 aria-label={'รายละเอียด ' + s.title}
                 title="รายละเอียด"
               >
@@ -222,18 +183,11 @@ export function SkillsHub({
               เว็บยังไม่เปิดการกรอกหรือส่งแบบฟอร์มแทนผู้ใช้
             </p>
           )}
-          <p className="small muted">
-            {selected.metadata.personal === true
-              ? `เรียกในแชตด้วย /${selected.skill_key}`
-              : `ต้นทาง: ${selected.source_version}`}
-          </p>
+          <p className="small muted">ต้นทาง: {selected.source_version}</p>
           {loading ? (
             <Skeleton label="กำลังอ่านรายละเอียด Skill" lines={4} />
           ) : (
-            detail &&
-            (selected.metadata.personal === true ? (
-              <pre className="source-text">{detail.instructions}</pre>
-            ) : (
+            detail && (
               <>
                 <h3>คำที่ใช้เรียก</h3>
                 <p>{strings(detail.metadata.triggers).join(', ') || detail.skill_key}</p>
@@ -257,11 +211,11 @@ export function SkillsHub({
                   <pre className="source-text">{detail.instructions}</pre>
                 </details>
               </>
-            ))
+            )
           )}
           <footer>
             <button onClick={() => setSelected(null)}>ปิด</button>
-            {!selected.metadata.webUnsupported && selected.metadata.personal !== true && (
+            {!selected.metadata.webUnsupported && (
               <button
                 className="primary"
                 onClick={() => {
@@ -275,53 +229,27 @@ export function SkillsHub({
           </footer>
         </Modal>
       )}
-      {importing && (
-        <Modal
-          title="เพิ่ม Skill ของฉัน"
-          onClose={() => {
-            if (!saving) setImporting(false);
+      {cloud && (
+        <AddSkill
+          key={form}
+          host={host}
+          open={adding}
+          onClose={() => setAdding(false)}
+          onSaved={(skill) => {
+            setSaved(skill.skill_key);
+            setAdding(false);
+            setForm((n) => n + 1);
+            void refresh().catch(fail);
           }}
-        >
-          <p>เลือกไฟล์ SKILL.md หรือวางคำแนะนำ แล้วเรียกด้วย / ในแชตเมื่อจะใช้</p>
-          <label>
-            เลือกไฟล์ Skill
-            <input
-              type="file"
-              accept=".md,.markdown,.txt"
-              disabled={saving}
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (file) void pickFile(file);
-              }}
-            />
-          </label>
-          {fileError && <p role="alert">{fileError}</p>}
-          {importError != null && <ErrorNotice error={importError} onDismiss={() => setImportError(null)} />}
-          <label>
-            คำแนะนำ Skill
-            <textarea
-              rows={10}
-              value={text}
-              maxLength={PERSONAL_SKILL_CHARS}
-              disabled={saving}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </label>
-          <footer>
-            <button type="button" disabled={saving} onClick={() => setImporting(false)}>
-              ยกเลิก
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={saving || !text.trim()}
-              onClick={() => void importSkill()}
-            >
-              <Swap busy={saving} label="บันทึก Skill" busyLabel="กำลังบันทึก" />
-            </button>
-          </footer>
-        </Modal>
+        />
+      )}
+      {own && (
+        <OwnSkill
+          host={host}
+          skill={own}
+          onClose={() => setOwn(null)}
+          onChanged={() => void refresh().catch(fail)}
+        />
       )}
     </>
   );

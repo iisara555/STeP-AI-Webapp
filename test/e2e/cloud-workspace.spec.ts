@@ -797,6 +797,7 @@ test('a personal Skill can be imported and selected only from the composer slash
   await signInCloud(page);
   await page.goto(APP + '/skills');
   await page.getByRole('button', { name: 'เพิ่ม Skill ของฉัน' }).click();
+  await page.getByRole('tab', { name: 'ใช้ไฟล์ที่มี' }).click();
   await page.getByLabel('เลือกไฟล์ Skill').setInputFiles({
     name: 'SKILL.md',
     mimeType: 'text/markdown',
