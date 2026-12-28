@@ -177,6 +177,7 @@ export function Sidebar({
   onUpdate,
   assistantShortcut,
   docked = [],
+  settingsBadge = 0,
 }: {
   page: Page;
   sessions: Conversation[];
@@ -201,6 +202,7 @@ export function Sidebar({
   onNew: () => void;
   onUpdate: () => void;
   assistantShortcut?: ReactNode;
+  settingsBadge?: number;
 }) {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [actionRow, setActionRow] = useState('');
@@ -419,13 +421,18 @@ export function Sidebar({
           <button
             className={'settings-button ' + (page === 'settings' ? 'nav-active' : '')}
             aria-current={page === 'settings' ? 'page' : undefined}
-            aria-label="การตั้งค่า"
-            title="การตั้งค่า"
+            aria-label={settingsBadge > 0 ? `การตั้งค่า (รอตรวจ ${settingsBadge} รายการ)` : 'การตั้งค่า'}
+            title={settingsBadge > 0 ? `การตั้งค่า · รอตรวจ ${settingsBadge} รายการ` : 'การตั้งค่า'}
             onPointerEnter={() => prefetchPage('settings')}
             onFocus={() => prefetchPage('settings')}
             onClick={() => onPage('settings')}
           >
             <SlidersHorizontal size={18} />
+            {settingsBadge > 0 && (
+              <span className="pending-count-badge corner" aria-hidden="true">
+                {settingsBadge > 99 ? '99+' : settingsBadge}
+              </span>
+            )}
           </button>
         )}
       </div>
@@ -442,6 +449,7 @@ function RailButton({
   className = '',
   tour,
   current,
+  badge = 0,
   onPrefetch,
   onClick,
 }: {
@@ -453,6 +461,7 @@ function RailButton({
   /** Marks the button for the first-time tour. */
   tour?: string;
   current?: boolean;
+  badge?: number;
   onPrefetch?: () => void;
   onClick: () => void;
 }) {
@@ -463,13 +472,14 @@ function RailButton({
     if (!reduced) icon.current?.startAnimation();
   };
   const stop = () => icon.current?.stopAnimation();
+  const accessible = badge > 0 ? `${label} (รอตรวจ ${badge} รายการ)` : label;
   return (
     <button
       data-tour={tour}
       className={'rail-button ' + className + (current ? ' nav-active' : '')}
       aria-current={current ? 'page' : undefined}
-      aria-label={label}
-      title={label}
+      aria-label={accessible}
+      title={badge > 0 ? `${label} · รอตรวจ ${badge} รายการ` : label}
       onClick={onClick}
       onMouseEnter={start}
       onMouseLeave={stop}
@@ -477,6 +487,11 @@ function RailButton({
       onBlur={stop}
     >
       {reduced ? <Still size={size} /> : <Icon ref={icon} size={size} />}
+      {badge > 0 && (
+        <span className="pending-count-badge corner" aria-hidden="true">
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -490,6 +505,7 @@ export function SidebarRail({
   onPalette,
   onExpand,
   assistantShortcut,
+  settingsBadge = 0,
 }: {
   page: Page;
   profile: { initial: string; avatar: string; picture?: string; name: string };
@@ -498,6 +514,7 @@ export function SidebarRail({
   onPalette: () => void;
   onExpand: () => void;
   assistantShortcut?: ReactNode;
+  settingsBadge?: number;
 }) {
   return (
     // Animations follow the computer's "reduce motion" setting.
@@ -540,6 +557,7 @@ export function SidebarRail({
             size={18}
             label="การตั้งค่า"
             current={page === 'settings'}
+            badge={settingsBadge}
             onPrefetch={() => prefetchPage('settings')}
             onClick={() => onPage('settings')}
           />

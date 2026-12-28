@@ -1713,11 +1713,24 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               triggers: input.triggers ?? [],
               ...(input.note ? { note: input.note } : {}),
               ...(input.privacyConfirmed ? { privacyConfirmed: true } : {}),
+              ...(input.proposalId ? { proposalId: input.proposalId } : {}),
             };
             return input.isEdit
               ? request('PUT', `/api/admin/skills/${encodeURIComponent(String(input.key ?? ''))}`, body)
               : request('POST', '/api/admin/skills', body);
           }
+          case 'adminSkills.proposals':
+            return request('GET', '/api/admin/skill-proposals');
+          case 'adminSkills.pendingCount':
+            return request('GET', '/api/admin/skill-proposals/count');
+          case 'adminSkills.decline':
+            return request(
+              'POST',
+              `/api/admin/skill-proposals/${encodeURIComponent(String(input.id))}/decline`,
+              {
+                note: input.note,
+              },
+            );
           case 'adminSkills.withdraw':
             return request('DELETE', `/api/admin/skills/${encodeURIComponent(String(input.key ?? ''))}`);
           case 'adminSkills.restore':
@@ -2124,6 +2137,31 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request<Skill>('POST', '/api/skills/personal', {
               text: input.text,
               fileName: input.fileName,
+            });
+          case 'skill.draft':
+            return request(
+              'POST',
+              '/api/skills/personal/draft',
+              { task: input.task, steps: input.steps, example: input.example },
+              190_000,
+            );
+          case 'skill.fix':
+            return request(
+              'POST',
+              `/api/skills/personal/${encodeURIComponent(String(input.key))}/fix`,
+              {},
+              190_000,
+            );
+          case 'skill.save':
+            return request('PUT', `/api/skills/personal/${encodeURIComponent(String(input.key))}`, {
+              text: input.text,
+              digest: input.digest,
+            });
+          case 'skill.remove':
+            return request('DELETE', `/api/skills/personal/${encodeURIComponent(String(input.key))}`);
+          case 'skill.propose':
+            return request('POST', `/api/skills/personal/${encodeURIComponent(String(input.key))}/proposal`, {
+              digest: input.digest,
             });
           case 'run.read': {
             const id = String(input.id);
