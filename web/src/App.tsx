@@ -153,6 +153,7 @@ export function App() {
     [tenant, setTenant] = useState(''),
     [workspaceId, setWorkspaceId] = useState('');
   const [onlinePeople, setOnlinePeople] = useState<PresenceMember[]>();
+  const [pendingSkillProposals, setPendingSkillProposals] = useState(0);
   const [session, setSession] = useState<Conversation | null>(null),
     [skill, setSkill] = useState<Skill | null>(null);
   const [error, setError] = useState<unknown>(null),
@@ -606,6 +607,35 @@ export function App() {
       stop();
     };
   }, [host, demo, signedIn, authReady, authGeneration, refresh, page]);
+  const ownRole = data?.memberships.find((m) => m.tenant_id === tenant)?.role;
+  const isCloudAdmin = Boolean(
+    gateway && !demo && signedIn && authReady && (ownRole === 'owner' || ownRole === 'admin'),
+  );
+  useEffect(() => {
+    if (!isCloudAdmin) {
+      setPendingSkillProposals(0);
+      return;
+    }
+    let active = true;
+    const current = epoch.current;
+    const poll = async () => {
+      if (document.hidden) return;
+      try {
+        const result = await host.call<{ count: number }>('adminSkills.pendingCount');
+        if (active && epoch.current === current) setPendingSkillProposals(Number(result.count) || 0);
+      } catch {
+        /* A missing or unreachable count leaves the last known badge alone. */
+      }
+    };
+    const stop = onForeground(() => void poll());
+    void poll();
+    const timer = setInterval(poll, 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      stop();
+    };
+  }, [host, isCloudAdmin, tenant, authGeneration]);
   useEffect(() => {
     const on = () => setOnline(true),
       off = () => setOnline(false),
@@ -1109,7 +1139,15 @@ export function App() {
       label: 'ช่วยเหลือ',
       items: [
         ...(pageAvailable('settings')
-          ? [{ id: 'settings', label: 'การตั้งค่า', hint: mod + ',', run: () => changePage('settings') }]
+          ? [
+              {
+                id: 'settings',
+                label: 'การตั้งค่า',
+                hint: mod + ',',
+                badge: pendingSkillProposals > 0 ? pendingSkillProposals : undefined,
+                run: () => changePage('settings'),
+              },
+            ]
           : []),
         { id: 'help', label: 'คู่มือและความสามารถ', run: () => changePage('help') },
         ...(intake ? [{ id: 'feedback', label: 'แจ้งปัญหา / เสนอแนะ', run: () => setReport({}) }] : []),
@@ -1135,6 +1173,7 @@ export function App() {
         onFeedback={intake ? () => setReport({}) : undefined}
         onWhatsNew={whatsNew.open}
         whatsNewUnseen={whatsNew.unseen}
+        adminBadgeCount={pendingSkillProposals}
         presence={gateway && !demo ? { people: onlinePeople } : undefined}
         workspaces={workspaces}
         workspaceId={workspaceId}
@@ -1164,6 +1203,7 @@ export function App() {
             onPalette={() => setPalette(true)}
             onExpand={toggleSidebar}
             assistantShortcut={assistantShortcut}
+            settingsBadge={pendingSkillProposals}
           />
         ) : (
           <Sidebar
@@ -1186,6 +1226,7 @@ export function App() {
             onNew={newTask}
             onUpdate={() => setDialog('update')}
             assistantShortcut={assistantShortcut}
+            settingsBadge={pendingSkillProposals}
           />
         )}
         <main className="main-pane">
@@ -1282,6 +1323,8 @@ export function App() {
                   onLogout={() => void logout()}
                   onTour={gateway && !demo ? startTour : undefined}
                   onSetupWizard={gateway && !demo ? openSetupWizard : undefined}
+                  pendingSkillProposals={pendingSkillProposals}
+                  onPendingSkillProposals={setPendingSkillProposals}
                   onTenantChange={(id) => {
                     if (id === tenant) return;
                     protectDrafts(() => {

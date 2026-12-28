@@ -111,6 +111,7 @@ import {
   type PersonalSkillStore,
 } from './personal-skills.ts';
 import type { SkillProposalStore } from './skill-proposals.ts';
+import type { SkillProposalAlert } from './telegram.ts';
 import { DraftSkill, type SkillWriter } from './skill-writer.ts';
 import { isProfilePhoto, PROFILE_PHOTO_MAX_CHARS } from '../../../packages/harness-core/src/profile-photo.ts';
 import { PACKET_LIMITS } from '../../../harness/desktop/src/receipt-packet.ts';
@@ -133,6 +134,8 @@ export type GatewayOptions = {
   skillWriter?: SkillWriter;
   /** Skills employees offer to the organization, for the administrators to publish or decline. */
   skillProposals?: SkillProposalStore;
+  /** Optional administrator alert (e.g. Telegram) fired after a Skill proposal is recorded; errors never fail the request. */
+  onSkillProposed?: (event: SkillProposalAlert) => void | Promise<void>;
   /** People's own documents in their Workspaces; without it the file routes answer NOT_FOUND. */
   files?: FileStore;
   /** People's own memories; without it the memory routes answer an empty list and runs use none. */
@@ -2327,16 +2330,30 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         const skill = await ownSkill(who, params[0]);
         if (skillDigest(skill) !== digest) throw new GatewayError('PERSONAL_SKILL_CHANGED');
         const profile = await profiles?.get(who.userId);
+        const proposerName = profile?.display_name || who.name || '';
+        const proposerTeam = (profile?.team || '').toUpperCase();
         proposalStore().propose(
           {
             userId: who.userId,
-            name: profile?.display_name || who.name || '',
-            team: (profile?.team || '').toUpperCase(),
+            name: proposerName,
+            team: proposerTeam,
             email: who.email,
           },
           skill,
         );
         audit({ actor: who.userId, action: 'skills.propose', outcome: 'sent' });
+        if (options.onSkillProposed) {
+          void Promise.resolve(
+            options.onSkillProposed({
+              title: skill.title,
+              key: skill.skill_key.slice(PERSONAL_SKILL_PREFIX.length),
+              name: proposerName,
+              team: proposerTeam,
+              email: who.email,
+              pendingCount: proposalStore().pendingCount(),
+            }),
+          ).catch(() => {});
+        }
         return { sent: true };
       },
     ],
@@ -3795,6 +3812,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       async ({ who }) => {
         adminOnly(who);
         return { items: options.skillProposals?.pending() ?? [] };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/skill-proposals\/count$/,
+      async ({ who }) => {
+        adminOnly(who);
+        return { count: options.skillProposals?.pendingCount() ?? 0 };
       },
     ],
     [

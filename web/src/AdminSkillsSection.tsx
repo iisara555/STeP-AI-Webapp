@@ -84,7 +84,15 @@ const splitList = (raw: string) =>
  * Administrator publishing UI for organization Skills: create new Skills, update existing Harness Skills
  * as versioned web overlays, withdraw Skills from staff, and roll back instantaneously without redeploying.
  */
-export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fail: ViewProps['fail'] }) {
+export function AdminSkillsSection({
+  host,
+  fail,
+  onPendingCountChange,
+}: {
+  host: ViewProps['host'];
+  fail: ViewProps['fail'];
+  onPendingCountChange?: (count: number) => void;
+}) {
   const [skills, setSkills] = useState<AdminSkillSummary[]>([]);
   const [currentVersion, setCurrentVersion] = useState<number | undefined>();
   const [canManage, setCanManage] = useState(false);
@@ -110,7 +118,10 @@ export function AdminSkillsSection({ host, fail }: { host: ViewProps['host']; fa
         setCanManage(Boolean(res.canManage));
         if (res.canManage)
           return host.call<{ items: SkillProposal[] }>('adminSkills.proposals').then(({ items }) => {
-            if (active) setProposals(items);
+            if (active) {
+              setProposals(items);
+              onPendingCountChange?.(items.length);
+            }
           });
       })
       .catch((err) => {

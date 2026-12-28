@@ -1721,6 +1721,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'adminSkills.proposals':
             return request('GET', '/api/admin/skill-proposals');
+          case 'adminSkills.pendingCount':
+            return request('GET', '/api/admin/skill-proposals/count');
           case 'adminSkills.decline':
             return request(
               'POST',

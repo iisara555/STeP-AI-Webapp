@@ -948,10 +948,45 @@ summary {
 }
 /* Settings: a quiet gear at the end of the profile row. */
 .profile .settings-button {
+  position: relative;
   flex-shrink: 0;
   border-color: transparent;
   padding: var(--space-1-5);
   color: var(--muted);
+}
+.rail-button {
+  position: relative;
+}
+.titlebar-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.pending-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.pending-count-badge.corner {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  box-shadow: 0 0 0 2px var(--sidebar-surface, var(--surface));
+  pointer-events: none;
 }
 .profile .settings-button:hover:not(:disabled) {
   background: var(--hover);

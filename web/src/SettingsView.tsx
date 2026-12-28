@@ -77,6 +77,8 @@ export function SettingsView({
   initialTab,
   theme,
   onTheme,
+  pendingSkillProposals = 0,
+  onPendingSkillProposals,
 }: ViewProps & {
   onLogout: () => void;
   /** Replays the first-time tour; absent where the app keeps none. */
@@ -88,6 +90,8 @@ export function SettingsView({
   initialTab?: string;
   theme: Theme;
   onTheme: (theme: Theme) => void;
+  pendingSkillProposals?: number;
+  onPendingSkillProposals?: (count: number) => void;
 }) {
   const [tab, setTab] = useState(
       initialTab && (!cloud || CLOUD_TABS.has(initialTab)) ? initialTab : 'profile',
@@ -288,6 +292,11 @@ export function SettingsView({
             >
               <item.icon size={15} />
               {item.title}
+              {item.key === 'knowledge' && admin && pendingSkillProposals > 0 && (
+                <span className="pending-count-badge" aria-label={`รอตรวจ ${pendingSkillProposals} รายการ`}>
+                  {pendingSkillProposals > 99 ? '99+' : pendingSkillProposals}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -421,7 +430,14 @@ export function SettingsView({
               {cloud && <PushSettings host={host} fail={fail} />}
             </>
           )}
-          {tab === 'knowledge' && cloud && <KnowledgeSection host={host} fail={fail} />}
+          {tab === 'knowledge' && cloud && (
+            <KnowledgeSection
+              host={host}
+              fail={fail}
+              pendingSkillProposals={pendingSkillProposals}
+              onPendingSkillProposals={onPendingSkillProposals}
+            />
+          )}
           {tab === 'ai' && (
             <>
               <h2 className="sr-only">เชื่อมต่อ AI</h2>

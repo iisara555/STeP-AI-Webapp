@@ -31,6 +31,7 @@ import { MemoryTool, memoryAutoDefault } from './memory-tool.ts';
 import { AiNotes } from './ai-notes.ts';
 import { SkillProposalStore } from './skill-proposals.ts';
 import { SkillWriter } from './skill-writer.ts';
+import { formatSkillProposalAlert, readTelegramConfig, sendTelegramMessage } from './telegram.ts';
 import { LearningStore } from './learning.ts';
 import { ProfileStore, runPreferences } from './profiles.ts';
 import { PushService } from './push.ts';
@@ -130,6 +131,8 @@ const sessionStore = new SessionStore(join(dataRoot, 'gateway-sessions.sqlite'),
 });
 const feedbackStore = new FeedbackStore(join(dataRoot, 'gateway-feedback.sqlite'));
 const skillProposals = new SkillProposalStore(join(dataRoot, 'gateway-skill-proposals.sqlite'));
+const telegram = readTelegramConfig();
+if (telegram) console.log('Telegram admin alerts enabled');
 const invitesFile = resolve(env('STEP_INVITES_FILE'));
 const aiKey = process.env.STEP_AI_KEY;
 // With the organization AI gateway (npm run ai-gateway) each runtime gets a token in its owner's name instead of a
@@ -617,6 +620,20 @@ const server = createGateway({
   skillPublisher,
   personalSkills: new PersonalSkillStore(dataRoot),
   skillProposals,
+  ...(telegram
+    ? {
+        onSkillProposed: async (event) => {
+          try {
+            await sendTelegramMessage(telegram, formatSkillProposalAlert(event, env('STEP_APP_ORIGIN')));
+          } catch (error) {
+            console.error(
+              'Telegram skill proposal alert failed:',
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        },
+      }
+    : {}),
   skillWriter: new SkillWriter({
     ai: grant,
     privacy: (text) => privacy.evaluatePrivacyGate(text),

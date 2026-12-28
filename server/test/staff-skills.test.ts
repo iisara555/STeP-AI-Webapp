@@ -1,7 +1,7 @@
 // "Skill ของฉัน" on the web: the AI drafts one from the employee's own description, restructures one that fails the
 // Standard, and the employee proposes it to the administrators. Synthetic people and text; no AI provider is called.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +17,12 @@ import { SkillProposalStore } from '../src/gateway/skill-proposals.ts';
 import { SkillPublisher } from '../src/gateway/skill-publisher.ts';
 import { skillLibrary } from '../src/gateway/skills.ts';
 import { SkillWriter } from '../src/gateway/skill-writer.ts';
+import {
+  formatSkillProposalAlert,
+  readTelegramConfig,
+  sendTelegramMessage,
+  type SkillProposalAlert,
+} from '../src/gateway/telegram.ts';
 import { RuntimeManager } from '../src/workspace/manager.ts';
 import { heldDriver } from './support/held-driver.ts';
 
@@ -93,6 +99,8 @@ async function withGateway(
     reply: (next: () => Response | Promise<Response>) => void;
     setNow: (iso: string) => void;
     profiles: ProfileStore;
+    alerts: SkillProposalAlert[];
+    setAlertError: (err: Error | null) => void;
   }) => Promise<void>,
 ) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'step-staff-skills-'));
@@ -102,6 +110,8 @@ async function withGateway(
   const record = (entry: AuditEntry) => void audit.push(entry);
   const asks: Ask[] = [];
   const reserved: string[] = [];
+  const alerts: SkillProposalAlert[] = [];
+  let alertError: Error | null = null;
   let now = Date.parse('2026-12-28T03:00:00Z');
   let respond: () => Response | Promise<Response> = () => written(STANDARD);
   const publisher = new SkillPublisher({ dataRoot });
@@ -118,6 +128,10 @@ async function withGateway(
     skillPublisher: publisher,
     personalSkills: new PersonalSkillStore(dataRoot),
     skillProposals: proposals,
+    onSkillProposed: async (event) => {
+      alerts.push(event);
+      if (alertError) throw alertError;
+    },
     profiles,
     skillWriter: new SkillWriter({
       ai: () => ({ baseUrl: 'https://model.invalid/v1', model: 'synthetic', token: 'person-token' }) as any,
@@ -138,6 +152,8 @@ async function withGateway(
       audit,
       dataRoot,
       profiles,
+      alerts,
+      setAlertError: (err) => void (alertError = err),
       reply: (next) => void (respond = next),
       setNow: (iso) => void (now = Date.parse(iso)),
       call: async (who, method, path, body) => {
@@ -383,4 +399,91 @@ test('declining tells the proposer why; a changed Skill can be proposed again, f
     assert.deepEqual(await inbox(), []);
     assert.equal((await call('alice', 'GET', '/api/skills/personal-room-booking')).status, 404);
   });
+});
+
+test('proposing a Skill increments admin pending count, triggers admin alert, and survives alert failures', async () => {
+  await withGateway(async ({ call, profiles, alerts, setAlertError }) => {
+    await profiles.save('u_alice', { display_name: 'สมหญิง ทดสอบ', team: 'afp' });
+    assert.equal((await call('bob', 'GET', '/api/admin/skill-proposals/count')).status, 403);
+    assert.deepEqual((await call('root', 'GET', '/api/admin/skill-proposals/count')).json, { count: 0 });
+
+    await call('alice', 'POST', '/api/skills/personal', { text: STANDARD });
+    const mine = '/api/skills/personal/personal-room-booking';
+    const digest = (await call('alice', 'GET', '/api/skills/personal-room-booking')).json.digest;
+
+    // Even if Telegram delivery throws, proposing still succeeds for the employee.
+    setAlertError(new Error('telegram unreachable'));
+    const sent = await call('alice', 'POST', `${mine}/proposal`, { digest });
+    assert.equal(sent.status, 200);
+    assert.deepEqual((await call('root', 'GET', '/api/admin/skill-proposals/count')).json, { count: 1 });
+    assert.equal(alerts.length, 1);
+    assert.deepEqual(alerts[0], {
+      title: 'จองห้องประชุม',
+      key: 'room-booking',
+      name: 'สมหญิง ทดสอบ',
+      team: 'AFP',
+      email: 'alice@step.example',
+      pendingCount: 1,
+    });
+
+    const [waiting] = (await call('root', 'GET', '/api/admin/skill-proposals')).json.items;
+    await call('root', 'POST', `/api/admin/skill-proposals/${waiting.id}/decline`, { note: 'ซ้ำ' });
+    assert.deepEqual((await call('root', 'GET', '/api/admin/skill-proposals/count')).json, { count: 0 });
+  });
+});
+
+test('Telegram helper reads watchdog.env fallback, formats safe Thai summary, and posts without leaking token', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-telegram-'));
+  try {
+    const tokenFile = join(dir, 'telegram-token');
+    const watchEnv = join(dir, 'watchdog.env');
+    await writeFile(tokenFile, 'synthetic-bot-token-123\n', { mode: 0o600 });
+    await writeFile(
+      watchEnv,
+      `# comment\nSTEP_WATCH_TELEGRAM_TOKEN_FILE=${tokenFile}\nSTEP_WATCH_TELEGRAM_CHAT_ID="987654"\n`,
+      { mode: 0o600 },
+    );
+
+    assert.deepEqual(readTelegramConfig({}, watchEnv), { tokenFile, chatId: '987654' });
+    assert.equal(readTelegramConfig({ STEP_TELEGRAM_DISABLED: '1' }, watchEnv), undefined);
+
+    const text = formatSkillProposalAlert(
+      {
+        title: 'จองห้องประชุม',
+        key: 'room-booking',
+        name: 'สมหญิง ทดสอบ',
+        team: 'AFP',
+        email: 'alice@step.example',
+        pendingCount: 2,
+      },
+      'https://ai.step.example/',
+    );
+    assert.ok(text.includes('จองห้องประชุม'));
+    assert.ok(text.includes('สมหญิง ทดสอบ (alice@step.example) · ทีม AFP'));
+    assert.ok(text.includes('รอตรวจทั้งหมด: 2 รายการ'));
+    assert.ok(text.includes('https://ai.step.example/settings'));
+
+    const sent: { url: string; body: any }[] = [];
+    await sendTelegramMessage({ tokenFile, chatId: '987654' }, text, (async (
+      url: string,
+      init: RequestInit,
+    ) => {
+      sent.push({ url: String(url), body: JSON.parse(String(init.body)) });
+      return new Response('{"ok":true}', { status: 200 });
+    }) as typeof fetch);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, 'https://api.telegram.org/botsynthetic-bot-token-123/sendMessage');
+    assert.deepEqual(sent[0].body, { chat_id: '987654', text });
+
+    await assert.rejects(
+      sendTelegramMessage(
+        { tokenFile, chatId: '987654' },
+        text,
+        (async () => new Response('fail', { status: 502 })) as typeof fetch,
+      ),
+      (err: Error) => err.message.includes('502') && !err.message.includes('synthetic-bot-token-123'),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

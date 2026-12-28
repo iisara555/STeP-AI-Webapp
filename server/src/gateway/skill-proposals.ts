@@ -99,6 +99,14 @@ export class SkillProposalStore {
       .run(new Date(this.now()).toISOString(), userId, key);
   }
 
+  /** How many employee Skill proposals are waiting for an administrator. */
+  pendingCount(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM skill_proposals WHERE status = 'pending'")
+      .get() as { n: number };
+    return Number(row.n);
+  }
+
   /** The administrators' inbox, oldest first. */
   pending(id?: string) {
     const rows = this.db

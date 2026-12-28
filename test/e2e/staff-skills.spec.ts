@@ -60,7 +60,27 @@ test('an employee has the AI draft a Skill, proposes it, and an administrator pu
   const other = await browser.newContext({ viewport: page.viewportSize() });
   const admin = await other.newPage();
   await signIn(admin, 'e2e-admin', 'admin@step.example');
-  const inbox = await openInbox(admin);
+  // The administrator sees a pending badge from the start page before opening the inbox.
+  await admin.goto(APP + '/');
+  if (info.project.name === 'mobile') {
+    await admin.getByRole('button', { name: 'เมนู STeP' }).click();
+    await expect(admin.getByRole('menuitem', { name: /การตั้งค่า.*รอตรวจ \d+ รายการ/ })).toBeVisible();
+    await shot(admin, 'admin-badge', info.project.name);
+    await admin.getByRole('menuitem', { name: /การตั้งค่า/ }).click();
+  } else {
+    const settingsBtn = admin.getByRole('button', { name: /การตั้งค่า \(รอตรวจ \d+ รายการ\)/ });
+    await expect(settingsBtn).toBeVisible();
+    await shot(admin, 'admin-badge', info.project.name);
+    await settingsBtn.click();
+  }
+  const knowledgeTab = admin.getByRole('tab', { name: /คลังความรู้ STeP.*รอตรวจ \d+ รายการ/ });
+  await expect(knowledgeTab).toBeVisible();
+  await knowledgeTab.click();
+  const orgSkillsTab = admin.getByRole('tab', { name: /Skill องค์กร.*รอตรวจ \d+ รายการ/ });
+  await expect(orgSkillsTab).toBeVisible();
+  await shot(admin, 'admin-tabs-badge', info.project.name);
+  await orgSkillsTab.click();
+  const inbox = admin.getByRole('region', { name: 'Skill ที่พนักงานเสนอ' });
   await inbox.getByRole('button', { name: 'ตรวจ ' + title }).click();
   const review = admin.getByRole('dialog', { name: 'Skill ที่เสนอ: ' + title });
   await expect(review.getByText('e2e@step.example')).toBeVisible();
