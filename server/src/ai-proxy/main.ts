@@ -80,6 +80,7 @@ const server = createAiProxy({
   cloudModelFile: resolve(dataRoot, 'cloud-model'),
   routingFile: resolve(dataRoot, 'ai-routing.json'),
   teamsFile: resolve(dataRoot, 'ai-teams.json'),
+  budgetFile: resolve(dataRoot, 'ai-budget.json'),
   config,
   invited,
   admins,

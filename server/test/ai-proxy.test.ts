@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../src/gateway/auth.ts';
@@ -124,6 +124,7 @@ async function setup(
     cloudModelFile: join(dir, 'cloud-model'),
     routingFile: join(dir, 'ai-routing.json'),
     teamsFile: join(dir, 'ai-teams.json'),
+    budgetFile: join(dir, 'ai-budget.json'),
     managementKey: async () => 'synthetic-billing',
     authenticate,
     invited: () => invited,
@@ -1827,6 +1828,67 @@ test('administrators set teams from the web; the report follows who is in each t
     // The settings file's cap for งานไอที still applies to its members.
     const mine = await (await t.call('/v1/usage', 'staff')).json();
     assert.equal(mine.capUsd, 5);
+  } finally {
+    await t.close();
+  }
+});
+
+test('an administrator sets the monthly budget on the web: it replaces the settings file, up to the ceiling', async () => {
+  const t = await setup(streamReply(), {
+    settings: { ...SETTINGS, budget: { ...SETTINGS.budget, orgMonthlyUsd: 5, orgMonthlyMaxUsd: 20 } },
+  });
+  try {
+    const put = (who: string, body: unknown) => t.call('/v1/admin/budget', who, body, { method: 'PUT' });
+    const org = async () => (await (await t.call('/v1/admin/usage', 'admin')).json()).org;
+    assert.deepEqual((await org()).budget, {
+      editable: true,
+      userCapUsd: 3,
+      ceilingUsd: 20,
+      thbPerUsd: 33,
+    });
+    assert.equal((await org()).capUsd, 5);
+    await t.ledger.record({
+      at: new Date(NOW).toISOString(),
+      userId: 'g1',
+      email: 'someone@step.example',
+      department: 'unassigned',
+      model: 'step-chat',
+      upstream: 'synthetic',
+      inputTokens: 1,
+      outputTokens: 1,
+      cachedTokens: 0,
+      costUsd: 5,
+      costSource: 'provider',
+      outcome: 'ok',
+    });
+    assert.equal((await t.call('/v1/chat/completions', 'other', ask())).status, 429, 'the $5 is used up');
+    assert.equal((await put('staff', { orgMonthlyUsd: 10, userMonthlyUsd: 3 })).status, 403);
+    for (const bad of [0, -1, 21, '10', null])
+      assert.equal((await put('admin', { orgMonthlyUsd: bad, userMonthlyUsd: 3 })).status, 400, String(bad));
+    assert.equal((await put('admin', { orgMonthlyUsd: 10, userMonthlyUsd: 0 })).status, 400);
+    assert.equal((await org()).capUsd, 5, 'a refused budget changes nothing');
+    const saved = await put('admin', { orgMonthlyUsd: 10, userMonthlyUsd: 4 });
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).orgMonthlyUsd, 10);
+    assert.equal((await stat(join(t.dir, 'ai-budget.json'))).mode & 0o777, 0o600);
+    assert.equal((await org()).capUsd, 10);
+    assert.equal((await (await t.call('/v1/usage', 'other')).json()).capUsd, 4, 'each person’s cap too');
+    const answered = await t.call('/v1/chat/completions', 'other', ask());
+    assert.equal(answered.status, 200, 'the new budget counts at once');
+    await answered.text();
+    // Lowering the ceiling on the server holds a budget set before it.
+    await writeFile(
+      t.settingsPath,
+      JSON.stringify({ ...SETTINGS, budget: { ...SETTINGS.budget, orgMonthlyUsd: 5, orgMonthlyMaxUsd: 8 } }),
+    );
+    assert.deepEqual([(await org()).capUsd, (await org()).budget.ceilingUsd], [8, 8]);
+    // Without a ceiling nothing here stands in the way of a bigger budget later.
+    await writeFile(t.settingsPath, JSON.stringify(SETTINGS));
+    assert.equal((await put('admin', { orgMonthlyUsd: 2_500, userMonthlyUsd: 100 })).status, 200);
+    assert.deepEqual([(await org()).capUsd, (await org()).budget.ceilingUsd], [2_500, undefined]);
+    // A damaged file falls back to the settings file instead of stopping AI for everyone.
+    await writeFile(join(t.dir, 'ai-budget.json'), '{"orgMonthlyUsd":');
+    assert.equal((await org()).capUsd, SETTINGS.budget.orgMonthlyUsd);
   } finally {
     await t.close();
   }

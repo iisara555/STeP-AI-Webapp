@@ -11,6 +11,7 @@ import {
   failedRuns,
   localTime,
   message,
+  moneyChecks,
   parseMeminfo,
   parseOffsite,
   parseRuntimeLine,
@@ -112,6 +113,19 @@ test('failed runs leave out a person’s own actions and name the top codes', ()
     { status: 'cancelled', code: null },
   ]);
   assert.deepEqual(r, { total: 6, failed: 3, top: ['PROVIDER_STREAM_INVALID ×2', 'RUN_INTERRUPTED ×1'] });
+});
+
+test('the AI budget line uses the budget set on the admin page, else the settings file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'watch-budget-'));
+  try {
+    const example = join(import.meta.dirname, '../deploy/ai-gateway/ai-gateway.example.json');
+    const env = { STEP_WATCH_AI_DATA_ROOT: root, STEP_WATCH_AI_CONFIG: example };
+    assert.match((await moneyChecks(env, night)).facts.join(), /จาก \$55\.00/);
+    await writeFile(join(root, 'ai-budget.json'), JSON.stringify({ orgMonthlyUsd: 10, userMonthlyUsd: 3 }));
+    assert.match((await moneyChecks(env, night)).facts.join(), /จาก \$10\.00/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('CPU temperature comes from coretemp sensors, in °C', async () => {

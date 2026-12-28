@@ -1810,6 +1810,50 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       },
     ],
     [
+      'PUT',
+      /^\/api\/admin\/ai-budget$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        // The AI gateway holds the operator's ceiling; it refuses a budget above it.
+        const body = parseBody(
+          z
+            .object({
+              orgMonthlyUsd: z.number().min(1).max(100_000),
+              userMonthlyUsd: z.number().min(1).max(100_000),
+            })
+            .strict(),
+          await readJson(req),
+        );
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/budget', {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        const result = await response.json();
+        audit({
+          actor: who.userId,
+          action: 'admin.ai-budget',
+          outcome: `org $${body.orgMonthlyUsd}, person $${body.userMonthlyUsd}`,
+        });
+        return result;
+      },
+    ],
+    [
       'GET',
       /^\/api\/admin\/routing$/,
       async ({ req, who }) => {

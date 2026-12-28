@@ -2741,6 +2741,59 @@ test(
 );
 
 test(
+  'an administrator sets the monthly AI budget with a slider',
+  { tag: '@all-viewports' },
+  async ({ page }, info) => {
+    await signInCloud(page, 'e2e-admin');
+    await page.goto(APP + '/settings');
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('tab', { name: 'การใช้จ่ายและโควตา' }).click();
+    const card = page.locator('section.settings-card').filter({ hasText: 'การใช้จ่ายและปริมาณ AI รายเดือน' });
+    await card.getByRole('button', { name: 'ปรับงบ' }).click();
+    const window = page.getByRole('dialog', { name: 'ปรับงบ AI ต่อเดือน' });
+    const org = window.getByRole('spinbutton', { name: 'งบทั้งองค์กร' });
+    const person = window.getByRole('spinbutton', { name: 'โควตาต่อคน' });
+    const slider = window.getByRole('slider', { name: 'เลื่อนปรับงบทั้งองค์กร' });
+    const save = window.getByRole('button', { name: 'บันทึกงบ' });
+    await expect(save).toBeDisabled();
+    // The range follows the money there is: this fixture's account has $74.75 of credit left.
+    await expect(slider).toHaveAttribute('max', '75');
+    // The provider key has $14 left, so a higher budget says which limit comes first.
+    await slider.fill('40');
+    await expect(org).toHaveValue('40');
+    await expect(window.getByText(/วงเงินของ API key เหลือ US\$14\.00/)).toBeVisible();
+    await slider.fill('10');
+    await expect(window.getByText(/วงเงินของ API key/)).toHaveCount(0);
+    await slider.press('ArrowRight');
+    await expect(org).toHaveValue('11');
+    // A figure past the slider can be typed; an empty box cannot be saved.
+    await org.fill('250');
+    await expect(save).toBeEnabled();
+    await org.fill('');
+    await expect(save).toBeDisabled();
+    await org.fill('12.5');
+    await window.getByRole('slider', { name: 'เลื่อนปรับโควตาต่อคน' }).fill('4');
+    await expect(person).toHaveValue('4');
+    if (info.project.name === 'mobile') {
+      // Both viewports share one test server; the budget is saved once, on desktop, so the runs cannot collide.
+      await window.getByRole('button', { name: 'ยกเลิก' }).click();
+      await expect(window).toHaveCount(0);
+      return;
+    }
+    await save.click();
+    await expect(window).toHaveCount(0);
+    await expect(card.getByText('บันทึกงบ AI แล้ว')).toBeVisible();
+    await expect(card.getByText(/จากงบ US\$12\.50/)).toBeVisible();
+    await page.reload();
+    await page.getByRole('tab', { name: 'ผู้ดูแลระบบ' }).click();
+    await page.getByRole('tab', { name: 'การใช้จ่ายและโควตา' }).click();
+    await card.getByRole('button', { name: 'ปรับงบ' }).click();
+    await expect(org).toHaveValue('12.5');
+    await expect(person).toHaveValue('4');
+  },
+);
+
+test(
   'an administrator sees what AI is used for and puts people into teams',
   { tag: '@all-viewports' },
   async ({ page }, info) => {
