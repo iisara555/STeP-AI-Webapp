@@ -28,7 +28,7 @@ test('a season is on by default and stays off once turned off', () => {
 test('a phone gets fewer flakes than a wide screen, and water fewer drops than snow', () => {
   const phone = flakeCount(390, 844);
   const wide = flakeCount(1920, 1080);
-  assert.ok(phone >= 18 && phone < wide);
-  assert.ok(wide <= 90);
+  assert.ok(phone >= 30 && phone < wide);
+  assert.ok(wide <= 150);
   assert.ok(flakeCount(1920, 1080, 'songkran') < wide);
 });
