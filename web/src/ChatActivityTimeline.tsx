@@ -54,6 +54,7 @@ const TOOL_ICONS: Record<string, Icon> = {
   session_search: History,
   sheet_read: Table,
   sheet_create: Sheet,
+  sheet_edit: Sheet,
   slides_create: Presentation,
   doc_create: FileText,
   artifact_save: FileText,
