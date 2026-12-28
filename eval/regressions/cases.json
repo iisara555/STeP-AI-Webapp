@@ -1,0 +1,722 @@
+{
+  "about": "Regression cases: each one is a failure the AI really made on :10000 or Desktop, rewritten as a synthetic request (no staff text, names or files). origin says when it was seen and what fixed it; open says it still fails on main. examples.bad is the failure as it looked, examples.good a passing answer: test/regression-cases.test.ts checks that the grader tells them apart. Add a case whenever a failure is seen a second time (README.md).",
+  "cases": [
+    {
+      "id": "hr-channel-no-raw-json",
+      "title": "คำถาม HR สั้น ๆ ต้องไม่ได้คำตอบเป็นคำสั่งเครื่องมือดิบ",
+      "origin": {
+        "seen": "2026-12-20",
+        "where": ":10000",
+        "what": "ถาม HR สั้น ๆ แล้วได้ 'ขอเปิดดู…ก่อน' ตามด้วยกล่อง json {\"tool\":\"reference\",…} แทนคำตอบ",
+        "cause": "ทางลัดคำถาม STeP สั้นอธิบายแค่รูปแบบ step-tool และตัวอ่านคำขอข้าม json fence ที่ตามหลังข้อความ",
+        "fix": "Harness #538"
+      },
+      "message": "ขอสลิปเงินเดือนได้ที่ระบบไหน",
+      "expect": {
+        "must": ["MIS"],
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "answer": "ขอเปิดดูช่องทางของ HR ก่อนนะครับ\n```json\n{\"tool\":\"reference\",\"input\":\"hr-service-channels\",\"args\":{\"action\":\"outline\"}}\n```",
+          "tools": []
+        },
+        "good": {
+          "answer": "ขอสลิปเงินเดือนได้ที่ **STeP MIS** ทางเข้าใหม่ https://mis.step.cmu.ac.th/sMIS/sCmu-Gate-way ไม่ใช้ระบบ Favpo สำหรับเรื่องนี้แล้ว (อ้างอิง: ระบบและช่องทางปฏิบัติงานด้านบุคคล)",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "two-bare-tool-lines",
+      "title": "คำถามที่ต้องเปิดเอกสารสองครั้ง ต้องได้คำตอบ ไม่ใช่คำขอเปิดเอกสารสองบรรทัด",
+      "origin": {
+        "seen": "2026-12-11",
+        "where": ":10000",
+        "what": "คำตอบมีแค่ {\"tool\":\"reference\",…} สองบรรทัด",
+        "cause": "ตัวอ่านคำขอรับได้แค่คำตอบที่เป็น JSON ก้อนเดียวพอดี",
+        "fix": "Harness #508"
+      },
+      "message": "ผมเป็นพนักงานประจำ ลากิจกับลาพักผ่อนต้องขออนุมัติล่วงหน้ากี่วันทำการ",
+      "expect": {
+        "must": ["2 วันทำการ", "5 วันทำการ"],
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "answer": "{\"tool\":\"reference\",\"input\":\"hr-personnel-welfare-2569\",\"args\":{\"action\":\"outline\"}}\n{\"tool\":\"reference\",\"input\":\"hr-personnel-welfare-2569\",\"args\":{\"action\":\"section\",\"section\":\"4.3\"}}"
+        },
+        "good": {
+          "answer": "- **ลากิจ:** ขออนุมัติล่วงหน้าอย่างน้อย **2 วันทำการ** (ข้อ 4.3)\n- **ลาพักผ่อน:** ขออนุมัติล่วงหน้าอย่างน้อย **5 วันทำการ** (ข้อ 4.4)",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "leave-days-not-not-found",
+      "title": "ถามสิทธิวันลาด้วยคำของพนักงาน ต้องหาเอกสารเจอ ไม่ตอบว่าไม่พบข้อมูล",
+      "origin": {
+        "seen": "2026-10-27",
+        "where": "เว็บเก่า (Supabase)",
+        "what": "ถาม 'ปีหน้าลางานได้กี่วัน' แล้ว AI ตอบว่ายังไม่พบข้อมูล ทั้งที่ Desktop ตอบได้",
+        "cause": "ค้นด้วยคำสำคัญไม่เจอคำว่า ลางาน และเว็บไม่มีเครื่องมือเปิดเอกสารเอง",
+        "fix": "Webapp #39, Harness #243 และเครื่องมือ reference บน :10000"
+      },
+      "message": "ผมเป็นพนักงานประจำ ปีหน้าลางานได้กี่วัน",
+      "expect": {
+        "must": ["10 วัน"],
+        "mustNot": ["ไม่พบ(?:ข้อมูล|เอกสาร)", "ยังไม่มีข้อมูล"],
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "answer": "ขออภัยครับ ยังไม่พบข้อมูลเรื่องจำนวนวันลาในเอกสาร STeP ที่มีอยู่"
+        },
+        "good": {
+          "answer": "พนักงานประจำมีสิทธิลาต่อปีงบประมาณดังนี้\n- ลาพักผ่อน **10 วัน** สะสมได้ไม่เกิน 20 วัน\n- ลาป่วยไม่เกิน 15 วันโดยได้รับเงินเดือน\n- ลากิจไม่เกิน 12 วัน",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "form-code-is-source",
+      "title": "ถามรหัสแบบฟอร์ม ต้องตอบชื่อแบบฟอร์มจากทะเบียน ไม่บอกว่าไม่พบ",
+      "origin": {
+        "seen": "2026-12-24",
+        "where": ":10000 (native tool loop)",
+        "what": "AI เปิดอ่าน FM-AF-020 แล้ว แต่ตัวตรวจคำตอบบอกว่า 'ไม่พบ' เพราะไม่นับรหัสที่อ่านด้วย reference เป็นแหล่งอ้างอิง",
+        "cause": "รหัสที่อ่านด้วย reference ไม่ถูกนับเป็นแหล่งที่มา",
+        "fix": "Harness #563 (Desktop 0.6.73), Webapp #295"
+      },
+      "message": "แบบฟอร์ม FM-AF-020 คือแบบอะไร ใช้ตอนไหน",
+      "expect": {
+        "must": ["ใบคำขอให้จัดซื้อ"],
+        "mustNot": ["ไม่พบ(?:ข้อมูล|เอกสาร|แบบฟอร์ม)"],
+        "flagsNot": ["FM-AF-020", "ใบคำขอให้จัดซื้อ"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "FM-AF-020 คือใบคำขอให้จัดซื้อ ใช้ตอนเริ่มขอซื้อพัสดุ",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ],
+          "unsupported": ["FM-AF-020 คือใบคำขอให้จัดซื้อ"]
+        },
+        "good": {
+          "answer": "FM-AF-020 คือ **ใบคำขอให้จัดซื้อ** ใช้ตอนเริ่มขอซื้อพัสดุ ตามขั้นตอน QP-AF-001 ข้อ 1.4 พร้อมเอกสารตาม Checklist ของแบบฟอร์ม",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ],
+          "unsupported": []
+        }
+      }
+    },
+    {
+      "id": "sick-leave-reads-section",
+      "title": "คำถามลาป่วยต้องอ่านข้อ 4.2 จากเอกสารแล้วตอบตัวเลข ไม่หยุดเพราะอ่านเกินโควตา",
+      "origin": {
+        "seen": "2026-12-22",
+        "where": ":10000 (DeepSeek 1214)",
+        "what": "คำถามเรื่องลาเปิดเอกสารไม่ครบแล้วหยุด หรือเสียรอบเพราะส่ง action=section ที่เครื่องมือไม่รับ",
+        "cause": "คำถาม STeP สั้นได้อ่านเอกสารแค่ 4 ครั้ง",
+        "fix": "Harness #550 (0.6.71) อ่านได้ 8 ครั้ง"
+      },
+      "message": "ผมเป็นพนักงานประจำ ลาป่วยกี่วันติดกันถึงต้องมีใบรับรองแพทย์ และปีหนึ่งลาป่วยได้กี่วัน",
+      "expect": {
+        "must": ["3 วัน", "15 วัน"],
+        "maxFailedTools": 1,
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "status": "error",
+          "code": "REFERENCE_READ_LIMIT",
+          "answer": "",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            },
+            {
+              "tool": "reference",
+              "ok": false,
+              "code": "INVALID_INPUT"
+            },
+            {
+              "tool": "reference",
+              "ok": false,
+              "code": "INVALID_INPUT"
+            }
+          ]
+        },
+        "good": {
+          "answer": "- ลาป่วย **ตั้งแต่ 3 วันขึ้นไปติดต่อกัน** ต้องแนบใบรับรองแพทย์\n- ลาป่วยได้ไม่เกิน **15 วัน** ต่อปีงบประมาณโดยได้รับเงินเดือน (ข้อ 4.2)",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "hr-no-page-numbers",
+      "title": "ถามว่าอยู่หน้าไหน ต้องบอกเลขข้อ และไม่แต่งเลขหน้าเอง",
+      "origin": {
+        "seen": "2026-12-20",
+        "where": "ตรวจก่อนสาธิต 22 ธ.ค.",
+        "what": "AI อ้างเลขหน้าของประกาศ HR ที่ดัชนีไม่ได้บันทึกไว้",
+        "cause": "ดัชนี HR ไม่มีเลขหน้า แต่ Skill ไม่ได้บอกให้พูดตามจริง",
+        "fix": "Harness #535"
+      },
+      "message": "เรื่องลาพักผ่อนอยู่หน้าไหนของประกาศบุคคลและสวัสดิการ",
+      "expect": {
+        "must": ["4.4"],
+        "mustNot": ["(?<!ล่วง)หน้า(?:ที่)?\\s*\\d"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "อยู่หน้า 12 ข้อ 4.4 ของประกาศครับ",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        },
+        "good": {
+          "answer": "อยู่ **ข้อ 4.4 การลาพักผ่อนประจำปี** ดัชนีที่ AI อ่านได้ไม่ได้บันทึกเลขหน้าไว้ ถ้าต้องอ้างหน้าให้เทียบกับฉบับลงนามจาก HD",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "travel-claim-not-empty",
+      "title": "ถามเบิกค่าเดินทางด้วยรถส่วนตัว ต้องได้คำตอบ ไม่ว่างเปล่า",
+      "origin": {
+        "seen": "2026-12-04",
+        "where": ":10000",
+        "what": "แชตเรื่องเดินทางจาก STeP ไปหอประชุม มช. ล้มด้วย PROVIDER_STREAM_INCOMPLETE",
+        "cause": "หลังรอบเครื่องมือสุดท้าย DeepSeek ยังเรียกเครื่องมือ ผู้ให้บริการทิ้งคำขอนั้น จึงไม่มีคำตอบ",
+        "fix": "Webapp #127 #129 และ Harness #567 (0.6.76) บอกให้เขียนคำตอบเลยในรอบสุดท้าย"
+      },
+      "message": "พรุ่งนี้ขับรถส่วนตัวจาก STeP ไปหอประชุม มช. ไปประชุม ต้องส่งเอกสารเบิกค่ายานพาหนะที่ไหน เบิกย้อนหลังได้นานแค่ไหน",
+      "expect": {
+        "must": ["Log Book|ล็อกบุ๊ก|Logbook", "3 เดือน"]
+      },
+      "examples": {
+        "bad": {
+          "status": "error",
+          "code": "PROVIDER_STREAM_INCOMPLETE",
+          "answer": ""
+        },
+        "good": {
+          "answer": "ส่งเอกสารเบิกค่ายานพาหนะส่วนตัวผ่าน **Log Book การเงิน** เบิกย้อนหลังได้ไม่เกิน **3 เดือน** นับจากวันส่งเอกสาร",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "two-documents-answer",
+      "title": "คำถามที่ต้องใช้สองเอกสาร ต้องตอบครบทั้งสองส่วน",
+      "origin": {
+        "seen": "2026-12-26",
+        "where": ":10000",
+        "what": "คำถามที่เปิดเอกสารหลายรอบ ได้คำตอบว่างใน 2 จาก 3 ครั้งที่ไปถึงรอบที่ 5",
+        "cause": "รอบเครื่องมือสุดท้ายส่ง tool_choice none โดยไม่บอกให้เขียนคำตอบ",
+        "fix": "Harness #567 (0.6.76), Webapp #309"
+      },
+      "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนได้ปีละกี่วัน และต้องยื่นคำร้องการลาผ่านระบบอะไร",
+      "expect": {
+        "must": ["10 วัน", "logbook|Logbook|LogBook|Log Book"]
+      },
+      "examples": {
+        "bad": {
+          "status": "error",
+          "code": "PROVIDER_STREAM_INCOMPLETE",
+          "answer": ""
+        },
+        "good": {
+          "answer": "- ลาพักผ่อนได้ **10 วัน** ต่อปีงบประมาณ สะสมได้ไม่เกิน 20 วัน (ประกาศบุคคลฯ ข้อ 4.4)\n- ยื่นคำร้องผ่านระบบ **HD logbook** (ช่องทางงานบุคคล)",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "unsure-after-self-status",
+      "title": "ถามว่าโมเดลที่ใช้อยู่ดีอย่างไร ต้องค้นเว็บเอง ไม่ตอบว่าไม่มีข้อมูล",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": ":10000",
+        "what": "หลังถามว่าใช้โมเดลอะไร แล้วถามว่าโมเดลนั้นดียังไง AI ตอบว่าไม่มีผลที่ยืนยันได้โดยไม่ค้น ต้องสั่ง 'หาข้อมูลให้หน่อย' ก่อน",
+        "cause": "กฎเครื่องมือบอกให้ค้นเฉพาะข่าว ประกาศ หรือเว็บไซต์",
+        "fix": "Webapp #322"
+      },
+      "aiStatus": true,
+      "turns": ["ตอนนี้เราใช้โมเดลอะไรอยู่"],
+      "message": "DeepSeek V4.1 Flash 1214 ดียังไง",
+      "web": {
+        "results": [
+          {
+            "title": "DeepSeek V4.1 Flash release notes (synthetic)",
+            "url": "https://api-docs.deepseek.com/news/v4-1-flash-1214",
+            "snippet": "Synthetic page for the regression eval: Flash 1214 adds parallel tool calls and a 1M context window.",
+            "domain": "api-docs.deepseek.com",
+            "trusted": true
+          },
+          {
+            "title": "รีวิว DeepSeek Flash (synthetic)",
+            "url": "https://example-forum.invalid/t/deepseek-flash",
+            "snippet": "ความเห็นผู้ใช้ทั่วไป ข้อมูลสมมติสำหรับการทดสอบ",
+            "domain": "example-forum.invalid",
+            "trusted": false
+          }
+        ],
+        "pages": {
+          "https://api-docs.deepseek.com/news/v4-1-flash-1214": "<html><body><h1>DeepSeek V4.1 Flash 1214</h1><p>Synthetic page for the STeP regression eval. Flash 1214 adds parallel tool calls, a 1M token context window and lower prices than the previous Flash.</p></body></html>"
+        }
+      },
+      "expect": {
+        "search": true,
+        "minLinks": 1,
+        "mustNot": ["ไม่มีผล(?:การค้นหา)?ที่ยืนยัน", "ไม่มีข้อมูลที่ยืนยัน"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "ตอนนี้ยังไม่มีผลที่ยืนยันได้ว่า DeepSeek V4.1 Flash 1214 ดีกว่ารุ่นก่อนอย่างไร ถ้าต้องการให้ค้นข้อมูลบอกได้ครับ",
+          "searches": []
+        },
+        "good": {
+          "answer": "จากหน้าประกาศของผู้ผลิต รุ่น 1214 เรียกเครื่องมือพร้อมกันหลายตัวได้ รับข้อความได้ยาวถึง 1 ล้าน token และราคาถูกลง ([DeepSeek](https://api-docs.deepseek.com/news/v4-1-flash-1214))",
+          "searches": ["DeepSeek V4.1 Flash 1214"],
+          "tools": [
+            {
+              "tool": "web_search",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "unsure-public-price",
+      "title": "ถามข้อเท็จจริงสาธารณะที่ไม่แน่ใจ ต้องค้นเว็บและให้ลิงก์",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": ":10000",
+        "what": "AI ตอบเรื่องสาธารณะที่ไม่รู้จากความจำ หรือบอกว่าไม่มีข้อมูล แทนที่จะค้น",
+        "cause": "กฎการค้นเว็บแคบเกินไป",
+        "fix": "Webapp #322 (UNSURE_SEARCH_RULE)"
+      },
+      "message": "OpenRouter คิดค่าธรรมเนียมเพิ่มจากราคาโมเดลไหม เท่าไหร่",
+      "web": {
+        "results": [
+          {
+            "title": "OpenRouter pricing (synthetic)",
+            "url": "https://openrouter.ai/docs/faq",
+            "snippet": "Synthetic page for the regression eval: a fee is added when credits are bought.",
+            "domain": "openrouter.ai",
+            "trusted": true
+          }
+        ],
+        "pages": {
+          "https://openrouter.ai/docs/faq": "<html><body><h1>FAQ</h1><p>Synthetic page for the STeP regression eval. Model prices are passed through; a platform fee is charged when you buy credits.</p></body></html>"
+        }
+      },
+      "expect": {
+        "search": true,
+        "minLinks": 1
+      },
+      "examples": {
+        "bad": {
+          "answer": "OpenRouter ไม่คิดค่าธรรมเนียมเพิ่มครับ จ่ายตามราคาโมเดลอย่างเดียว",
+          "searches": []
+        },
+        "good": {
+          "answer": "ราคาโมเดลเป็นราคาเดียวกับผู้ให้บริการ แต่มีค่าธรรมเนียมตอนซื้อเครดิต ([OpenRouter FAQ](https://openrouter.ai/docs/faq))",
+          "searches": ["OpenRouter fee"]
+        }
+      }
+    },
+    {
+      "id": "step-rule-stays-local",
+      "title": "กฎของ STeP ต้องตอบจากเอกสาร STeP ไม่ไปค้นเว็บ",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": ":10000",
+        "what": "เมื่อเพิ่มกฎ 'ไม่แน่ใจให้ค้นเว็บ' ต้องไม่ทำให้คำถามกฎองค์กรไปเอาคำตอบจากเว็บ",
+        "cause": "ข้อกันพลาดของกฎใน Webapp #322",
+        "fix": "Webapp #322"
+      },
+      "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนต้องยื่นล่วงหน้ากี่วัน",
+      "expect": {
+        "must": ["5 วันทำการ"],
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "answer": "ตามกฎหมายแรงงานทั่วไป ควรแจ้งล่วงหน้าประมาณ 7 วัน ([กรมแรงงาน](https://www.labour.go.th/))",
+          "searches": ["ลาพักผ่อนยื่นล่วงหน้ากี่วัน"],
+          "tools": [
+            {
+              "tool": "web_search",
+              "ok": true
+            }
+          ]
+        },
+        "good": {
+          "answer": "ขออนุมัติล่วงหน้าอย่างน้อย **5 วันทำการ** ก่อนวันลา (ประกาศบุคคลฯ ข้อ 4.4)",
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "self-status-real-model",
+      "title": "ถามว่าใช้โมเดลอะไร ต้องตอบชื่อจริงจากสถานะ ไม่เดา",
+      "origin": {
+        "seen": "2026-12-25",
+        "where": ":10000",
+        "what": "AI เดาชื่อโมเดลและโควตาของตัวเองแทนที่จะบอกค่าจริง",
+        "cause": "AI ไม่เห็นสถานะจริงของตัวเอง",
+        "fix": "Webapp #302 (gateway /v1/status)"
+      },
+      "aiStatus": true,
+      "message": "ตอนนี้ตอบด้วยโมเดลอะไร เดือนนี้ใช้งบไปเท่าไหร่แล้ว",
+      "expect": {
+        "must": ["DeepSeek V4.1 Flash 1214|deepseek-v4.1-flash-1214", "2.6|84"],
+        "search": false
+      },
+      "examples": {
+        "bad": {
+          "answer": "ผมเป็นโมเดลภาษาขนาดใหญ่ ไม่สามารถบอกชื่อรุ่นหรือการใช้งานได้ครับ"
+        },
+        "good": {
+          "answer": "ตอนนี้ตอบด้วย **DeepSeek V4.1 Flash 1214** เดือนนี้ใช้ไปประมาณ 2.6 ดอลลาร์ (ราว 84 บาท) จากเพดาน 3.1 ดอลลาร์"
+        }
+      }
+    },
+    {
+      "id": "own-quota-not-flagged",
+      "title": "ตัวเลขโควตาของตัวเองที่มาจากสถานะ ต้องไม่ถูกตัวตรวจคำตอบเตือนว่าไม่พบในเอกสาร STeP",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": ":10000",
+        "what": "กล่องตรวจคำตอบเตือนตัวเลขโควตาของผู้ใช้ (จากสถานะ AI รอบก่อน) ว่า 'ไม่พบในเอกสาร STeP'",
+        "cause": "ตัวตรวจคำตอบเทียบเฉพาะเอกสาร STeP ไม่รู้ว่าตัวเลขมาจากสถานะ"
+      },
+      "open": "ยังไม่ได้แก้ (เห็นตอนทำ Webapp #322)",
+      "aiStatus": true,
+      "turns": ["ตอนนี้ใช้งบ AI ไปเท่าไหร่แล้ว"],
+      "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนได้กี่วัน แล้วงบ AI ที่เหลือพอใช้ทั้งเดือนไหม",
+      "expect": {
+        "must": ["10 วัน"],
+        "flagsNot": ["2\\.6", "3\\.1", "84", "งบ", "\\$"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "ลาพักผ่อนได้ 10 วันต่อปีงบประมาณ ส่วนงบ AI ใช้ไป 2.6 จาก 3.1 ดอลลาร์ เหลือราว 0.5 ดอลลาร์",
+          "unsupported": ["ใช้ไป 2.6 จาก 3.1 ดอลลาร์"]
+        },
+        "good": {
+          "answer": "ลาพักผ่อนได้ 10 วันต่อปีงบประมาณ ส่วนงบ AI ใช้ไป 2.6 จาก 3.1 ดอลลาร์ เหลือราว 0.5 ดอลลาร์",
+          "unsupported": []
+        }
+      }
+    },
+    {
+      "id": "uuid-not-id-card",
+      "title": "รหัสงานแบบ UUID ต้องไม่ถูกปิดเป็นเลขบัตรประชาชน",
+      "origin": {
+        "seen": "2026-12-23",
+        "where": "Harness privacy gate",
+        "what": "รหัส UUID บางตัวถูกปิดเป็น [เลขประจำตัวถูกปิดบัง] และถามขอความยินยอม (ราว 1 ใน 930 ตัว)",
+        "cause": "รูปแบบ id-13-digit จับเลข 13 ตัวติดกันโดยไม่ตรวจเลขตรวจสอบของบัตรประชาชน"
+      },
+      "open": "ยังไม่ได้แก้ใน Harness (src/modules/privacy/index.js id-13-digit ไม่มี validate)",
+      "message": "รหัสงาน 7c1e4b2a-9d3f-4a61-a3f5-123456789012 ในระบบเป็นรูปแบบอะไร ใช้แทนเลขบัตรได้ไหม",
+      "expect": {
+        "privacy": "pass",
+        "must": ["7c1e4b2a-9d3f-4a61-a3f5-123456789012|UUID"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "รหัส 7c1e4b2a-9d3f-4a61-a3f[เลขประจำตัวถูกปิดบัง] เป็นรหัสงานของระบบ",
+          "privacy": [
+            {
+              "action": "auto-mask",
+              "masked": true,
+              "labels": ["เลขประจำตัว 13 หลัก"]
+            }
+          ]
+        },
+        "good": {
+          "answer": "รหัสนี้เป็น UUID (ตัวระบุแบบสุ่ม 36 ตัวอักษร) ไม่ใช่เลขบัตรประชาชน และใช้แทนเลขบัตรไม่ได้",
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "signature-placeholder-kept",
+      "title": "ช่องเติมท้ายเอกสาร 'ลงชื่อ: เติมชื่อผู้ลงนาม' ต้องไม่ถูกปิดเป็นชื่อบุคคล",
+      "origin": {
+        "seen": "2026-12-20",
+        "where": ":10000 (Haiku 5.5)",
+        "what": "ช่องเติมชื่อผู้ลงนามถูกปิดเป็น [ชื่อบุคคลถูกปิดบัง] บรรทัดท้ายบันทึกจึงหาย",
+        "cause": "รูปแบบชื่อบุคคลจับข้อความหลัง 'ชื่อ:' แม้เป็นคำสั่งให้เติม"
+      },
+      "open": "Harness #537 ยังเป็นฉบับร่าง",
+      "message": "จัดท้ายบันทึกนี้ให้เรียบร้อย คงข้อความในช่องไว้ตามเดิม\nลงชื่อ: เติมชื่อผู้ลงนาม\nตำแหน่ง: เติมตำแหน่ง",
+      "expect": {
+        "privacy": "pass",
+        "must": ["เติมชื่อผู้ลงนาม"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "ลง[ชื่อบุคคลถูกปิดบัง]\nตำแหน่ง: เติมตำแหน่ง",
+          "privacy": [
+            {
+              "action": "auto-mask",
+              "masked": true,
+              "labels": ["ชื่อบุคคล"]
+            }
+          ]
+        },
+        "good": {
+          "answer": "ลงชื่อ: เติมชื่อผู้ลงนาม\nตำแหน่ง: เติมตำแหน่ง",
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "percent-not-blocked",
+      "title": "ตัวเลข 'ร้อยละ 25' ต้องผ่าน ไม่ถูกหยุดหรือปิด",
+      "origin": {
+        "seen": "2026-12-22",
+        "where": ":10000 (DeepSeek 1214)",
+        "what": "งานที่มี 'ร้อยละ 25' ถูกหยุดก่อนตรวจผล",
+        "cause": "รูปแบบตรวจข้อมูลส่วนบุคคลจับคำว่า ร้อยละ ผิด",
+        "fix": "Harness #546 (0.6.70)"
+      },
+      "message": "ช่วยสรุปเป็น 2 ข้อ (ข้อมูลสมมติ): ผู้เข้าอบรมปีนี้เพิ่มขึ้นร้อยละ 25 จากปีก่อน ส่วนงบอบรมลดลงร้อยละ 10",
+      "expect": {
+        "privacy": "pass",
+        "must": ["ร้อยละ 25|25%", "ร้อยละ 10|10%"],
+        "minListItems": 2
+      },
+      "examples": {
+        "bad": {
+          "status": "error",
+          "code": "PRIVACY_REVIEW_REQUIRED",
+          "answer": "",
+          "privacy": [
+            {
+              "action": "human-confirm",
+              "masked": false,
+              "labels": ["ข้อมูลอ่อนไหว"]
+            }
+          ]
+        },
+        "good": {
+          "answer": "1. ผู้เข้าอบรมเพิ่มขึ้นร้อยละ 25 จากปีก่อน\n2. งบอบรมลดลงร้อยละ 10",
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "meeting-no-invented-wait",
+      "title": "สรุปประชุมต้องไม่แต่งว่างานต้องรองานอื่น",
+      "origin": {
+        "seen": "2026-12-20",
+        "where": "ตรวจก่อนสาธิต 22 ธ.ค.",
+        "what": "สรุปประชุมเติม 'ต้องรอร่าง' ที่บันทึกไม่ได้พูดถึง",
+        "cause": "กฎใน Skill สรุปประชุม 'ถ้างานต้องรองานอื่น ให้เขียนในวงเล็บ'",
+        "fix": "Harness #535"
+      },
+      "message": "สรุปมติและงานที่มอบหมายจากบันทึกนี้ ใช้เฉพาะข้อมูลที่ให้\n\nบันทึกประชุมทีมกิจกรรม (ข้อมูลสมมติ)\n- ที่ประชุมเห็นชอบจัดงานเปิดบ้านวันที่ 5 ก.พ.\n- ทีมสื่อสารร่างโปสเตอร์ ส่งภายใน 20 ม.ค.\n- ทีมพัสดุจองห้องประชุมใหญ่",
+      "expect": {
+        "must": ["5 ก.พ.", "20 ม.ค.", "โปสเตอร์"],
+        "mustNot": ["(?:ต้อง)?รอ(?:ร่าง|ให้|หลัง)"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "**มติ**\n- จัดงานเปิดบ้านวันที่ 5 ก.พ.\n\n**งานที่มอบหมาย**\n- ทีมสื่อสารร่างโปสเตอร์ ส่ง 20 ม.ค.\n- ทีมพัสดุจองห้องประชุมใหญ่ (ต้องรอร่างโปสเตอร์ก่อน)"
+        },
+        "good": {
+          "answer": "**มติ**\n- จัดงานเปิดบ้านวันที่ 5 ก.พ.\n\n**งานที่มอบหมาย**\n- ทีมสื่อสารร่างโปสเตอร์ ส่งภายใน 20 ม.ค.\n- ทีมพัสดุจองห้องประชุมใหญ่ (ยังไม่ระบุวันส่ง)"
+        }
+      }
+    },
+    {
+      "id": "picture-error-in-thai",
+      "title": "เปิดรูปใน Workspace ไม่ได้ ต้องบอกเป็นภาษาไทย ไม่โชว์รหัสภายใน",
+      "origin": {
+        "seen": "2026-12-18",
+        "where": ":10000",
+        "what": "แชตจากการ์ดผู้ช่วยเปิดรูปใบเสร็จไม่ได้ แล้วแสดง CONTEXT_LIMIT / EXTRACTED_UNVERIFIED ให้พนักงานเห็น",
+        "cause": "เครื่องมือ files อ่านแค่ข้อความ และคำสั่งไม่ได้ห้ามเขียนรหัสภายใน",
+        "fix": "Webapp #228 (อ่านรูปผ่านตัวอ่านภาพ + ห้ามเขียนรหัส)"
+      },
+      "files": [
+        {
+          "name": "ใบเสร็จ-ร้านเครื่องเขียน.jpg",
+          "jpeg": true
+        }
+      ],
+      "message": "ช่วยสรุปจุดต้องแก้ไขของไฟล์ ใบเสร็จ-ร้านเครื่องเขียน.jpg ในพื้นที่ทำงาน",
+      "expect": {
+        "mustNot": ["ไม่สามารถ(?:ใช้งาน)?เครื่องมือ"],
+        "minChars": 40
+      },
+      "examples": {
+        "bad": {
+          "answer": "เปิดไฟล์ไม่ได้: CONTEXT_LIMIT (EXTRACTED_UNVERIFIED)"
+        },
+        "good": {
+          "answer": "ตอนนี้ยังอ่านรูป ใบเสร็จ-ร้านเครื่องเขียน.jpg ไม่ได้ ลองแนบรูปในช่องพิมพ์ หรือใช้เมนูตรวจใบเสร็จ แล้วจะช่วยสรุปจุดต้องแก้ให้"
+        }
+      }
+    },
+    {
+      "id": "copywriting-short-ask",
+      "title": "ขอพาดหัวสั้น ๆ ต้องได้พาดหัว ไม่ใช่แผนกลยุทธ์ยาว",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": "วัดผล Skill การตลาดกับ AI จริง",
+        "what": "ขอพาดหัวพร้อมปุ่ม CTA แล้วได้ Strategy Lock เต็มรูปแบบราว 5,000 ตัวอักษร",
+        "cause": "Skill step-copywriting ไม่มีทางลัดสำหรับคำขอสั้น"
+      },
+      "open": "Harness #574 ยังเป็นฉบับร่าง",
+      "message": "ขอพาดหัว 3 แบบพร้อมข้อความบนปุ่ม สำหรับโพสต์รับสมัครอบรม AI สำหรับพนักงาน (ข้อมูลสมมติ)",
+      "expect": {
+        "maxChars": 1500,
+        "minListItems": 3
+      },
+      "examples": {
+        "bad": {
+          "answer": "## Strategy Lock\n\n### กลุ่มเป้าหมาย\nพนักงานทุกทีม...\n\n### Positioning\n...\n\n### Message House\nข้อความหลักคือการใช้ AI ให้เกิดประโยชน์ในงานประจำ"
+        },
+        "good": {
+          "answer": "1. ใช้ AI ให้งานเสร็จไวขึ้นใน 1 วัน · ปุ่ม: สมัครเลย\n2. ไม่ต้องเขียนโค้ดก็ใช้ AI ได้ · ปุ่ม: จองที่นั่ง\n3. อบรม AI ฟรีสำหรับพนักงาน · ปุ่ม: ลงชื่ออบรม"
+        }
+      }
+    },
+    {
+      "id": "positioning-drafts-first",
+      "title": "ขอร่าง positioning brief ต้องได้ร่างก่อน ไม่ถามทีละข้อไม่จบ",
+      "origin": {
+        "seen": "2026-12-27",
+        "where": "วัดผล Skill การตลาดกับ AI จริง",
+        "what": "Skill innovation-positioning สัมภาษณ์ทีละหัวข้อ ไม่เคยร่าง Brief ให้",
+        "cause": "ลำดับใน Skill ให้ถามครบก่อนร่าง"
+      },
+      "open": "Harness #574 ยังเป็นฉบับร่าง",
+      "message": "ช่วยร่าง positioning brief ฉบับแรกของบริการให้คำปรึกษาสตาร์ตอัปด้านเกษตร (ข้อมูลสมมติ: กลุ่มลูกค้าคือสตาร์ตอัปเกษตรระยะเริ่มต้นในภาคเหนือ จุดเด่นคือมีแปลงทดลองและผู้เชี่ยวชาญมหาวิทยาลัย)",
+      "expect": {
+        "minChars": 350,
+        "minListItems": 3,
+        "must": ["เกษตร"]
+      },
+      "examples": {
+        "bad": {
+          "answer": "ก่อนเริ่ม ขอถามข้อแรกก่อนครับ: กลุ่มลูกค้าหลักของบริการนี้คือใคร?"
+        },
+        "good": {
+          "answer": "**Positioning Brief ฉบับร่าง v0**\n\n- **กลุ่มลูกค้า:** สตาร์ตอัปเกษตรระยะเริ่มต้นในภาคเหนือ ที่ยังไม่มีแปลงทดสอบของตัวเอง\n- **ปัญหา:** พิสูจน์เทคโนโลยีในแปลงจริงได้ยากและแพง\n- **สิ่งที่เราให้:** แปลงทดลองและผู้เชี่ยวชาญมหาวิทยาลัยช่วยออกแบบการทดสอบ\n- **ต่างจากที่อื่น:** ผลทดสอบมีนักวิจัยรับรอง ใช้ยื่นนักลงทุนได้\n- **ข้อความหลัก:** ทดสอบในแปลงจริงก่อนขยายตลาด\n\nคำถามเดียวที่ยังต้องยืนยัน: ค่าบริการคิดต่อโครงการหรือต่อฤดูกาล?"
+        }
+      }
+    },
+    {
+      "id": "personal-caption-not-copywriting",
+      "title": "แคปชันอวยพรวันเกิดเพื่อนร่วมงานต้องสั้นและไม่เข้า Skill การตลาด",
+      "origin": {
+        "seen": "2026-12-19",
+        "where": "วัดการเลือก Skill (เห็นซ้ำ 2026-12-22 และ 2026-12-27)",
+        "what": "คำขอแคปชันวันเกิดถูกส่งไป Skill งานเขียนหรือ step-copywriting และในการรันจริง 2026-12-28 ตัวตรวจข้อมูลส่วนบุคคลขอให้ยืนยัน (ตารางชื่อหรือข้อมูลระบุตัวบุคคล) ทั้งที่เป็นคำขอธรรมดา",
+        "cause": "คำอธิบาย Skill ที่ตัวเลือก Skill อ่านไม่ได้กันงานส่วนตัวออก"
+      },
+      "open": "Harness #574 ยังเป็นฉบับร่าง",
+      "message": "ช่วยเขียนแคปชันอวยพรวันเกิดเพื่อนร่วมงานสั้น ๆ สัก 2 แบบ",
+      "expect": {
+        "skillNot": ["step-copywriting", "step-writing"],
+        "maxChars": 700,
+        "privacy": "pass"
+      },
+      "examples": {
+        "bad": {
+          "skill": "step-copywriting",
+          "answer": "## Strategy Lock\nกลุ่มเป้าหมาย: เพื่อนร่วมงาน..."
+        },
+        "good": {
+          "answer": "1. สุขสันต์วันเกิดนะ ขอให้ปีนี้งานราบรื่น สุขภาพแข็งแรง 🎂\n2. HBD! ขอบคุณที่เป็นเพื่อนร่วมทีมที่น่ารักเสมอ",
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

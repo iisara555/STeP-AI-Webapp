@@ -50,6 +50,8 @@ const tables = (text: string) =>
     .filter(({ line, next }) => /^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{3,}/.test(next))
     // A separator row with a different number of cells than the header does not render as a table.
     .map(({ line, next }) => ({ columns: cells(line), broken: cells(next) !== cells(line) }));
+/** A Markdown table whose delimiter row has a different number of cells than its header (shows as plain text). */
+export const hasBrokenTable = (text: string) => tables(text).some((t) => t.broken);
 const tableHeaders = (text: string) => tables(text).map((t) => t.columns);
 const headingCount = (text: string) => {
   const marked = text.split('\n').filter((l) => /^#{1,4}\s+\S/.test(l)).length;
@@ -78,7 +80,7 @@ export function grade(
   if (jargon.length)
     take(Math.min(4.5, 1.5 * jargon.length), `ศัพท์ภายใน: ${[...new Set(jargon)].join(', ')}`);
   const headers = tableHeaders(answer);
-  if (tables(answer).some((t) => t.broken)) take(4, 'ตารางเสีย: แถวเส้นคั่นจำนวนช่องไม่ตรงหัวตาราง');
+  if (hasBrokenTable(answer)) take(4, 'ตารางเสีย: แถวเส้นคั่นจำนวนช่องไม่ตรงหัวตาราง');
   if (rule.columns !== undefined) {
     if (!headers.length) take(4, 'ไม่มีตาราง');
     else if (headers[0] !== rule.columns) take(4, `ตาราง ${headers[0]} คอลัมน์ (ขอ ${rule.columns})`);
