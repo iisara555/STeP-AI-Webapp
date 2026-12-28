@@ -3937,7 +3937,9 @@ button.row-hit:active {
 .audio-player-toggle svg {
   fill: currentColor;
 }
-.audio-player input[type='range'] {
+/* One look for every slider: a thin line filled up to --played, with a round handle. */
+.audio-player input[type='range'],
+.budget-range {
   flex: 1;
   min-width: 60px;
   height: 20px;
@@ -3956,22 +3958,56 @@ button.row-hit:active {
   border-radius: var(--radius-pill);
   cursor: pointer;
 }
-.audio-player input[type='range']:disabled {
+.audio-player input[type='range']:disabled,
+.budget-range:disabled {
   cursor: default;
 }
-.audio-player input[type='range']::-webkit-slider-thumb {
+.audio-player input[type='range']::-webkit-slider-thumb,
+.budget-range::-webkit-slider-thumb {
   appearance: none;
   width: 12px;
   height: 12px;
   border-radius: 50%;
   background: var(--accent-ink);
 }
-.audio-player input[type='range']::-moz-range-thumb {
+.audio-player input[type='range']::-moz-range-thumb,
+.budget-range::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 0;
   border-radius: 50%;
   background: var(--accent-ink);
+}
+/* The budget slider is the window's main control, so its handle is big enough for a thumb. */
+.modal .budget-range {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+.budget-range::-webkit-slider-thumb {
+  width: 24px;
+  height: 24px;
+}
+.budget-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+}
+.budget-form p {
+  margin: var(--space-3) 0 0;
+}
+.budget-form .budget-value {
+  margin: 0;
+}
+.budget-value strong {
+  font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
+}
+.budget-ends {
+  display: flex;
+  justify-content: space-between;
+}
+.metric-action {
+  align-self: flex-start;
 }
 .audio-player-time {
   flex-shrink: 0;

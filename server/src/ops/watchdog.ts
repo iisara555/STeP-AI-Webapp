@@ -356,7 +356,7 @@ async function runFailures(env: Env, now: number): Promise<{ checks: Check[]; fa
   }
 }
 
-async function moneyChecks(env: Env, now: number): Promise<{ checks: Check[]; facts: string[] }> {
+export async function moneyChecks(env: Env, now: number): Promise<{ checks: Check[]; facts: string[] }> {
   const checks: Check[] = [];
   const facts: string[] = [];
   const minCredit = num(env.STEP_WATCH_CREDIT_MIN_USD, 3);
@@ -398,7 +398,13 @@ async function moneyChecks(env: Env, now: number): Promise<{ checks: Check[]; fa
   if (env.STEP_WATCH_AI_DATA_ROOT && env.STEP_WATCH_AI_CONFIG) {
     const { budgetSpend, configFile } = await import('../ai-proxy/config.ts');
     const { monthOf, UsageLedger } = await import('../ai-proxy/ledger.ts');
-    const config = await configFile(resolve(env.STEP_WATCH_AI_CONFIG))();
+    const { readBudget, withBudget } = await import('../ai-proxy/budget.ts');
+    const fileConfig = await configFile(resolve(env.STEP_WATCH_AI_CONFIG))();
+    // The budget set on the web admin page counts first, as in the gateway.
+    const saved = await readBudget(resolve(env.STEP_WATCH_AI_DATA_ROOT, 'ai-budget.json'))
+      .read()
+      .catch(() => undefined);
+    const config = saved ? withBudget(fileConfig, saved) : fileConfig;
     const totals = await new UsageLedger(resolve(env.STEP_WATCH_AI_DATA_ROOT)).totals(monthOf(now));
     const budget = config.budget.orgMonthlyUsd;
     // Test accounts have a cap of their own (budget.testing); the alert is about the staff's money.
