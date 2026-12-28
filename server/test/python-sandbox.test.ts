@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, serverPolicy } from '../src/engine.ts';
 import type { AuditEntry } from '../src/gateway/audit.ts';
@@ -415,20 +415,24 @@ test('sandbox tool: Workspace files go in by name, saved results come back as Wo
   }
 });
 
-const homeWritable = (() => {
+// Hosted runners can create a fixture under /home/runner but cannot write to /home itself.
+// The probe still tests a real /home installation, including every ancestor and an unrelated sibling.
+const probeBase = [homedir(), '/home'].find((dir) => {
   try {
-    accessSync('/home', constants.W_OK);
+    const real = realpathSync(dir);
+    if (real !== '/home' && !real.startsWith('/home/')) return false;
+    accessSync(real, constants.W_OK);
     return true;
   } catch {
     return false;
   }
-})();
+});
 
 test(
   'python sandbox isolation check (real Bubblewrap): an install under /home is expected, anything else there is a leak',
-  { skip: !homeWritable && 'needs a writable /home' },
+  { skip: !probeBase && 'needs a writable directory under /home' },
   async () => {
-    const parent = await mkdtemp('/home/step-python-probe-test-');
+    const parent = await mkdtemp(join(probeBase!, 'step-python-probe-test-'));
     const home = join(parent, 'step-python-sandbox');
     await mkdir(join(home, 'venv', 'bin'), { recursive: true });
     await symlink(realpathSync('/usr/bin/python3'), join(home, 'venv', 'bin', 'python'));
