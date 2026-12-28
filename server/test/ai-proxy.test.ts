@@ -1840,7 +1840,12 @@ test('an administrator sets the monthly budget on the web: it replaces the setti
   try {
     const put = (who: string, body: unknown) => t.call('/v1/admin/budget', who, body, { method: 'PUT' });
     const org = async () => (await (await t.call('/v1/admin/usage', 'admin')).json()).org;
-    assert.deepEqual((await org()).budget, { editable: true, maxUsd: 20, thbPerUsd: 33 });
+    assert.deepEqual((await org()).budget, {
+      editable: true,
+      userCapUsd: 3,
+      ceilingUsd: 20,
+      thbPerUsd: 33,
+    });
     assert.equal((await org()).capUsd, 5);
     await t.ledger.record({
       at: new Date(NOW).toISOString(),
@@ -1857,15 +1862,17 @@ test('an administrator sets the monthly budget on the web: it replaces the setti
       outcome: 'ok',
     });
     assert.equal((await t.call('/v1/chat/completions', 'other', ask())).status, 429, 'the $5 is used up');
-    assert.equal((await put('staff', { orgMonthlyUsd: 10 })).status, 403);
+    assert.equal((await put('staff', { orgMonthlyUsd: 10, userMonthlyUsd: 3 })).status, 403);
     for (const bad of [0, -1, 21, '10', null])
-      assert.equal((await put('admin', { orgMonthlyUsd: bad })).status, 400, String(bad));
+      assert.equal((await put('admin', { orgMonthlyUsd: bad, userMonthlyUsd: 3 })).status, 400, String(bad));
+    assert.equal((await put('admin', { orgMonthlyUsd: 10, userMonthlyUsd: 0 })).status, 400);
     assert.equal((await org()).capUsd, 5, 'a refused budget changes nothing');
-    const saved = await put('admin', { orgMonthlyUsd: 10 });
+    const saved = await put('admin', { orgMonthlyUsd: 10, userMonthlyUsd: 4 });
     assert.equal(saved.status, 200);
     assert.equal((await saved.json()).orgMonthlyUsd, 10);
     assert.equal((await stat(join(t.dir, 'ai-budget.json'))).mode & 0o777, 0o600);
     assert.equal((await org()).capUsd, 10);
+    assert.equal((await (await t.call('/v1/usage', 'other')).json()).capUsd, 4, 'each person’s cap too');
     const answered = await t.call('/v1/chat/completions', 'other', ask());
     assert.equal(answered.status, 200, 'the new budget counts at once');
     await answered.text();
@@ -1874,10 +1881,14 @@ test('an administrator sets the monthly budget on the web: it replaces the setti
       t.settingsPath,
       JSON.stringify({ ...SETTINGS, budget: { ...SETTINGS.budget, orgMonthlyUsd: 5, orgMonthlyMaxUsd: 8 } }),
     );
-    assert.deepEqual([(await org()).capUsd, (await org()).budget.maxUsd], [8, 8]);
+    assert.deepEqual([(await org()).capUsd, (await org()).budget.ceilingUsd], [8, 8]);
+    // Without a ceiling nothing here stands in the way of a bigger budget later.
+    await writeFile(t.settingsPath, JSON.stringify(SETTINGS));
+    assert.equal((await put('admin', { orgMonthlyUsd: 2_500, userMonthlyUsd: 100 })).status, 200);
+    assert.deepEqual([(await org()).capUsd, (await org()).budget.ceilingUsd], [2_500, undefined]);
     // A damaged file falls back to the settings file instead of stopping AI for everyone.
     await writeFile(join(t.dir, 'ai-budget.json'), '{"orgMonthlyUsd":');
-    assert.equal((await org()).capUsd, 5);
+    assert.equal((await org()).capUsd, SETTINGS.budget.orgMonthlyUsd);
   } finally {
     await t.close();
   }

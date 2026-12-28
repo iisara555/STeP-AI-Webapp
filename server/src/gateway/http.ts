@@ -1816,9 +1816,14 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         adminOnly(who);
         const ai = options.organizationAi;
         if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
-        // The AI gateway holds the ceiling; it refuses a budget above it.
+        // The AI gateway holds the operator's ceiling; it refuses a budget above it.
         const body = parseBody(
-          z.object({ orgMonthlyUsd: z.number().min(1).max(1_000_000) }).strict(),
+          z
+            .object({
+              orgMonthlyUsd: z.number().min(1).max(100_000),
+              userMonthlyUsd: z.number().min(1).max(100_000),
+            })
+            .strict(),
           await readJson(req),
         );
         const authorization =
@@ -1840,7 +1845,11 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
         }
         const result = await response.json();
-        audit({ actor: who.userId, action: 'admin.ai-budget', outcome: `$${body.orgMonthlyUsd}` });
+        audit({
+          actor: who.userId,
+          action: 'admin.ai-budget',
+          outcome: `org $${body.orgMonthlyUsd}, person $${body.userMonthlyUsd}`,
+        });
         return result;
       },
     ],

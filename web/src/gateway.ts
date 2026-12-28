@@ -1293,7 +1293,10 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           case 'cloud.adminTeams.save':
             return request('PUT', '/api/admin/ai-teams', { teams: input.teams });
           case 'cloud.adminBudget.save':
-            return request('PUT', '/api/admin/ai-budget', { orgMonthlyUsd: input.orgMonthlyUsd });
+            return request('PUT', '/api/admin/ai-budget', {
+              orgMonthlyUsd: input.orgMonthlyUsd,
+              userMonthlyUsd: input.userMonthlyUsd,
+            });
           case 'cloud.adminRouting':
             return request('GET', '/api/admin/routing');
           case 'cloud.adminRouting.save':

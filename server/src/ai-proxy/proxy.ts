@@ -43,14 +43,7 @@ import {
   type ChosenTeams,
   type TeamsFile,
 } from './teams.ts';
-import {
-  budgetMaxUsd,
-  BudgetUpdate,
-  readBudget,
-  withBudget,
-  writeBudget,
-  type BudgetFile,
-} from './budget.ts';
+import { BudgetUpdate, readBudget, withBudget, writeBudget, type BudgetFile } from './budget.ts';
 import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -1351,7 +1344,8 @@ export function createAiProxy(options: AiProxyOptions) {
         capUsd: config.budget.orgMonthlyUsd,
         budget: {
           editable: Boolean(options.budgetFile),
-          maxUsd: budgetMaxUsd(config),
+          userCapUsd: config.budget.userMonthlyUsd,
+          ...(config.budget.orgMonthlyMaxUsd ? { ceilingUsd: config.budget.orgMonthlyMaxUsd } : {}),
           ...(config.budget.thbPerUsd ? { thbPerUsd: config.budget.thbPerUsd } : {}),
         },
         spentThb: thb(spent.staffUsd),
@@ -1610,13 +1604,12 @@ export function createAiProxy(options: AiProxyOptions) {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         if (!options.budgetFile) throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งงบ');
         const parsed = BudgetUpdate.safeParse(await readJson(req));
-        const maxUsd = budgetMaxUsd(await settings());
-        if (!parsed.success || parsed.data.orgMonthlyUsd > maxUsd)
-          throw new ProxyError(400, 'invalid_request', `ตั้งงบได้ $1 ถึง $${maxUsd}`);
-        const { orgMonthlyUsd } = parsed.data;
+        const ceilingUsd = (await settings()).budget.orgMonthlyMaxUsd ?? Infinity;
+        if (!parsed.success || parsed.data.orgMonthlyUsd > ceilingUsd)
+          throw new ProxyError(400, 'invalid_request', 'งบที่ตั้งไม่ถูกต้องหรือเกินเพดานของเซิร์ฟเวอร์');
         const updatedAt = new Date(now()).toISOString();
-        await writeBudget(options.budgetFile, { orgMonthlyUsd, updatedAt, updatedBy: who.email });
-        return send(res, 200, { orgMonthlyUsd, maxUsd, updatedAt });
+        await writeBudget(options.budgetFile, { ...parsed.data, updatedAt, updatedBy: who.email });
+        return send(res, 200, { ...parsed.data, updatedAt });
       }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');

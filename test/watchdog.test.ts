@@ -121,7 +121,7 @@ test('the AI budget line uses the budget set on the admin page, else the setting
     const example = join(import.meta.dirname, '../deploy/ai-gateway/ai-gateway.example.json');
     const env = { STEP_WATCH_AI_DATA_ROOT: root, STEP_WATCH_AI_CONFIG: example };
     assert.match((await moneyChecks(env, night)).facts.join(), /จาก \$55\.00/);
-    await writeFile(join(root, 'ai-budget.json'), JSON.stringify({ orgMonthlyUsd: 10 }));
+    await writeFile(join(root, 'ai-budget.json'), JSON.stringify({ orgMonthlyUsd: 10, userMonthlyUsd: 3 }));
     assert.match((await moneyChecks(env, night)).facts.join(), /จาก \$10\.00/);
   } finally {
     await rm(root, { recursive: true, force: true });

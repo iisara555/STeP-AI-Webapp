@@ -437,9 +437,12 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     assert.equal(afterTeams.teams.list[0].members[0], 'staff@step.cmu.ac.th');
 
     // The monthly budget set on the admin page reaches the AI gateway; only administrators may set it
-    const budget = (usd: number) => ({ method: 'PUT', body: JSON.stringify({ orgMonthlyUsd: usd }) });
+    const budget = (usd: number) => ({
+      method: 'PUT',
+      body: JSON.stringify({ orgMonthlyUsd: usd, userMonthlyUsd: 4 }),
+    });
     assert.equal((await call('/api/admin/ai-budget', 'staff', budget(10))).status, 403);
-    assert.equal((await call('/api/admin/ai-budget', 'admin', budget(101))).status, 400, 'above the ceiling');
+    assert.equal((await call('/api/admin/ai-budget', 'admin', budget(100_001))).status, 400);
     assert.equal((await call('/api/admin/ai-budget', 'admin', budget(10))).status, 200);
     assert.equal((await (await call('/api/admin/usage?month=2026-12', 'admin')).json()).org.capUsd, 10);
 
@@ -448,7 +451,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     const budgetAudit = await (await call('/api/admin/audit?action=admin.ai-budget', 'admin')).json();
     assert.deepEqual(
       budgetAudit.entries.map((e: any) => e.outcome),
-      ['$10'],
+      ['org $10, person $4'],
     );
     const auditJson = await (await call('/api/admin/audit?action=admin.policy', 'admin')).json();
     assert.equal(auditJson.entries.length, 1);

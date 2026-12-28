@@ -194,7 +194,7 @@ export const AiGatewayConfig = z
       .object({
         /** The whole organization's monthly cap; keep it a little under the OpenRouter key's own limit. */
         orgMonthlyUsd: Usd,
-        /** The most an administrator can set the organization's cap to on the web page (50 when not given). */
+        /** The most an administrator can set the organization's cap to on the web page (no ceiling when not given). */
         orgMonthlyMaxUsd: Usd.optional(),
         userMonthlyUsd: Usd,
         /** Requests one person may have in flight (Desktop runs a few small checks beside the answer). */

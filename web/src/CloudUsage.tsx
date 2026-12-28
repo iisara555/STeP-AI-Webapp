@@ -1252,8 +1252,8 @@ type AdminUsageReport = {
     capUsd: number;
     spentThb?: number;
     requests: number;
-    /** Whether the budget can be set here, and how high (AI gateways from before that send none). */
-    budget?: { editable: boolean; maxUsd: number; thbPerUsd?: number };
+    /** Whether the budget can be set here (AI gateways from before that send none), and the operator's ceiling. */
+    budget?: { editable: boolean; userCapUsd: number; ceilingUsd?: number; thbPerUsd?: number };
     /** Prompt cache this month (AI gateways from before it was counted send none). */
     cache?: {
       inputTokens: number;
@@ -1658,12 +1658,13 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
           host={host}
           capUsd={data.org.capUsd}
           spentUsd={data.org.spentUsd}
-          maxUsd={data.org.budget.maxUsd}
+          userCapUsd={data.org.budget.userCapUsd}
+          ceilingUsd={data.org.budget.ceilingUsd}
           thbPerUsd={data.org.budget.thbPerUsd}
           onClose={() => setBudgetOpen(false)}
-          onSaved={(usd) => {
+          onSaved={() => {
             setBudgetOpen(false);
-            setNotice(`ตั้งงบ AI เป็น ${dollars.format(usd)} ต่อเดือนแล้ว`);
+            setNotice('บันทึกงบ AI แล้ว');
             void load(month);
           }}
         />
