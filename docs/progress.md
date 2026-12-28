@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-28 · Engine pin → desktop-v0.6.80
+
+- **ที่มา:** เจ้าของสั่ง "ออก Desktop รุ่นใหม่ อัปเดตเว็บ :10000" pin เดิม desktop-v0.6.78 (61f3937) → desktop-v0.6.80 (a4a4f41)
+- **ได้อะไร:** กฎ `research-claims-rule` (เคลมตาม TRL ตัวเลขพร้อมเงื่อนไข คำเทียบไม่ขยายผล) ใน `media-crisis-comms` `step-copywriting` `innovation-positioning` และหามุมข่าว 8 แบบใน `media-crisis-comms` (Harness #576), คำขอโฆษณาสั้นตอบสั้น และ Positioning Brief ร่างก่อนถาม (Harness #574) ส่วน 0.6.79 (Desktop ค้นเว็บเมื่อไม่แน่ใจ) เว็บมีกฎของตัวเองอยู่แล้ว
+- **ไม่ต้องเพิ่ม `WEB_DRAFT_SKILLS`:** Skill ทั้ง 3 อยู่ในรายการแล้ว sync-theme / sync-chat-styles ไม่มีอะไรเปลี่ยน
+- **มีอะไรใหม่:** ข้อ 25 วันที่ 2026-12-28
+
 ## 2026-12-28 · ข้อทดสอบจากงานที่ AI เคยพลาด (`eval/regressions/`)
 
 - **ที่มา:** เจ้าของอ่านบทความ Harness Engineering แล้วให้เริ่มข้อ 1 ของแผน: เอางานที่ AI พลาดจริงมาเป็นข้อทดสอบ ("ถ้าพลาดแบบเดิมเกินหนึ่งครั้ง ต้องเพิ่มเป็นข้อทดสอบ")
