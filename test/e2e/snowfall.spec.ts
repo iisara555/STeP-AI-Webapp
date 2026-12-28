@@ -164,4 +164,10 @@ test('a finger dragged along the message box sweeps its snow away', async ({ pag
   const after = await snowAbove();
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   expect(after).toBeLessThan(before * 0.5);
+  // Wait for swept clumps to clear, then check that falling fine flakes accumulate back on the message box.
+  await page.waitForTimeout(1400);
+  const cleared = await snowAbove();
+  await page.waitForTimeout(3500);
+  const regrown = await snowAbove();
+  expect(regrown).toBeGreaterThan(cleared);
 });

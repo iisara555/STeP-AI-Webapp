@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { effectWanted, flakeCount, seasonOn } from '../web/src/snow-season.ts';
+import { effectWanted, flakeCount, flakeRadius, hitsLedge, seasonOn } from '../web/src/snow-season.ts';
 
 const day = (text: string) => new Date(text + 'T12:00:00');
 
@@ -31,4 +31,12 @@ test('a phone gets fewer flakes than a wide screen, and water fewer drops than s
   assert.ok(phone >= 30 && phone < wide);
   assert.ok(wide <= 150);
   assert.ok(flakeCount(1920, 1080, 'songkran') < wide);
+});
+
+test('near flakes land on the message box for both fine snow and Songkran drops', () => {
+  assert.equal(hitsLedge(flakeRadius(0.1, 'snow'), 'snow'), false);
+  assert.equal(hitsLedge(flakeRadius(0.5, 'snow'), 'snow'), true);
+  assert.equal(hitsLedge(flakeRadius(0.99, 'snow'), 'snow'), true);
+  assert.equal(hitsLedge(flakeRadius(0.1, 'songkran'), 'songkran'), false);
+  assert.equal(hitsLedge(flakeRadius(0.5, 'songkran'), 'songkran'), true);
 });
