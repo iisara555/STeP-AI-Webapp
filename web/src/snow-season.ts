@@ -22,6 +22,8 @@ export function effectWanted(season: Season | null, saved: string | null): boole
 
 /** Fewer flakes on small screens, so a phone stays calm and cheap to draw. Water drops are fewer still. */
 export function flakeCount(width: number, height: number, season: Season = 'snow'): number {
-  const count = Math.min(90, Math.max(18, (width * height) / 16000));
-  return Math.round(season === 'songkran' ? Math.max(12, count * 0.55) : count);
+  const area = (width * height) / 16000;
+  // Water: a few larger drops. Snow: many fine flakes.
+  if (season === 'songkran') return Math.round(Math.max(12, Math.min(90, Math.max(18, area)) * 0.55));
+  return Math.round(Math.min(150, Math.max(30, area * 1.6)));
 }

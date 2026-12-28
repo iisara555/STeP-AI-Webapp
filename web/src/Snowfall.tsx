@@ -67,7 +67,7 @@ function flakeSprite(core: string, edge: string) {
   if (!ctx) return sprite;
   const glow = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
   glow.addColorStop(0, core);
-  glow.addColorStop(0.35, core);
+  glow.addColorStop(0.45, core);
   glow.addColorStop(1, edge);
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 32, 32);
@@ -214,12 +214,14 @@ function makeFlake(zone: Zone, anywhere: boolean, water: boolean): Flake {
   return {
     x: zone.left + Math.random() * zone.width,
     y: anywhere ? zone.top + Math.random() * (zone.bottom - zone.top) : zone.top - 6,
-    r: 0.8 + depth * 2.4,
+    // Snow is fine and many, like Claude's own: 1.6–5 px dots. Water drops stay larger.
+    r: water ? 0.8 + depth * 2.4 : 0.5 + depth * 1.1,
     // Water falls faster and straighter than snow, but stays calm enough to read under.
     speed: water ? 70 + depth * 110 : 14 + depth * 34,
     sway: water ? 1 + Math.random() * 3 : 6 + Math.random() * 18,
     phase: Math.random() * Math.PI * 2,
-    alpha: 0.35 + depth * 0.5,
+    // Fine flakes need a little more opacity to stay visible, most of all on the light theme.
+    alpha: water ? 0.35 + depth * 0.5 : 0.55 + depth * 0.4,
   };
 }
 
@@ -413,7 +415,7 @@ export function Snowfall() {
           const w = 2.6 + f.r * 2;
           ctx.drawImage(dark ? darkDrop : lightDrop, x - w / 2, f.y - w * 1.5, w, w * 1.5);
         } else {
-          const size = f.r * 4;
+          const size = f.r * 3.2;
           ctx.drawImage(dark ? darkFlake : lightFlake, x - size / 2, f.y - size / 2, size, size);
         }
       }
