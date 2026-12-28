@@ -159,7 +159,7 @@ export function Artifacts({
       .catch(fail);
 
   return (
-    <div className="artifacts-page">
+    <div className="artifacts-page page-frame">
       <div className="page-heading">
         <div>
           <h1>ผลงาน</h1>
@@ -299,7 +299,7 @@ export function Artifacts({
       </div>
       {items !== null && !shown.length && (
         <Empty
-          icon={<Shapes size={30} />}
+          {...(items.length ? { icon: <Shapes size={30} /> } : { art: 'media' as const })}
           title={items.length ? 'ไม่พบผลงานที่ค้น' : 'ยังไม่มีผลงาน'}
           detail={
             items.length

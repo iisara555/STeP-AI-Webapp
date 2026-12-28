@@ -10,6 +10,25 @@ Installable PWA (`display: standalone`, `lang: th`), used on desktop and mobile
 browsers. Not a native app; the separate Electron Desktop Harness lives in
 `iisara555/STeP-AI-Harness` and is out of scope for this web product.
 
+**Two webs, one codebase (updated 2026-12-27).** Staff now work on the organization's
+Cloud Workspace web (`:10000`, a Gateway on the organization's own server, `cloudMode()`
+in code). It is the main STeP app; Desktop follows it where the two share a feature.
+The older Supabase web is in feature freeze. Where this file and the `:10000` web differ,
+the `:10000` facts are:
+
+- AI runs through the organization's AI gateway (OpenRouter, models the organization
+  allows; staff pick from "AI ขององค์กร" in the composer), not Gemini.
+- Everything is private to its owner: there is no sharing, editor/viewer invite or
+  shared workspace memory.
+- More than the pilot cap of 20: about 15 or more staff were already using it in
+  December 2026, and sign-in can open to a whole organization domain.
+- Built since: scheduled tasks (งานตั้งเวลา), AI-made files (ผลงาน), picture creation,
+  web search and deep research, meeting transcription.
+- The Help page shows start steps and the problem report only; the 32-group Desktop
+  comparison list below is shown on the older web and in demo mode.
+
+The rest of this file still describes the older web unless it says otherwise.
+
 ## Users
 
 Staff across all STeP teams (administration, programmes, communications,

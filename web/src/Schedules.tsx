@@ -164,7 +164,7 @@ export function Schedules({
   };
 
   return (
-    <div className="schedules">
+    <div className="schedules page-frame">
       <div className="page-heading">
         <div>
           <h1>งานตั้งเวลา</h1>

@@ -241,6 +241,16 @@ input::placeholder,
 textarea::placeholder {
   color: var(--muted);
 }
+/* Field selects: the browser's arrow becomes the icon set's chevron (lucide chevron-down), so a select reads as part of
+   the form. Borderless selects (title bar workspace, composer pills, suggestions) keep the browser's own. */
+select:not([multiple], [size], .titlebar-workspace select, .suggestions-label select, .pill select) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238f8889' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--space-2-5) center;
+  background-size: 14px;
+  padding-right: calc(var(--space-2-5) + 22px);
+}
 option,
 optgroup {
   background-color: var(--paper);
@@ -281,6 +291,15 @@ form > label {
 }
 summary {
   cursor: pointer;
+}
+/* Zero specificity, so any summary with its own list-style (none, own chevron) keeps it. */
+:where(summary) {
+  /* One disclosure look: the browser's ▶ becomes the icon set's chevron (lucide chevron-right / chevron-down), in a
+     mid grey that reads on light and dark. Summaries laid out as flex have no marker and keep their own icon. */
+  list-style-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238f8889' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E");
+}
+:where(details[open] > summary) {
+  list-style-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238f8889' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 .checkbox-row,
 .radio-row {
@@ -1122,11 +1141,14 @@ summary {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
-  padding: 0 0 36px;
+  /* The page's bottom room; a bar that sticks to the bottom (settings save) reaches past it to the real edge. */
+  --page-end: 36px;
+  padding: 0 0 var(--page-end);
 }
-/* As on Desktop, a tool page's content starts at the left gutter and stops at 1100px; the title bar spans the pane. */
-.page:not(.chat-page) > :not(.page-heading, .schedules, dialog, .menu-backdrop),
-.page > .schedules > :not(.page-heading, dialog, .menu-backdrop) {
+/* As on Desktop, a tool page's content starts at the left gutter and stops at 1100px; the title bar spans the pane.
+   A page that wraps its title bar in its own box marks that box .page-frame, so the title bar still spans the pane. */
+.page:not(.chat-page) > :not(.page-heading, .page-frame, dialog, .menu-backdrop),
+.page > .page-frame > :not(.page-heading, dialog, .menu-backdrop) {
   margin-left: var(--space-7);
   margin-right: max(var(--space-7), calc(100% - 1128px));
 }
@@ -3435,7 +3457,17 @@ button.row-hit:active {
   overflow-x: auto;
   overflow-y: hidden;
 }
-.settings-tabs button {
+/* A page's own sections (Memories: ความจำ / การเรียนรู้) use the same underlined tabs as Settings. */
+.page-tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.settings-tabs button,
+.page-tabs button {
   flex-shrink: 0;
   margin-bottom: -1px;
   padding: var(--pad-control);
@@ -3447,10 +3479,12 @@ button.row-hit:active {
   white-space: nowrap;
   color: var(--muted);
 }
-.settings-tabs button:hover:not(:disabled) {
+.settings-tabs button:hover:not(:disabled),
+.page-tabs button:hover:not(:disabled) {
   color: var(--text);
 }
-.settings-tabs button.active {
+.settings-tabs button.active,
+.page-tabs button[aria-selected='true'] {
   color: var(--text);
   border-bottom: 3px solid var(--accent);
 }
@@ -4427,10 +4461,10 @@ button.row-hit:active {
     margin-block: -10px;
   }
   .page {
-    padding: 0 0 var(--space-7);
+    --page-end: var(--space-7);
   }
-  .page:not(.chat-page) > :not(.page-heading, .schedules, dialog, .menu-backdrop),
-  .page > .schedules > :not(.page-heading, dialog, .menu-backdrop) {
+  .page:not(.chat-page) > :not(.page-heading, .page-frame, dialog, .menu-backdrop),
+  .page > .page-frame > :not(.page-heading, dialog, .menu-backdrop) {
     margin-left: var(--space-4);
     margin-right: var(--space-4);
   }
@@ -4823,10 +4857,12 @@ button.row-hit:active {
 }
 .settings-save {
   position: sticky;
-  bottom: 0;
+  /* A sticky bar stops at the page's bottom padding; reach past it, so no content shows below the bar. */
+  bottom: calc(-1 * var(--page-end, 0px));
+  margin-bottom: calc(-1 * var(--page-end, 0px));
   display: flex;
   justify-content: flex-end;
-  padding: var(--space-3) 0;
+  padding: var(--space-3) 0 calc(var(--space-3) + var(--page-end, 0px));
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
