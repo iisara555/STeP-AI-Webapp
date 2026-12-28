@@ -398,7 +398,12 @@ async function moneyChecks(env: Env, now: number): Promise<{ checks: Check[]; fa
   if (env.STEP_WATCH_AI_DATA_ROOT && env.STEP_WATCH_AI_CONFIG) {
     const { budgetSpend, configFile } = await import('../ai-proxy/config.ts');
     const { monthOf, UsageLedger } = await import('../ai-proxy/ledger.ts');
-    const config = await configFile(resolve(env.STEP_WATCH_AI_CONFIG))();
+    const { applySavedBudget } = await import('../ai-proxy/budget.ts');
+    // The budget an administrator set with the web admin page's sliders counts over the settings file's.
+    const config = await applySavedBudget(
+      await configFile(resolve(env.STEP_WATCH_AI_CONFIG))(),
+      resolve(env.STEP_WATCH_AI_DATA_ROOT, 'ai-budget.json'),
+    );
     const totals = await new UsageLedger(resolve(env.STEP_WATCH_AI_DATA_ROOT)).totals(monthOf(now));
     const budget = config.budget.orgMonthlyUsd;
     // Test accounts have a cap of their own (budget.testing); the alert is about the staff's money.

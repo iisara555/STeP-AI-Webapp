@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 24,
+    date: '2026-12-28',
+    items: ['ผู้ดูแลเลื่อนตั้งงบ AI รายเดือนขององค์กรและงบต่อคนได้ที่ หน้าผู้ดูแล › การใช้จ่าย มีผลทันที'],
+  },
+  {
     n: 23,
     date: '2026-12-27',
     items: [

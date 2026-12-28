@@ -1,7 +1,7 @@
 // Cloud Workspace: each person's own usage against their limits, and the administrator's page (who is online now,
 // today's overview, the machine's checks, the member list with invites). Counts and sizes only; the Gateway never sends file, Workspace
 // or conversation names here.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
 import type { Host } from './host.ts';
 import { Avatar, Segmented, number, Swap, Skeleton } from './components.tsx';
@@ -1500,6 +1500,269 @@ const thbFormat = (n?: number) =>
 
 const bangkokMonthNow = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7);
 
+type BudgetState =
+  | { configured: false }
+  | { configured: true; editable: false; orgMonthlyUsd?: undefined }
+  | {
+      configured: true;
+      editable: boolean;
+      orgMonthlyUsd: number;
+      userMonthlyUsd: number;
+      thbPerUsd?: number;
+      spentUsd: number;
+      fromFile: { orgMonthlyUsd: number; userMonthlyUsd: number } | null;
+      saved: { updatedAt: string | null; updatedBy: string | null } | null;
+      testingUsd?: number;
+      departmentCaps: number;
+      key: { limit: number | null; remaining: number | null; reset: string | null } | null;
+      limits: Record<'orgMonthlyUsd' | 'userMonthlyUsd', { min: number; max: number }>;
+    };
+
+const money = new Intl.NumberFormat('th-TH', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const KEY_RESET: Record<string, string> = { daily: 'ต่อวัน', weekly: 'ต่อสัปดาห์', monthly: 'ต่อเดือน' };
+
+/** The organization's monthly AI budget and each person's cap, set with sliders; saved on the AI gateway. */
+function AdminBudgetSliders({
+  host,
+  onError,
+  onSaved,
+}: {
+  host: Host;
+  onError: (e: unknown) => void;
+  onSaved: () => void;
+}) {
+  const [state, setState] = useState<BudgetState | null>(null);
+  const [org, setOrg] = useState(0);
+  const [user, setUser] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+
+  const apply = (next: BudgetState) => {
+    setState(next);
+    if (next.configured && next.orgMonthlyUsd !== undefined) {
+      setOrg(next.orgMonthlyUsd);
+      setUser(next.userMonthlyUsd);
+    }
+  };
+  useEffect(() => {
+    host.call<BudgetState>('cloud.adminBudget').then(apply, () => apply({ configured: false }));
+  }, [host]);
+
+  const save = async (budget: { orgMonthlyUsd: number; userMonthlyUsd: number } | { reset: true }) => {
+    setBusy(true);
+    setStatus('');
+    try {
+      apply(await host.call<BudgetState>('cloud.adminBudget.save', { budget }));
+      setConfirming(false);
+      setStatus('reset' in budget ? 'กลับไปใช้งบจากไฟล์ตั้งค่าแล้ว (มีผลทันที)' : 'บันทึกงบแล้ว (มีผลทันที)');
+      onSaved();
+    } catch (error) {
+      onError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!state) return null;
+  if (!state.configured || state.orgMonthlyUsd === undefined) {
+    if (!state.configured) return null;
+    return (
+      <section className="settings-card">
+        <h3>งบ AI รายเดือน</h3>
+        <p className="muted small">
+          AI Gateway รุ่นที่ทำงานอยู่ยังตั้งงบจากหน้านี้ไม่ได้ งบยังตั้งในไฟล์ ai-gateway.json บนเครื่อง
+        </p>
+      </section>
+    );
+  }
+
+  const { limits, key, thbPerUsd } = state;
+  // A fixed range keeps the slider's feel the same after saving; a budget set above it widens to the full limit.
+  const orgMax = Math.max(org, state.orgMonthlyUsd) > 100 ? limits.orgMonthlyUsd.max : 100;
+  const userMax = Math.min(org, Math.max(user, state.userMonthlyUsd) > 20 ? limits.userMonthlyUsd.max : 20);
+  const baht = (usd: number) =>
+    thbPerUsd ? ` ≈ ${new Intl.NumberFormat('th-TH').format(Math.round(usd * thbPerUsd))} บาท` : '';
+  const dirty = org !== state.orgMonthlyUsd || user !== state.userMonthlyUsd;
+  const share = org > 0 ? Math.min(100, Math.round((state.spentUsd / org) * 100)) : 0;
+  const keyNeeds = org + (state.testingUsd ?? 0);
+  const keyShort = key?.limit != null && keyNeeds > key.limit;
+  const people = user > 0 ? Math.floor(org / user) : 0;
+  const pct = (value: number, min: number, max: number) =>
+    `${max > min ? ((Math.min(value, max) - min) / (max - min)) * 100 : 0}%`;
+  const setOrgClamped = (value: number) => {
+    setOrg(value);
+    if (user > value) setUser(value);
+    setStatus('');
+  };
+
+  return (
+    <section className="settings-card budget-card">
+      <div className="section-heading">
+        <h3>งบ AI รายเดือน</h3>
+        <span className="small muted">
+          {state.saved
+            ? `ตั้งจากหน้านี้${state.saved.updatedBy ? ` โดย ${state.saved.updatedBy}` : ''}${
+                state.saved.updatedAt
+                  ? ` · ${new Date(state.saved.updatedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
+                  : ''
+              }`
+            : 'ตามไฟล์ตั้งค่า ai-gateway.json'}
+        </span>
+      </div>
+
+      <div className="budget-slider">
+        <div className="budget-slider-head">
+          <label htmlFor="budget-org">งบทั้งองค์กรต่อเดือน</label>
+          <output htmlFor="budget-org" aria-live="polite">
+            <strong>{money.format(org)}</strong>
+            <span className="muted">{baht(org)}</span>
+          </output>
+        </div>
+        <input
+          id="budget-org"
+          type="range"
+          min={limits.orgMonthlyUsd.min}
+          max={orgMax}
+          step={1}
+          value={org}
+          disabled={!state.editable || busy}
+          style={{ '--fill': pct(org, limits.orgMonthlyUsd.min, orgMax) } as CSSProperties}
+          aria-valuetext={`${money.format(org)} ต่อเดือน`}
+          onChange={(e) => setOrgClamped(Number(e.currentTarget.value))}
+        />
+        <div className="budget-scale small muted" aria-hidden="true">
+          <span>{money.format(limits.orgMonthlyUsd.min)}</span>
+          <span>{money.format(orgMax)}</span>
+        </div>
+        <p className="small muted">
+          เดือนนี้พนักงานใช้ไป {money.format(state.spentUsd)}
+          {baht(state.spentUsd)} ({share}% ของงบที่เลือก)
+          {state.testingUsd !== undefined && <>, บัญชีทดสอบมีงบแยก {money.format(state.testingUsd)}</>}
+        </p>
+        {org < state.spentUsd && (
+          <p className="budget-warning small" role="note">
+            งบนี้ต่ำกว่าที่ใช้ไปแล้ว พนักงานจะใช้ AI ไม่ได้จนถึงเดือนหน้า
+          </p>
+        )}
+      </div>
+
+      <div className="budget-slider">
+        <div className="budget-slider-head">
+          <label htmlFor="budget-user">งบต่อคนต่อเดือน</label>
+          <output htmlFor="budget-user" aria-live="polite">
+            <strong>{money.format(user)}</strong>
+            <span className="muted">{baht(user)}</span>
+          </output>
+        </div>
+        <input
+          id="budget-user"
+          type="range"
+          min={limits.userMonthlyUsd.min}
+          max={userMax}
+          step={0.5}
+          value={user}
+          disabled={!state.editable || busy}
+          style={{ '--fill': pct(user, limits.userMonthlyUsd.min, userMax) } as CSSProperties}
+          aria-valuetext={`${money.format(user)} ต่อคนต่อเดือน`}
+          onChange={(e) => {
+            setUser(Number(e.currentTarget.value));
+            setStatus('');
+          }}
+        />
+        <div className="budget-scale small muted" aria-hidden="true">
+          <span>{money.format(limits.userMonthlyUsd.min)}</span>
+          <span>{money.format(userMax)}</span>
+        </div>
+        <p className="small muted">
+          ใช้เต็มงบต่อคนได้พร้อมกันราว {number(people)} คน ก่อนชนงบทั้งองค์กร
+          {state.departmentCaps > 0 && (
+            <>; ทีมที่มีงบต่อคนของตัวเอง {number(state.departmentCaps)} ทีมไม่เปลี่ยนตามแถบนี้</>
+          )}
+        </p>
+      </div>
+
+      {key?.limit != null && (
+        <p className={keyShort ? 'budget-warning small' : 'small muted'} role={keyShort ? 'note' : undefined}>
+          วงเงิน key ใน OpenRouter {money.format(key.limit)}
+          {key.reset && KEY_RESET[key.reset] ? ` ${KEY_RESET[key.reset]}` : ''}
+          {key.remaining != null && <> (เหลือ {money.format(key.remaining)})</>}
+          {keyShort && (
+            <>
+              {' '}
+              น้อยกว่างบที่เลือก{state.testingUsd ? 'รวมงบทดสอบ' : ''} ({money.format(keyNeeds)}) AI
+              จะหยุดเมื่อ key หมด ให้เพิ่มวงเงิน key ที่ openrouter.ai ด้วย
+            </>
+          )}
+        </p>
+      )}
+
+      {!state.editable ? (
+        <p className="muted small">AI Gateway ยังไม่เปิดการตั้งงบจากหน้าเว็บ</p>
+      ) : confirming ? (
+        <div className="admin-confirm" role="alertdialog" aria-label="ยืนยันการเปลี่ยนงบ AI">
+          <strong>
+            ตั้งงบเป็น {money.format(org)} ต่อเดือน คนละ {money.format(user)}?
+          </strong>
+          <p className="small muted">มีผลกับคำขอ AI ถัดไปของทุกคนทันที</p>
+          <div className="admin-filter-row">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void save({ orgMonthlyUsd: org, userMonthlyUsd: user })}
+            >
+              ยืนยันบันทึกงบ
+            </button>
+            <button type="button" className="quiet" onClick={() => setConfirming(false)}>
+              ยกเลิก
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="admin-filter-row">
+          <button type="button" disabled={busy || !dirty} onClick={() => setConfirming(true)}>
+            บันทึกงบ
+          </button>
+          {dirty && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setOrg(state.orgMonthlyUsd);
+                setUser(state.userMonthlyUsd);
+              }}
+            >
+              คืนค่าเดิม
+            </button>
+          )}
+          {state.saved && state.fromFile && (
+            <button
+              type="button"
+              className="quiet"
+              disabled={busy}
+              onClick={() => void save({ reset: true })}
+            >
+              ใช้ค่าจากไฟล์ตั้งค่า ({money.format(state.fromFile.orgMonthlyUsd)} /{' '}
+              {money.format(state.fromFile.userMonthlyUsd)})
+            </button>
+          )}
+        </div>
+      )}
+      {status && (
+        <p className="success-notice" role="status">
+          {status}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unknown) => void }) {
   const [month, setMonth] = useState(bangkokMonthNow);
   const [data, setData] = useState<AdminUsageReport | null>(null);
@@ -1649,6 +1912,7 @@ function AdminUsageAndQuotas({ host, onError }: { host: Host; onError: (e: unkno
 
   return (
     <div className="admin-subpanel">
+      <AdminBudgetSliders host={host} onError={onError} onSaved={() => void load(month)} />
       <section className="settings-card">
         <div className="section-heading">
           <h3>การใช้จ่ายและปริมาณ AI รายเดือน</h3>

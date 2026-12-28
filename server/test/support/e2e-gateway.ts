@@ -796,11 +796,12 @@ const ai = createAiProxy({
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
   teamsFile: join(dataRoot, 'ai-teams.json'),
+  budgetFile: join(dataRoot, 'ai-budget.json'),
   ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
   fetch: async (url) => {
     if (String(url).endsWith('/key'))
-      return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14 } });
+      return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14, limit_reset: 'monthly' } });
     if (String(url).endsWith('/credits'))
       return Response.json({ data: { total_credits: 100, total_usage: 25.25 } });
     if (String(url).endsWith('/models'))

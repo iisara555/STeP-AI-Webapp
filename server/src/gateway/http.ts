@@ -1811,6 +1811,82 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     ],
     [
       'GET',
+      /^\/api\/admin\/ai-budget$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) return { configured: false };
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/budget', {
+          headers: { authorization },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        // An AI gateway from before the budget sliders: the page says the budget is set in the settings file.
+        if (response.status === 404) {
+          await response.body?.cancel();
+          return { configured: true, editable: false };
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        return { ...(await response.json()), configured: true };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/ai-budget$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const ai = options.organizationAi;
+        if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        const body = parseBody(
+          z.union([
+            z
+              .object({
+                orgMonthlyUsd: z.number().finite().min(0).max(100_000),
+                userMonthlyUsd: z.number().finite().min(0).max(100_000),
+              })
+              .strict(),
+            z.object({ reset: z.literal(true) }).strict(),
+          ]),
+          await readJson(req),
+        );
+        const authorization =
+          req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+        if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+        const response = await fetch(ai.baseUrl.replace(/\/+$/, '') + '/admin/budget', {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 403) throw new GatewayError('FORBIDDEN');
+          if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        const result = await response.json();
+        audit({
+          actor: who.userId,
+          action: 'admin.ai-budget',
+          outcome: 'reset' in body ? 'reset' : 'saved',
+        });
+        return { ...result, configured: true };
+      },
+    ],
+    [
+      'GET',
       /^\/api\/admin\/routing$/,
       async ({ req, who }) => {
         adminOnly(who);

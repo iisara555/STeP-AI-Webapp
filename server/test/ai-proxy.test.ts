@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../src/gateway/auth.ts';
@@ -124,6 +124,7 @@ async function setup(
     cloudModelFile: join(dir, 'cloud-model'),
     routingFile: join(dir, 'ai-routing.json'),
     teamsFile: join(dir, 'ai-teams.json'),
+    budgetFile: join(dir, 'ai-budget.json'),
     managementKey: async () => 'synthetic-billing',
     authenticate,
     invited: () => invited,
@@ -1875,6 +1876,72 @@ test('a team people picked themselves counts in the report until an administrato
     assert.equal(saved.status, 200);
     const [name] = await rows(picked('afp', 'บัญชี', 'other@step.example'));
     assert.equal(name, 'งานพัสดุ');
+  } finally {
+    await t.close();
+  }
+});
+
+test('administrators set the monthly budget with sliders; it counts at once and goes back to the settings file', async () => {
+  const t = await setup((seen, res) => {
+    if (seen.path === '/key') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          data: { limit: 10, limit_remaining: 6.43, limit_reset: 'monthly', usage_monthly: 3.57 },
+        }),
+      );
+    }
+    return streamReply()(seen, res);
+  });
+  const budgetFile = join(t.dir, 'ai-budget.json');
+  const put = (who: string, body: unknown) => t.call('/v1/admin/budget', who, body, { method: 'PUT' });
+  try {
+    assert.equal((await t.call('/v1/admin/budget', 'staff')).status, 403);
+    let state = await (await t.call('/v1/admin/budget', 'admin')).json();
+    assert.equal(state.editable, true);
+    assert.equal(state.orgMonthlyUsd, 100);
+    assert.equal(state.userMonthlyUsd, 3);
+    assert.equal(state.saved, null);
+    assert.deepEqual(state.fromFile, { orgMonthlyUsd: 100, userMonthlyUsd: 3 });
+    assert.deepEqual(state.key, { limit: 10, remaining: 6.43, reset: 'monthly' });
+    assert.equal(state.departmentCaps, 1);
+
+    assert.equal((await put('staff', { orgMonthlyUsd: 10, userMonthlyUsd: 2 })).status, 403);
+    const tooMuch = await put('admin', { orgMonthlyUsd: 10, userMonthlyUsd: 12 });
+    assert.equal(tooMuch.status, 400);
+    assert.equal((await tooMuch.json()).error.message, 'งบต่อคนต้องไม่เกินงบทั้งองค์กร');
+    assert.equal((await put('admin', { orgMonthlyUsd: 0, userMonthlyUsd: 0.5 })).status, 400);
+    assert.equal((await put('admin', { orgMonthlyUsd: 501, userMonthlyUsd: 3 })).status, 400);
+    assert.equal((await put('admin', { orgMonthlyUsd: 10 })).status, 400);
+    await assert.rejects(stat(budgetFile));
+
+    const saved = await put('admin', { orgMonthlyUsd: 12, userMonthlyUsd: 2.5 });
+    assert.equal(saved.status, 200);
+    state = await saved.json();
+    assert.equal(state.orgMonthlyUsd, 12);
+    assert.equal(state.userMonthlyUsd, 2.5);
+    assert.equal(state.saved.updatedBy, 'admin@step.example');
+    assert.equal((await stat(budgetFile)).mode & 0o777, 0o600);
+    // The settings file is never touched.
+    assert.equal(JSON.parse(await readFile(t.settingsPath, 'utf8')).budget.orgMonthlyUsd, 100);
+
+    const report = await (await t.call('/v1/admin/usage', 'admin')).json();
+    assert.equal(report.org.capUsd, 12);
+    const usage = await (await t.call('/v1/usage', 'other')).json();
+    assert.equal(usage.capUsd, 2.5);
+    // A department's own per-person cap stays as the settings file has it.
+    assert.equal((await (await t.call('/v1/usage', 'staff')).json()).capUsd, 5);
+
+    // A damaged file is ignored rather than stopping AI for everyone.
+    await writeFile(budgetFile, '{"orgMonthlyUsd": "lots"}');
+    assert.equal((await (await t.call('/v1/admin/budget', 'admin')).json()).orgMonthlyUsd, 100);
+    assert.equal((await t.call('/v1/chat/completions', 'other', ask())).status, 200);
+
+    await put('admin', { orgMonthlyUsd: 12, userMonthlyUsd: 2.5 });
+    state = await (await put('admin', { reset: true })).json();
+    assert.equal(state.orgMonthlyUsd, 100);
+    assert.equal(state.saved, null);
+    await assert.rejects(stat(budgetFile));
   } finally {
     await t.close();
   }

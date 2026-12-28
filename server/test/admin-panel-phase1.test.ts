@@ -215,6 +215,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     cloudModelFile: join(aiDir, 'cloud-model'),
     routingFile: join(aiDir, 'ai-routing.json'),
     teamsFile: join(aiDir, 'ai-teams.json'),
+    budgetFile: join(aiDir, 'ai-budget.json'),
     config: async () => config,
     invited: () => new Set(['admin@step.cmu.ac.th', 'staff@step.cmu.ac.th']),
     admins: new Set(['admin@step.cmu.ac.th']),
@@ -315,6 +316,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
       '/api/admin/quotas',
       '/api/admin/usage',
       '/api/admin/routing',
+      '/api/admin/ai-budget',
       '/api/admin/audit',
     ]) {
       assert.equal((await call(p, 'staff')).status, 403);
@@ -435,10 +437,28 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     );
     assert.equal(afterTeams.teams.list[0].members[0], 'staff@step.cmu.ac.th');
 
+    // The budget sliders: only administrators, saved on the AI gateway, shown in the usage report, audited
+    const budget = JSON.stringify({ orgMonthlyUsd: 40, userMonthlyUsd: 4 });
+    assert.equal((await call('/api/admin/ai-budget', 'staff', { method: 'PUT', body: budget })).status, 403);
+    const before = await (await call('/api/admin/ai-budget', 'admin')).json();
+    assert.deepEqual([before.configured, before.editable, before.orgMonthlyUsd], [true, true, 100]);
+    const putBudget = await call('/api/admin/ai-budget', 'admin', { method: 'PUT', body: budget });
+    assert.equal(putBudget.status, 200);
+    assert.equal((await putBudget.json()).orgMonthlyUsd, 40);
+    const tooHigh = JSON.stringify({ orgMonthlyUsd: 4, userMonthlyUsd: 40 });
+    assert.equal((await call('/api/admin/ai-budget', 'admin', { method: 'PUT', body: tooHigh })).status, 400);
+    const afterBudget = await (await call('/api/admin/usage?month=2026-12', 'admin')).json();
+    assert.equal(afterBudget.org.capUsd, 40);
+
     // Audit viewer & CSV export
     await new Promise((r) => setTimeout(r, 50));
     const auditJson = await (await call('/api/admin/audit?action=admin.policy', 'admin')).json();
     assert.equal(auditJson.entries.length, 1);
+    const budgetAudit = await (await call('/api/admin/audit?action=admin.ai-budget', 'admin')).json();
+    assert.deepEqual(
+      budgetAudit.entries.map((e: any) => e.outcome),
+      ['saved'],
+    );
     const csvRes = await call('/api/admin/audit?format=csv', 'admin');
     assert.equal(csvRes.status, 200);
     assert.match(csvRes.headers.get('content-type') || '', /text\/csv/);

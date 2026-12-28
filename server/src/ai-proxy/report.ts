@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { budgetSpend, configFile, isTestUser, UNASSIGNED, userCapUsd } from './config.ts';
 import { monthOf, UsageLedger } from './ledger.ts';
 import { readTeams, withTeams } from './teams.ts';
+import { applySavedBudget } from './budget.ts';
 import { featureName } from './usage-kind.ts';
 
 const dataRoot = process.env.STEP_DATA_ROOT;
@@ -24,7 +25,11 @@ const fileConfig = await configFile(resolve(settings))();
 const teams = await readTeams(resolve(dataRoot, 'ai-teams.json'))
   .read()
   .catch(() => undefined);
-const config = teams ? withTeams(fileConfig, teams) : fileConfig;
+// So is the budget set with the admin page's sliders.
+const config = await applySavedBudget(
+  teams ? withTeams(fileConfig, teams) : fileConfig,
+  resolve(dataRoot, 'ai-budget.json'),
+);
 const totals = await new UsageLedger(resolve(dataRoot)).totals(month);
 const rate = config.budget.thbPerUsd;
 const money = (usd: number) =>

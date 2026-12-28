@@ -43,6 +43,15 @@ import {
   type ChosenTeams,
   type TeamsFile,
 } from './teams.ts';
+import {
+  BUDGET_LIMITS,
+  BudgetUpdate,
+  nextBudget,
+  readBudget,
+  withBudget,
+  writeBudget,
+  type BudgetFile,
+} from './budget.ts';
 import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -150,6 +159,8 @@ export type AiProxyOptions = {
   routingFile?: string;
   /** Teams an administrator set on the web admin page; replaces the settings file's departments when present. */
   teamsFile?: string;
+  /** The monthly budget an administrator set with the web admin page's sliders; replaces the settings file's figures. */
+  budgetFile?: string;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -238,6 +249,7 @@ export function createAiProxy(options: AiProxyOptions) {
   }
 
   const teamsStore: TeamsFile | undefined = options.teamsFile ? readTeams(options.teamsFile) : undefined;
+  const budgetStore: BudgetFile | undefined = options.budgetFile ? readBudget(options.budgetFile) : undefined;
   async function settings() {
     let config: AiGatewayConfig;
     try {
@@ -250,7 +262,13 @@ export function createAiProxy(options: AiProxyOptions) {
       console.error('ai-teams.json ไม่ถูกต้อง ใช้หน่วยงานจากไฟล์ตั้งค่าแทน', (error as Error).name);
       return undefined;
     });
-    return saved ? withTeams(config, saved) : config;
+    const teamed = saved ? withTeams(config, saved) : config;
+    // A damaged budget file is ignored the same way: the settings file's budget counts.
+    const budget = await budgetStore?.read().catch((error) => {
+      console.error('ai-budget.json ไม่ถูกต้อง ใช้งบจากไฟล์ตั้งค่าแทน', (error as Error).name);
+      return undefined;
+    });
+    return budget ? withBudget(teamed, budget) : teamed;
   }
 
   type StoredRouting = {
@@ -1392,6 +1410,47 @@ export function createAiProxy(options: AiProxyOptions) {
     };
   }
 
+  /** What the admin page's budget sliders show: the budget in force, where it comes from, and the key's own limit. */
+  async function budgetState() {
+    const config = await settings();
+    let file: AiGatewayConfig['budget'] | undefined;
+    try {
+      file = (await options.config()).budget;
+    } catch {
+      file = undefined;
+    }
+    const saved = await budgetStore?.read().catch(() => undefined);
+    const totals = await options.ledger.totals(monthOf(now()));
+    const keyData = await providerData('key', await keyOf().catch(() => undefined));
+    const key = z
+      .object({
+        usage_monthly: z.number().optional(),
+        limit: z.number().nullable(),
+        limit_remaining: z.number().nullable(),
+        limit_reset: z.string().nullable().optional(),
+      })
+      .safeParse(keyData);
+    return {
+      editable: Boolean(options.budgetFile),
+      orgMonthlyUsd: config.budget.orgMonthlyUsd,
+      userMonthlyUsd: config.budget.userMonthlyUsd,
+      ...(config.budget.thbPerUsd ? { thbPerUsd: config.budget.thbPerUsd } : {}),
+      spentUsd: usd(budgetSpend(config, totals).staffUsd),
+      fromFile: file ? { orgMonthlyUsd: file.orgMonthlyUsd, userMonthlyUsd: file.userMonthlyUsd } : null,
+      saved: saved ? { updatedAt: saved.updatedAt ?? null, updatedBy: saved.updatedBy ?? null } : null,
+      ...(config.budget.testing ? { testingUsd: config.budget.testing.monthlyUsd } : {}),
+      departmentCaps: config.departments.filter((d) => d.userMonthlyUsd !== undefined).length,
+      key: key.success
+        ? {
+            limit: key.data.limit,
+            remaining: key.data.limit_remaining === null ? null : usd(key.data.limit_remaining),
+            reset: key.data.limit_reset ?? null,
+          }
+        : null,
+      limits: BUDGET_LIMITS,
+    };
+  }
+
   async function teamsSaved() {
     return teamsStore?.read().catch(() => undefined);
   }
@@ -1583,6 +1642,27 @@ export function createAiProxy(options: AiProxyOptions) {
           teams: next.teams.teams.map((t) => ({ id: t.id, name: t.name, members: t.members })),
           updatedAt: next.teams.updatedAt,
         });
+      }
+      if (path === '/v1/admin/budget' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (req.method === 'PUT') {
+          if (!options.budgetFile)
+            throw new ProxyError(503, 'ai_not_ready', 'ยังไม่เปิดการตั้งงบจากหน้าเว็บ');
+          const parsed = BudgetUpdate.safeParse(await readJson(req));
+          if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'ข้อมูลงบไม่ถูกต้อง');
+          if ('reset' in parsed.data) {
+            await writeBudget(options.budgetFile, null);
+          } else {
+            const next = nextBudget(parsed.data, who.email, new Date(now()).toISOString());
+            if (!next.budget)
+              throw new ProxyError(400, 'invalid_request', next.problem ?? 'ข้อมูลงบไม่ถูกต้อง');
+            await writeBudget(options.budgetFile, next.budget);
+          }
+          console.log(
+            `ai budget set by admin (${'reset' in parsed.data ? 'reset to settings file' : 'saved'})`,
+          );
+        }
+        return send(res, 200, await budgetState());
       }
       if (req.method === 'GET' && path === '/v1/admin/usage') {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
