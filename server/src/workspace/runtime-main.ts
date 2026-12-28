@@ -128,7 +128,11 @@ const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
 const mediaFfmpeg = findFfmpeg();
 const engine = await createEngine({
   dataDir: dir,
-  policy: serverPolicy({ workspaceTools: tools }),
+  // STEP_CHAT_CLARIFICATION=0 stops the "which work do you mean" question without a deploy of new code.
+  policy: serverPolicy({
+    workspaceTools: tools,
+    chatClarification: process.env.STEP_CHAT_CLARIFICATION !== '0',
+  }),
   ...(tools
     ? {
         workspaceTools: {
