@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 24,
+    date: '2026-12-28',
+    items: [
+      'ถ้าคำขอแรกเข้าได้หลายงาน เช่น คิดธีมงานหรือวางแผนจัดงาน AI จะถามก่อนครั้งเดียวว่าหมายถึงงานไหน แล้วทำตามที่คุณเลือก',
+    ],
+  },
+  {
     n: 23,
     date: '2026-12-27',
     items: [

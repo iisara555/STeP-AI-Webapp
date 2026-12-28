@@ -670,6 +670,72 @@ test('a Skill edited or withdrawn on the web is what the AI chooses from and rea
   });
 });
 
+// As on Desktop (policy chatClarification): a first message that fits several Skills making different work gets one
+// question on the ask_user card; the option picked is the Skill the answer follows. Later messages are never asked.
+test('a first message that fits several Skills asks once which work is meant, then follows the pick', async () => {
+  await withWorkspaces(async (manager, provider) => {
+    const ws = await manager.create('alice', { name: 'Ask' });
+    const planner = await readFile(join(HARNESS_ROOT, 'skills/creative/event-planner-pro/SKILL.md'), 'utf8');
+    const plannerLine = planner
+      .split('\n')
+      .filter((line) => line.length > 60 && !line.startsWith('description:'))
+      .at(-1)!;
+    const asked: { question: string; options: string[] }[] = [];
+    const stop = await manager.subscribe('alice', ws.id, (event) => {
+      if (event.type !== 'question' || !event.question) return;
+      asked.push({ question: event.question.question, options: event.question.options });
+      void manager.answerQuestion('alice', ws.id, {
+        sessionId: event.sessionId,
+        questionId: event.question.id,
+        answer: 'วางแผนการจัดงาน',
+      });
+    });
+    const selections: string[] = [];
+    provider.script((system) => {
+      if (!system.includes('<skill_catalog>')) return undefined;
+      selections.push(system);
+      const mayAsk = system.includes('Also return "ask"');
+      return JSON.stringify({
+        skillId: null,
+        reason: 'synthetic',
+        ...(mayAsk
+          ? {
+              ask: {
+                question: 'ต้องการให้ช่วยงานสัมมนาด้านไหน',
+                options: [
+                  { skillId: 'event-concept', label: 'คิดแนวคิดและธีมงาน' },
+                  { skillId: 'event-planner-pro', label: 'วางแผนการจัดงาน' },
+                ],
+              },
+            }
+          : {}),
+      });
+    });
+    try {
+      const from = provider.requests.length;
+      const first = await manager.ask('alice', ws.id, { text: 'ช่วยเตรียมงานสัมมนาประจำปีหน่อย' });
+      assert.equal(first.status, 'review', String(first.code));
+      assert.deepEqual(asked, [
+        { question: 'ต้องการให้ช่วยงานสัมมนาด้านไหน', options: ['คิดแนวคิดและธีมงาน', 'วางแผนการจัดงาน'] },
+      ]);
+      const answer = provider.requests.slice(from).at(-1)!;
+      assert.ok(
+        `${answer.system}\n${answer.prompt}`.includes(plannerLine),
+        'the answer follows the Skill picked',
+      );
+      assert.equal(selections.length, 1, 'one selection call: the pick needs no second one');
+
+      // The next message in the same chat is never asked about.
+      await manager.ask('alice', ws.id, { text: 'ขอเพิ่มเรื่องงบประมาณด้วย', sessionId: first.sessionId });
+      assert.equal(asked.length, 1);
+      assert.ok(selections.slice(1).every((system) => !system.includes('Also return "ask"')));
+    } finally {
+      stop();
+      provider.script(undefined);
+    }
+  });
+});
+
 test('memories the Gateway chose reach the AI for that run only, as untrusted context', async () => {
   await withWorkspaces(async (manager, provider) => {
     const w = await manager.create('alice', { name: 'A' });
