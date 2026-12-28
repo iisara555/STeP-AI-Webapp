@@ -37,12 +37,12 @@ import { DOCUMENT_PRESETS, resolvePresentation, type DocumentPresentation } from
 import { embedDocumentFonts, type FontFile } from './document-fonts.ts';
 import { TOR_LAYOUT, torClauseDocument, torFooterText, torNumberedBlock, torPreset } from './tor-layout.ts';
 import { torPdfFurniture, torWordHeader } from './tor-furniture.ts';
-import { INVITATION_LAYOUT, INVITATION_RSVP_LABELS, invitationParts } from './invitation.ts';
+import { INVITATION_LAYOUT, INVITATION_RSVP_LABELS, invitationForRecipient, invitationParts } from './invitation.ts';
 
 export type DocumentImage = { bytes: Uint8Array; width: number; height: number };
 const base64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
-/** Web: invitation QR codes are not drawn in the browser; the type keeps Desktop's invitation layout intact. */
-type InvitationQr = { label: string; bytes: Uint8Array };
+/** Upstream draws these with Node; the web passes the ones web/src/invitation-export.ts drew in the browser. */
+export type InvitationQr = { label: string; bytes: Uint8Array };
 
 // Generic exports keep their existing font. Skill-backed DOCX uses a working document layout and an explicit face.
 export const OFFICIAL_FONT = 'TH Sarabun New';
@@ -1104,6 +1104,8 @@ export type ExportDocumentOptions = {
   fonts?: FontFile;
   document?: DraftNode;
   images?: Map<string, DocumentImage>;
+  /** An invitation letter's QR codes, printed at its foot. */
+  qrs?: InvitationQr[];
 };
 
 // Web: drafts are Markdown, read the same way Desktop reads a model's draft.
@@ -1114,13 +1116,25 @@ const draftDocument = (markdown: string, documentTool?: unknown, document?: Draf
   return documentTool === 'tor' ? torClauseDocument(content) : content;
 };
 
+/** As upstream exportDocument: an invitation has one print standard, and its first named recipient is on the letter. */
+const letterOf = (content: DraftNode, options: ExportDocumentOptions) => {
+  const presentation = resolvePresentation(options.presentation, typeof options.documentTool === 'string' ? options.documentTool : false);
+  const { invitation } = presentation;
+  if (!invitation) return { content, presentation, layout: resolveDocumentLayout(options.documentTool, options.font, options.garuda) };
+  if (options.documentTool !== 'letter') throw new Error('INVALID_DOCUMENT_PRESENTATION');
+  const recipient = invitation.recipients?.find(r => r.recipient.trim() || r.position.trim() || r.number.trim());
+  return {
+    content: recipient ? invitationForRecipient(content, recipient) : content,
+    presentation,
+    layout: resolveDocumentLayout('letter', 'TH SarabunPSK', 'auto'),
+  };
+};
+
 /** Word bytes for a draft, with Desktop's layout, presentation and font embedding. */
 export async function exportDocx(markdown: string, options: ExportDocumentOptions = {}) {
-  const content = draftDocument(markdown, options.documentTool, options.document);
-  const presentation = resolvePresentation(options.presentation, typeof options.documentTool === 'string' ? options.documentTool : false);
-  const layout = resolveDocumentLayout(options.documentTool, options.font, options.garuda);
+  const { content, presentation, layout } = letterOf(draftDocument(markdown, options.documentTool, options.document), options);
   const bytes = new Uint8Array(
-    await Packer.toArrayBuffer(docx(content, { ...layout, presentation, images: options.images ?? new Map(), lists: new Map() })),
+    await Packer.toArrayBuffer(docx(content, { ...layout, qrs: options.qrs, presentation, images: options.images ?? new Map(), lists: new Map() })),
   );
   const result =
     presentation.embedFonts && options.fonts
@@ -1136,13 +1150,13 @@ export async function exportDocx(markdown: string, options: ExportDocumentOption
 
 /** The A4 page Desktop prints to PDF; the web prints it and shows it as the page preview. */
 export function exportPdfHtml(markdown: string, options: ExportDocumentOptions & { fontFaces?: string } = {}) {
-  const layout = resolveDocumentLayout(options.documentTool, options.font, options.garuda);
+  const { content, presentation, layout } = letterOf(draftDocument(markdown, options.documentTool, options.document), options);
   return pdfHtml(
-    draftDocument(markdown, options.documentTool, options.document),
+    content,
     layout,
     options.images ?? new Map(),
-    resolvePresentation(options.presentation, layout.id || false),
-    [],
+    presentation,
+    options.qrs ?? [],
     options.fontFaces,
   );
 }

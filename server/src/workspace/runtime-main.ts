@@ -30,6 +30,7 @@ import {
   DraftImageRef,
   DraftVersionRef,
   FormExport,
+  InvitationEdit,
   MessageFeedback,
   ChatNotesSave,
   PlanTaskComment,
@@ -419,7 +420,7 @@ const READ_ONLY = new Set([
 ]);
 
 /** Calls that can give or take away a conversation's draft outside a run (a run rewrites the index when it ends). */
-const DRAFT_CHANGES = new Set(['saveDraft']);
+const DRAFT_CHANGES = new Set(['saveDraft', 'saveInvitation']);
 
 /** A proposed document as the web reads a drafting answer: the document, then its review notes, in their tags. */
 const proposalReply = (proposal?: { text?: string; review?: string }) =>
@@ -464,6 +465,9 @@ function archiveProposal(session: Session) {
   return true;
 }
 
+const isInvitation = (session: Session) =>
+  session.documentVariant === 'invitation' && Boolean(session.presentation?.invitation);
+
 const draftState = (sessionId: string): DraftState => {
   const session = engine.store.session(sessionId);
   const { webDraftSource } = session as typeof session & {
@@ -478,6 +482,7 @@ const draftState = (sessionId: string): DraftState => {
     versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
     revision: Number(session.revision) || 0,
     ...(agencyForms.view(session) ? { form: agencyForms.view(session) } : {}),
+    ...(isInvitation(session) ? { invitation: session.presentation!.invitation } : {}),
     ...(session.documentTool ? { documentTool: session.documentTool } : {}),
     ...(session.documentVariant ? { documentVariant: session.documentVariant } : {}),
   };
@@ -590,6 +595,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       documentTool,
       documentVariant,
       documentForm,
+      documentInvitation,
       claimPacketId,
       sourceText = '',
       memories,
@@ -611,6 +617,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
     if (images && scheduled) throw new Error('INVALID_INPUT');
     if (documentForm && (!documentTool || scheduled)) throw new Error('INVALID_INPUT');
+    if (documentInvitation && (documentTool !== 'letter' || documentVariant !== 'invitation' || scheduled))
+      throw new Error('INVALID_INPUT');
     if (workflow === 'plan' && (continuePlan || scheduled)) throw new Error('INVALID_INPUT');
     if (workflow === 'research') {
       if (continuePlan || scheduled || images || documentTool || claimPacketId)
@@ -678,6 +686,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
       session.documentTemplate = template.template;
       engine.store.put('session', id, session);
     }
+    // The register goes with the first draft; a first draft that failed is asked for again without it.
+    const invitation =
+      documentTool && documentVariant === 'invitation' && !resumeDocument
+        ? (documentInvitation ??
+          (isInvitation(current) && !previous && !current.draft.trim()
+            ? current.presentation!.invitation
+            : undefined))
+        : undefined;
     const draftSource = [template?.context, sourceText].filter(Boolean).join('\n\n');
     let executedPlan = false;
     // Official-document work runs on the organization's document model for this run only, as on Desktop.
@@ -806,6 +822,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
                         fromConversation: true,
                         ...(documentTool && !resumeDocument ? { documentTool, documentVariant } : {}),
                         ...(template && !resumeDocument ? { documentTemplate: template.template } : {}),
+                        ...(invitation ? { invitation } : {}),
                         ...(images ? { images } : {}),
                       },
                     )
@@ -1014,7 +1031,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
         // the next edit. Retire the other pending proposal after archiving it.
         edited.documentTool = selected.webDocumentTool;
         edited.documentVariant = selected.webDocumentVariant;
-        edited.presentation = selected.webPresentation;
+        // The same letter keeps the answers received since that version; another letter brings its own register.
+        if (
+          !isInvitation(edited) ||
+          (edited.documentTask ?? edited).originalQuery !== selected.webTask.originalQuery
+        )
+          edited.presentation = selected.webPresentation;
         // The form it was drafted for comes back with it. A forked chat has no copy, so it exports the standard layout.
         edited.documentTemplate = agencyForms.kept(sessionId, selected.webTemplate);
         edited.documentTask = selected.webTask;
@@ -1053,6 +1075,17 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (!engine.store.get('session', input.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
     if (engine.work.isActive(input.sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
     return agencyForms.export(input);
+  },
+  saveInvitation(params): DraftState {
+    const { sessionId, invitation } = InvitationEdit.parse(params);
+    if (!engine.store.get('session', sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    const session = engine.store.session(sessionId);
+    if (!isInvitation(session)) throw new Error('INVALID_INPUT');
+    // The letter's text is unchanged, so the draft keeps its revision and an open editor stays valid.
+    session.presentation = { ...session.presentation!, invitation };
+    engine.store.put('session', sessionId, session);
+    return draftState(sessionId);
   },
   conversations: listConversations,
   // Desktop's row actions (electron/main.ts pin, rename, remove). Pin and rename keep updatedAt, so the list order

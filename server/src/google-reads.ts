@@ -8,6 +8,7 @@ import {
   type GoogleRequest,
 } from '../../harness/desktop/electron/google-operations.ts';
 import { googleExact, googleId, googleText } from '../../harness/desktop/electron/google-validation.ts';
+import { CREATE_FORM, newForm } from './google-forms.ts';
 import { CALENDAR_PAGE_SETTINGS } from './google-calendar.ts';
 
 /** Each Google Workspace service a Cloud Workspace user can connect (read and write remain separate choices). */
@@ -48,6 +49,10 @@ export const GOOGLE_READS: Record<string, CloudGoogleService> = {
   'sheets.values.batchGet': 'drive-read',
   'slides.get': 'drive-read',
   'slides.pages.get': 'drive-read',
+  'forms.get': 'drive-read',
+  // Answers need the wider Drive choice: Google gives them only for forms this app made.
+  'forms.responses.list': 'drive',
+  'forms.responses.get': 'drive',
   // Apps Script (no read-only choice: one service, reads run without a card like every other read)
   'appscript.projects.get': 'apps-script',
   'appscript.projects.getContent': 'apps-script',
@@ -113,6 +118,13 @@ export const GOOGLE_OPERATION_SERVICES: Record<string, readonly CloudGoogleServi
   'slides.create': ['drive'],
   'slides.appendTextSlide': ['drive'],
   'slides.batchUpdate': ['drive'],
+  // Forms (google-forms.ts). Desktop's forms.create is left out: alone it makes an empty form nobody can open.
+  'forms.get': ['drive-read', 'drive'],
+  'forms.responses.list': ['drive'],
+  'forms.responses.get': ['drive'],
+  [CREATE_FORM]: ['drive'],
+  'forms.batchUpdate': ['drive'],
+  'forms.setPublishSettings': ['drive'],
   // Apps Script, Desktop's operations (google-extended-operations.ts). appscript.run is left out: it needs the script's
   // own Cloud project and broad Drive scopes, so staff run a script in its editor or by its trigger instead.
   'appscript.projects.get': ['apps-script'],
@@ -160,6 +172,17 @@ export const EXTRA_GOOGLE_CATALOG: { operation: string; params: string[]; body: 
       operation: 'tasks.delete',
       params: ['tasklistId', 'taskId'],
       body: [],
+      write: true,
+    },
+    {
+      operation: CREATE_FORM,
+      params: [],
+      body: [
+        'title',
+        'description?',
+        'audience (anyone|organization)',
+        'questions ([{title, type: short|long|choice|checkboxes|dropdown|date|time, required?, options?}])',
+      ],
       write: true,
     },
   ];
@@ -333,6 +356,25 @@ export function cloudGoogleInvocation(request: CloudGoogleRequest) {
       write: true,
       digest: createHash('sha256')
         .update(JSON.stringify([request.operation, url, 'DELETE']))
+        .digest('hex'),
+    };
+  }
+
+  if (request.operation === CREATE_FORM) {
+    googleExact(p, []);
+    const body = newForm(b) as Record<string, unknown>;
+    return {
+      operation: request.operation,
+      // The first of the calls createForm makes; the Gateway runs the rest after it.
+      url: 'https://forms.googleapis.com/v1/forms',
+      method: 'POST',
+      body,
+      payload: undefined as string | undefined,
+      contentType: undefined as string | undefined,
+      scopes: [SCOPE_PREFIX + 'drive.file'],
+      write: true,
+      digest: createHash('sha256')
+        .update(JSON.stringify([request.operation, body]))
         .digest('hex'),
     };
   }

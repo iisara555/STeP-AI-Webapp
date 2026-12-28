@@ -7,6 +7,9 @@ import {
   type DocumentAttachmentRole,
   type PreparedWork,
 } from '../../packages/harness-core/src/desktop-workflows.ts';
+import { invalidInvitationLinks, InvitationQrLinks } from '../../harness/desktop/src/invitation-links.tsx';
+import type { InvitationRecipient } from '../../harness/desktop/src/invitation.ts';
+import { InvitationRecipients, PER_LETTER_FIELDS } from './InvitationSet.tsx';
 import { MeetingRecorderBar, useMeetingRecorder } from '../../harness/desktop/src/meeting-recorder.tsx';
 import { Modal, Swap } from './components.tsx';
 import { FileAudio, FileText, LoaderCircle, Mic, Paperclip, X } from './icons.tsx';
@@ -25,7 +28,13 @@ const cloud = cloudMode();
 const FORM_TOOLS = new Set(['memo', 'letter', 'project', 'minutes']);
 
 type Source = PreparedAttachment & { role: DocumentAttachmentRole };
-type Form = { values: Record<string, string>; variant: string; source?: Source };
+type Form = {
+  values: Record<string, string>;
+  variant: string;
+  source?: Source;
+  /** An invitation to several organizations: one letter per row, instead of the letter's own addressee fields. */
+  recipients?: InvitationRecipient[];
+};
 export type PrepareOptions = { attachments?: PreparedAttachment[] };
 
 /** Desktop's one-line guidance under the form, per document (desktop/src/document-tool-app.tsx). */
@@ -75,7 +84,12 @@ export function DocumentTools({
   const update = (patch: Partial<Form>, toolId = id) =>
     setForms((all) => ({ ...all, [toolId]: { ...(all[toolId] ?? blank(toolId)), ...patch } }));
   const invitation = id === 'letter' && form.variant === 'invitation';
-  const fields = formFields(id, form.variant);
+  // The register of recipients and the QR links live with the task in the person's own Workspace.
+  const invitationSet = invitation && cloud && !host.demo;
+  const recipients = invitationSet ? form.recipients : undefined;
+  const fields = formFields(id, form.variant).filter((f) => !recipients || !PER_LETTER_FIELDS.has(f.key));
+  const links = { rsvpUrl: form.values.rsvpUrl ?? '', venueUrl: form.values.venueUrl ?? '' };
+  const badLink = invitationSet && invalidInvitationLinks(links).length > 0;
   const intoForm = cloud && !host.demo && FORM_TOOLS.has(id) && !invitation;
   const workspaceId = workspace?.id ?? null;
   const canAttach = cloud || host.demo === true;
@@ -164,14 +178,17 @@ export function DocumentTools({
     const value = form.values[f.key]?.trim();
     return value && !(f.key === 'unit' && value === organization);
   });
-  const hasInput = typed || Boolean(form.source);
+  const listed = recipients?.some((r) => r.recipient.trim() || r.position.trim() || r.number.trim());
+  const hasInput = typed || Boolean(form.source) || Boolean(listed);
   const templateAllowed = Boolean(form.source && /\.docx$/i.test(form.source.name) && !invitation);
   // The same checks that disable the button, worded for staff so a grey button never goes unexplained.
   const blockedReason = working
     ? ''
     : !hasInput
       ? 'กรอกอย่างน้อยหนึ่งช่อง หรือแนบต้นเรื่อง แล้วจึงให้ AI ร่าง'
-      : '';
+      : badLink
+        ? 'แก้ลิงก์ QR ให้ถูกต้องก่อน'
+        : '';
 
   return (
     <>
@@ -223,24 +240,27 @@ export function DocumentTools({
           className="workflow-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (working || !hasInput) return;
+            if (working || !hasInput || badLink) return;
             setBusy(true);
             try {
               const source = form.source;
-              await onPrepare(prepareDocument(id, form.values, form.variant, source?.role ?? 'source'), {
-                attachments: source
-                  ? [
-                      {
-                        id: source.id,
-                        name: source.name,
-                        reference: source.reference,
-                        file: source.file,
-                        audio: source.audio,
-                        ...(intoForm && source.role === 'template' ? { form: true } : {}),
-                      },
-                    ]
-                  : [],
-              });
+              await onPrepare(
+                prepareDocument(id, form.values, form.variant, source?.role ?? 'source', recipients),
+                {
+                  attachments: source
+                    ? [
+                        {
+                          id: source.id,
+                          name: source.name,
+                          reference: source.reference,
+                          file: source.file,
+                          audio: source.audio,
+                          ...(intoForm && source.role === 'template' ? { form: true } : {}),
+                        },
+                      ]
+                    : [],
+                },
+              );
               // A started draft takes the attachment with it, as Desktop's send consumes it.
               if (source) update({ source: undefined });
             } catch (error) {
@@ -447,6 +467,14 @@ export function DocumentTools({
             </div>
           )}
           {invitation && <p className="small muted">กรอกเท่าที่ทราบ ตัวอย่างในช่องมีไว้ดูวิธีกรอก</p>}
+          {invitationSet && (
+            <InvitationRecipients
+              recipients={recipients}
+              values={form.values}
+              disabled={working}
+              onChange={update}
+            />
+          )}
           <div className="form-grid">
             {fields.map((f) => (
               <label key={f.key} className={f.multiline ? 'full-width' : ''}>
@@ -482,6 +510,13 @@ export function DocumentTools({
               </label>
             ))}
           </div>
+          {invitationSet && (
+            <InvitationQrLinks
+              value={links}
+              disabled={working}
+              onChange={(next) => update({ values: { ...form.values, ...next } })}
+            />
+          )}
           <p className="small muted">
             ช่องที่ยังไม่มีหลักฐานจะคง “รอยืนยัน” ร่างนี้ยังไม่ใช่การอนุมัติ การออกเลขหนังสือ หรือการลงนาม
             ฟอร์มจะถูกบันทึกในบทสนทนาส่วนตัวเมื่อกดเตรียมงาน
@@ -493,7 +528,7 @@ export function DocumentTools({
           )}
           <button
             className="primary"
-            disabled={working || !hasInput}
+            disabled={working || !hasInput || badLink}
             aria-describedby={blockedReason ? 'document-draft-reason' : undefined}
           >
             <Swap busy={busy} label="เตรียมร่างในบทสนทนา" busyLabel="กำลังเตรียมร่าง" />

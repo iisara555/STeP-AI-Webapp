@@ -207,6 +207,7 @@ export class RunService {
       | 'documentTool'
       | 'documentVariant'
       | 'documentForm'
+      | 'documentInvitation'
       | 'claimPacketId'
       | 'sourceText'
       | 'memories'
@@ -294,6 +295,7 @@ export class RunService {
           ...(input.sourceText ? { sourceText: input.sourceText } : {}),
           ...(input.documentVariant ? { documentVariant: input.documentVariant } : {}),
           ...(input.documentForm ? { documentForm: input.documentForm } : {}),
+          ...(input.documentInvitation ? { documentInvitation: input.documentInvitation } : {}),
           memories: input.memories,
           preferences: input.preferences,
           ...(input.lessons ? { lessons: input.lessons } : {}),

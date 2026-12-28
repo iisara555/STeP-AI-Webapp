@@ -51,7 +51,7 @@ const CLOUD_GOOGLE: [string, string][] = [
   ['gmail-draft', 'สร้างและแก้ไขฉบับร่างอีเมลใน Gmail'],
   ['gmail-send', 'ส่งอีเมลผ่าน Gmail'],
   ['drive-read', 'อ่านไฟล์ใน Google Drive'],
-  ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides และ Drive'],
+  ['drive', 'สร้างและแก้ไขเอกสาร Docs, Sheets, Slides, Forms และ Drive'],
   ['apps-script', 'เขียนและติดตั้ง Google Apps Script'],
 ];
 /** The choices differ from what Google granted: connecting again asks Google for the new set. */

@@ -21,9 +21,9 @@ Copied from `iisara555/STeP-AI-Harness` at
   invitation-only fields and `documentVariant`. The only web changes are `.ts` import extensions and the TOR
   reference order: the web reads the TOR content guide right after the date guide, so a long worked example does
   not use up its remaining context budget first; skipped references remain explicit in the review. No reference
-  bodies are vendored; the operator imports those working files separately with their source commit. The web
-  form does not ask for the invitation's RSVP/map links (`formFields` in `../src/desktop-workflows.ts`), because
-  the web letter has no QR codes yet.
+  bodies are vendored; the operator imports those working files separately with their source commit. The
+  invitation's RSVP/map links have their own fields beside the register of recipients (`web/src/InvitationSet.tsx`),
+  so `formFields` in `../src/desktop-workflows.ts` leaves them out.
 - `desktop/document-contract.ts` is `documentToolRule` and `isDocumentQuestion` from upstream
   `desktop/electron/document-tools.ts` at `desktop-v0.6.66` (`190a431`, adds the review-request pattern), unchanged apart from imports; upstream
   `documentRevisionMarkdown` is left out. The web's context assembly around it is in `../src/document-context.ts`.
@@ -52,10 +52,11 @@ Copied from `iisara555/STeP-AI-Harness` at
   This brings the saraban print layout (memo title 29 pt and 20 pt labels, 2.5 cm indent, the ที่ and sender row of an
   external letter, "- ๒ -" page numbers from page 2, minutes order and spacing) and the TOR layout. Added with it,
   unchanged apart from `.ts` import extensions: `desktop/tor-layout.ts`, `desktop/tor-furniture.ts`,
-  `desktop/invitation.ts` (needed by `document-presentation.ts`; the web passes no invitation) and
+  `desktop/invitation.ts` (needed by `document-presentation.ts`) and
   `desktop/step-tor-logo.ts` (decoded with `atob`; provenance in `docs/third-party-notices/step-tor-letterhead.md`).
   `pdfHtml` takes the upstream `presentation` and `qrs` arguments before the web's `fontFaces`; `InvitationQr` is
-  declared locally because QR codes are not drawn in the browser. Not carried over: the TOR PDF header and footer
+  declared locally; since 2026-12-28 the web draws the codes (`web/src/invitation-export.ts`) and `letterOf` applies
+  the letter's recipient and the invitation print standard, as upstream `exportDocument` does. Not carried over: the TOR PDF header and footer
   templates (Desktop prints them with `printToPDF`; the browser print has no such hook), the invitation print fonts,
   and the export checks panel (`saraban-checks.ts`).
 - `desktop/document-fonts.ts` is upstream `desktop/electron/document-fonts.ts` with a font loader in place

@@ -18,6 +18,7 @@ import {
   type CloudGoogleService,
 } from '../google-reads.ts';
 import { googleMailContent } from '../../../harness/desktop/electron/google-mail.ts';
+import { CREATE_FORM, createForm, formsApiOff, type NewForm } from '../google-forms.ts';
 import { googleScriptContentHash, mergeScriptContent, scriptApiOff, updateReceipt } from '../apps-script.ts';
 
 const AUTH = 'https://www.googleapis.com/auth/';
@@ -418,6 +419,12 @@ export class GoogleService {
     if (stored.status === 'reauth_required') throw new GatewayError('GOOGLE_REAUTH_REQUIRED');
     if (!allowed.some((service) => stored.services.includes(service)))
       throw new GatewayError('GOOGLE_SCOPE_MISSING');
+    if (request.operation === CREATE_FORM)
+      return createForm(
+        invocation.body as unknown as NewForm,
+        stored.email.slice(stored.email.lastIndexOf('@') + 1),
+        (url, body) => this.send(userId, stored, url, 'POST', JSON.stringify(body)),
+      );
     const preflight = (
       invocation as { preflight?: { url: string; contentHash: string; deleteFiles: string[] } }
     ).preflight;
@@ -580,13 +587,14 @@ export class GoogleService {
   }
 }
 
-/** Google's refusal as a Gateway code. Only Apps Script's own 403 is read, to tell "API not turned on" apart. */
+/** Google's refusal as a Gateway code. Only Apps Script's and Forms' own 403 is read, to tell "API not turned on" apart. */
 async function googleFailure(response: Response) {
   if (response.status === 401) return new GatewayError('GOOGLE_REAUTH_REQUIRED');
   if (response.status === 403) {
-    if (response.url.startsWith('https://script.googleapis.com/') || response.url === '') {
+    if (/^https:\/\/(script|forms)\.googleapis\.com\/|^$/.test(response.url)) {
       const text = await response.text().catch(() => '');
       if (scriptApiOff(403, text.slice(0, 20_000))) return new GatewayError('GOOGLE_SCRIPT_API_OFF');
+      if (formsApiOff(text.slice(0, 20_000))) return new GatewayError('GOOGLE_FORMS_API_OFF');
     }
     return new GatewayError('GOOGLE_POLICY_BLOCKED');
   }

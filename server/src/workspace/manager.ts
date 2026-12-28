@@ -10,6 +10,7 @@ import {
   DraftImageAdd,
   DraftImageRef,
   FormExport,
+  InvitationEdit,
   DraftVersionRef,
   MessageFeedback,
   ChatNotesSave,
@@ -500,6 +501,11 @@ export class RuntimeManager {
   async exportForm(actor: string, workspaceId: string, params: FormExport) {
     const input = parse(FormExport, params, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('exportForm', input));
+  }
+
+  async saveInvitation(actor: string, workspaceId: string, edit: InvitationEdit) {
+    const input = parse(InvitationEdit, edit, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('saveInvitation', input));
   }
 
   async editConversation(actor: string, workspaceId: string, edit: ConversationEdit) {

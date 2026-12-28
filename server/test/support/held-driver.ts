@@ -15,7 +15,7 @@ import type {
  */
 export function heldDriver() {
   const conversations = new Map<string, ConversationMessage[]>();
-  const drafts = new Map<string, { text: string; revision: number }>();
+  const drafts = new Map<string, { text: string; revision: number; invitation?: unknown }>();
   const titles = new Map<string, string>();
   const pending = new Map<string, (result: AskResult) => void>();
   /** Answers given before the runtime received the question; delivered as soon as it does. */
@@ -57,6 +57,8 @@ export function heldDriver() {
           }
           if (method === 'ask') {
             asks.push({ ...params });
+            if (params.documentInvitation)
+              drafts.set(params.sessionId, { text: '', revision: 0, invitation: params.documentInvitation });
             conversations.get(params.sessionId)!.push({ role: 'user', text: params.text });
             const ready = early.get(params.sessionId);
             early.delete(params.sessionId);
@@ -81,7 +83,14 @@ export function heldDriver() {
             const draft = drafts.get(params.sessionId) ?? { text: '', revision: 0 };
             if (method === 'draft') return draft;
             if (params.revision !== draft.revision) throw new Error('DRAFT_CONFLICT');
-            const saved = { text: params.text, revision: draft.revision + 1 };
+            const saved = { ...draft, text: params.text, revision: draft.revision + 1 };
+            drafts.set(params.sessionId, saved);
+            return saved;
+          }
+          if (method === 'saveInvitation') {
+            const draft = drafts.get(params.sessionId);
+            if (!draft?.invitation) throw new Error('INVALID_INPUT');
+            const saved = { ...draft, invitation: params.invitation };
             drafts.set(params.sessionId, saved);
             return saved;
           }

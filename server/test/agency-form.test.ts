@@ -2,95 +2,25 @@
 // export is laid into that form (the pinned Desktop's document-template.ts). Synthetic forms and people only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import JSZip from 'jszip';
-import { RuntimeManager } from '../src/workspace/manager.ts';
-import { processDriver } from '../src/workspace/process-driver.ts';
 import { workspacePaths } from '../src/workspace/storage.ts';
+import { withDrafting } from './support/drafting.ts';
 import { memoForm } from './support/memo-form.ts';
 
 const DRAFT =
   '# บันทึกข้อความ\n\nส่วนงาน หน่วยงานสังเคราะห์\n\nที่ [รอยืนยัน: เลขหนังสือ] วันที่ [รอยืนยัน: วันที่]\n\nเรื่อง ขอใช้ห้องประชุม\n\nเรียน ผู้รับสังเคราะห์\n\nด้วยหน่วยงานสังเคราะห์ขอใช้ห้องประชุมใหญ่\n\n(ผู้เสนอสมมติ)';
 
-/** A loopback provider that drafts DRAFT, or fails once when told to. */
-async function provider() {
-  const prompts: { system: string; user: string }[] = [];
-  let fail = false;
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const text = (role: string) =>
-      JSON.parse(body)
-        .messages.filter((m: any) => m.role === role)
-        .map((m: any) => String(m.content))
-        .join('\n');
-    prompts.push({ system: text('system'), user: text('user') });
-    if (fail) {
-      res.writeHead(400, { 'content-type': 'application/json' });
-      return res.end('{"error":{"message":"synthetic"}}');
-    }
-    const content = text('system').includes('<document_tool_contract>')
-      ? `<document_draft>\n${DRAFT}\n</document_draft>\n<document_review>\nตรวจวันที่\n</document_review>`
-      : 'คำตอบทดสอบ';
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
-    res.end('data: [DONE]\n\n');
-  });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  return {
-    prompts,
-    failing: (on: boolean) => (fail = on),
-    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
-    close: () => new Promise((done) => server.close(done)),
-  };
-}
-
-async function withForm(
-  fn: (t: {
-    manager: RuntimeManager;
-    ai: Awaited<ReturnType<typeof provider>>;
-    ws: string;
-    files: string;
-    sessionId: string;
-    draft: (extra?: Record<string, unknown>) => ReturnType<RuntimeManager['ask']>;
-  }) => Promise<void>,
-) {
-  const dataRoot = await mkdtemp(join(tmpdir(), 'step-agency-form-'));
-  const ai = await provider();
-  const manager = new RuntimeManager({
-    dataRoot,
-    driver: processDriver(),
-    grant: () => ({ baseUrl: ai.baseUrl, model: 'synthetic', token: 'synthetic-token-for-tests' }),
-  });
-  try {
-    const { id: ws } = await manager.create('alice', { name: 'A' });
-    const files = workspacePaths(dataRoot, 'alice', ws).filesDir;
-    const { sessionId } = await manager.newConversation('alice', ws);
-    await fn({
-      manager,
-      ai,
-      ws,
-      files,
-      sessionId,
-      draft: (extra = {}) =>
-        manager.ask('alice', ws, {
-          sessionId,
-          text: 'ช่วยร่างบันทึกข้อความขอใช้ห้องประชุม\n\nไฟล์แนบ: แบบบันทึก.docx',
-          documentTool: 'memo',
-          ...extra,
-        } as never),
-    });
-  } finally {
-    await manager.shutdown();
-    await ai.close();
-    await rm(dataRoot, { recursive: true, force: true });
-  }
-}
+const withForm = (fn: Parameters<typeof withDrafting>[1]) =>
+  withDrafting(
+    {
+      answer: DRAFT,
+      ask: { text: 'ช่วยร่างบันทึกข้อความขอใช้ห้องประชุม\n\nไฟล์แนบ: แบบบันทึก.docx', documentTool: 'memo' },
+    },
+    fn,
+  );
 
 const parts = async (data: string) => {
   const zip = await JSZip.loadAsync(Buffer.from(data, 'base64'));

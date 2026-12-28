@@ -6,6 +6,11 @@ import {
   type DocumentAttachmentRole,
   type DocumentField,
 } from '../vendor/desktop/document-tools.ts';
+import {
+  resolveInvitation,
+  type InvitationPresentation,
+  type InvitationRecipient,
+} from '../vendor/desktop/invitation.ts';
 export { DOCUMENT_TOOLS, fieldExample };
 export type { DocumentAttachmentRole, DocumentField };
 export type PreparedWork = {
@@ -17,9 +22,11 @@ export type PreparedWork = {
   documentTool?: string;
   /** The form's kind for that tool, sent with the first draft as Desktop does. */
   documentVariant?: string;
+  /** An invitation letter's QR links and recipients: kept with the task and never part of `message`. */
+  documentInvitation?: InvitationPresentation;
 };
 
-// Desktop prints an invitation's RSVP and map links as QR codes; the web letter has no QR yet, so it asks for neither.
+// An invitation's RSVP and map links become QR codes, so the form asks for them beside their preview, not here.
 const QR_LINK_FIELDS = new Set(['rsvpUrl', 'venueUrl']);
 /** The fields a form shows for its kind: an invitation's own fields appear only for หนังสือเชิญ, as on Desktop. */
 export const formFields = (id: string, variant: string): DocumentField[] =>
@@ -34,11 +41,12 @@ export function prepareDocument(
   variant: string,
   /** What an attached file is to this task: its source (ต้นเรื่อง) or an agency form used for structure only. */
   attachmentRole: DocumentAttachmentRole = 'source',
+  recipients?: InvitationRecipient[],
 ): PreparedWork {
   const tool = documentTool(id);
   if (!tool) throw new Error('INVALID_DOCUMENT_TOOL');
   if (!tool.variants.some((v) => v.id === variant)) throw new Error('INVALID_DOCUMENT_VARIANT');
-  const request = documentRequest(id, values, variant, attachmentRole);
+  const request = documentRequest(id, values, variant, attachmentRole, recipients);
   const message = `${request.text}\nแม่แบบทำงานที่ต้องการ หากมีในบริบท: ${tool.template}\n\nใช้เฉพาะแม่แบบและแหล่งข้อมูลที่มีในบริบทจริง หากยังไม่ได้แนบให้แจ้งว่าขาด ห้ามอ้างว่าโหลดไฟล์จากเครื่องหรือส่งเอกสารแล้ว\n\n${request.sourceText}`;
   if (message.length > 20000) throw new Error('DOCUMENT_TOO_LARGE');
   const draft =
@@ -53,6 +61,15 @@ export function prepareDocument(
     skillKey: tool.skill,
     documentTool: tool.id,
     documentVariant: variant,
+    ...(id === 'letter' && variant === 'invitation'
+      ? {
+          documentInvitation: resolveInvitation({
+            rsvpUrl: values.rsvpUrl ?? '',
+            venueUrl: values.venueUrl ?? '',
+            ...(recipients?.length ? { recipients } : {}),
+          }),
+        }
+      : {}),
   };
 }
 

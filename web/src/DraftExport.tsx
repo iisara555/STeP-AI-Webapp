@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Download, SlidersHorizontal } from './icons.tsx';
 import { saveBlob } from './host.ts';
 import type { FormExport } from './gateway.ts';
@@ -22,6 +22,15 @@ import {
   resolvePresentation,
   type DocumentPresentation,
 } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
+import type { InvitationPresentation } from '../../packages/harness-core/vendor/desktop/invitation.ts';
+import {
+  invitationLetters,
+  invitationQrs,
+  joinLetters,
+  letterBlanks,
+  openLetter,
+} from './invitation-export.ts';
+import { InvitationSet } from './InvitationSet.tsx';
 import type { FontEmbedding } from '../../packages/harness-core/vendor/desktop/document-fonts.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 
@@ -54,6 +63,8 @@ export const fontFaces = () =>
         }"),url("${location.origin}/document-fonts/${file}-${face}.ttf")}`,
     ),
   ).join('');
+/** Desktop's print standard for หนังสือเชิญ, whatever the export settings say. */
+const INVITATION_PRINT = resolveDocumentLayout('letter', 'TH SarabunPSK', 'auto');
 export type ExportChoice = { font: string; garuda: 'auto' | 'none' };
 export const layoutOptions = (documentTool: DocumentToolId | undefined, choice: ExportChoice) => ({
   documentTool,
@@ -112,6 +123,8 @@ type ExportInfo = {
   /** The agency form the Word file was laid into. */
   formName?: string;
   formRevision?: FormExport['revision'];
+  /** An invitation set: how many letters were made. */
+  letters?: number;
 };
 /** As Desktop words it: the form's number against the MIS document register. */
 const revisionText = (check: NonNullable<FormExport['revision']>) =>
@@ -148,6 +161,7 @@ export function DraftExport({
   onChoice,
   presentation,
   onPresentation,
+  saveInvitation,
   leading,
   onError,
   writing = false,
@@ -166,6 +180,8 @@ export function DraftExport({
   onChoice: (choice: ExportChoice) => void;
   presentation: DocumentPresentation;
   onPresentation: (value: DocumentPresentation) => void;
+  /** Keeps the invitation's recipients, answers and QR links with the task. */
+  saveInvitation?: (value: InvitationPresentation) => Promise<void>;
   leading: ReactNode;
   onError: (error: unknown) => void;
   /** The AI is still writing this draft: nothing is exported until it finishes or is stopped. */
@@ -175,12 +191,22 @@ export function DraftExport({
     [open, setOpen] = useState(settingsOpen),
     [busy, setBusy] = useState(false),
     [info, setInfo] = useState<ExportInfo | null>(null),
-    [standard, setStandard] = useState(false);
+    [standard, setStandard] = useState(false),
+    [making, setMaking] = useState('');
   const canUseForm = Boolean(form?.font && exportForm);
+  const { invitation } = presentation;
   const intoForm = canUseForm && !standard && format === 'docx';
   const layout = resolveDocumentLayout(documentTool);
   // Blanks still in the draft travel with the file, as on Desktop: a "ร่าง" header and a last page that lists them.
-  const pending = draftReviewItems(draft);
+  // Word and PDF letters have the register's number and addressee filled in; Markdown is the draft itself.
+  const checked = useMemo(
+    () =>
+      invitation && format !== 'md'
+        ? openLetter(draft, richDocument ?? markdownDocument(draft), invitation)
+        : draft,
+    [draft, richDocument, invitation, format],
+  );
+  const pending = draftReviewItems(checked);
   const pendingCount = pending.reduce((sum, item) => sum + item.count, 0);
   const update = (change: Partial<DocumentPresentation>) =>
     onPresentation(resolvePresentation({ ...presentation, ...change }));
@@ -230,64 +256,88 @@ export function DraftExport({
         import('../../packages/harness-core/vendor/desktop/document-export.ts'),
         draftImages(imageSource, loadImage),
       ]);
-      const noticed = pending.length
-        ? draftNoticeDocument(richDocument ?? markdownDocument(draft), pending)
-        : richDocument;
-      const rich = { document: noticed, images };
-      const shown =
-        pending.length && format === 'docx' && !presentation.headerText
-          ? { ...presentation, headerText: draftNoticeHeader(pending) }
-          : presentation;
+      const source = richDocument ?? markdownDocument(draft);
+      const letters = invitation ? invitationLetters(invitation, title) : undefined;
+      const blanks = letters && letterBlanks(letters, source);
+      const qrs = invitation && (await invitationQrs(invitation));
+      // The file of the whole draft, or of one letter of the set with its own blanks listed.
+      const rich = (letter?: number) => {
+        const open = letter === undefined ? pending : blanks![letter];
+        const kept =
+          letter === undefined ? presentation : { ...presentation, invitation: letters![letter].invitation };
+        return {
+          ...layoutOptions(documentTool, choice),
+          document: open.length ? draftNoticeDocument(source, open) : richDocument,
+          images,
+          qrs,
+          presentation:
+            open.length && format === 'docx' && !kept.headerText
+              ? { ...kept, headerText: draftNoticeHeader(open) }
+              : kept,
+        };
+      };
       if (format === 'pdf') {
-        const used = resolveDocumentLayout(
-          documentTool,
-          choice.font === 'auto' ? undefined : choice.font,
-          choice.garuda,
-        );
+        const used = invitation
+          ? INVITATION_PRINT
+          : resolveDocumentLayout(
+              documentTool,
+              choice.font === 'auto' ? undefined : choice.font,
+              choice.garuda,
+            );
+        const page = (letter?: number) => exportPdfHtml(draft, { ...rich(letter), fontFaces: fontFaces() });
         await printHtml(
-          exportPdfHtml(draft, {
-            ...layoutOptions(documentTool, choice),
-            ...rich,
-            presentation,
-            fontFaces: fontFaces(),
-          }),
+          letters ? joinLetters(letters.map((_, letter) => page(letter))) : page(),
           fileName(title, 'pdf').replace(/\.pdf$/, ''),
         );
         setInfo({
           format,
           font: used.font,
           garudaHeightCm: used.garudaHeightCm,
+          ...(letters && letters.length > 1 ? { letters: letters.length } : {}),
           documentTool,
           fontStatus: 'available',
           ...(pendingCount ? { draftPending: pendingCount } : {}),
         });
         return;
       }
-      const output = await exportDocx(draft, {
-        ...layoutOptions(documentTool, choice),
-        ...rich,
-        presentation: shown,
-        fonts: fontFile,
-      });
-      saveBlob(new Blob([output.bytes as BlobPart], { type: DOCX }), fileName(title, 'docx'));
+      const word = (letter?: number) => exportDocx(draft, { ...rich(letter), fonts: fontFile });
+      let output: Awaited<ReturnType<typeof word>>;
+      if (letters && letters.length > 1) {
+        // One Word file per recipient, in the register's order, so each can be sent on its own.
+        const zip = new (await import('jszip')).default();
+        for (const [index, letter] of letters.entries()) {
+          setMaking(`กำลังทำฉบับที่ ${index + 1}/${letters.length}`);
+          output = await word(index);
+          const order = String(index + 1).padStart(String(letters.length).length, '0');
+          zip.file(`${order}-${fileName(letter.title, 'docx')}`, output.bytes);
+        }
+        saveBlob(await zip.generateAsync({ type: 'blob' }), fileName(title, 'zip'));
+      } else {
+        output = await word(letters && 0);
+        saveBlob(new Blob([output.bytes as BlobPart], { type: DOCX }), fileName(title, 'docx'));
+      }
       setInfo({
         format,
-        font: output.layout.font,
-        garudaHeightCm: output.layout.garudaHeightCm,
+        font: output!.layout.font,
+        ...(letters && letters.length > 1 ? { letters: letters.length } : {}),
+        garudaHeightCm: output!.layout.garudaHeightCm,
         documentTool,
-        fontEmbedding: output.fontEmbedding,
-        fieldsNeedUpdate: output.fieldsNeedUpdate,
+        fontEmbedding: output!.fontEmbedding,
+        fieldsNeedUpdate: output!.fieldsNeedUpdate,
         fontStatus:
-          output.fontEmbedding.status === 'embedded' ? 'available' : probeDocumentFont(output.layout.font),
+          output!.fontEmbedding.status === 'embedded' ? 'available' : probeDocumentFont(output!.layout.font),
         ...(pendingCount ? { draftPending: pendingCount } : {}),
       });
     } catch (error) {
       onError(error);
     } finally {
       setBusy(false);
+      setMaking('');
     }
   };
-  const settings = format !== 'md';
+  // An invitation follows one print standard and an agency form its own; neither takes these choices.
+  const fixedLayout = intoForm || Boolean(invitation);
+  const settings = format !== 'md' && !(invitation && format === 'pdf');
   const thaiBreaks = (
     <label className="checkbox-row">
       <input
@@ -312,14 +362,14 @@ export function DraftExport({
     <>
       {open && settings && (
         <div className="export-settings" id="export-settings">
-          {intoForm && (
+          {format === 'docx' && fixedLayout && (
             <fieldset className="document-presentation" disabled={busy}>
               <legend>รูปแบบ DOCX</legend>
               {thaiBreaks}
               {embedFonts}
             </fieldset>
           )}
-          {format === 'docx' && !intoForm && (
+          {format === 'docx' && !fixedLayout && (
             <fieldset className="document-presentation" disabled={busy}>
               <legend>รูปแบบ DOCX</legend>
               <label>
@@ -401,7 +451,7 @@ export function DraftExport({
               {embedFonts}
             </fieldset>
           )}
-          {!intoForm && (
+          {!fixedLayout && (
             <label className="document-export-font">
               {format === 'docx' ? 'ฟอนต์ DOCX' : 'ฟอนต์ PDF'}
               <select
@@ -418,7 +468,7 @@ export function DraftExport({
               </select>
             </label>
           )}
-          {!intoForm && ['memo', 'letter'].includes(documentTool || '') && (
+          {!fixedLayout && ['memo', 'letter'].includes(documentTool || '') && (
             <label className="document-export-font">
               ตราครุฑ
               <select
@@ -432,6 +482,14 @@ export function DraftExport({
             </label>
           )}
         </div>
+      )}
+      {invitation && saveInvitation && (
+        <InvitationSet
+          invitation={invitation}
+          disabled={busy || writing}
+          onSave={saveInvitation}
+          onError={onError}
+        />
       )}
       {canUseForm && format === 'docx' && (
         <label className="export-form">
@@ -495,6 +553,11 @@ export function DraftExport({
             <SlidersHorizontal size={16} />
           </button>
         )}
+        {making && (
+          <span className="export-waiting small muted" role="status">
+            {making}
+          </span>
+        )}
         {writing && (
           <span className="export-waiting small muted">AI กำลังเขียนร่าง ส่งออกได้เมื่อเสร็จหรือกดหยุด</span>
         )}
@@ -526,6 +589,12 @@ export function DraftExport({
               ไฟล์ติดป้าย “ร่าง” รายการ {info.draftPending} จุดที่ต้องยืนยันอยู่หน้าสุดท้าย
             </p>
           ) : null}
+          {info.letters && (
+            <p>
+              หนังสือ {info.letters} ฉบับ{' '}
+              {info.format === 'pdf' ? 'ต่อกันในไฟล์เดียว' : 'แยกไฟล์ละผู้รับใน .zip'}
+            </p>
+          )}
           <p>ไฟล์ใช้ฟอนต์ {info.font}</p>
           {info.formRevision && <p className="export-check">{revisionText(info.formRevision)}</p>}
           {info.formName ? (

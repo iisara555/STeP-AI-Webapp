@@ -1,3 +1,4 @@
+import type { InvitationPresentation } from '../vendor/desktop/invitation.ts';
 import type { DraftNode } from '../vendor/desktop/draft.ts';
 
 export type Visibility = 'private' | 'workspace';
@@ -108,6 +109,8 @@ export interface Conversation {
   draft_versions?: { revision: number; at: string }[];
   /** Cloud Workspace: the agency's Word form the draft follows. `problem` says why Word cannot be laid into it. */
   draft_form?: { name: string; font?: string; problem?: string };
+  /** Cloud Workspace: an invitation letter's QR links and register of recipients. */
+  draft_invitation?: InvitationPresentation;
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
   /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */

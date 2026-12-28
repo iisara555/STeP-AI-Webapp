@@ -2,7 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
+import { documentMarkdown, markdownDocument } from '../harness/desktop/src/draft.ts';
 import { exportDocx, exportPdfHtml } from '../packages/harness-core/vendor/desktop/document-export.ts';
+import {
+  invitationLetters,
+  invitationQrs,
+  joinLetters,
+  letterBlanks,
+  openLetter,
+} from '../web/src/invitation-export.ts';
 import { GARUDA_PNG } from '../packages/harness-core/vendor/desktop/garuda-image.ts';
 
 // Synthetic drafts only. Layout follows Desktop's working layouts, not a certified agency form.
@@ -160,4 +168,90 @@ test('the browser copy carries the Desktop saraban layout: letter head row and c
   // ที่ and the sender share one paragraph, the sender after a tab at the centre of the text column.
   assert.match(word.document, /ที่ อว ๐๐๐๐\/๐๐๐<\/w:t><\/w:r><w:r>(?:<w:rPr>.*?<\/w:rPr>)?<w:tab\/>/);
   assert.match(word.headers, /<w:fldChar w:fldCharType="begin"\/>/);
+});
+
+const letter = [
+  'ที่ [รอยืนยัน: เลขหนังสือ]',
+  'หน่วยงานสังเคราะห์',
+  '๑ มกราคม ๒๕๗๐',
+  'เรื่อง ขอเชิญร่วมงานสังเคราะห์',
+  'เรียน ผู้รับ',
+  'ด้วยหน่วยงานสังเคราะห์จัดงาน',
+  'ขอแสดงความนับถือ',
+  '(ผู้ลงนามสมมติ)',
+  'ผู้ประสานงาน คุณเอ',
+].join('\n\n');
+const guest = (recipient: string, number: string) => ({
+  number,
+  recipient,
+  position: recipient && 'ตำแหน่ง' + recipient,
+  seats: 1,
+  status: 'pending' as const,
+  confirmedSeats: 0,
+  attendees: '',
+});
+const invitation = {
+  rsvpUrl: 'https://example.org/rsvp?code=0007',
+  venueUrl: '',
+  recipients: [guest('ผู้รับหนึ่ง', 'ศธ 1/1'), guest('ผู้รับสอง', 'ศธ 1/2'), guest('', '')],
+};
+
+test('an invitation set is one letter per named recipient, each with the same QR codes', async () => {
+  const letters = invitationLetters(invitation, 'งานสังเคราะห์');
+  // A row still left blank makes no letter, as on Desktop.
+  assert.deepEqual(
+    letters.map((l) => l.title),
+    ['งานสังเคราะห์-ศธ 1/1-ผู้รับหนึ่ง', 'งานสังเคราะห์-ศธ 1/2-ผู้รับสอง'],
+  );
+  assert.deepEqual(
+    invitationLetters({ rsvpUrl: '', venueUrl: '' }, 'งาน').map((l) => l.title),
+    ['งาน'],
+  );
+  const qrs = await invitationQrs(invitation);
+  assert.deepEqual(
+    qrs.map((q) => q.label),
+    ['ตอบรับเข้าร่วมงาน'],
+  );
+  const options = { documentTool: 'letter', qrs };
+  const made = await exportDocx(letter, {
+    ...options,
+    presentation: { invitation: letters[1].invitation, pageNumber: 'none' },
+  });
+  // The STeP invitation standard, whatever the export settings say.
+  assert.equal(made.layout.font, 'TH SarabunPSK');
+  const { document, media } = await parts(made.bytes);
+  const text = document.replace(/<[^>]+>/g, '');
+  assert.match(text, /ที่ ศธ 1\/2/);
+  assert.match(text, /เรียน ผู้รับสองตำแหน่งผู้รับสอง/);
+  assert.doesNotMatch(text, /ผู้รับหนึ่ง|รอยืนยัน: เลขหนังสือ/);
+  assert.equal(media.length, 2, 'the Garuda and one QR');
+
+  const html = joinLetters(
+    letters.map((l) =>
+      exportPdfHtml(letter, { ...options, presentation: { invitation: l.invitation, pageNumber: 'none' } }),
+    ),
+  );
+  assert.equal(html.match(/<body>/g)?.length, 1);
+  assert.equal(html.match(/class="invitation-head"/g)?.length, 2);
+  assert.equal(html.match(/alt="ตอบรับเข้าร่วมงาน"/g)?.length, 2);
+  assert.ok(html.indexOf('ผู้รับหนึ่ง') < html.indexOf('ผู้รับสอง'));
+  assert.match(html, /break-before:page/);
+});
+
+test('a blank the register fills is not listed on that letter as still to confirm', () => {
+  const draft = markdownDocument(
+    'ที่ [รอยืนยัน: เลขหนังสือ]\n\nเรื่อง งานสังเคราะห์\n\nเรียน [รอยืนยัน: ผู้รับ]\n\nจัดที่ [รอยืนยัน: สถานที่]',
+  );
+  const recipients = [guest('ผู้รับหนึ่ง', 'ศธ 1/1'), guest('ผู้รับสอง', '')];
+  const blanks = letterBlanks(invitationLetters({ rsvpUrl: '', venueUrl: '', recipients }, 'งาน'), draft);
+  assert.deepEqual(
+    blanks.map((items) => items.map((i) => i.text)),
+    [['รอยืนยัน: สถานที่'], ['รอยืนยัน: เลขหนังสือ', 'รอยืนยัน: สถานที่']],
+  );
+  // The draft's own checks follow the letter with the most left to fill.
+  const text = documentMarkdown(draft);
+  assert.match(openLetter(text, draft, { rsvpUrl: '', venueUrl: '', recipients }), /เลขหนังสือ/);
+  assert.doesNotMatch(openLetter(text, draft, { rsvpUrl: '', venueUrl: '', recipients }), /รอยืนยัน: ผู้รับ/);
+  assert.equal(openLetter(text, draft, { rsvpUrl: '', venueUrl: '' }), text);
+  assert.equal(openLetter(text, draft, undefined), text);
 });

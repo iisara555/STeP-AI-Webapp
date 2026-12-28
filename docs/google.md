@@ -14,7 +14,7 @@
    ไม่ใช้ client "STeP AI Login" ที่ใช้เข้าสู่ระบบ ให้แยกสิทธิ์ข้อมูลออกจากการเข้าสู่ระบบ
 2. เพิ่ม Authorized redirect URI: `https://ik-node-01.tail17add1.ts.net:8444/gateway/api/google/callback`
 3. เปิด API: **Google Calendar API**, **Google Tasks API**, **Gmail API**, **Google Drive API** และถ้าจะอ่านเนื้อหาไฟล์
-   **Google Docs API**, **Google Sheets API**, **Google Slides API**
+   **Google Docs API**, **Google Sheets API**, **Google Slides API** ถ้าจะให้ AI สร้างแบบฟอร์ม เปิด **Google Forms API** ด้วย (`docs/google-forms.md`)
 4. หน้า OAuth consent screen: User type = **Internal** (เฉพาะบัญชี step.cmu.ac.th) และเพิ่ม scope
    - `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
    - `https://www.googleapis.com/auth/calendar.events.readonly`

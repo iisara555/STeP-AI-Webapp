@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { InFlightMap, RamCache, FileCache } from '../web/src/ram-cache.ts';
+import { createChatViewCache, InFlightMap, RamCache, FileCache } from '../web/src/ram-cache.ts';
 
 test('RamCache enforces maxEntries LRU eviction and TTL freshness', async () => {
   const cache = new RamCache<string>({ maxEntries: 2, ttlMs: 50 });
@@ -81,4 +81,11 @@ test('FileCache drops the least recently used file past its size and forgets a r
   assert.equal(cache.get('a'), undefined);
   cache.clear();
   assert.equal(cache.get('c'), undefined);
+});
+
+test('signing out or switching account forgets what a form prepared and nobody sent', () => {
+  const cache = createChatViewCache<unknown, { text: string }>();
+  cache.handoffs.set('task', { text: 'synthetic letter' });
+  cache.clear();
+  assert.equal(cache.handoffs.size, 0);
 });

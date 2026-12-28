@@ -101,6 +101,7 @@ import {
 import { WorkspaceFiles } from './WorkspaceFiles.tsx';
 import type { ViewProps } from './App.tsx';
 import type { ExportChoice } from './DraftExport.tsx';
+import { openLetter } from './invitation-export.ts';
 import { DraftReviewList } from '../../harness/desktop/src/draft-review-list.tsx';
 import { startersFor, starterTeams } from '../../packages/harness-core/vendor/desktop/starters.ts';
 import { teamLabel } from '../../packages/harness-core/vendor/desktop/teams.ts';
@@ -109,6 +110,7 @@ import {
   documentTool as findDocumentTool,
   type DocumentToolId,
 } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
+import type { InvitationPresentation } from '../../packages/harness-core/vendor/desktop/invitation.ts';
 import { resolvePresentation } from '../../packages/harness-core/vendor/desktop/document-presentation.ts';
 import { isDocumentTool, turnDocumentTool } from '../../packages/harness-core/src/document-context.ts';
 import { chatDocumentTool, requestedChatDocumentTool } from './chat-document-tool.ts';
@@ -214,6 +216,8 @@ export type PreparedText = {
   documentTool?: string;
   /** The document form's kind, sent with the first draft of that tool as Desktop does. */
   documentVariant?: string;
+  /** An invitation letter's QR links and recipients, sent beside its first draft. */
+  documentInvitation?: InvitationPresentation;
   /** Files the document form attached (its source, agency form or meeting transcript), shown in the composer. */
   attachments?: PreparedAttachment[];
   /** Pictures of the attached photos and scanned PDF pages, sent with the first turn. */
@@ -377,11 +381,11 @@ export function Chat({
   ) => Promise<void>;
   artifactSlot: HTMLElement | null;
   drafts: DraftBook;
-  viewCache?: ChatViewCache<ChatSessionRead>;
+  viewCache?: ChatViewCache<ChatSessionRead, PreparedText>;
 }) {
-  const localCacheRef = useRef<ChatViewCache<ChatSessionRead> | null>(null);
+  const localCacheRef = useRef<ChatViewCache<ChatSessionRead, PreparedText> | null>(null);
   if (!viewCache && !localCacheRef.current) {
-    localCacheRef.current = createChatViewCache<ChatSessionRead>();
+    localCacheRef.current = createChatViewCache<ChatSessionRead, PreparedText>();
   }
   const cache = viewCache ?? localCacheRef.current!;
   const initialHandoff = prepared && prepared.sessionId === session?.id ? prepared : null;
@@ -483,6 +487,7 @@ export function Chat({
   );
   // Keep the subtype for page preview and export, including after a reload.
   const [documentVariant, setDocumentVariant] = useState<string | undefined>();
+  const [documentInvitation, setDocumentInvitation] = useState<InvitationPresentation | undefined>();
   const [questions, setQuestions] = useState<HostQuestion[]>([]);
   // The conversation's approved plan (Gateway PlanView), updated live by the event stream while the AI works on it.
   const [workPlan, setWorkPlan] = useState<WorkPlanView | null>(null);
@@ -674,9 +679,23 @@ export function Chat({
   const draftTool = isDocumentTool(proposal?.documentTool) ? proposal.documentTool : documentTool;
   const draftVariant = proposal?.documentTool ? proposal.documentVariant : documentVariant;
   useEffect(() => {
-    setPresentation(resolvePresentation({}, draftTool || false));
+    // An invitation letter has one print standard, without page numbers.
+    setPresentation(
+      resolvePresentation(draftVariant === 'invitation' ? { pageNumber: 'none' } : {}, draftTool || false),
+    );
     setExportChoice({ font: 'auto', garuda: 'auto' });
   }, [session?.id, draftTool, draftVariant]);
+  const invitation = draftVariant === 'invitation' ? session?.draft_invitation : undefined;
+  const letterPresentation = useMemo(
+    () => (invitation ? { ...presentation, invitation } : presentation),
+    [presentation, invitation],
+  );
+  // Blanks the register fills on every letter are not the employee's to fill in the draft.
+  const checkedDraft = useMemo(
+    () =>
+      invitation ? openLetter(draft, draftState?.document ?? markdownDocument(draft), invitation) : draft,
+    [draft, draftState?.document, invitation],
+  );
   const formatted = useMemo(
     () => (draftState?.document ? draft : officialDraft(draft, draftTool)),
     [draft, draftState?.document, draftTool],
@@ -898,7 +917,10 @@ export function Chat({
     };
   }, [session?.id, tenant, host]);
   useEffect(() => {
-    const handoff = prepared && prepared.sessionId === session?.id ? prepared : null;
+    const received = prepared && prepared.sessionId === session?.id ? prepared : null;
+    // An invitation's recipients exist only here until the request is sent, so its task gets them back when reopened.
+    if (received?.documentInvitation && !received.submit) cache.handoffs.set(received.sessionId, received);
+    const handoff = received ?? cache.handoffs.get(session?.id ?? '') ?? null;
     if (!handoff && skill?.metadata.personal === true) clearSkill();
     if (!handoff?.submit) setPending(null);
     const cached = session && !handoff?.submit ? cache.sessions.get(session.id)?.value : undefined;
@@ -912,10 +934,11 @@ export function Chat({
       setDocumentTool(isDocumentTool(handoff?.documentTool) ? handoff.documentTool : undefined);
     }
     setBusy(Boolean(handoff?.submit));
-    setText(handoff ? handoff.text : (cache.unsent.get(session?.id ?? '') ?? ''));
-    if (handoff) consumePrepared();
+    setText(received?.text ?? cache.unsent.get(session?.id ?? '') ?? handoff?.text ?? '');
+    if (received) consumePrepared();
     setDocuments(handoff?.documents || []);
     setDocumentVariant(handoff?.documentTool ? handoff.documentVariant : cached?.documentVariant);
+    setDocumentInvitation(handoff?.documentInvitation);
     setPlan(null);
     setMenu(false);
     setGoogleConsent(false);
@@ -936,7 +959,7 @@ export function Chat({
     setWorkPanel('draft');
     const draftSource = cached?.session ?? session;
     setDraftOpen(
-      Boolean(draftSource && ((handoff && draftSource.draft) || draftDirty(drafts.get(draftSource)))),
+      Boolean(draftSource && ((received && draftSource.draft) || draftDirty(drafts.get(draftSource)))),
     );
     if (!session) return;
     const id = session.id;
@@ -1640,6 +1663,9 @@ export function Chat({
         skill: continuePlan && skill?.metadata.personal === true ? undefined : skill?.skill_key,
         documentTool: turnTool,
         ...(variant ? { documentVariant: variant } : {}),
+        ...(cloud && turnTool === 'letter' && variant === 'invitation' && documentInvitation
+          ? { documentInvitation }
+          : {}),
         ...(cloud && turnTool && form && !continuePlan ? { documentForm: form } : {}),
         documentIds,
         useMemory,
@@ -1661,6 +1687,8 @@ export function Chat({
         setText('');
         writeUnsent(id, '');
         writeUnsent('', '');
+        cache.handoffs.delete(id);
+        setDocumentInvitation(undefined);
         setAttached([]);
         for (const url of attachedPreviewUrls.current) URL.revokeObjectURL(url);
         attachedPreviewUrls.current.clear();
@@ -3173,7 +3201,7 @@ export function Chat({
               <DraftHintBar
                 sessionId={session.id}
                 title={session.title}
-                draft={draft}
+                draft={checkedDraft}
                 documentTool={draftTool}
                 brief={homeAssistant?.fullBrief}
                 quietHours={homeAssistant?.inQuietHours}
@@ -3229,7 +3257,7 @@ export function Chat({
                       loadImage={loadDraftImage}
                       documentTool={layoutTool}
                       choice={exportChoice}
-                      presentation={presentation}
+                      presentation={letterPresentation}
                     />
                   </Suspense>
                 ) : (
@@ -3267,7 +3295,7 @@ export function Chat({
                   )
                 )}
               </div>
-              <DraftReviewList text={draft} />
+              <DraftReviewList text={checkedDraft} />
               <details className="draft-sources">
                 <summary>แหล่งอ้างอิงที่ใช้ ({draftSources.length})</summary>
                 {draftSources.length ? (
@@ -3307,7 +3335,19 @@ export function Chat({
                   }
                   choice={exportChoice}
                   onChoice={setExportChoice}
-                  presentation={presentation}
+                  presentation={letterPresentation}
+                  saveInvitation={async (value) => {
+                    const id = session.id;
+                    const draft_invitation = await host.call<InvitationPresentation>('session.invitation', {
+                      tenant,
+                      id,
+                      invitation: value,
+                    });
+                    cache.sessions.delete(id);
+                    setSession((current) =>
+                      current?.id === id ? { ...current, draft_invitation } : current,
+                    );
+                  }}
                   onPresentation={setPresentation}
                   onError={fail}
                   writing={active}
