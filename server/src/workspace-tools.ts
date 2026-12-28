@@ -38,6 +38,7 @@ import { webScope, webScopeFromEnv } from './web-scope.ts';
 import { safeFileName } from './file-names.ts';
 import { resolveWorkspaceFile, shownWorkspaceFile, workspaceFilePaths } from './workspace-file-references.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
+import { GOOGLE_FORMS_NOTES } from './google-forms.ts';
 import { APPS_SCRIPT_NOTES, scriptBackupName, scriptEditorUrl } from './apps-script.ts';
 import {
   bestSnippet,
@@ -347,6 +348,8 @@ export function workspaceInstructions(
   );
 }
 
+/** What the AI is told, in place of a bare code, when a person or an admin has to turn something on in Google. */
+const GOOGLE_NOTES: Record<string, string> = { ...APPS_SCRIPT_NOTES, ...GOOGLE_FORMS_NOTES };
 const TEXT = new Set([
   '.md',
   '.txt',
@@ -1514,7 +1517,7 @@ export function workspaceToolsHost(
             try {
               return { operation: target, data: await google.read(target, params) };
             } catch (error) {
-              const note = error instanceof Error ? APPS_SCRIPT_NOTES[error.message] : undefined;
+              const note = error instanceof Error ? GOOGLE_NOTES[error.message] : undefined;
               if (note) return { operation: target, code: (error as Error).message, note };
               throw error;
             }
@@ -1575,7 +1578,7 @@ export function workspaceToolsHost(
             // Held back by the Gateway's action journal: tell the AI plainly, so it can tell the employee what to do.
             const held =
               error instanceof Error
-                ? (EXTERNAL_ACTION_NOTES[error.message] ?? APPS_SCRIPT_NOTES[error.message])
+                ? (EXTERNAL_ACTION_NOTES[error.message] ?? GOOGLE_NOTES[error.message])
                 : undefined;
             if (held)
               return { operation: target, written: false, code: (error as Error).message, note: held };

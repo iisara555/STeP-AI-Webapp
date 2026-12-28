@@ -60,6 +60,28 @@ test('every document field carries a UI-only example that never leaks into prepa
     }
   }
 });
+test('an invitation set travels beside the request: the AI is told only how many letters there are', () => {
+  const recipients = ['ผู้รับสังเคราะห์หนึ่ง', 'ผู้รับสังเคราะห์สอง'].map((recipient) => ({
+    number: '',
+    recipient,
+    position: '',
+    seats: 2,
+    status: 'pending' as const,
+    confirmedSeats: 0,
+    attendees: '',
+  }));
+  const values = { subject: 'งานสังเคราะห์', rsvpUrl: 'https://example.org/rsvp', venueUrl: '' };
+  const work = prepareDocument('letter', values, 'invitation', 'source', recipients);
+  assert.deepEqual(work.documentInvitation, { rsvpUrl: values.rsvpUrl, venueUrl: '', recipients });
+  assert.match(work.message, /"letters": 2/);
+  assert.match(work.message, /"invitedSeats": 4/);
+  assert.doesNotMatch(work.message + work.draft, /ผู้รับสังเคราะห์|example\.org/);
+  assert.equal(prepareDocument('letter', {}, 'external').documentInvitation, undefined);
+  assert.throws(
+    () => prepareDocument('letter', { rsvpUrl: 'javascript:alert(1)' }, 'invitation'),
+    /INVALID_INVITATION_URL/,
+  );
+});
 test('media keeps unsupported claims and unfinished guides out of copy-ready prompts', () => {
   const empty = compileMedia(normalizeMedia({ type: 'GUIDE', topic: 'ตัวอย่าง' }));
   assert.equal(empty.ready, false);

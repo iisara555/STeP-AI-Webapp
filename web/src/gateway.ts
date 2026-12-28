@@ -266,6 +266,7 @@ type GatewayDraft = {
   documentVariant?: string;
   document?: Conversation['draft_document'];
   form?: Conversation['draft_form'];
+  invitation?: Conversation['draft_invitation'];
   versions?: Conversation['draft_versions'];
 };
 /** A draft laid into the task's agency form: the .docx in base64, before its fonts are embedded. */
@@ -335,6 +336,7 @@ const draftFields = (draft: GatewayDraft) => ({
   draft_source_index: draft.sourceIndex,
   draft_versions: draft.versions,
   draft_form: draft.form,
+  draft_invitation: draft.invitation,
 });
 
 export type GatewayHostOptions = GatewayConfig & {
@@ -1181,6 +1183,15 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               title: conversations.find((c) => c.id === sessionId)?.title || 'เริ่มงานใหม่',
               ...draftFields(saved),
             } satisfies Conversation;
+          }
+          case 'session.invitation': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            const saved = await request<GatewayDraft>(
+              'PUT',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft/invitation`,
+              { invitation: input.invitation },
+            );
+            return saved.invitation;
           }
           case 'session.exportForm': {
             const { workspaceId, sessionId } = splitConversation(input.id);
@@ -2045,6 +2056,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                   ? { documentVariant: input.documentVariant }
                   : {}),
                 ...(form ? { documentForm: decodeURIComponent(form.encoded) } : {}),
+                ...(input.documentInvitation ? { documentInvitation: input.documentInvitation } : {}),
                 useMemory: input.useMemory === true,
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
                 ...(isRunEffort(input.effort) ? { effort: input.effort } : {}),

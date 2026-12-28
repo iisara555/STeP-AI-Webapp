@@ -943,3 +943,59 @@ test('an attached agency form goes with the draft request, and the export into i
     }
   });
 });
+
+test('an invitation letter carries its register with the draft request, and saves answers for its owner only', async () => {
+  await withGateway(async ({ host: make, runtime, audit }) => {
+    const host = make();
+    const task = await host.call<Conversation>('session.create', { workspace: null, title: 'หนังสือเชิญ' });
+    const sessionId = task.id.split('.')[1];
+    const invitation = {
+      rsvpUrl: 'https://example.org/rsvp',
+      venueUrl: '',
+      recipients: [
+        {
+          number: 'ศธ 1/1',
+          recipient: 'ผู้รับสังเคราะห์',
+          position: '',
+          seats: 2,
+          status: 'pending',
+          confirmedSeats: 0,
+          attendees: '',
+        },
+      ],
+    };
+    const run = await host.call<Run>('run.start', {
+      session: task.id,
+      message: 'ช่วยร่างหนังสือเชิญ',
+      documentTool: 'letter',
+      documentVariant: 'invitation',
+      documentInvitation: invitation,
+      providerConsent: 'x',
+    });
+    try {
+      await until(async () => (runtime.asks.length ? true : undefined));
+      assert.deepEqual(runtime.asks[0].documentInvitation, invitation);
+      const read = await host.call<{ session: Conversation }>('session.read', { id: task.id });
+      assert.deepEqual(read.session.draft_invitation, invitation);
+
+      const answered = {
+        ...invitation,
+        recipients: [{ ...invitation.recipients[0], status: 'confirmed', confirmedSeats: 1 }],
+      };
+      const input = { id: task.id, invitation: answered };
+      assert.deepEqual(await host.call('session.invitation', input), answered);
+      await assert.rejects(
+        host.call('session.invitation', { ...input, invitation: { ...answered, rsvpUrl: 'javascript:1' } }),
+        { code: 'INVALID_INPUT' },
+      );
+      await assert.rejects(make('bob').call('session.invitation', input), { code: 'WORKSPACE_NOT_FOUND' });
+      const lines = JSON.stringify(audit.filter((entry) => entry.action === 'draft.invitation'));
+      assert.ok(lines.includes('saved') && !/ผู้รับ|example/.test(lines), 'the audit names no recipient');
+    } finally {
+      runtime.answer(sessionId, 'ร่างแล้ว');
+      await until(async () =>
+        (await host.call<Run>('run.read', { id: run.id })).status === 'running' ? undefined : true,
+      );
+    }
+  });
+});

@@ -99,6 +99,7 @@ function scriptedDriver(): RuntimeDriver {
     images?: Map<string, string>;
     document?: DraftState['document'];
     form?: DraftState['form'];
+    invitation?: DraftState['invitation'];
     formBytes?: Buffer;
     revision: number;
     pinned?: boolean;
@@ -196,9 +197,10 @@ function scriptedDriver(): RuntimeDriver {
             const bytes = Buffer.from(data, 'base64');
             return { data, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
           }
-          if (method === 'draft' || method === 'saveDraft') {
+          if (method === 'draft' || method === 'saveDraft' || method === 'saveInvitation') {
             const conversation = conversations.get(params.sessionId);
             if (!conversation) throw new Error('CONVERSATION_NOT_FOUND');
+            if (method === 'saveInvitation') conversation.invitation = params.invitation;
             if (method === 'saveDraft') {
               if (params.revision !== conversation.revision) throw new Error('DRAFT_CONFLICT');
               conversation.draft = params.text;
@@ -214,6 +216,7 @@ function scriptedDriver(): RuntimeDriver {
               revision: conversation.revision,
               document: conversation.document,
               form: conversation.form,
+              invitation: conversation.invitation,
             };
           }
           // The real reader and exporter on a synthetic form, so the browser check opens a real Word file.
@@ -287,6 +290,8 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (params.documentVariant === 'invitation')
+              conversation.invitation = params.documentInvitation ?? { rsvpUrl: '', venueUrl: '' };
             if (params.documentForm) {
               const template = await readFile(join(filesDir, params.documentForm));
               try {
@@ -744,6 +749,15 @@ const authenticate: Authenticator = async (header) => {
   ].indexOf(claims.sub);
   if (formActor >= 0)
     return { userId: `g9000000000000000005${formActor}`, email: 'e2e@step.example', admin: false };
+  // Invitation letters to several organizations (test/e2e/invitation-set.spec.ts), one person per check and viewport.
+  const invitationActor = [
+    'e2e-invitation-desktop',
+    'e2e-invitation-mobile',
+    'e2e-invitation-later-desktop',
+    'e2e-invitation-later-mobile',
+  ].indexOf(claims.sub);
+  if (invitationActor >= 0)
+    return { userId: `g9000000000000000007${invitationActor}`, email: 'e2e@step.example', admin: false };
   // The chat's web panel (test/e2e/browser-panel.spec.ts), one person per viewport.
   const browserActor = ['e2e-browser-desktop', 'e2e-browser-mobile'].indexOf(claims.sub);
   if (browserActor >= 0)
@@ -900,6 +914,7 @@ for (const userId of [
   ...[0, 1, 2, 3].map((n) => 'g9000000000000000003' + n),
   ...[0, 1].map((n) => 'g9000000000000000004' + n),
   ...[0, 1, 2, 3].map((n) => 'g9000000000000000005' + n),
+  ...[0, 1, 2, 3].map((n) => 'g9000000000000000007' + n),
 ]) {
   await onboarding.seeSetup(userId, 1000);
   await onboarding.seeTour(userId, 1000);

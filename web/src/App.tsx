@@ -314,7 +314,7 @@ export function App() {
   const [authGeneration, setAuthGeneration] = useState(0);
   const drafts = useMemo(() => new DraftBook(tenant), [host, tenant, authGeneration, data?.user.id]);
   const chatCache = useMemo(
-    () => createChatViewCache<ChatSessionRead>(),
+    () => createChatViewCache<ChatSessionRead, PreparedText>(),
     [host, tenant, authGeneration, data?.user.id],
   );
   const draftScope = useRef(drafts);
@@ -803,6 +803,7 @@ export function App() {
       text: work.message,
       documentTool: work.documentTool,
       ...(work.documentVariant ? { documentVariant: work.documentVariant } : {}),
+      ...(work.documentInvitation ? { documentInvitation: work.documentInvitation } : {}),
       ...options,
     });
     changePage('chat');
