@@ -520,6 +520,7 @@ void knowledge
   })
   .catch((error) => console.error('knowledge: could not follow the Harness', (error as Error).message));
 const skillPublisher = new SkillPublisher({ dataRoot });
+await skillPublisher.recoverProposals(skillProposals);
 const skills = skillLibrary(undefined, skillPublisher);
 const search = new SearchService({
   knowledge,

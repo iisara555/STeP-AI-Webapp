@@ -1,3 +1,4 @@
+import type { FormStep } from '../google-forms.ts';
 export type ExternalActionKey = {
   ownerId: string;
   workspaceId: string;
@@ -5,13 +6,17 @@ export type ExternalActionKey = {
   runId: string;
   digest: string;
 };
-export type ExternalActionState = 'pending' | 'confirmed' | 'uncertain';
+export type ExternalActionState = 'pending' | 'confirmed' | 'uncertain' | 'partial';
 export type ExternalActionJournal = {
   /** The recorded state of this exact action in this conversation, from any run, or undefined if never tried. */
   externalActionState(key: Omit<ExternalActionKey, 'runId'>): ExternalActionState | undefined;
   /** Reserves the action; with `repeat`, a settled earlier attempt is replaced (never one still in flight). */
   reserveExternalAction(key: ExternalActionKey, repeat?: boolean): boolean;
-  settleExternalAction(key: ExternalActionKey, state: Exclude<ExternalActionState, 'pending'>): void;
+  settleExternalAction(
+    key: ExternalActionKey,
+    state: Exclude<ExternalActionState, 'pending'>,
+    step?: FormStep,
+  ): void;
   /** Drops a pending reservation whose action provably never reached the provider, so it may be tried again. */
   releaseExternalAction(key: ExternalActionKey): void;
 };
@@ -26,6 +31,7 @@ export async function executeJournaledAction<T>(
   notApplied: (error: unknown) => boolean = () => false,
   /** The employee saw that this exact action was tried before and confirmed doing it again. */
   repeat = false,
+  incomplete?: (result: T) => FormStep | undefined,
 ): Promise<T> {
   if (!journal.reserveExternalAction(key, repeat)) throw new Error('EXTERNAL_ACTION_REVIEW_REQUIRED');
   let result: T;
@@ -41,7 +47,9 @@ export async function executeJournaledAction<T>(
     journal.settleExternalAction(key, 'uncertain');
     throw new Error('EXTERNAL_ACTION_REVIEW_REQUIRED');
   }
-  journal.settleExternalAction(key, 'confirmed');
+  const step = incomplete?.(result);
+  if (step) journal.settleExternalAction(key, 'partial', step);
+  else journal.settleExternalAction(key, 'confirmed');
   return result;
 }
 
@@ -71,6 +79,7 @@ export const EXTERNAL_ACTION_NOTES: Record<string, string> = {
 
 /** The confirmation card's text when this exact action was already done or may have been done in this conversation. */
 export function repeatWarning(state: Exclude<ExternalActionState, 'pending'>) {
+  if (state === 'partial') return 'สร้างแบบฟอร์มไว้แล้ว แต่ยังตั้งค่าไม่ครบ โปรดใช้ลิงก์แก้ไขแบบฟอร์มเดิม';
   return state === 'confirmed'
     ? 'คำสั่งเดียวกันนี้ทำสำเร็จไปแล้วในแชตนี้ ถ้าทำอีกครั้งจะได้ผลซ้ำ (เช่น นัดหรืออีเมลซ้ำ)'
     : 'คำสั่งเดียวกันนี้เคยส่งแล้วแต่ระบบไม่แน่ใจผล ตรวจใน Google ก่อนว่ายังไม่เกิดผล';

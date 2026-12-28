@@ -2,6 +2,7 @@
 // Stores run IDs, ownership, session IDs, status/error codes and timestamps only — never message text, prompts,
 // tool outputs or credentials. On restart, leftover `running` rows are marked `failed` / `RUN_INTERRUPTED` so
 // clients and schedules never lose visibility of interrupted work.
+import type { FormStep } from '../google-forms.ts';
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { Run, RunStatus } from './runs.ts';
@@ -54,6 +55,13 @@ export class RunStore {
         PRIMARY KEY (owner_id, workspace_id, session_id, digest)
       );
     `);
+    // Existing state constraints remain valid on upgrade. A failed Forms step refines 'uncertain'.
+    if (
+      !this.db.prepare("SELECT 1 FROM pragma_table_info('external_actions') WHERE name='partial_step'").get()
+    )
+      this.db.exec(
+        "ALTER TABLE external_actions ADD COLUMN partial_step TEXT CHECK (partial_step IN ('questions','publish','access'))",
+      );
     // A crash may occur after the provider accepted a write but before we recorded its result.
     this.db.exec("UPDATE external_actions SET state = 'uncertain' WHERE state = 'pending'");
     // Any run still marked `running` when the Gateway starts was interrupted by a restart or crash.
@@ -139,12 +147,22 @@ export class RunStore {
     if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
     const row = this.db
       .prepare(
-        `SELECT state FROM external_actions
+        `SELECT CASE WHEN partial_step IS NOT NULL THEN 'partial' ELSE state END AS state FROM external_actions
          WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?`,
       )
       .get(key.ownerId, key.workspaceId, key.sessionId, key.digest) as
       { state: ExternalActionState } | undefined;
     return row?.state;
+  }
+
+  partialStep(key: Omit<ExternalActionKey, 'runId'>): FormStep | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT partial_step FROM external_actions WHERE owner_id=? AND workspace_id=? AND session_id=? AND digest=?',
+      )
+      .get(key.ownerId, key.workspaceId, key.sessionId, key.digest) as
+      { partial_step: FormStep | null } | undefined;
+    return row?.partial_step ?? undefined;
   }
 
   reserveExternalAction(key: ExternalActionKey, repeat = false): boolean {
@@ -155,7 +173,7 @@ export class RunStore {
         `INSERT INTO external_actions (owner_id, workspace_id, session_id, digest, run_id, state)
          VALUES (?, ?, ?, ?, ?, 'pending') ON CONFLICT DO ${
            repeat
-             ? "UPDATE SET run_id = excluded.run_id, state = 'pending' WHERE external_actions.state != 'pending'"
+             ? "UPDATE SET run_id = excluded.run_id, state = 'pending' WHERE external_actions.state != 'pending' AND external_actions.partial_step IS NULL"
              : 'NOTHING'
          }`,
       )
@@ -163,15 +181,28 @@ export class RunStore {
     return Number(result.changes) === 1;
   }
 
-  settleExternalAction(key: ExternalActionKey, state: Exclude<ExternalActionState, 'pending'>): void {
+  settleExternalAction(
+    key: ExternalActionKey,
+    state: Exclude<ExternalActionState, 'pending'>,
+    step?: FormStep,
+  ): void {
+    if ((state === 'partial') !== Boolean(step)) throw new Error('INVALID_INPUT');
     if (this.closed) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
     const result = this.db
       .prepare(
-        `UPDATE external_actions SET state = ?
+        `UPDATE external_actions SET state = ?,partial_step = ?
          WHERE owner_id = ? AND workspace_id = ? AND session_id = ? AND digest = ?
            AND run_id = ? AND state = 'pending'`,
       )
-      .run(state, key.ownerId, key.workspaceId, key.sessionId, key.digest, key.runId);
+      .run(
+        state === 'partial' ? 'uncertain' : state,
+        step ?? null,
+        key.ownerId,
+        key.workspaceId,
+        key.sessionId,
+        key.digest,
+        key.runId,
+      );
     if (Number(result.changes) !== 1) throw new Error('EXTERNAL_ACTION_JOURNAL_UNAVAILABLE');
   }
 

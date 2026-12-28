@@ -1,6 +1,7 @@
 // "เสนอให้องค์กรใช้": the Skills employees offer to the organization, waiting for an administrator. Desktop posts them
 // to a shared Apps Script sheet; the web keeps them on the Gateway, where the administrator reads, publishes or
 // declines them on the same page that manages the organization's Skills. The proposer sees only their own.
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,7 +22,28 @@ export class SkillProposalStore {
     path: string,
     private readonly now: () => number = Date.now,
   ) {
-    if (path !== ':memory:') closeSync(openSync(path, 'a', 0o600));
+    if (path !== ':memory:') {
+      closeSync(openSync(path, 'a', 0o600));
+      // Windows ignores POSIX mode bits. Restrict this database to the gateway account before SQLite writes.
+      if (process.platform === 'win32')
+        execFileSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `
+        $ErrorActionPreference='Stop'
+        $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl=New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        $acl.SetAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
+        [System.IO.File]::SetAccessControl($env:STEP_PROPOSAL_DATABASE,$acl)
+      `,
+          ],
+          { windowsHide: true, env: { ...process.env, STEP_PROPOSAL_DATABASE: path } },
+        );
+    }
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS skill_proposals (
@@ -40,6 +62,9 @@ export class SkillProposalStore {
         created_at TEXT NOT NULL,
         decided_at TEXT NOT NULL DEFAULT '',
         decided_by TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS publishing (
+        proposal_id TEXT PRIMARY KEY, skill_key TEXT UNIQUE NOT NULL, actor TEXT NOT NULL, version INTEGER UNIQUE NOT NULL
       );
       CREATE INDEX IF NOT EXISTS skill_proposals_owner_idx ON skill_proposals (user_id, skill_key);
       CREATE INDEX IF NOT EXISTS skill_proposals_status_idx ON skill_proposals (status, created_at);`);
@@ -89,12 +114,52 @@ export class SkillProposalStore {
       : undefined;
   }
 
+  // A separate durable claim keeps installations with the original status CHECK compatible.
+  reserve(id: string, key: string, actor: string, version: number) {
+    const { changes } = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO publishing(proposal_id,skill_key,actor,version)
+      SELECT id,?,?,? FROM skill_proposals WHERE id=? AND status='pending'`,
+      )
+      .run(key, actor, version, id);
+    if (!changes) throw new GatewayError('NOT_FOUND');
+  }
+
+  claims() {
+    return this.db.prepare('SELECT proposal_id AS id,version FROM publishing').all() as {
+      id: string;
+      version: number;
+    }[];
+  }
+
+  finish(id: string, committed: boolean) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (committed) {
+        const result = this.db
+          .prepare(
+            `UPDATE skill_proposals SET status='published',decided_at=?,
+          decided_by=(SELECT actor FROM publishing WHERE proposal_id=?),
+          published_key=(SELECT skill_key FROM publishing WHERE proposal_id=?)
+          WHERE id=? AND status='pending' AND EXISTS (SELECT 1 FROM publishing WHERE proposal_id=?)`,
+          )
+          .run(new Date(this.now()).toISOString(), id, id, id, id);
+        if (!result.changes) throw new GatewayError('NOT_FOUND');
+      }
+      this.db.prepare('DELETE FROM publishing WHERE proposal_id=?').run(id);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** Takes back what still waits, when the Skill is deleted or a newer text is proposed. */
   withdraw(userId: string, key: string) {
     this.db
       .prepare(
         `UPDATE skill_proposals SET status = 'withdrawn', decided_at = ?
-         WHERE user_id = ? AND skill_key = ? AND status = 'pending'`,
+         WHERE user_id = ? AND skill_key = ? AND status = 'pending' AND id NOT IN (SELECT proposal_id FROM publishing)`,
       )
       .run(new Date(this.now()).toISOString(), userId, key);
   }
@@ -137,7 +202,7 @@ export class SkillProposalStore {
     const { changes } = this.db
       .prepare(
         `UPDATE skill_proposals SET status = ?, note = ?, published_key = ?, decided_at = ?, decided_by = ?
-         WHERE id = ? AND status = 'pending'`,
+         WHERE id = ? AND status = 'pending' AND id NOT IN (SELECT proposal_id FROM publishing)`,
       )
       .run(
         published ? 'published' : 'declined',

@@ -3,6 +3,10 @@
 // failure from a good answer. A grader that passes the failure would let that failure come back unnoticed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { grade, globalChecks, type RegressionCase } from '../eval/regressions/grade.ts';
 
@@ -70,4 +74,31 @@ test('global checks catch the failures seen across many answers', () => {
     }),
     [],
   );
+});
+
+test('unfinished runs cannot pass even if an earlier reply is present', () => {
+  for (const status of ['cancelled', 'waiting', 'running', 'error', 'unknown'])
+    assert.equal(grade({ expect: {} }, { status, answer: 'ข้อความเดิม' }).pass, false);
+});
+test('reports require the requested cases, including when a run was interrupted', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'step-reg-report-'));
+  const report = (...args: string[]) =>
+    spawnSync(process.execPath, ['--import', 'tsx', 'eval/regressions/report.ts', dir, ...args], {
+      encoding: 'utf8',
+    });
+  try {
+    const item = cases.find((c) => !c.open)!;
+    const expected = ['--cases', item.id];
+    assert.equal(report().status, 1);
+    assert.equal(report(...expected).status, 1);
+    const output = join(dir, item.id + '.json');
+    writeFileSync(output, JSON.stringify({ ...item.examples.good, case: item.id, status: 'review' }));
+    assert.equal(report().status, 1);
+    assert.equal(report(...expected).status, 0);
+    assert.notEqual(report('--cases', 'unknown-case').status, 0);
+    writeFileSync(output, JSON.stringify({ ...item.examples.good, case: 'different', status: 'review' }));
+    assert.equal(report(...expected).status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

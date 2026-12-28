@@ -26,21 +26,36 @@ export async function invitationQrs(links: InvitationPresentation): Promise<Invi
   return qrs;
 }
 
-const namedRecipients = (invitation: InvitationPresentation) =>
-  (invitation.recipients ?? []).filter((r) => r.recipient.trim() || r.position.trim() || r.number.trim());
+const named = (r: InvitationRecipient) => Boolean(r.recipient.trim() || r.position.trim() || r.number.trim());
+export function registerRows(invitation: InvitationPresentation) {
+  const rows = invitation.recipients ?? [];
+  return { recipients: rows.filter(named), skipped: rows.flatMap((r, i) => (named(r) ? [] : [i + 1])) };
+}
+// Only the export gets placeholders. The saved register retains the employee's actual values.
+function addressedRow(row: InvitationRecipient): InvitationRecipient {
+  return {
+    ...row,
+    number: row.number.trim() || '[รอยืนยัน: เลขหนังสือ]',
+    recipient:
+      row.recipient
+        .trim()
+        .replace(/^เรียน(?:\s+|$)/, '')
+        .trim() || (row.position.trim() ? '' : '[รอยืนยัน: ผู้รับ]'),
+  };
+}
 
 type Letter = { title: string; invitation: InvitationPresentation };
 /** One letter per named recipient, each with its own file title; a set without recipients is one letter. */
 export function invitationLetters(invitation: InvitationPresentation, title: string): Letter[] {
   const { rsvpUrl, venueUrl } = invitation;
-  const named = namedRecipients(invitation);
-  if (!named.length) return [{ title, invitation: { rsvpUrl, venueUrl } }];
+  const { recipients: named } = registerRows(invitation);
+  if (!invitation.recipients?.length) return [{ title, invitation: { rsvpUrl, venueUrl } }];
   return named.map((recipient) => ({
     title:
       named.length > 1
         ? [title, recipient.number, recipient.recipient || recipient.position].filter(Boolean).join('-')
         : title,
-    invitation: { rsvpUrl, venueUrl, recipients: [recipient] },
+    invitation: { rsvpUrl, venueUrl, recipients: [addressedRow(recipient)] },
   }));
 }
 
@@ -58,9 +73,9 @@ export function openLetter(
 ) {
   // Letters differ only in what their row leaves empty, so one letter stands for each such kind of row.
   const kinds = new Map(
-    (invitation ? namedRecipients(invitation) : []).map((r) => [
+    (invitation ? registerRows(invitation).recipients : []).map((r) => [
       `${Boolean(r.number.trim())} ${Boolean(r.recipient.trim() || r.position.trim())}`,
-      r,
+      addressedRow(r),
     ]),
   );
   const letters = [...kinds.values()].map((r) => addressed(document, r));

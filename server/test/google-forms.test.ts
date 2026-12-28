@@ -226,6 +226,7 @@ test('once the form exists a later refusal is reported with its links, so no sec
     try {
       const made = (await service.write('u1', request())) as Record<string, unknown>;
       assert.equal(made.incomplete, step);
+      assert.equal(made.responderUri, undefined);
       assert.equal(made.formId, 'form_1');
       assert.match(String(made.editUrl), /form_1\/edit$/);
       assert.match(calls.at(-1)!.url, url, 'nothing is tried after the refused step');

@@ -1,6 +1,7 @@
 // "Skill ของฉัน" on the web: the AI drafts one from the employee's own description, restructures one that fails the
 // Standard, and the employee proposes it to the administrators. Synthetic people and text; no AI provider is called.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -339,6 +340,8 @@ test('a proposal goes to the administrators only, and publishing it makes the Sk
     const taken = (await call('root', 'GET', '/api/admin/skills')).json.skills[0].skill_key;
     const clash = await publish('root', taken);
     assert.deepEqual([clash.status, codeOf(clash.json)], [409, 'SKILL_KEY_TAKEN']);
+    const alias = await publish('root', ' ' + taken.toUpperCase() + ' ');
+    assert.deepEqual([alias.status, codeOf(alias.json)], [409, 'SKILL_KEY_TAKEN']);
     assert.equal((await publish('root', 'room-booking')).json.saved, true);
     assert.deepEqual((await call('root', 'GET', '/api/admin/skill-proposals')).json.items, []);
     assert.equal(
@@ -354,7 +357,25 @@ test('a proposal goes to the administrators only, and publishing it makes the Sk
 
     const lines = JSON.stringify(audit);
     assert.ok(lines.includes('skills.propose') && !lines.includes('จองห้อง'));
-    assert.equal((await stat(join(dataRoot, 'gateway-skill-proposals.sqlite'))).mode & 0o777, 0o600);
+    const dbFile = join(dataRoot, 'gateway-skill-proposals.sqlite');
+    if (process.platform === 'win32') {
+      const acl = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `
+        $acl=[System.IO.File]::GetAccessControl($env:STEP_TEST_DATABASE)
+        $rules=$acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])
+        if(!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value -or $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl'){exit 1}
+        'private'
+      `,
+        ],
+        { encoding: 'utf8', windowsHide: true, env: { ...process.env, STEP_TEST_DATABASE: dbFile } },
+      );
+      assert.equal(acl.trim(), 'private');
+    } else assert.equal((await stat(dbFile)).mode & 0o777, 0o600);
   });
 });
 
@@ -417,14 +438,7 @@ test('proposing a Skill increments admin pending count, triggers admin alert, an
     assert.equal(sent.status, 200);
     assert.deepEqual((await call('root', 'GET', '/api/admin/skill-proposals/count')).json, { count: 1 });
     assert.equal(alerts.length, 1);
-    assert.deepEqual(alerts[0], {
-      title: 'จองห้องประชุม',
-      key: 'room-booking',
-      name: 'สมหญิง ทดสอบ',
-      team: 'AFP',
-      email: 'alice@step.example',
-      pendingCount: 1,
-    });
+    assert.deepEqual(alerts[0], { pendingCount: 1 });
 
     const [waiting] = (await call('root', 'GET', '/api/admin/skill-proposals')).json.items;
     await call('root', 'POST', `/api/admin/skill-proposals/${waiting.id}/decline`, { note: 'ซ้ำ' });
@@ -432,34 +446,25 @@ test('proposing a Skill increments admin pending count, triggers admin alert, an
   });
 });
 
-test('Telegram helper reads watchdog.env fallback, formats safe Thai summary, and posts without leaking token', async () => {
+test('Telegram requires a dedicated destination and carries only a count and a link', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'step-telegram-'));
   try {
     const tokenFile = join(dir, 'telegram-token');
-    const watchEnv = join(dir, 'watchdog.env');
     await writeFile(tokenFile, 'synthetic-bot-token-123\n', { mode: 0o600 });
-    await writeFile(
-      watchEnv,
-      `# comment\nSTEP_WATCH_TELEGRAM_TOKEN_FILE=${tokenFile}\nSTEP_WATCH_TELEGRAM_CHAT_ID="987654"\n`,
-      { mode: 0o600 },
+    const config = { STEP_SKILL_TELEGRAM_TOKEN_FILE: tokenFile, STEP_SKILL_TELEGRAM_CHAT_ID: '987654' };
+    assert.equal(
+      readTelegramConfig({
+        STEP_WATCH_TELEGRAM_TOKEN_FILE: tokenFile,
+        STEP_WATCH_TELEGRAM_CHAT_ID: '123',
+        STEP_TELEGRAM_TOKEN_FILE: tokenFile,
+        STEP_TELEGRAM_CHAT_ID: '123',
+      }),
+      undefined,
     );
-
-    assert.deepEqual(readTelegramConfig({}, watchEnv), { tokenFile, chatId: '987654' });
-    assert.equal(readTelegramConfig({ STEP_TELEGRAM_DISABLED: '1' }, watchEnv), undefined);
-
-    const text = formatSkillProposalAlert(
-      {
-        title: 'จองห้องประชุม',
-        key: 'room-booking',
-        name: 'สมหญิง ทดสอบ',
-        team: 'AFP',
-        email: 'alice@step.example',
-        pendingCount: 2,
-      },
-      'https://ai.step.example/',
-    );
-    assert.ok(text.includes('จองห้องประชุม'));
-    assert.ok(text.includes('สมหญิง ทดสอบ (alice@step.example) · ทีม AFP'));
+    assert.deepEqual(readTelegramConfig(config), { tokenFile, chatId: '987654' });
+    assert.equal(readTelegramConfig({ ...config, STEP_TELEGRAM_DISABLED: '1' }), undefined);
+    const text = formatSkillProposalAlert({ pendingCount: 2 }, 'https://ai.step.example/');
+    assert.doesNotMatch(text, /ผู้เสนอ:|ชื่อ:|@/);
     assert.ok(text.includes('รอตรวจทั้งหมด: 2 รายการ'));
     assert.ok(text.includes('https://ai.step.example/settings'));
 
@@ -485,5 +490,77 @@ test('Telegram helper reads watchdog.env fallback, formats safe Thai summary, an
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('only one of ten competing approvals publishes a version, even with different keys', async () => {
+  await withGateway(async ({ call }) => {
+    await call('alice', 'POST', '/api/skills/personal', { text: STANDARD });
+    const { digest } = (await call('alice', 'GET', '/api/skills/personal-room-booking')).json;
+    await call('alice', 'POST', '/api/skills/personal/personal-room-booking/proposal', { digest });
+    const [proposal] = (await call('root', 'GET', '/api/admin/skill-proposals')).json.items;
+    const results = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        call('root', 'POST', '/api/admin/skills', {
+          key: 'test-room-' + i,
+          title: proposal.title,
+          instructions: proposal.instructions,
+          proposalId: proposal.id,
+        }),
+      ),
+    );
+    assert.equal(results.filter((r) => r.json.saved).length, 1);
+    const history = (await call('root', 'GET', '/api/admin/skills/history')).json;
+    assert.equal(history.versions.length, 1);
+    assert.equal(
+      (await call('root', 'GET', '/api/admin/skills')).json.skills.filter((s: any) =>
+        s.skill_key.startsWith('test-room-'),
+      ).length,
+      1,
+    );
+  });
+});
+
+test('restart releases an uncommitted reservation and finishes a committed publication once', async () => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'step-skill-recovery-'));
+  const path = join(dataRoot, 'proposals.sqlite');
+  let store = new SkillProposalStore(path);
+  try {
+    const personal = new PersonalSkillStore(dataRoot);
+    await personal.add('u_alice', { text: STANDARD, fileName: 'room.md' });
+    const skill = (await personal.get('u_alice', 'personal-room-booking'))!;
+    store.propose({ userId: 'u_alice', name: 'A', team: 'test', email: 'alice@example.invalid' }, skill);
+    const [{ id }] = store.pending();
+    store.reserve(id, 'room-booking', 'admin', 1);
+    assert.throws(() => store.decide(id, 'other', { note: 'concurrent' }));
+    store.close();
+    store = new SkillProposalStore(path);
+    const publisher = new SkillPublisher({ dataRoot });
+    await publisher.recoverProposals(store);
+    assert.equal(store.pending()[0].id, id);
+    // Simulate a process stopping after the live pointer changed but before SQLite recorded success.
+    store.finish = () => {
+      throw new Error('INTERRUPTED');
+    };
+    await assert.rejects(
+      publisher.save(
+        { key: 'room-booking', title: skill.title, instructions: skill.instructions },
+        'admin',
+        false,
+        { id, store },
+      ),
+      /INTERRUPTED/,
+    );
+    store.close();
+    store = new SkillProposalStore(path);
+    const restarted = new SkillPublisher({ dataRoot });
+    await restarted.recoverProposals(store);
+    await restarted.recoverProposals(store);
+    assert.equal(store.pendingCount(), 0);
+    assert.equal(store.state('u_alice', skill)?.status, 'published');
+    assert.equal((await restarted.history()).versions.length, 1);
+  } finally {
+    store.close();
+    await rm(dataRoot, { force: true, recursive: true });
   }
 });

@@ -677,13 +677,13 @@ const methods: Record<string, (params: unknown) => unknown> = {
             ? await agencyForms.again(current)
             : undefined
         : undefined;
-    if (documentTool && !resumeDocument)
+    if (documentTool && (!resumeDocument || documentForm))
       agencyForms.setProblem(id, form && 'problem' in form ? form.problem : undefined);
     const template = form && 'template' in form ? form : undefined;
-    if (template && resumeDocument) {
+    if (form && resumeDocument) {
       // The draft goes on; only the paper it is laid into changes.
       const session = engine.store.session(id);
-      session.documentTemplate = template.template;
+      session.documentTemplate = template?.template;
       engine.store.put('session', id, session);
     }
     // The register goes with the first draft; a first draft that failed is asked for again without it.

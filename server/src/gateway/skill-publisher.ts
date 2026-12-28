@@ -1,7 +1,8 @@
 // Organization Skills published and updated by administrators from the web, stored as immutable numbered
 // versions under <dataRoot>/skills-org/versions/<n>/ with a live overlay pointer at <dataRoot>/skills-org/current.json.
 // Mirrors KnowledgeEditor's versioning, audit, and privacy-gate model without modifying the pinned Harness submodule.
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import type { SkillProposalStore } from './skill-proposals.ts';
+import { rm, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { PERSONAL_SKILL_CHARS } from '../workspace/contract.ts';
@@ -119,6 +120,7 @@ async function writeJsonAtomic(path: string, data: unknown) {
 export class SkillPublisher {
   private readonly root: string;
   private readonly now: () => number;
+  private unresolved?: SkillProposalStore;
   private queue: Promise<unknown> = Promise.resolve();
   private cached?: { version?: number; overrides: Map<string, SkillOverride> };
 
@@ -136,7 +138,11 @@ export class SkillPublisher {
   }
 
   private serial<T>(job: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(job, job);
+    const run = async () => {
+      if (this.unresolved) await this.recoverProposals(this.unresolved);
+      return job();
+    };
+    const next = this.queue.then(run, run);
     this.queue = next.catch(() => {});
     return next;
   }
@@ -192,10 +198,37 @@ export class SkillPublisher {
     return { ...(current ? { current } : {}), versions: versions.filter((v) => v !== undefined) };
   }
 
+  // The atomic rename of current.json is the commit point. Reconcile before accepting requests.
+  async recoverProposals(store: SkillProposalStore) {
+    const claims = store.claims();
+    if (!claims.length) return;
+    const live = await readFile(join(this.root, CURRENT_FILE), 'utf8').then(
+      (text) => JSON.parse(text),
+      (error) => {
+        if (error.code === 'ENOENT') return {};
+        throw error;
+      },
+    );
+    for (const claim of claims) {
+      const committed = live.version === claim.version && live.proposalId === claim.id;
+      // Never delete a committed version if an unexpected pointer needs operator review.
+      if (!committed && live.version >= claim.version) throw new Error('SKILL_PUBLICATION_CONFLICT');
+      if (!committed) await this.discardVersion(claim.version);
+      store.finish(claim.id, committed);
+    }
+    this.unresolved = undefined;
+  }
+
+  private async discardVersion(version: number) {
+    for (const name of [VERSION_FILE, SKILLS_FILE])
+      await rm(join(this.versionDir(version), name), { force: true });
+  }
+
   private async publishMap(
     nextMap: Record<string, SkillOverride>,
     by: string,
     note: string,
+    proposal?: { id: string; store: SkillProposalStore; key: string },
   ): Promise<{ version: number; skillCount: number }> {
     const existing = await this.versionNumbers();
     const version = (existing.at(-1) ?? 0) + 1;
@@ -209,11 +242,31 @@ export class SkillPublisher {
       note: note.replace(/\s+/g, ' ').trim().slice(0, SKILL_LIMITS.noteChars),
       skillCount,
     };
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeJsonAtomic(join(dir, SKILLS_FILE), nextMap);
-    await writeJsonAtomic(join(dir, VERSION_FILE), meta);
-    await writeJsonAtomic(join(this.root, CURRENT_FILE), { version, publishedAt, skills: nextMap });
+    if (proposal) {
+      proposal.store.reserve(proposal.id, proposal.key, by, version);
+      this.unresolved = proposal.store;
+    }
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      await writeJsonAtomic(join(dir, SKILLS_FILE), nextMap);
+      await writeJsonAtomic(join(dir, VERSION_FILE), meta);
+      await writeJsonAtomic(join(this.root, CURRENT_FILE), {
+        version,
+        publishedAt,
+        skills: nextMap,
+        ...(proposal ? { proposalId: proposal.id } : {}),
+      });
+    } catch (error) {
+      if (proposal) {
+        await this.discardVersion(version);
+        proposal.store.finish(proposal.id, false);
+        this.unresolved = undefined;
+      }
+      throw error;
+    }
     this.cached = { version, overrides: new Map(Object.entries(nextMap)) };
+    if (proposal) proposal.store.finish(proposal.id, true);
+    this.unresolved = undefined;
     return { version, skillCount };
   }
 
@@ -221,10 +274,12 @@ export class SkillPublisher {
     input: SkillPublishInput,
     by: string,
     isEdit = false,
+    proposal?: { id: string; store: SkillProposalStore },
   ): Promise<{ version: number; skill: SkillOverride }> {
     const clean = cleanSkillInput(input);
     return this.serial(async () => {
       const current = await this.loadCurrent();
+      if (proposal && current.overrides.has(clean.key)) throw new GatewayError('SKILL_KEY_TAKEN');
       const nextMap: Record<string, SkillOverride> = Object.fromEntries(current.overrides.entries());
       const nextNum = ((await this.versionNumbers()).at(-1) ?? 0) + 1;
       const entry: SkillOverride = {
@@ -236,7 +291,7 @@ export class SkillPublisher {
       };
       nextMap[clean.key] = entry;
       const note = input.note?.trim() || `${isEdit ? 'อัปเดต Skill' : 'ออก Skill ใหม่'} ${clean.title}`;
-      const result = await this.publishMap(nextMap, by, note);
+      const result = await this.publishMap(nextMap, by, note, proposal && { ...proposal, key: clean.key });
       return { version: result.version, skill: entry };
     });
   }

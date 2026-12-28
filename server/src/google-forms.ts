@@ -91,6 +91,10 @@ function formRequests(form: NewForm) {
 }
 
 export type FormStep = 'questions' | 'publish' | 'access';
+export function incompleteForm(data: unknown): FormStep | undefined {
+  const step = (data as { incomplete?: unknown } | null)?.incomplete;
+  return step === 'questions' || step === 'publish' || step === 'access' ? step : undefined;
+}
 /**
  * Makes the form, fills it, publishes it and opens it to its audience. Once it exists nothing throws: a refused step is
  * reported with the form's links, because running the whole write again would make a second form.
@@ -133,7 +137,7 @@ export async function createForm(
     try {
       await post(url, body);
     } catch {
-      return { ...result, incomplete: step };
+      return { formId: id, editUrl: result.editUrl, incomplete: step };
     }
   }
   return result;
@@ -162,6 +166,8 @@ export const formsApiOff = (text: string) =>
   /Forms API/i.test(text) && /(has not been used|disabled|not enabled)/i.test(text);
 
 export const GOOGLE_FORMS_NOTES: Record<string, string> = {
+  GOOGLE_FORM_INCOMPLETE:
+    'สร้างแบบฟอร์มนี้ไว้แล้วแต่ตั้งค่าไม่ครบ ใช้ลิงก์แก้ไขที่ได้รับก่อนหน้า หรือเปิดแบบฟอร์มเดิมใน Google Drive อย่าสร้างซ้ำ',
   GOOGLE_FORMS_API_OFF:
     'ผู้ดูแลระบบยังไม่เปิด Google Forms API ในโปรเจกต์ Google Cloud ขององค์กร ให้ผู้ใช้แจ้งผู้ดูแล ผู้ใช้แก้เองไม่ได้ ยังไม่มีอะไรเปลี่ยนใน Google',
 };

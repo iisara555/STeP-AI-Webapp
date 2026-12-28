@@ -28,6 +28,7 @@ import {
   WorkspaceId,
   WorkspaceName,
 } from '../workspace/contract.ts';
+import { CREATE_FORM, incompleteForm } from '../google-forms.ts';
 import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '../google-reads.ts';
 import { formatGoogleWriteConfirmation } from '../google-tool.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
@@ -69,7 +70,7 @@ import {
 import { GreetingConsent, type GreetingService } from './greetings.ts';
 import { OrgCalendarInput, type OrgCalendar } from './org-calendar.ts';
 import type { SkillLibrary } from './skills.ts';
-import { SKILL_LIMITS, type SkillPublisher } from './skill-publisher.ts';
+import { SKILL_LIMITS, validateSkillKey, type SkillPublisher } from './skill-publisher.ts';
 import { RECEIPT_MAX_BYTES, type ReceiptService } from './receipts.ts';
 import { SaveTask, type ScheduleService } from './schedules.ts';
 import { scheduleHost } from './schedule-host.ts';
@@ -482,6 +483,7 @@ const STATUS: Record<string, number> = {
   GOOGLE_RATE_LIMIT: 429,
   GOOGLE_SCRIPT_API_OFF: 403,
   GOOGLE_FORMS_API_OFF: 403,
+  GOOGLE_FORM_INCOMPLETE: 409,
   GOOGLE_SOURCE_CHANGED: 409,
   GOOGLE_BUSY: 503,
   GOOGLE_NOT_ALLOWED: 403,
@@ -821,6 +823,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       digest: invocation.digest,
     };
     const prior = options.externalActionJournal?.externalActionState(actionKey);
+    if (prior === 'partial') throw new GatewayError('GOOGLE_FORM_INCOMPLETE');
     if (prior === 'pending') throw new GatewayError('EXTERNAL_ACTION_IN_PROGRESS');
     let confirmPrompt = formatGoogleWriteConfirmation(request.operation, request.params, request.body);
     // Deploying an Apps Script version: who the web app opens to comes from that version's own manifest.
@@ -885,9 +888,18 @@ export function createGateway(options: GatewayOptions): GatewayServer {
             () => googleService().write(ownerId, request),
             (error) => error instanceof GatewayError && NOT_APPLIED_GOOGLE_WRITE_CODES.has(error.code),
             Boolean(prior),
+            request.operation === CREATE_FORM ? incompleteForm : undefined,
           )
         : await googleService().write(ownerId, request);
-      audit({ actor: ownerId, action: 'google.write', workspaceId, runId, outcome: 'written' });
+      const step = request.operation === CREATE_FORM ? incompleteForm(data) : undefined;
+      audit({
+        actor: ownerId,
+        action: 'google.write',
+        workspaceId,
+        runId,
+        outcome: step ? 'partial' : 'written',
+        ...(step ? { code: 'GOOGLE_FORM_' + step.toUpperCase() } : {}),
+      });
       return data;
     } catch (error) {
       audit({
@@ -1237,7 +1249,7 @@ export function createGateway(options: GatewayOptions): GatewayServer {
   const saveAdminSkill = async (who: Identity, fixedKey: string | undefined, raw: unknown) => {
     adminOnly(who);
     const { proposalId, ...body } = parseBody(SaveAdminSkill, raw);
-    const key = fixedKey ?? body.key;
+    const key = validateSkillKey(fixedKey ?? body.key);
     const publisher = publisherService();
     const [proposal] = proposalId ? proposalStore().pending(proposalId) : [];
     if (proposalId) {
@@ -1253,8 +1265,12 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       if (findings.length && !body.privacyConfirmed) return { saved: false, privacy: findings };
     }
     const note = body.note ?? (proposal ? `เสนอโดย ${proposal.name || proposal.email}` : undefined);
-    const result = await publisher.save({ ...body, key, note }, who.email, Boolean(fixedKey));
-    if (proposal) proposalStore().decide(proposal.id, who.email, { publishedKey: result.skill.key });
+    const result = await publisher.save(
+      { ...body, key, note },
+      who.email,
+      Boolean(fixedKey),
+      proposal && { id: proposal.id, store: proposalStore() },
+    );
     audit({
       actor: who.userId,
       action: fixedKey ? 'skills.edit' : 'skills.publish',
@@ -2345,11 +2361,6 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         if (options.onSkillProposed) {
           void Promise.resolve(
             options.onSkillProposed({
-              title: skill.title,
-              key: skill.skill_key.slice(PERSONAL_SKILL_PREFIX.length),
-              name: proposerName,
-              team: proposerTeam,
-              email: who.email,
               pendingCount: proposalStore().pendingCount(),
             }),
           ).catch(() => {});
