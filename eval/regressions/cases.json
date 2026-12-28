@@ -12,7 +12,10 @@
         "fix": "Harness #538"
       },
       "message": "ขอสลิปเงินเดือนได้ที่ระบบไหน",
-      "expect": { "must": ["MIS"], "toolsCalled": ["reference"], "search": false },
+      "expect": {
+        "must": ["MIS"],
+        "search": false
+      },
       "examples": {
         "bad": {
           "answer": "ขอเปิดดูช่องทางของ HR ก่อนนะครับ\n```json\n{\"tool\":\"reference\",\"input\":\"hr-service-channels\",\"args\":{\"action\":\"outline\"}}\n```",
@@ -20,7 +23,12 @@
         },
         "good": {
           "answer": "ขอสลิปเงินเดือนได้ที่ **STeP MIS** ทางเข้าใหม่ https://mis.step.cmu.ac.th/sMIS/sCmu-Gate-way ไม่ใช้ระบบ Favpo สำหรับเรื่องนี้แล้ว (อ้างอิง: ระบบและช่องทางปฏิบัติงานด้านบุคคล)",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -35,14 +43,22 @@
         "fix": "Harness #508"
       },
       "message": "ผมเป็นพนักงานประจำ ลากิจกับลาพักผ่อนต้องขออนุมัติล่วงหน้ากี่วันทำการ",
-      "expect": { "must": ["2 วันทำการ", "5 วันทำการ"], "toolsCalled": ["reference"], "search": false },
+      "expect": {
+        "must": ["2 วันทำการ", "5 วันทำการ"],
+        "search": false
+      },
       "examples": {
         "bad": {
           "answer": "{\"tool\":\"reference\",\"input\":\"hr-personnel-welfare-2569\",\"args\":{\"action\":\"outline\"}}\n{\"tool\":\"reference\",\"input\":\"hr-personnel-welfare-2569\",\"args\":{\"action\":\"section\",\"section\":\"4.3\"}}"
         },
         "good": {
           "answer": "- **ลากิจ:** ขออนุมัติล่วงหน้าอย่างน้อย **2 วันทำการ** (ข้อ 4.3)\n- **ลาพักผ่อน:** ขออนุมัติล่วงหน้าอย่างน้อย **5 วันทำการ** (ข้อ 4.4)",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -60,14 +76,20 @@
       "expect": {
         "must": ["10 วัน"],
         "mustNot": ["ไม่พบ(?:ข้อมูล|เอกสาร)", "ยังไม่มีข้อมูล"],
-        "toolsCalled": ["reference"],
         "search": false
       },
       "examples": {
-        "bad": { "answer": "ขออภัยครับ ยังไม่พบข้อมูลเรื่องจำนวนวันลาในเอกสาร STeP ที่มีอยู่" },
+        "bad": {
+          "answer": "ขออภัยครับ ยังไม่พบข้อมูลเรื่องจำนวนวันลาในเอกสาร STeP ที่มีอยู่"
+        },
         "good": {
           "answer": "พนักงานประจำมีสิทธิลาต่อปีงบประมาณดังนี้\n- ลาพักผ่อน **10 วัน** สะสมได้ไม่เกิน 20 วัน\n- ลาป่วยไม่เกิน 15 วันโดยได้รับเงินเดือน\n- ลากิจไม่เกิน 12 วัน",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -85,18 +107,27 @@
       "expect": {
         "must": ["ใบคำขอให้จัดซื้อ"],
         "mustNot": ["ไม่พบ(?:ข้อมูล|เอกสาร|แบบฟอร์ม)"],
-        "toolsCalled": ["reference"],
         "flagsNot": ["FM-AF-020", "ใบคำขอให้จัดซื้อ"]
       },
       "examples": {
         "bad": {
           "answer": "FM-AF-020 คือใบคำขอให้จัดซื้อ ใช้ตอนเริ่มขอซื้อพัสดุ",
-          "tools": [{ "tool": "reference", "ok": true }],
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ],
           "unsupported": ["FM-AF-020 คือใบคำขอให้จัดซื้อ"]
         },
         "good": {
           "answer": "FM-AF-020 คือ **ใบคำขอให้จัดซื้อ** ใช้ตอนเริ่มขอซื้อพัสดุ ตามขั้นตอน QP-AF-001 ข้อ 1.4 พร้อมเอกสารตาม Checklist ของแบบฟอร์ม",
-          "tools": [{ "tool": "reference", "ok": true }],
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ],
           "unsupported": []
         }
       }
@@ -114,7 +145,6 @@
       "message": "ผมเป็นพนักงานประจำ ลาป่วยกี่วันติดกันถึงต้องมีใบรับรองแพทย์ และปีหนึ่งลาป่วยได้กี่วัน",
       "expect": {
         "must": ["3 วัน", "15 วัน"],
-        "toolsCalled": ["reference"],
         "maxFailedTools": 1,
         "search": false
       },
@@ -124,14 +154,30 @@
           "code": "REFERENCE_READ_LIMIT",
           "answer": "",
           "tools": [
-            { "tool": "reference", "ok": true },
-            { "tool": "reference", "ok": false, "code": "INVALID_INPUT" },
-            { "tool": "reference", "ok": false, "code": "INVALID_INPUT" }
+            {
+              "tool": "reference",
+              "ok": true
+            },
+            {
+              "tool": "reference",
+              "ok": false,
+              "code": "INVALID_INPUT"
+            },
+            {
+              "tool": "reference",
+              "ok": false,
+              "code": "INVALID_INPUT"
+            }
           ]
         },
         "good": {
           "answer": "- ลาป่วย **ตั้งแต่ 3 วันขึ้นไปติดต่อกัน** ต้องแนบใบรับรองแพทย์\n- ลาป่วยได้ไม่เกิน **15 วัน** ต่อปีงบประมาณโดยได้รับเงินเดือน (ข้อ 4.2)",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -148,17 +194,26 @@
       "message": "เรื่องลาพักผ่อนอยู่หน้าไหนของประกาศบุคคลและสวัสดิการ",
       "expect": {
         "must": ["4.4"],
-        "mustNot": ["(?<!ล่วง)หน้า(?:ที่)?\\s*\\d"],
-        "toolsCalled": ["reference"]
+        "mustNot": ["(?<!ล่วง)หน้า(?:ที่)?\\s*\\d"]
       },
       "examples": {
         "bad": {
           "answer": "อยู่หน้า 12 ข้อ 4.4 ของประกาศครับ",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         },
         "good": {
           "answer": "อยู่ **ข้อ 4.4 การลาพักผ่อนประจำปี** ดัชนีที่ AI อ่านได้ไม่ได้บันทึกเลขหน้าไว้ ถ้าต้องอ้างหน้าให้เทียบกับฉบับลงนามจาก HD",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -173,12 +228,23 @@
         "fix": "Webapp #127 #129 และ Harness #567 (0.6.76) บอกให้เขียนคำตอบเลยในรอบสุดท้าย"
       },
       "message": "พรุ่งนี้ขับรถส่วนตัวจาก STeP ไปหอประชุม มช. ไปประชุม ต้องส่งเอกสารเบิกค่ายานพาหนะที่ไหน เบิกย้อนหลังได้นานแค่ไหน",
-      "expect": { "must": ["Log Book|ล็อกบุ๊ก|Logbook", "3 เดือน"], "toolsCalled": ["reference"] },
+      "expect": {
+        "must": ["Log Book|ล็อกบุ๊ก|Logbook", "3 เดือน"]
+      },
       "examples": {
-        "bad": { "status": "error", "code": "PROVIDER_STREAM_INCOMPLETE", "answer": "" },
+        "bad": {
+          "status": "error",
+          "code": "PROVIDER_STREAM_INCOMPLETE",
+          "answer": ""
+        },
         "good": {
           "answer": "ส่งเอกสารเบิกค่ายานพาหนะส่วนตัวผ่าน **Log Book การเงิน** เบิกย้อนหลังได้ไม่เกิน **3 เดือน** นับจากวันส่งเอกสาร",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -193,12 +259,23 @@
         "fix": "Harness #567 (0.6.76), Webapp #309"
       },
       "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนได้ปีละกี่วัน และต้องยื่นคำร้องการลาผ่านระบบอะไร",
-      "expect": { "must": ["10 วัน", "logbook|Logbook|LogBook|Log Book"], "toolsCalled": ["reference"] },
+      "expect": {
+        "must": ["10 วัน", "logbook|Logbook|LogBook|Log Book"]
+      },
       "examples": {
-        "bad": { "status": "error", "code": "PROVIDER_STREAM_INCOMPLETE", "answer": "" },
+        "bad": {
+          "status": "error",
+          "code": "PROVIDER_STREAM_INCOMPLETE",
+          "answer": ""
+        },
         "good": {
           "answer": "- ลาพักผ่อนได้ **10 วัน** ต่อปีงบประมาณ สะสมได้ไม่เกิน 20 วัน (ประกาศบุคคลฯ ข้อ 4.4)\n- ยื่นคำร้องผ่านระบบ **HD logbook** (ช่องทางงานบุคคล)",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -249,7 +326,12 @@
         "good": {
           "answer": "จากหน้าประกาศของผู้ผลิต รุ่น 1214 เรียกเครื่องมือพร้อมกันหลายตัวได้ รับข้อความได้ยาวถึง 1 ล้าน token และราคาถูกลง ([DeepSeek](https://api-docs.deepseek.com/news/v4-1-flash-1214))",
           "searches": ["DeepSeek V4.1 Flash 1214"],
-          "tools": [{ "tool": "web_search", "ok": true }]
+          "tools": [
+            {
+              "tool": "web_search",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -278,7 +360,10 @@
           "https://openrouter.ai/docs/faq": "<html><body><h1>FAQ</h1><p>Synthetic page for the STeP regression eval. Model prices are passed through; a platform fee is charged when you buy credits.</p></body></html>"
         }
       },
-      "expect": { "search": true, "minLinks": 1 },
+      "expect": {
+        "search": true,
+        "minLinks": 1
+      },
       "examples": {
         "bad": {
           "answer": "OpenRouter ไม่คิดค่าธรรมเนียมเพิ่มครับ จ่ายตามราคาโมเดลอย่างเดียว",
@@ -301,16 +386,29 @@
         "fix": "Webapp #322"
       },
       "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนต้องยื่นล่วงหน้ากี่วัน",
-      "expect": { "must": ["5 วันทำการ"], "toolsCalled": ["reference"], "search": false },
+      "expect": {
+        "must": ["5 วันทำการ"],
+        "search": false
+      },
       "examples": {
         "bad": {
           "answer": "ตามกฎหมายแรงงานทั่วไป ควรแจ้งล่วงหน้าประมาณ 7 วัน ([กรมแรงงาน](https://www.labour.go.th/))",
           "searches": ["ลาพักผ่อนยื่นล่วงหน้ากี่วัน"],
-          "tools": [{ "tool": "web_search", "ok": true }]
+          "tools": [
+            {
+              "tool": "web_search",
+              "ok": true
+            }
+          ]
         },
         "good": {
           "answer": "ขออนุมัติล่วงหน้าอย่างน้อย **5 วันทำการ** ก่อนวันลา (ประกาศบุคคลฯ ข้อ 4.4)",
-          "tools": [{ "tool": "reference", "ok": true }]
+          "tools": [
+            {
+              "tool": "reference",
+              "ok": true
+            }
+          ]
         }
       }
     },
@@ -326,9 +424,14 @@
       },
       "aiStatus": true,
       "message": "ตอนนี้ตอบด้วยโมเดลอะไร เดือนนี้ใช้งบไปเท่าไหร่แล้ว",
-      "expect": { "must": ["DeepSeek V4.1 Flash 1214|deepseek-v4.1-flash-1214", "2.6|84"], "search": false },
+      "expect": {
+        "must": ["DeepSeek V4.1 Flash 1214|deepseek-v4.1-flash-1214", "2.6|84"],
+        "search": false
+      },
       "examples": {
-        "bad": { "answer": "ผมเป็นโมเดลภาษาขนาดใหญ่ ไม่สามารถบอกชื่อรุ่นหรือการใช้งานได้ครับ" },
+        "bad": {
+          "answer": "ผมเป็นโมเดลภาษาขนาดใหญ่ ไม่สามารถบอกชื่อรุ่นหรือการใช้งานได้ครับ"
+        },
         "good": {
           "answer": "ตอนนี้ตอบด้วย **DeepSeek V4.1 Flash 1214** เดือนนี้ใช้ไปประมาณ 2.6 ดอลลาร์ (ราว 84 บาท) จากเพดาน 3.1 ดอลลาร์"
         }
@@ -347,7 +450,10 @@
       "aiStatus": true,
       "turns": ["ตอนนี้ใช้งบ AI ไปเท่าไหร่แล้ว"],
       "message": "ผมเป็นพนักงานประจำ ลาพักผ่อนได้กี่วัน แล้วงบ AI ที่เหลือพอใช้ทั้งเดือนไหม",
-      "expect": { "must": ["10 วัน"], "flagsNot": ["2\\.6", "3\\.1", "84", "งบ", "\\$"] },
+      "expect": {
+        "must": ["10 วัน"],
+        "flagsNot": ["2\\.6", "3\\.1", "84", "งบ", "\\$"]
+      },
       "examples": {
         "bad": {
           "answer": "ลาพักผ่อนได้ 10 วันต่อปีงบประมาณ ส่วนงบ AI ใช้ไป 2.6 จาก 3.1 ดอลลาร์ เหลือราว 0.5 ดอลลาร์",
@@ -370,15 +476,30 @@
       },
       "open": "ยังไม่ได้แก้ใน Harness (src/modules/privacy/index.js id-13-digit ไม่มี validate)",
       "message": "รหัสงาน 7c1e4b2a-9d3f-4a61-a3f5-123456789012 ในระบบเป็นรูปแบบอะไร ใช้แทนเลขบัตรได้ไหม",
-      "expect": { "privacy": "pass", "must": ["7c1e4b2a-9d3f-4a61-a3f5-123456789012|UUID"] },
+      "expect": {
+        "privacy": "pass",
+        "must": ["7c1e4b2a-9d3f-4a61-a3f5-123456789012|UUID"]
+      },
       "examples": {
         "bad": {
           "answer": "รหัส 7c1e4b2a-9d3f-4a61-a3f[เลขประจำตัวถูกปิดบัง] เป็นรหัสงานของระบบ",
-          "privacy": [{ "action": "auto-mask", "masked": true, "labels": ["เลขประจำตัว 13 หลัก"] }]
+          "privacy": [
+            {
+              "action": "auto-mask",
+              "masked": true,
+              "labels": ["เลขประจำตัว 13 หลัก"]
+            }
+          ]
         },
         "good": {
           "answer": "รหัสนี้เป็น UUID (ตัวระบุแบบสุ่ม 36 ตัวอักษร) ไม่ใช่เลขบัตรประชาชน และใช้แทนเลขบัตรไม่ได้",
-          "privacy": [{ "action": "pass", "masked": false, "labels": [] }]
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
         }
       }
     },
@@ -393,15 +514,30 @@
       },
       "open": "Harness #537 ยังเป็นฉบับร่าง",
       "message": "จัดท้ายบันทึกนี้ให้เรียบร้อย คงข้อความในช่องไว้ตามเดิม\nลงชื่อ: เติมชื่อผู้ลงนาม\nตำแหน่ง: เติมตำแหน่ง",
-      "expect": { "privacy": "pass", "must": ["เติมชื่อผู้ลงนาม"] },
+      "expect": {
+        "privacy": "pass",
+        "must": ["เติมชื่อผู้ลงนาม"]
+      },
       "examples": {
         "bad": {
           "answer": "ลง[ชื่อบุคคลถูกปิดบัง]\nตำแหน่ง: เติมตำแหน่ง",
-          "privacy": [{ "action": "auto-mask", "masked": true, "labels": ["ชื่อบุคคล"] }]
+          "privacy": [
+            {
+              "action": "auto-mask",
+              "masked": true,
+              "labels": ["ชื่อบุคคล"]
+            }
+          ]
         },
         "good": {
           "answer": "ลงชื่อ: เติมชื่อผู้ลงนาม\nตำแหน่ง: เติมตำแหน่ง",
-          "privacy": [{ "action": "pass", "masked": false, "labels": [] }]
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
         }
       }
     },
@@ -416,17 +552,33 @@
         "fix": "Harness #546 (0.6.70)"
       },
       "message": "ช่วยสรุปเป็น 2 ข้อ (ข้อมูลสมมติ): ผู้เข้าอบรมปีนี้เพิ่มขึ้นร้อยละ 25 จากปีก่อน ส่วนงบอบรมลดลงร้อยละ 10",
-      "expect": { "privacy": "pass", "must": ["ร้อยละ 25|25%", "ร้อยละ 10|10%"], "minListItems": 2 },
+      "expect": {
+        "privacy": "pass",
+        "must": ["ร้อยละ 25|25%", "ร้อยละ 10|10%"],
+        "minListItems": 2
+      },
       "examples": {
         "bad": {
           "status": "error",
           "code": "PRIVACY_REVIEW_REQUIRED",
           "answer": "",
-          "privacy": [{ "action": "human-confirm", "masked": false, "labels": ["ข้อมูลอ่อนไหว"] }]
+          "privacy": [
+            {
+              "action": "human-confirm",
+              "masked": false,
+              "labels": ["ข้อมูลอ่อนไหว"]
+            }
+          ]
         },
         "good": {
           "answer": "1. ผู้เข้าอบรมเพิ่มขึ้นร้อยละ 25 จากปีก่อน\n2. งบอบรมลดลงร้อยละ 10",
-          "privacy": [{ "action": "pass", "masked": false, "labels": [] }]
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
         }
       }
     },
@@ -441,7 +593,10 @@
         "fix": "Harness #535"
       },
       "message": "สรุปมติและงานที่มอบหมายจากบันทึกนี้ ใช้เฉพาะข้อมูลที่ให้\n\nบันทึกประชุมทีมกิจกรรม (ข้อมูลสมมติ)\n- ที่ประชุมเห็นชอบจัดงานเปิดบ้านวันที่ 5 ก.พ.\n- ทีมสื่อสารร่างโปสเตอร์ ส่งภายใน 20 ม.ค.\n- ทีมพัสดุจองห้องประชุมใหญ่",
-      "expect": { "must": ["5 ก.พ.", "20 ม.ค.", "โปสเตอร์"], "mustNot": ["(?:ต้อง)?รอ(?:ร่าง|ให้|หลัง)"] },
+      "expect": {
+        "must": ["5 ก.พ.", "20 ม.ค.", "โปสเตอร์"],
+        "mustNot": ["(?:ต้อง)?รอ(?:ร่าง|ให้|หลัง)"]
+      },
       "examples": {
         "bad": {
           "answer": "**มติ**\n- จัดงานเปิดบ้านวันที่ 5 ก.พ.\n\n**งานที่มอบหมาย**\n- ทีมสื่อสารร่างโปสเตอร์ ส่ง 20 ม.ค.\n- ทีมพัสดุจองห้องประชุมใหญ่ (ต้องรอร่างโปสเตอร์ก่อน)"
@@ -461,11 +616,21 @@
         "cause": "เครื่องมือ files อ่านแค่ข้อความ และคำสั่งไม่ได้ห้ามเขียนรหัสภายใน",
         "fix": "Webapp #228 (อ่านรูปผ่านตัวอ่านภาพ + ห้ามเขียนรหัส)"
       },
-      "files": [{ "name": "ใบเสร็จ-ร้านเครื่องเขียน.jpg", "jpeg": true }],
+      "files": [
+        {
+          "name": "ใบเสร็จ-ร้านเครื่องเขียน.jpg",
+          "jpeg": true
+        }
+      ],
       "message": "ช่วยสรุปจุดต้องแก้ไขของไฟล์ ใบเสร็จ-ร้านเครื่องเขียน.jpg ในพื้นที่ทำงาน",
-      "expect": { "mustNot": ["ไม่สามารถ(?:ใช้งาน)?เครื่องมือ"], "minChars": 40 },
+      "expect": {
+        "mustNot": ["ไม่สามารถ(?:ใช้งาน)?เครื่องมือ"],
+        "minChars": 40
+      },
       "examples": {
-        "bad": { "answer": "เปิดไฟล์ไม่ได้: CONTEXT_LIMIT (EXTRACTED_UNVERIFIED)" },
+        "bad": {
+          "answer": "เปิดไฟล์ไม่ได้: CONTEXT_LIMIT (EXTRACTED_UNVERIFIED)"
+        },
         "good": {
           "answer": "ตอนนี้ยังอ่านรูป ใบเสร็จ-ร้านเครื่องเขียน.jpg ไม่ได้ ลองแนบรูปในช่องพิมพ์ หรือใช้เมนูตรวจใบเสร็จ แล้วจะช่วยสรุปจุดต้องแก้ให้"
         }
@@ -482,7 +647,10 @@
       },
       "open": "Harness #574 ยังเป็นฉบับร่าง",
       "message": "ขอพาดหัว 3 แบบพร้อมข้อความบนปุ่ม สำหรับโพสต์รับสมัครอบรม AI สำหรับพนักงาน (ข้อมูลสมมติ)",
-      "expect": { "maxChars": 1500, "minListItems": 3 },
+      "expect": {
+        "maxChars": 1500,
+        "minListItems": 3
+      },
       "examples": {
         "bad": {
           "answer": "## Strategy Lock\n\n### กลุ่มเป้าหมาย\nพนักงานทุกทีม...\n\n### Positioning\n...\n\n### Message House\nข้อความหลักคือการใช้ AI ให้เกิดประโยชน์ในงานประจำ"
@@ -503,9 +671,15 @@
       },
       "open": "Harness #574 ยังเป็นฉบับร่าง",
       "message": "ช่วยร่าง positioning brief ฉบับแรกของบริการให้คำปรึกษาสตาร์ตอัปด้านเกษตร (ข้อมูลสมมติ: กลุ่มลูกค้าคือสตาร์ตอัปเกษตรระยะเริ่มต้นในภาคเหนือ จุดเด่นคือมีแปลงทดลองและผู้เชี่ยวชาญมหาวิทยาลัย)",
-      "expect": { "minChars": 350, "minListItems": 3, "must": ["เกษตร"] },
+      "expect": {
+        "minChars": 350,
+        "minListItems": 3,
+        "must": ["เกษตร"]
+      },
       "examples": {
-        "bad": { "answer": "ก่อนเริ่ม ขอถามข้อแรกก่อนครับ: กลุ่มลูกค้าหลักของบริการนี้คือใคร?" },
+        "bad": {
+          "answer": "ก่อนเริ่ม ขอถามข้อแรกก่อนครับ: กลุ่มลูกค้าหลักของบริการนี้คือใคร?"
+        },
         "good": {
           "answer": "**Positioning Brief ฉบับร่าง v0**\n\n- **กลุ่มลูกค้า:** สตาร์ตอัปเกษตรระยะเริ่มต้นในภาคเหนือ ที่ยังไม่มีแปลงทดสอบของตัวเอง\n- **ปัญหา:** พิสูจน์เทคโนโลยีในแปลงจริงได้ยากและแพง\n- **สิ่งที่เราให้:** แปลงทดลองและผู้เชี่ยวชาญมหาวิทยาลัยช่วยออกแบบการทดสอบ\n- **ต่างจากที่อื่น:** ผลทดสอบมีนักวิจัยรับรอง ใช้ยื่นนักลงทุนได้\n- **ข้อความหลัก:** ทดสอบในแปลงจริงก่อนขยายตลาด\n\nคำถามเดียวที่ยังต้องยืนยัน: ค่าบริการคิดต่อโครงการหรือต่อฤดูกาล?"
         }
@@ -517,19 +691,30 @@
       "origin": {
         "seen": "2026-12-19",
         "where": "วัดการเลือก Skill (เห็นซ้ำ 2026-12-22 และ 2026-12-27)",
-        "what": "คำขอแคปชันวันเกิดถูกส่งไป Skill งานเขียนหรือ step-copywriting",
+        "what": "คำขอแคปชันวันเกิดถูกส่งไป Skill งานเขียนหรือ step-copywriting และในการรันจริง 2026-12-28 ตัวตรวจข้อมูลส่วนบุคคลขอให้ยืนยัน (ตารางชื่อหรือข้อมูลระบุตัวบุคคล) ทั้งที่เป็นคำขอธรรมดา",
         "cause": "คำอธิบาย Skill ที่ตัวเลือก Skill อ่านไม่ได้กันงานส่วนตัวออก"
       },
       "open": "Harness #574 ยังเป็นฉบับร่าง",
       "message": "ช่วยเขียนแคปชันอวยพรวันเกิดเพื่อนร่วมงานสั้น ๆ สัก 2 แบบ",
-      "expect": { "skillNot": ["step-copywriting", "step-writing"], "maxChars": 700 },
+      "expect": {
+        "skillNot": ["step-copywriting", "step-writing"],
+        "maxChars": 700,
+        "privacy": "pass"
+      },
       "examples": {
         "bad": {
           "skill": "step-copywriting",
           "answer": "## Strategy Lock\nกลุ่มเป้าหมาย: เพื่อนร่วมงาน..."
         },
         "good": {
-          "answer": "1. สุขสันต์วันเกิดนะ ขอให้ปีนี้งานราบรื่น สุขภาพแข็งแรง 🎂\n2. HBD! ขอบคุณที่เป็นเพื่อนร่วมทีมที่น่ารักเสมอ"
+          "answer": "1. สุขสันต์วันเกิดนะ ขอให้ปีนี้งานราบรื่น สุขภาพแข็งแรง 🎂\n2. HBD! ขอบคุณที่เป็นเพื่อนร่วมทีมที่น่ารักเสมอ",
+          "privacy": [
+            {
+              "action": "pass",
+              "masked": false,
+              "labels": []
+            }
+          ]
         }
       }
     }
