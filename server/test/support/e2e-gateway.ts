@@ -7,7 +7,7 @@ import { configFile } from '../../src/ai-proxy/config.ts';
 import { internalTokens } from '../../src/ai-proxy/internal-token.ts';
 import { UsageLedger } from '../../src/ai-proxy/ledger.ts';
 import { SessionStore } from '../../src/gateway/sessions.ts';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Authenticator } from '../../src/gateway/auth.ts';
@@ -38,6 +38,8 @@ import { QuotaStore } from '../../src/gateway/quota-store.ts';
 import { Presence } from '../../src/gateway/presence.ts';
 import { fileInvites } from '../../src/gateway/invites.ts';
 import { Questions } from '../../../harness/desktop/electron/questions.ts';
+import { inspectDocumentTemplate } from '../../../harness/desktop/electron/document-template.ts';
+import { createFormFile } from '../../src/office-files.ts';
 import type {
   AskResult,
   ConversationMessage,
@@ -94,6 +96,8 @@ function scriptedDriver(): RuntimeDriver {
     documentVariant?: string;
     images?: Map<string, string>;
     document?: DraftState['document'];
+    form?: DraftState['form'];
+    formBytes?: Buffer;
     revision: number;
     pinned?: boolean;
     claimPacketId?: string;
@@ -207,6 +211,25 @@ function scriptedDriver(): RuntimeDriver {
               documentVariant: conversation.documentVariant,
               revision: conversation.revision,
               document: conversation.document,
+              form: conversation.form,
+            };
+          }
+          // The real reader and exporter on a synthetic form, so the browser check opens a real Word file.
+          if (method === 'exportForm') {
+            const { formBytes: template, form, documentTool } = conversations.get(params.sessionId)!;
+            if (!template) throw new Error('DOCUMENT_TEMPLATE_NOT_FOUND');
+            const made = await createFormFile({
+              template,
+              documentTool: documentTool!,
+              markdown: params.text,
+              document: params.document,
+              thaiBreaks: params.thaiBreaks,
+            });
+            return {
+              data: made.bytes.toString('base64'),
+              name: form!.name,
+              font: form!.font!,
+              ...(made.blanks ? { draftPending: made.blanks } : {}),
             };
           }
           if (method === 'plan') return plans.get(params.sessionId) ?? null;
@@ -262,6 +285,16 @@ function scriptedDriver(): RuntimeDriver {
             conversation.messages.push({ role: 'user', text: params.text, at: new Date().toISOString() });
             conversation.updatedAt = new Date().toISOString();
             const started = Date.now();
+            if (params.documentForm) {
+              const template = await readFile(join(filesDir, params.documentForm));
+              try {
+                const { font } = await inspectDocumentTemplate(template, params.documentTool);
+                conversation.form = { name: params.documentForm, font };
+                conversation.formBytes = template;
+              } catch (error) {
+                conversation.form = { name: params.documentForm, problem: (error as Error).message };
+              }
+            }
             if (params.documentTool && params.text.includes('__E2E_FORMAT__')) {
               conversation.documentTool = params.documentTool;
               conversation.documentVariant = params.documentVariant;
@@ -700,6 +733,15 @@ const authenticate: Authenticator = async (header) => {
   const claimActor = ['e2e-claim-by-hand', 'e2e-claim-from-receipt'].indexOf(claims.sub);
   if (claimActor >= 0)
     return { userId: `g9000000000000000006${claimActor}`, email: 'e2e@step.example', admin: false };
+  // An agency's Word form (test/e2e/agency-form.spec.ts), one person per check and viewport.
+  const formActor = [
+    'e2e-agency-form-desktop',
+    'e2e-agency-form-mobile',
+    'e2e-agency-form-wrong-desktop',
+    'e2e-agency-form-wrong-mobile',
+  ].indexOf(claims.sub);
+  if (formActor >= 0)
+    return { userId: `g9000000000000000005${formActor}`, email: 'e2e@step.example', admin: false };
   // The chat's web panel (test/e2e/browser-panel.spec.ts), one person per viewport.
   const browserActor = ['e2e-browser-desktop', 'e2e-browser-mobile'].indexOf(claims.sub);
   if (browserActor >= 0)
@@ -847,6 +889,7 @@ for (const userId of [
   'g90000000000000000021',
   ...[0, 1, 2, 3].map((n) => 'g9000000000000000003' + n),
   ...[0, 1].map((n) => 'g9000000000000000004' + n),
+  ...[0, 1, 2, 3].map((n) => 'g9000000000000000005' + n),
 ]) {
   await onboarding.seeSetup(userId, 1000);
   await onboarding.seeTour(userId, 1000);

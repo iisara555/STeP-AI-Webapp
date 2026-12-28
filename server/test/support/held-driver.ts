@@ -32,6 +32,8 @@ export function heldDriver() {
   };
   const listeners = new Set<(event: RuntimeEvent) => void>();
   const cancels: string[] = [];
+  /** Every draft the runtime was asked to lay into its agency form. */
+  const exports: Record<string, unknown>[] = [];
   /** Every question the runtime received, as the Manager sent it. */
   const asks: Record<string, unknown>[] = [];
   /** The Manager's answerer of the latest runtime, for a test to make the runtime's own requests (HostCalls). */
@@ -83,6 +85,12 @@ export function heldDriver() {
             drafts.set(params.sessionId, saved);
             return saved;
           }
+          if (method === 'exportForm') {
+            if (!conversations.has(params.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+            if (!params.text.includes('แบบฟอร์ม')) throw new Error('DOCUMENT_TEMPLATE_NOT_FOUND');
+            exports.push({ ...params });
+            return { data: 'UEs=', name: 'แบบ.docx', font: 'TH SarabunIT๙' };
+          }
           if (method === 'conversations')
             return [...conversations.keys()].map((id) => ({
               id,
@@ -118,6 +126,7 @@ export function heldDriver() {
     driver,
     cancels,
     asks,
+    exports,
     say(sessionId: string, text: string) {
       for (const listener of listeners) listener({ sessionId, type: 'delta', text });
     },

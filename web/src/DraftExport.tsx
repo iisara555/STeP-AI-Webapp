@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Download, SlidersHorizontal } from './icons.tsx';
 import { saveBlob } from './host.ts';
+import type { FormExport } from './gateway.ts';
+import { AGENCY_FORM_PROBLEMS } from '../../packages/harness-core/src/index.ts';
+import type { Conversation } from '../../packages/harness-core/src/contracts.ts';
 import {
   documentMarkdown,
   draftNoticeDocument,
@@ -57,6 +60,7 @@ export const layoutOptions = (documentTool: DocumentToolId | undefined, choice: 
   ...(choice.font !== 'auto' ? { font: choice.font } : {}),
   garuda: choice.garuda,
 });
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const fileName = (title: string, extension: string) =>
   (title
     .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
@@ -105,7 +109,17 @@ type ExportInfo = {
   fieldsNeedUpdate?: boolean;
   fontStatus?: 'available' | 'missing' | 'unknown';
   draftPending?: number;
+  /** The agency form the Word file was laid into. */
+  formName?: string;
+  formRevision?: FormExport['revision'];
 };
+/** As Desktop words it: the form's number against the MIS document register. */
+const revisionText = (check: NonNullable<FormExport['revision']>) =>
+  check.status === 'outdated'
+    ? `แบบฟอร์ม ${check.form} ที่แนบเป็น ${check.used} ทะเบียน MIS เป็น ${check.current} (บังคับใช้ ${check.effective}) ใช้ฉบับล่าสุดจาก MIS`
+    : check.status === 'cancelled'
+      ? `แบบฟอร์ม ${check.form} ยกเลิกแล้วในทะเบียน MIS`
+      : `ไม่พบ ${check.form} ในทะเบียน MIS ตรวจใน MIS ก่อนใช้`;
 
 /** The same "ร่าง" list as the Word file's last page, at the end of a Markdown file. */
 const markdownNotice = (items: ReturnType<typeof draftReviewItems>) =>
@@ -128,6 +142,8 @@ export function DraftExport({
   loadImage,
   title,
   documentTool,
+  form,
+  exportForm,
   choice,
   onChoice,
   presentation,
@@ -143,6 +159,9 @@ export function DraftExport({
   loadImage?: DraftImageLoader;
   title: string;
   documentTool?: DocumentToolId;
+  /** The agency's Word form attached to this draft, and the Workspace that lays the draft into it. */
+  form?: Conversation['draft_form'];
+  exportForm?: (input: { text: string; document?: DraftNode; thaiBreaks: boolean }) => Promise<FormExport>;
   choice: ExportChoice;
   onChoice: (choice: ExportChoice) => void;
   presentation: DocumentPresentation;
@@ -155,7 +174,10 @@ export function DraftExport({
   const [format, setFormat] = useState<'docx' | 'pdf' | 'md'>('docx'),
     [open, setOpen] = useState(settingsOpen),
     [busy, setBusy] = useState(false),
-    [info, setInfo] = useState<ExportInfo | null>(null);
+    [info, setInfo] = useState<ExportInfo | null>(null),
+    [standard, setStandard] = useState(false);
+  const canUseForm = Boolean(form?.font && exportForm);
+  const intoForm = canUseForm && !standard && format === 'docx';
   const layout = resolveDocumentLayout(documentTool);
   // Blanks still in the draft travel with the file, as on Desktop: a "ร่าง" header and a last page that lists them.
   const pending = draftReviewItems(draft);
@@ -173,6 +195,33 @@ export function DraftExport({
       if (format === 'md') {
         const text = pending.length ? draft.trimEnd() + '\n\n' + markdownNotice(pending) : draft;
         saveBlob(new Blob([text], { type: 'text/markdown;charset=utf-8' }), fileName(title, 'md'));
+        return;
+      }
+      if (intoForm) {
+        const made = await exportForm!({
+          text: draft,
+          document: richDocument,
+          thaiBreaks: presentation.thaiBreaks,
+        });
+        let bytes = Uint8Array.from(atob(made.data), (c) => c.charCodeAt(0));
+        let fontEmbedding: FontEmbedding | undefined;
+        if (presentation.embedFonts) {
+          const { embedDocumentFonts } =
+            await import('../../packages/harness-core/vendor/desktop/document-fonts.ts');
+          const embedded = await embedDocumentFonts(bytes, fontFile);
+          bytes = new Uint8Array(embedded.bytes);
+          fontEmbedding = embedded.embedding;
+        }
+        saveBlob(new Blob([bytes], { type: DOCX }), fileName(title, 'docx'));
+        setInfo({
+          format,
+          font: made.font,
+          formName: made.name,
+          formRevision: made.revision,
+          fontEmbedding,
+          fontStatus: fontEmbedding?.status === 'embedded' ? 'available' : probeDocumentFont(made.font),
+          ...(made.draftPending ? { draftPending: made.draftPending } : {}),
+        });
         return;
       }
       const imageSource =
@@ -220,12 +269,7 @@ export function DraftExport({
         presentation: shown,
         fonts: fontFile,
       });
-      saveBlob(
-        new Blob([output.bytes as BlobPart], {
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        }),
-        fileName(title, 'docx'),
-      );
+      saveBlob(new Blob([output.bytes as BlobPart], { type: DOCX }), fileName(title, 'docx'));
       setInfo({
         format,
         font: output.layout.font,
@@ -244,11 +288,38 @@ export function DraftExport({
     }
   };
   const settings = format !== 'md';
+  const thaiBreaks = (
+    <label className="checkbox-row">
+      <input
+        type="checkbox"
+        checked={presentation.thaiBreaks}
+        onChange={(e) => update({ thaiBreaks: e.target.checked })}
+      />
+      ช่วยตัดคำไทยใน Word
+    </label>
+  );
+  const embedFonts = (
+    <label className="checkbox-row">
+      <input
+        type="checkbox"
+        checked={presentation.embedFonts}
+        onChange={(e) => update({ embedFonts: e.target.checked })}
+      />
+      ฝังฟอนต์เพื่อเปิดและแก้ไขบนเครื่องอื่น
+    </label>
+  );
   return (
     <>
       {open && settings && (
         <div className="export-settings" id="export-settings">
-          {format === 'docx' && (
+          {intoForm && (
+            <fieldset className="document-presentation" disabled={busy}>
+              <legend>รูปแบบ DOCX</legend>
+              {thaiBreaks}
+              {embedFonts}
+            </fieldset>
+          )}
+          {format === 'docx' && !intoForm && (
             <fieldset className="document-presentation" disabled={busy}>
               <legend>รูปแบบ DOCX</legend>
               <label>
@@ -263,14 +334,7 @@ export function DraftExport({
                   <option value="book">บทความ / หนังสือ</option>
                 </select>
               </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={presentation.thaiBreaks}
-                  onChange={(e) => update({ thaiBreaks: e.target.checked })}
-                />
-                ช่วยตัดคำไทยใน Word
-              </label>
+              {thaiBreaks}
               <label className="checkbox-row">
                 <input
                   type="checkbox"
@@ -334,32 +398,27 @@ export function DraftExport({
                   หากสารบัญหรือเลขหน้ายังไม่ปรับ ให้เปิดใน Word แล้วเลือก Update Field (อัปเดตเขตข้อมูล)
                 </p>
               )}
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={presentation.embedFonts}
-                  onChange={(e) => update({ embedFonts: e.target.checked })}
-                />
-                ฝังฟอนต์เพื่อเปิดและแก้ไขบนเครื่องอื่น
-              </label>
+              {embedFonts}
             </fieldset>
           )}
-          <label className="document-export-font">
-            {format === 'docx' ? 'ฟอนต์ DOCX' : 'ฟอนต์ PDF'}
-            <select
-              aria-label={format === 'docx' ? 'ฟอนต์ DOCX' : 'ฟอนต์ PDF'}
-              value={choice.font}
-              onChange={(e) => choose({ font: e.target.value })}
-            >
-              <option value="auto">ตามแม่แบบร่าง ({layout.font})</option>
-              {DOCUMENT_FONTS.map((font) => (
-                <option key={font} value={font}>
-                  {font}
-                </option>
-              ))}
-            </select>
-          </label>
-          {['memo', 'letter'].includes(documentTool || '') && (
+          {!intoForm && (
+            <label className="document-export-font">
+              {format === 'docx' ? 'ฟอนต์ DOCX' : 'ฟอนต์ PDF'}
+              <select
+                aria-label={format === 'docx' ? 'ฟอนต์ DOCX' : 'ฟอนต์ PDF'}
+                value={choice.font}
+                onChange={(e) => choose({ font: e.target.value })}
+              >
+                <option value="auto">ตามแม่แบบร่าง ({layout.font})</option>
+                {DOCUMENT_FONTS.map((font) => (
+                  <option key={font} value={font}>
+                    {font}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!intoForm && ['memo', 'letter'].includes(documentTool || '') && (
             <label className="document-export-font">
               ตราครุฑ
               <select
@@ -373,6 +432,33 @@ export function DraftExport({
             </label>
           )}
         </div>
+      )}
+      {canUseForm && format === 'docx' && (
+        <label className="export-form">
+          จัดหน้า Word ตาม
+          <select
+            value={standard ? 'standard' : 'form'}
+            disabled={busy}
+            onChange={(e) => {
+              setStandard(e.target.value === 'standard');
+              setInfo(null);
+            }}
+          >
+            <option value="form">แบบฟอร์มที่แนบ</option>
+            <option value="standard">รูปแบบมาตรฐาน</option>
+          </select>
+        </label>
+      )}
+      {canUseForm && format === 'pdf' && (
+        <p className="export-draft-note small muted" role="note">
+          PDF ใช้รูปแบบมาตรฐาน ถ้าต้องการตามแบบฟอร์ม ส่งออก Word แล้วบันทึก PDF จาก Word
+        </p>
+      )}
+      {form?.problem && format === 'docx' && (
+        <p className="export-draft-note export-form-problem small muted" role="note">
+          ไฟล์ Word จะไม่อยู่ในแบบฟอร์ม {form.name} เพราะ
+          {AGENCY_FORM_PROBLEMS[form.problem] ?? 'ระบบอ่านแบบฟอร์มนี้ไม่ได้'}
+        </p>
       )}
       <footer className="artifact-footer">
         {leading}
@@ -441,9 +527,17 @@ export function DraftExport({
             </p>
           ) : null}
           <p>ไฟล์ใช้ฟอนต์ {info.font}</p>
-          <p>
-            {info.garudaHeightCm ? `ตราครุฑสูง ${info.garudaHeightCm} ซม. (เฉพาะหน้าแรก)` : 'ไม่ใส่ตราครุฑ'}
-          </p>
+          {info.formRevision && <p className="export-check">{revisionText(info.formRevision)}</p>}
+          {info.formName ? (
+            <p>จัดลงแบบฟอร์ม {info.formName} ตรวจหน้าใน Word ก่อนเสนอ</p>
+          ) : (
+            <p>
+              {info.garudaHeightCm ? `ตราครุฑสูง ${info.garudaHeightCm} ซม. (เฉพาะหน้าแรก)` : 'ไม่ใส่ตราครุฑ'}
+            </p>
+          )}
+          {info.formName && info.fontEmbedding?.status === 'unavailable' && info.fontStatus !== 'missing' && (
+            <p>แบบฟอร์มใช้ฟอนต์ที่ระบบไม่มีให้ฝัง ตรวจฟอนต์บนเครื่องปลายทางก่อนใช้งาน</p>
+          )}
           {info.format === 'pdf' && <p>เลือก “บันทึกเป็น PDF” ในหน้าพิมพ์ ขนาด A4 ไม่ย่อหน้า</p>}
           {info.fontEmbedding?.status === 'embedded' && <p>ฝังฟอนต์ครบแล้ว เปิดและแก้ไขต่อใน Word ได้</p>}
           {info.fontEmbedding?.status === 'partial' && (

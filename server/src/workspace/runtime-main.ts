@@ -19,7 +19,8 @@ import { inferIntentFromText } from '../../../harness/src/modules/router/context
 import { needsPublicWebSearch } from '../../../harness/src/modules/router/public-information.js';
 import { localSearchUrl, runWebFirst, searchingAdapter, webEvidence } from '../web-search/evidence.ts';
 import { section } from '../../../harness/desktop/electron/prompt.ts';
-import { createEngine, serverPolicy } from '../engine.ts';
+import { createEngine, HARNESS_ROOT, serverPolicy } from '../engine.ts';
+import { AgencyForms } from './agency-form.ts';
 import {
   AskInput,
   ConversationEdit,
@@ -28,6 +29,7 @@ import {
   DraftImageAdd,
   DraftImageRef,
   DraftVersionRef,
+  FormExport,
   MessageFeedback,
   ChatNotesSave,
   PlanTaskComment,
@@ -411,6 +413,7 @@ const READ_ONLY = new Set([
   'draft',
   'draftVersion',
   'draftImage',
+  'exportForm',
   'chatNotes',
   'conversations',
 ]);
@@ -426,6 +429,7 @@ const proposalReply = (proposal?: { text?: string; review?: string }) =>
     : undefined;
 
 const draftAssets = new DocumentAssets(engine.store);
+const agencyForms = new AgencyForms(engine.store, process.cwd(), HARNESS_ROOT);
 
 type ArchivedReply = {
   webDraftReply?: string;
@@ -433,6 +437,7 @@ type ArchivedReply = {
   webDocumentVariant?: string;
   webTask?: DocumentTask;
   webPresentation?: Session['presentation'];
+  webTemplate?: Session['documentTemplate'];
 };
 
 // Store the task alongside its answer before Desktop replaces the pending proposal.
@@ -447,6 +452,7 @@ function archiveProposal(session: Session) {
     webDocumentTool: session.documentTool,
     webDocumentVariant: session.documentVariant,
     webPresentation: session.presentation,
+    webTemplate: session.documentTemplate,
     webTask: {
       originalQuery: task.originalQuery,
       answers: task.answers,
@@ -471,6 +477,7 @@ const draftState = (sessionId: string): DraftState => {
     document: session.document,
     versions: session.versions.map(({ revision, at }) => ({ revision, at })).reverse(),
     revision: Number(session.revision) || 0,
+    ...(agencyForms.view(session) ? { form: agencyForms.view(session) } : {}),
     ...(session.documentTool ? { documentTool: session.documentTool } : {}),
     ...(session.documentVariant ? { documentVariant: session.documentVariant } : {}),
   };
@@ -582,6 +589,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       personalSkill,
       documentTool,
       documentVariant,
+      documentForm,
       claimPacketId,
       sourceText = '',
       memories,
@@ -602,6 +610,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (aiSource === 'local' && !grant.local) throw new Error('LOCAL_AI_NOT_CONFIGURED');
     if (images && aiSource === 'local') throw new Error('VISION_LOCAL_UNSUPPORTED');
     if (images && scheduled) throw new Error('INVALID_INPUT');
+    if (documentForm && (!documentTool || scheduled)) throw new Error('INVALID_INPUT');
     if (workflow === 'plan' && (continuePlan || scheduled)) throw new Error('INVALID_INPUT');
     if (workflow === 'research') {
       if (continuePlan || scheduled || images || documentTool || claimPacketId)
@@ -651,6 +660,25 @@ const methods: Record<string, (params: unknown) => unknown> = {
       (!documentVariant || documentVariant === current.documentVariant) &&
       !/(?:ฉบับใหม่|เรื่องใหม่|เริ่มใหม่|new (?:document|draft)\b)/i.test(text),
     );
+    // The agency's form: attached now, or the task's own when a first draft that failed is asked for again.
+    const form =
+      documentTool && documentVariant !== 'invitation'
+        ? documentForm
+          ? await agencyForms.attach(id, documentForm, documentTool)
+          : !resumeDocument && current.documentTemplate && current.documentTool === documentTool
+            ? await agencyForms.again(current)
+            : undefined
+        : undefined;
+    if (documentTool && !resumeDocument)
+      agencyForms.setProblem(id, form && 'problem' in form ? form.problem : undefined);
+    const template = form && 'template' in form ? form : undefined;
+    if (template && resumeDocument) {
+      // The draft goes on; only the paper it is laid into changes.
+      const session = engine.store.session(id);
+      session.documentTemplate = template.template;
+      engine.store.put('session', id, session);
+    }
+    const draftSource = [template?.context, sourceText].filter(Boolean).join('\n\n');
     let executedPlan = false;
     // Official-document work runs on the organization's document model for this run only, as on Desktop.
     const runModel = documentModelForRun(grant, {
@@ -768,7 +796,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
                   ? engine.work.run(
                       id,
                       text,
-                      sourceText,
+                      draftSource,
                       true,
                       resumeDocument ? undefined : skill,
                       'draft',
@@ -777,6 +805,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
                       {
                         fromConversation: true,
                         ...(documentTool && !resumeDocument ? { documentTool, documentVariant } : {}),
+                        ...(template && !resumeDocument ? { documentTemplate: template.template } : {}),
                         ...(images ? { images } : {}),
                       },
                     )
@@ -980,12 +1009,14 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (sourceIndex !== undefined) {
       archiveProposal(edited);
       const selected = edited.messages[sourceIndex] as ArchivedReply;
-      if (selected.webDocumentTool && selected.webTask && !edited.documentTemplate) {
+      if (selected.webDocumentTool && selected.webTask) {
         // Saving a previous answer makes it the working document, including for
         // the next edit. Retire the other pending proposal after archiving it.
         edited.documentTool = selected.webDocumentTool;
         edited.documentVariant = selected.webDocumentVariant;
         edited.presentation = selected.webPresentation;
+        // The form it was drafted for comes back with it. A forked chat has no copy, so it exports the standard layout.
+        edited.documentTemplate = agencyForms.kept(sessionId, selected.webTemplate);
         edited.documentTask = selected.webTask;
         edited.proposals = [];
       }
@@ -1017,6 +1048,12 @@ const methods: Record<string, (params: unknown) => unknown> = {
     const { bytes, width, height } = draftAssets.load(sessionId, assetId);
     return { data: bytes.toString('base64'), width, height };
   },
+  exportForm(params) {
+    const input = FormExport.parse(params);
+    if (!engine.store.get('session', input.sessionId)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (engine.work.isActive(input.sessionId)) throw new Error('RUN_ALREADY_ACTIVE');
+    return agencyForms.export(input);
+  },
   conversations: listConversations,
   // Desktop's row actions (electron/main.ts pin, rename, remove). Pin and rename keep updatedAt, so the list order
   // does not jump.
@@ -1040,6 +1077,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       throw new Error('RUN_ALREADY_ACTIVE');
     engine.store.remove('session', sessionId);
     draftAssets.remove(sessionId);
+    agencyForms.remove(sessionId);
     await writeIndex();
     return { ok: true as const };
   },

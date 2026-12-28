@@ -106,6 +106,8 @@ export interface Conversation {
   draft_document?: DraftNode;
   draft_source_index?: number;
   draft_versions?: { revision: number; at: string }[];
+  /** Cloud Workspace: the agency's Word form the draft follows. `problem` says why Word cannot be laid into it. */
+  draft_form?: { name: string; font?: string; problem?: string };
   /** Returned by the sessions table; the sidebar groups tasks by it. */
   created_at?: string;
   /** Cloud Workspace: the engine's task status (idle, running, review, error…), as Desktop's task list shows it. */

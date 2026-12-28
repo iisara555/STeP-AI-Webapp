@@ -21,6 +21,7 @@ import {
   DOC_IMAGE_MAX,
   DraftEdit,
   DraftImageAdd,
+  FormExport,
   HostCalls,
   WorkspaceError,
   WorkspaceId,
@@ -381,6 +382,14 @@ const STATUS: Record<string, number> = {
   PERSONAL_SKILL_PRIVATE_TEXT: 400,
   PERSONAL_SKILL_LIMIT: 409,
   FILE_NOT_FOUND: 404,
+  DOCUMENT_TEMPLATE_NOT_FOUND: 404,
+  DOCUMENT_TEMPLATE_MISMATCH: 400,
+  DOCUMENT_TEMPLATE_UNSUPPORTED: 400,
+  DOCUMENT_TEMPLATE_UNSUPPORTED_ELEMENT: 400,
+  DOCUMENT_TEMPLATE_TABLE_MISMATCH: 400,
+  DOCUMENT_TEMPLATE_LAYOUT_LOCKED: 400,
+  DOCUMENT_TEMPLATE_UNSAFE: 400,
+  DOCUMENT_TEMPLATE_LIMIT: 413,
   MEMORY_NOT_FOUND: 404,
   MEMORY_CHANGE_NOT_FOUND: 404,
   MEMORY_INVALID: 400,
@@ -2464,6 +2473,18 @@ export function createGateway(options: GatewayOptions): GatewayServer {
       new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/versions/([0-9]+)$`),
       async ({ who, params }) =>
         manager.draftVersion(who.userId, params[0], { sessionId: params[1], revision: Number(params[2]) }),
+    ],
+    [
+      // A POST because the draft on screen comes with it, saved or not. The file goes back to its owner only.
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/([A-Za-z0-9_-]{1,200})/draft/form$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(FormExport.omit({ sessionId: true }), await readJson(req, DRAFT_BODY_LIMIT));
+        const exported = await manager.exportForm(who.userId, params[0], { sessionId: params[1], ...input });
+        // Who and where only, as for draft.save: neither the draft nor the form's name.
+        audit({ actor: who.userId, action: 'draft.export', workspaceId: params[0], outcome: 'form' });
+        return exported;
+      },
     ],
     [
       'POST',

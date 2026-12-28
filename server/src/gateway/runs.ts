@@ -206,6 +206,7 @@ export class RunService {
       | 'personalSkill'
       | 'documentTool'
       | 'documentVariant'
+      | 'documentForm'
       | 'claimPacketId'
       | 'sourceText'
       | 'memories'
@@ -292,6 +293,7 @@ export class RunService {
           documentTool: input.documentTool,
           ...(input.sourceText ? { sourceText: input.sourceText } : {}),
           ...(input.documentVariant ? { documentVariant: input.documentVariant } : {}),
+          ...(input.documentForm ? { documentForm: input.documentForm } : {}),
           memories: input.memories,
           preferences: input.preferences,
           ...(input.lessons ? { lessons: input.lessons } : {}),

@@ -12,11 +12,13 @@ import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import {
   documentImageIds,
+  documentMarkdown,
   documentText,
   draftReviewItems,
   markdownDocument,
   validateDocument,
 } from '../../harness/desktop/src/draft.ts';
+import { resolvePresentation } from '../../harness/desktop/src/document-presentation.ts';
 import { LOOP_TOOLS } from '../../harness/desktop/src/tools.ts';
 import { DOCUMENT_TOOLS } from './workspace/contract.ts';
 
@@ -102,6 +104,51 @@ export async function createDocFile(input: {
       ...(notice.length ? { blanks: notice.reduce((sum, item) => sum + item.count, 0) } : {}),
       ...(embedding?.status ? { fonts: embedding.status } : {}),
     };
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * A draft laid into the agency's own Word form (workspace/agency-form.ts), as Desktop exports a task with a form: the
+ * form keeps its fonts, margins, tables, header and footer. The fonts are embedded by the web, which keeps them.
+ */
+export async function createFormFile(input: {
+  template: Buffer;
+  documentTool: string;
+  markdown: string;
+  document?: unknown;
+  thaiBreaks: boolean;
+}) {
+  const document = validateDocument(input.document ?? markdownDocument(input.markdown));
+  if (!documentText(document).trim()) throw new Error('INVALID_INPUT');
+  const { exportDocument } = await import('../../harness/desktop/electron/export.ts');
+  const notice = draftReviewItems(documentMarkdown(document));
+  const folder = await mkdtemp(join(tmpdir(), 'step-form-'));
+  try {
+    const path = join(folder, 'file.docx');
+    await exportDocument(
+      path,
+      'docx',
+      input.markdown,
+      async () => {
+        throw new Error('PDF_UNAVAILABLE');
+      },
+      document,
+      {
+        documentTool: input.documentTool,
+        template: input.template,
+        presentation: resolvePresentation(
+          { thaiBreaks: input.thaiBreaks, embedFonts: false },
+          input.documentTool,
+        ),
+        ...(notice.length ? { draftNotice: notice } : {}),
+      },
+    );
+    const bytes = await readFile(path);
+    if (bytes.length > MAX_OFFICE_FILE_BYTES) throw new Error('TOOL_OUTPUT_LIMIT');
+    await verifyDocFile('docx', bytes, document);
+    return { bytes, blanks: notice.reduce((sum, item) => sum + item.count, 0) };
   } finally {
     await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
