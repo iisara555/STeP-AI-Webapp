@@ -120,7 +120,26 @@ export function boundedContext(parts: string[], maxTokens: number = LIMITS.conte
   }
   return result.trim();
 }
+/** Why a draft cannot be laid into the agency's own Word form, for staff. */
+export const AGENCY_FORM_PROBLEMS: Readonly<Record<string, string>> = {
+  DOCUMENT_TEMPLATE_MISMATCH: 'แบบฟอร์มไม่ตรงกับชนิดเอกสารที่เลือก',
+  DOCUMENT_TEMPLATE_UNSUPPORTED: 'แบบฟอร์มนี้มีโครงสร้างที่ระบบยังจัดลงให้ไม่ได้',
+  DOCUMENT_TEMPLATE_UNSAFE: 'แบบฟอร์มมีมาโคร วัตถุฝัง หรือลิงก์ไปไฟล์ภายนอก',
+  DOCUMENT_TEMPLATE_LIMIT: 'แบบฟอร์มใหญ่เกินไป (ไม่เกิน 8 MB)',
+  DOCUMENT_TEMPLATE_TABLE_MISMATCH: 'จำนวนตารางหรือคอลัมน์ในร่างไม่ตรงกับแบบฟอร์ม',
+  DOCUMENT_TEMPLATE_UNSUPPORTED_ELEMENT: 'ร่างมีรูป ตัดหน้า หรือส่วนที่แบบฟอร์มไม่รองรับ',
+  DOCUMENT_TEMPLATE_NOT_FOUND: 'ไม่พบสำเนาแบบฟอร์มของงานนี้ แนบแบบฟอร์มใหม่ได้',
+};
 export function errorView(code: string): ErrorView {
+  if (AGENCY_FORM_PROBLEMS[code])
+    return {
+      title: 'จัดร่างลงแบบฟอร์มที่แนบไม่ได้',
+      detail:
+        AGENCY_FORM_PROBLEMS[code] +
+        ' แก้ร่างแล้วลองใหม่ หรือเลือกจัดหน้า Word ตามรูปแบบมาตรฐาน ร่างยังอยู่ครบ',
+      action: 'ปิดข้อความ',
+      retry: false,
+    };
   const known: Record<string, ErrorView> = {
     CONTEXT_LIMIT: {
       title: 'แหล่งข้อมูลบังคับใหญ่เกินบริบทที่รองรับ',

@@ -1,4 +1,5 @@
 import type { DraftNode } from '../../../harness/desktop/src/draft.ts';
+import type { FormRevisionCheck } from '../../../harness/desktop/src/qs-register.ts';
 // The Cloud Workspace contract (ADR 0001, phase 1). A Workspace belongs to one user, is private by default and owns
 // one isolated runtime while it is open. Gateway, Runtime Manager and drivers speak only in these shapes.
 import { randomUUID } from 'node:crypto';
@@ -206,6 +207,15 @@ export const AskInput = z.object({
     .regex(/^[a-z]{1,20}$/)
     .optional(),
   /**
+   * A Word file of this Workspace, attached as the agency's own form for `documentTool`: the draft follows its outline
+   * and the Word export is laid into it (workspace/agency-form.ts).
+   */
+  documentForm: z
+    .string()
+    .max(240)
+    .regex(/^[^./\\\0][^/\\\0]*\.docx$/i)
+    .optional(),
+  /**
    * The person's own memories that apply to this request, chosen by the Gateway when they asked to use them. They
    * reach the AI for this run only, as untrusted context, never as instructions.
    */
@@ -318,8 +328,11 @@ export const DRAFT_MAX = 200_000;
 /** A conversation's working document. `revision` goes up by one with every saved change. */
 export type DraftVersion = { revision: number; at: string };
 export type DraftSnapshot = { text: string; document?: DraftNode };
+/** The agency form a draft goes into (`font`), or why the attached one can only guide its structure (`problem`). */
+export type DraftForm = { name: string; font?: string; problem?: string };
 export type DraftState = DraftSnapshot & {
   sourceIndex?: number;
+  form?: DraftForm;
   revision: number;
   documentTool?: string;
   documentVariant?: string;
@@ -341,6 +354,22 @@ export const DraftImageAdd = SessionRef.extend({
   data: z.base64().max(Math.ceil(DOC_IMAGE_MAX / 3) * 4),
 });
 export const DraftImageRef = SessionRef.extend({ assetId: z.uuid() });
+/** The draft on screen, saved or not, laid into the task's agency form. */
+export const FormExport = SessionRef.extend({
+  text: z.string().min(1).max(DRAFT_MAX),
+  document: z.unknown().optional(),
+  thaiBreaks: z.boolean(),
+});
+export type FormExport = z.infer<typeof FormExport>;
+export type FormExported = {
+  /** The .docx, base64; the web embeds the Thai fonts it already keeps. */
+  data: string;
+  name: string;
+  font: string;
+  draftPending?: number;
+  /** The form's printed number and revision against the MIS document register, when it is not the current one. */
+  revision?: FormRevisionCheck;
+};
 export type DraftImage = { data: string; width: number; height: number };
 
 export const DraftEdit = z.object({
@@ -498,6 +527,7 @@ export type RuntimeCalls = {
     result: { assetId: string; widthCm: number; alt: string };
   };
   draftImage: { params: z.infer<typeof DraftImageRef>; result: DraftImage };
+  exportForm: { params: FormExport; result: FormExported };
   editConversation: { params: ConversationEdit; result: ConversationSummary };
   /** Removes a conversation that is not running, with its draft. */
   deleteConversation: { params: SessionRef; result: { ok: true } };

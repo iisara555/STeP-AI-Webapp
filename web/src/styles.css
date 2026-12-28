@@ -4690,6 +4690,11 @@ button.row-hit:active {
   .artifact-header {
     height: 52px;
   }
+  /* The wrapped toolbar (154 px) and the editor's own 130 px: any less and the text ran over the rows below it. */
+  .draft-body,
+  .rich-draft {
+    min-height: 290px;
+  }
   .draft-tools button {
     min-width: 44px;
   }
@@ -6109,6 +6114,22 @@ button.row-hit:active {
 /* Export waits while the AI writes; a draft with blanks says what the file will carry. */
 .export-waiting {
   color: var(--muted);
+}
+/* Which layout the Word file takes, when the employee attached the agency's own form. */
+.export-form {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.export-form select {
+  font-size: var(--text-sm);
+  padding: var(--space-1-5) var(--space-2);
 }
 .export-draft-note {
   margin: 0;

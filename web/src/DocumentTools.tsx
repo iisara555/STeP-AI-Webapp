@@ -21,19 +21,23 @@ import { mayCarryPictures } from './vision-images.ts';
 import { isImageFileName } from './chat-images.ts';
 
 const cloud = cloudMode();
+/** The documents whose Word export can be laid into the agency's own form (the engine's document-template.ts). */
+const FORM_TOOLS = new Set(['memo', 'letter', 'project', 'minutes']);
 
 type Source = PreparedAttachment & { role: DocumentAttachmentRole };
 type Form = { values: Record<string, string>; variant: string; source?: Source };
 export type PrepareOptions = { attachments?: PreparedAttachment[] };
 
 /** Desktop's one-line guidance under the form, per document (desktop/src/document-tool-app.tsx). */
-function formHint(id: string, invitation: boolean) {
+function formHint(id: string, invitation: boolean, intoForm: boolean) {
   if (id === 'tor')
     return 'เลือกประเภทงานให้ตรงต้นเรื่อง หากไม่มีแบบหน่วยงานจะใช้โครงร่าง TOR และแยกข้อมูลที่ต้องยืนยัน';
   if (id === 'other')
     return 'ระบุประเภทและผลลัพธ์ที่ต้องการ แนบต้นเรื่องได้ ส่งออกเป็น Word/PDF แล้วให้เจ้าของเรื่องตรวจ ก่อนออกเลขหรือลงนาม';
   if (id === 'minutes') return 'อัดเสียงประชุมสด แนบไฟล์เสียง หรือแนบต้นเรื่อง แล้วกรอกเท่าที่ทราบ';
   if (invitation) return 'หนังสือเชิญใช้มาตรฐาน STeP ทั้งภาษาและการจัดหน้า';
+  if (intoForm)
+    return 'แนบแบบฟอร์ม Word จาก MIS ได้ ไฟล์ Word ที่ส่งออกจะอยู่ในแบบนั้น หากไม่แนบจะใช้แบบร่างทั่วไป';
   return 'แนบไฟล์ Word จาก MIS เป็นแบบฟอร์มได้ เพื่อใช้โครงสร้างต้นฉบับ หากไม่แนบจะใช้แบบร่างทั่วไป';
 }
 
@@ -72,6 +76,7 @@ export function DocumentTools({
     setForms((all) => ({ ...all, [toolId]: { ...(all[toolId] ?? blank(toolId)), ...patch } }));
   const invitation = id === 'letter' && form.variant === 'invitation';
   const fields = formFields(id, form.variant);
+  const intoForm = cloud && !host.demo && FORM_TOOLS.has(id) && !invitation;
   const workspaceId = workspace?.id ?? null;
   const canAttach = cloud || host.demo === true;
 
@@ -231,6 +236,7 @@ export function DocumentTools({
                         reference: source.reference,
                         file: source.file,
                         audio: source.audio,
+                        ...(intoForm && source.role === 'template' ? { form: true } : {}),
                       },
                     ]
                   : [],
@@ -245,7 +251,7 @@ export function DocumentTools({
           }}
         >
           <h2>{tool.title}</h2>
-          <p className="muted">{formHint(id, invitation)}</p>
+          <p className="muted">{formHint(id, invitation, intoForm)}</p>
           {/* As on Desktop: which Skills and working template this draft follows. */}
           <details className="document-skill-info">
             <summary>ขั้นตอนที่ใช้ร่างและตรวจข้อมูล</summary>
@@ -418,9 +424,11 @@ export function DocumentTools({
                       >
                         <option value="source">ต้นเรื่องของงานนี้</option>
                         <option value="template" disabled={!templateAllowed}>
-                          {templateAllowed
-                            ? 'แบบฟอร์ม / ตัวอย่าง (ใช้เฉพาะโครงสร้าง)'
-                            : 'แบบฟอร์ม / ตัวอย่าง (เฉพาะไฟล์ Word .docx)'}
+                          {!templateAllowed
+                            ? 'แบบฟอร์ม / ตัวอย่าง (เฉพาะไฟล์ Word .docx)'
+                            : intoForm
+                              ? 'แบบฟอร์ม (ส่งออก Word ลงแบบนี้)'
+                              : 'แบบฟอร์ม / ตัวอย่าง (ใช้เฉพาะโครงสร้าง)'}
                         </option>
                       </select>
                     </label>

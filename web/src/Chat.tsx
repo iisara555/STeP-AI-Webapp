@@ -129,7 +129,7 @@ import type { DraftImage } from './draft-images.ts';
 import { prepareDraftImage } from './draft-images.ts';
 import { History, MessageCircle, NotebookPen } from 'lucide-react';
 import './mobile-notes.css';
-import { cloudMode, pageAvailable } from './gateway.ts';
+import { cloudMode, pageAvailable, type FormExport } from './gateway.ts';
 import { StartHeadline } from './start-headline.tsx';
 import type { Page } from './routes.ts';
 import { MorningBriefCard } from './MorningBrief.tsx';
@@ -148,6 +148,8 @@ type AttachedFile = {
   audio?: boolean;
   previewUrl?: string;
   reference?: string;
+  /** The agency's Word form this draft is laid into. */
+  form?: boolean;
 };
 // Word, PDF and the page preview load the Markdown reader, Garuda and layout only when a draft is exported or previewed.
 /** Desktop's quick starts under the home composer (desktop/src/app-shared.tsx CHAT_STARTERS). */
@@ -192,6 +194,8 @@ export type PreparedAttachment = {
   file?: File;
   audio?: boolean;
   reference?: string;
+  /** The agency's Word form: the draft is exported as Word into it. */
+  form?: boolean;
 };
 const EFFORT_LABEL: Record<RunEffort, string> = {
   low: 'Low',
@@ -955,6 +959,7 @@ export function Chat({
               source: handoff.aiSource,
               images: handoff.images,
               workflow: handoff.workflow,
+              form: handoff.attachments?.find((f) => f.form)?.id,
             });
           } else void preview(id, handoff.text, handoff.documents || []);
         }
@@ -1592,6 +1597,7 @@ export function Chat({
       images,
       continuePlan,
       workflow,
+      form = attached.find((f) => f.form)?.id,
     }: {
       id?: string;
       documentIds?: string[];
@@ -1604,6 +1610,8 @@ export function Chat({
       /** Carry on with the approved plan's open tasks instead of a new request. */
       continuePlan?: boolean;
       workflow?: ChatWorkflow;
+      /** The attached agency form's file. */
+      form?: string;
     } = {},
   ) => {
     if (!id) return;
@@ -1632,6 +1640,7 @@ export function Chat({
         skill: continuePlan && skill?.metadata.personal === true ? undefined : skill?.skill_key,
         documentTool: turnTool,
         ...(variant ? { documentVariant: variant } : {}),
+        ...(cloud && turnTool && form && !continuePlan ? { documentForm: form } : {}),
         documentIds,
         useMemory,
         consent: true,
@@ -3292,6 +3301,10 @@ export function Chat({
                   loadImage={loadDraftImage}
                   title={session.title}
                   documentTool={layoutTool}
+                  form={session.draft_form}
+                  exportForm={(input) =>
+                    host.call<FormExport>('session.exportForm', { tenant, id: session.id, ...input })
+                  }
                   choice={exportChoice}
                   onChoice={setExportChoice}
                   presentation={presentation}

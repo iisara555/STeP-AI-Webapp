@@ -16,6 +16,7 @@ import type {
   Skill,
   Snapshot,
 } from '../packages/harness-core/src/contracts.ts';
+import type { AuditEntry } from '../server/src/gateway/audit.ts';
 import type { Authenticator } from '../server/src/gateway/auth.ts';
 import { createGateway } from '../server/src/gateway/http.ts';
 import { RunService } from '../server/src/gateway/runs.ts';
@@ -47,6 +48,7 @@ async function withGateway(
   fn: (g: {
     baseUrl: string;
     runtime: ReturnType<typeof heldDriver>;
+    audit: AuditEntry[];
     host: (who?: string, onUnauthorized?: () => void) => ReturnType<typeof gatewayHost>;
   }) => Promise<void>,
   skills?: SkillLibrary,
@@ -58,8 +60,11 @@ async function withGateway(
   const runtime = heldDriver();
   const manager = new RuntimeManager({ dataRoot, driver: runtime.driver });
   const authenticate: Authenticator = async (header) =>
-    header === 'Bearer alice' ? { userId: 'alice', email: 'alice@step.example', admin: false } : null;
-  const audit = () => {};
+    header === 'Bearer alice' || header === 'Bearer bob'
+      ? { userId: header.slice(7), email: `${header.slice(7)}@step.example`, admin: false }
+      : null;
+  const entries: AuditEntry[] = [];
+  const audit = (entry: AuditEntry) => void entries.push(entry);
   const runs = new RunService(manager, audit);
   const schedules = new ScheduleService({
     dataRoot,
@@ -116,6 +121,7 @@ async function withGateway(
     await fn({
       baseUrl,
       runtime,
+      audit: entries,
       host: (who = 'alice', onUnauthorized) =>
         gatewayHost({
           baseUrl,
@@ -886,4 +892,54 @@ test('cookie session helpers exchange, read, clear, and keep FEEDBACK_SUBMIT_SIG
     sessionStore.close();
     await rm(dataRoot, { recursive: true, force: true });
   }
+});
+
+test('an attached agency form goes with the draft request, and the export into it answers its owner only', async () => {
+  await withGateway(async ({ host: make, runtime, audit }) => {
+    const host = make();
+    const task = await host.call<Conversation>('session.create', { workspace: null, title: 'ร่างบันทึก' });
+    const workspaceId = task.id.split('.')[0];
+    const start = (documentForm: string) =>
+      host.call<Run>('run.start', {
+        session: task.id,
+        message: 'ช่วยร่างบันทึก',
+        documentTool: 'memo',
+        documentForm,
+        providerConsent: 'x',
+      });
+    let run: Run | undefined;
+    try {
+      // Files are kept per Workspace: a form uploaded to another one is refused, not silently left out.
+      await assert.rejects(start(`ws_${'0'.repeat(32)}/${encodeURIComponent('แบบ.docx')}`), {
+        code: 'ACCESS_DENIED',
+      });
+      await assert.rejects(start(`${workspaceId}/${encodeURIComponent('../แบบ.docx')}`), {
+        code: 'INVALID_INPUT',
+      });
+      run = await start(`${workspaceId}/${encodeURIComponent('แบบ บันทึก.docx')}`);
+      await until(async () => (runtime.asks.length ? true : undefined));
+      assert.equal(runtime.asks[0].documentForm, 'แบบ บันทึก.docx');
+
+      const input = { id: task.id, text: 'ร่างลงแบบฟอร์ม', thaiBreaks: true };
+      assert.deepEqual(await host.call('session.exportForm', input), {
+        data: 'UEs=',
+        name: 'แบบ.docx',
+        font: 'TH SarabunIT๙',
+      });
+      assert.equal(runtime.exports[0].thaiBreaks, true);
+      await assert.rejects(host.call('session.exportForm', { ...input, text: 'ไม่มีแบบ' }), {
+        code: 'DOCUMENT_TEMPLATE_NOT_FOUND',
+      });
+      await assert.rejects(make('bob').call('session.exportForm', input), { code: 'WORKSPACE_NOT_FOUND' });
+      const lines = JSON.stringify(audit.filter((entry) => entry.action === 'draft.export'));
+      assert.ok(lines.includes('form') && !lines.includes('ร่างลงแบบฟอร์ม'), 'the audit names no draft text');
+    } finally {
+      // The run ends even when a check fails, so the tab stops following it.
+      runtime.answer(task.id.split('.')[1], 'ร่างแล้ว');
+      if (run)
+        await until(async () =>
+          (await host.call<Run>('run.read', { id: run!.id })).status === 'running' ? undefined : true,
+        );
+    }
+  });
 });

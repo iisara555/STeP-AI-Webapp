@@ -9,6 +9,7 @@ import {
   DraftEdit,
   DraftImageAdd,
   DraftImageRef,
+  FormExport,
   DraftVersionRef,
   MessageFeedback,
   ChatNotesSave,
@@ -494,6 +495,11 @@ export class RuntimeManager {
   async draftImage(actor: string, workspaceId: string, params: z.infer<typeof DraftImageRef>) {
     const ref = parse(DraftImageRef, params, 'INVALID_INPUT');
     return this.call(actor, workspaceId, (handle) => handle.call('draftImage', ref));
+  }
+
+  async exportForm(actor: string, workspaceId: string, params: FormExport) {
+    const input = parse(FormExport, params, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('exportForm', input));
   }
 
   async editConversation(actor: string, workspaceId: string, edit: ConversationEdit) {

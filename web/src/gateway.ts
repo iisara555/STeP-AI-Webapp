@@ -1,5 +1,6 @@
 // Cloud Workspace mode (ADR 0001 phase 3b): the same screens, served by the Gateway instead of Supabase.
 // Every call goes to the Gateway with the employee's Google ID token; the browser never reaches a runtime.
+import type { FormRevisionCheck } from '../../harness/desktop/src/qs-register.ts';
 import type {
   ChatMessage,
   Conversation,
@@ -264,7 +265,16 @@ type GatewayDraft = {
   documentTool?: string;
   documentVariant?: string;
   document?: Conversation['draft_document'];
+  form?: Conversation['draft_form'];
   versions?: Conversation['draft_versions'];
+};
+/** A draft laid into the task's agency form: the .docx in base64, before its fonts are embedded. */
+export type FormExport = {
+  data: string;
+  name: string;
+  font: string;
+  draftPending?: number;
+  revision?: FormRevisionCheck;
 };
 type GatewayReceipt = {
   id: string;
@@ -324,6 +334,7 @@ const draftFields = (draft: GatewayDraft) => ({
   draft_document: draft.document,
   draft_source_index: draft.sourceIndex,
   draft_versions: draft.versions,
+  draft_form: draft.form,
 });
 
 export type GatewayHostOptions = GatewayConfig & {
@@ -1171,6 +1182,20 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...draftFields(saved),
             } satisfies Conversation;
           }
+          case 'session.exportForm': {
+            const { workspaceId, sessionId } = splitConversation(input.id);
+            return await request<FormExport>(
+              'POST',
+              `/api/workspaces/${workspaceId}/conversations/${sessionId}/draft/form`,
+              {
+                text: String(input.text ?? ''),
+                document: input.document,
+                thaiBreaks: input.thaiBreaks === true,
+              },
+              // The .docx comes back in one answer, which is slow on the public address.
+              120_000,
+            );
+          }
           case 'session.draftVersion':
           case 'session.draftImage':
           case 'session.addDraftImage': {
@@ -1991,6 +2016,9 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               return toReceiptRun((await response.json()) as GatewayReceipt);
             }
             const { workspaceId, sessionId } = splitConversation(input.session);
+            const form = input.documentForm === undefined ? undefined : splitDocument(input.documentForm);
+            // The engine reads the form from the task's own Workspace.
+            if (form && form.workspaceId !== workspaceId) throw new ApiError('ACCESS_DENIED');
             const pictures = Array.isArray(input.images) && input.images.length > 0;
             const run = await request<GatewayRun>(
               'POST',
@@ -2005,6 +2033,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
                 /^[a-z]{1,20}$/.test(input.documentVariant)
                   ? { documentVariant: input.documentVariant }
                   : {}),
+                ...(form ? { documentForm: decodeURIComponent(form.encoded) } : {}),
                 useMemory: input.useMemory === true,
                 ...(input.aiSource !== undefined ? { aiSource: input.aiSource } : {}),
                 ...(isRunEffort(input.effort) ? { effort: input.effort } : {}),
