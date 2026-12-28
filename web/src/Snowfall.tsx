@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { effectWanted, flakeCount, SEASON_KEYS, seasonOn, type Season } from './snow-season.ts';
+import {
+  effectWanted,
+  flakeCount,
+  flakeRadius,
+  hitsLedge,
+  SEASON_KEYS,
+  seasonOn,
+  type Season,
+} from './snow-season.ts';
 import { CELL, flow, follow, land, makePile, settle, surfaceAt, sweep, type Pile } from './snow-pile.ts';
 
 const CHANGE = 'step-season-change';
@@ -211,11 +219,12 @@ function drawClump(ctx: CanvasRenderingContext2D, c: Clump, dark: boolean) {
 function makeFlake(zone: Zone, anywhere: boolean, water: boolean): Flake {
   // Depth 0 = far (small, slow, faint), 1 = near.
   const depth = Math.random() ** 1.6;
+  const active: Season = water ? 'songkran' : 'snow';
   return {
     x: zone.left + Math.random() * zone.width,
     y: anywhere ? zone.top + Math.random() * (zone.bottom - zone.top) : zone.top - 6,
     // Snow is fine and many, like Claude's own: 1.6–5 px dots. Water drops stay larger.
-    r: water ? 0.8 + depth * 2.4 : 0.5 + depth * 1.1,
+    r: flakeRadius(depth, active),
     // Water falls faster and straighter than snow, but stays calm enough to read under.
     speed: water ? 70 + depth * 110 : 14 + depth * 34,
     sway: water ? 1 + Math.random() * 3 : 6 + Math.random() * 18,
@@ -375,7 +384,7 @@ export function Snowfall() {
         const x = f.x + Math.sin(t * 0.6 + f.phase) * f.sway;
         // Only near (bigger) flakes settle on the message box; far ones fall past it.
         let landed = false;
-        if (splash && f.r >= 1.6 && x > splash.left && x < splash.left + splash.width) {
+        if (splash && hitsLedge(f.r, 'songkran') && x > splash.left && x < splash.left + splash.width) {
           if (before < splash.top && f.y >= splash.top) {
             // A drop that hits the message box breaks into a couple of tiny drops.
             for (let n = 0; n < 2 && clumps.length < 40; n++)
@@ -390,18 +399,18 @@ export function Snowfall() {
             landed = true;
           }
         }
-        if (shelf && f.r >= 1.6) {
+        if (shelf && hitsLedge(f.r, 'snow')) {
           const depth = surfaceAt(shelf, x);
           const surface = shelf.top - depth;
           if (depth >= 0 && before < surface && f.y >= surface) {
-            land(shelf, x, f.r, 2.5);
+            land(shelf, x, f.r, 4.5);
             landed = true;
           }
         }
         if (!landed && ground) {
           const depth = surfaceAt(ground, x);
           if (depth >= 0 && f.y >= ground.top - depth) {
-            land(ground, x, f.r, water ? 0.5 : 1);
+            land(ground, x, f.r, water ? 0.5 : 1.8);
             if (water && ripples.length < 30) ripples.push({ x, y: ground.top - depth, life: 1 });
             landed = true;
           }

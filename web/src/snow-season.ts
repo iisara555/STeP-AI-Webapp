@@ -27,3 +27,18 @@ export function flakeCount(width: number, height: number, season: Season = 'snow
   if (season === 'songkran') return Math.round(Math.max(12, Math.min(90, Math.max(18, area)) * 0.55));
   return Math.round(Math.min(150, Math.max(30, area * 1.6)));
 }
+
+const SNOW_RADIUS = { min: 0.5, span: 1.1 };
+const WATER_RADIUS = { min: 0.8, span: 2.4 };
+
+/** Radius of a flake or water drop at a depth in [0, 1). Snow is fine (1.6–5 px dots); water drops stay larger. */
+export function flakeRadius(depth: number, season: Season = 'snow'): number {
+  const range = season === 'songkran' ? WATER_RADIUS : SNOW_RADIUS;
+  return range.min + depth * range.span;
+}
+
+/** Near flakes (top two-thirds of the size span, roughly the front half) land on the message box; far ones fall past it. */
+export function hitsLedge(r: number, season: Season = 'snow'): boolean {
+  const range = season === 'songkran' ? WATER_RADIUS : SNOW_RADIUS;
+  return r >= range.min + range.span / 3;
+}
