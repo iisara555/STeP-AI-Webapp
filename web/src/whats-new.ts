@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 26,
+    date: '2026-12-28',
+    items: [
+      'ให้ AI แก้ไฟล์ Excel ที่มีอยู่เฉพาะช่องที่บอกได้ รูปแบบ สูตร และรูปในไฟล์อยู่ครบ บันทึกเป็นไฟล์ใหม่ ไฟล์เดิมไม่ถูกแก้',
+    ],
+  },
+  {
     n: 25,
     date: '2026-12-28',
     items: [

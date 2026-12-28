@@ -5,7 +5,7 @@
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LoopHost } from '../../harness/desktop/electron/tool-loop.ts';
 import type { LoopRequest } from '../../harness/desktop/src/tools.ts';
@@ -236,6 +236,7 @@ export const WORKSPACE_TOOLS = [
   'search_files',
   'sheet_read',
   'sheet_create',
+  'sheet_edit',
   'slides_create',
   'doc_create',
   'doc_outline',
@@ -270,6 +271,7 @@ Request a tool ONLY in a fenced step-tool JSON block: \`\`\`step-tool
 - search_files(input=search text, args.path=optional subfolder, args.limit=max hits): searches filenames and text files inside this Workspace.
 - sheet_read(input=.xlsx|.csv|.tsv path in Workspace, args.sheet=sheet name, args.range=A1 range): reads bounded spreadsheet data cleanly.
 - sheet_create creates an actual Excel workbook in this Workspace. Use it when the employee asks for an Excel file. Send one valid JSON object, for example {"tool":"sheet_create","input":"งบทดสอบ.xlsx","args":{"spec":{"sheets":[{"name":"งบ","columns":[{"label":"รหัส","type":"text"},{"label":"ยอด","type":"currency"}],"rows":[["00123",150]]}]}}}. Use a plain .xlsx filename, JSON arrays for rows, strings for identifiers, and optional formulas [{cell:"B3",formula:"SUM(B2:B2)"}] on the sheet. Keep the request small and omit unsupported or unverified values. If a file with that name already exists, use a new filename. After success, give the saved filename and tell the employee to open เอกสาร in this Workspace to download it.
+- sheet_edit(input=.xlsx path in Workspace, args.sheet=sheet name, args.edits=[{"cell":"B2","value":2500}], 1-200 cells): changes only those cells of an existing Excel file and keeps everything else as it was (formats, formulas, pictures, other sheets). The original is never changed: the result is saved as a new file named "... (แก้ไข).xlsx". Use it, not sheet_create or Python, when the employee asks to fill in, correct or update cells of a file they have. First read the cells with sheet_read and edit only cells you have seen; ask when it is not clear which cell is meant. value is a string, number, true/false or null (empties the cell); keep numbers as numbers; a date is written as text. It cannot write formulas, add sheets or rows with formatting, or change formula cells, merged cells other than the first, or a protected sheet: say so and offer another way. Never write a masked value ([...ถูกปิดบัง]) into a cell. After success, put the returned link line in your answer exactly as given, list each changed cell with its value before and after, and say that the original is unchanged and that totals update when the file is opened in Excel (reading the new file here still shows the old totals, so do not quote them). If numberToText lists cells, warn that totals skip them.
 ${OFFICE_FILE_INSTRUCTIONS}
 - doc_outline(input=DOCX/PDF path in the files folder) and doc_section(input=path,args.index=section index).
 - web_search(input=public search query): searches public web sources when organization web search is enabled. Never include private names, emails, or confidential text in queries.
@@ -871,7 +873,9 @@ export function workspaceToolsHost(
       }
       const a = request.args || {};
       const rawInput = request.input.trim();
-      const target = ['files', 'sheet_read', 'doc_outline', 'doc_section'].includes(request.tool)
+      const target = ['files', 'sheet_read', 'sheet_edit', 'doc_outline', 'doc_section'].includes(
+        request.tool,
+      )
         ? resolveWorkspaceFile(options.filesDir, rawInput, options.privacy)
         : rawInput;
       // media_create is a Harness tool name from the next Desktop release; until the engine pin carries it, the parser never
@@ -1412,6 +1416,73 @@ export function workspaceToolsHost(
             bytes: bytes.length,
             recalculation: value.recalculation,
             verification,
+          };
+        }
+        case 'sheet_edit': {
+          if (extname(target).toLowerCase() !== '.xlsx') throw new Error('ATTACH_UNSUPPORTED');
+          if (!Array.isArray(a.edits) || !a.edits.length) throw new Error('INVALID_INPUT');
+          for (const edit of a.edits) {
+            if (typeof edit?.value !== 'string') continue;
+            // The AI reads this file through the privacy check: a mask it copies back would destroy the real value.
+            const review = options.privacy(edit.value);
+            if (
+              review.action !== 'pass' ||
+              review.redactedText !== edit.value ||
+              edit.value.includes('ถูกปิดบัง]')
+            )
+              throw new Error('PRIVACY_REVIEW_REQUIRED');
+            // The editor writes plain values; a formula would show as text and look like a working one.
+            if (/^\s*=/.test(edit.value)) throw new Error('FORMULA_UNSUPPORTED');
+          }
+          const { actual, within } = await inside(
+            options.filesDir,
+            target,
+            'file',
+            '/workspace/',
+            MAX_SHEET_FILE,
+          );
+          const source = await readBytes(actual);
+          const sheet = a.sheet !== undefined ? { sheet: a.sheet } : {};
+          const value = await sheetWorker(source, { ...sheet, edits: a.edits }, signal, SHEET_WORKER);
+          const bytes = Buffer.from(value.binary, 'base64');
+          // Both files are opened again in the bounded worker: a result that lost a sheet is never published.
+          const [was, now] = await Promise.all(
+            [source, bytes].map((file) => sheetWorker(file, { range: 'A1' }, signal, SHEET_WORKER)),
+          ).catch(() => {
+            throw new Error(signal.aborted ? 'CANCELLED' : 'ARTIFACT_VERIFICATION_FAILED');
+          });
+          if (was.sheetCount !== now.sheetCount || was.sheets.join('\n') !== now.sheets.join('\n'))
+            throw new Error('ARTIFACT_VERIFICATION_FAILED');
+          if (++officeFiles > MAX_OFFICE_FILES || ++saves > MAX_ARTIFACT_SAVES)
+            throw new Error('TOOL_OUTPUT_LIMIT');
+          await check();
+          const shown = shownWorkspaceFile(within, options.privacy);
+          // A name the AI may not see is not repeated in the new file's name, which goes back to it.
+          const stem =
+            shown === within.replace(/\\/g, '/') ? basename(within).slice(0, -'.xlsx'.length) : 'ตาราง';
+          const name = /\(แก้ไข\)(?: \(\d+\))?$/.test(stem)
+            ? stem.replace(/ \(\d+\)$/, '')
+            : stem + ' (แก้ไข)';
+          const saved = await saveArtifact(options.filesDir, safeFileName(name + '.xlsx'), bytes);
+          const before: { cell: string; value: unknown }[] = JSON.parse(value.before);
+          const after: { cell: string; value: unknown }[] = JSON.parse(value.after);
+          const numberToText = before
+            .filter((cell, i) => typeof cell.value === 'number' && typeof after[i].value === 'string')
+            .map((cell) => cell.cell);
+          return {
+            path: saved,
+            source: shown,
+            saved: true,
+            bytes: bytes.length,
+            changes: before.map((cell, i) => ({
+              cell: cell.cell,
+              before: sanitizeValue(cell.value),
+              after: after[i].value,
+            })),
+            ...(numberToText.length ? { numberToText } : {}),
+            recalculation: value.recalculation,
+            humanConfirmed: false,
+            link: `[${saved.replace(/[[\]]/g, '')}](step-file://${encodeURIComponent(saved)})`,
           };
         }
         case 'google_workspace': {
@@ -2139,6 +2210,7 @@ const TOOL_LABELS: Record<string, string> = {
   plan: 'กำลังวางแผน',
   plan_update: 'กำลังวางแผน',
   sheet_create: 'กำลังสร้างไฟล์ Excel',
+  sheet_edit: 'กำลังแก้ไฟล์ Excel',
   slides_create: 'กำลังสร้างไฟล์ PowerPoint',
   doc_create: 'กำลังสร้างไฟล์เอกสาร',
   artifact_save: 'กำลังบันทึกไฟล์',
@@ -2197,6 +2269,7 @@ export function toolStepTarget(request: LoopRequest): string {
       target = lastSegment(input).replace(/\.md$/i, '');
       break;
     case 'sheet_read':
+    case 'sheet_edit':
     case 'files':
     case 'doc_outline':
     case 'doc_section':
