@@ -101,6 +101,17 @@ test('serverPolicy enables hybridSkillSelection only when workspaceTools is enab
   assert.equal(serverPolicy().features.hybridSkillSelection, false);
   assert.equal(serverPolicy({ workspaceTools: false }).features.hybridSkillSelection, false);
   assert.equal(serverPolicy({ workspaceTools: true }).features.hybridSkillSelection, true);
+  // The "which work do you mean" question goes with the Skill selection, and its switch can only turn it off.
+  assert.equal(serverPolicy().features.chatClarification, false);
+  assert.equal(serverPolicy({ workspaceTools: true }).features.chatClarification, true);
+  assert.equal(
+    serverPolicy({ workspaceTools: true, chatClarification: false }).features.chatClarification,
+    false,
+  );
+  assert.equal(
+    serverPolicy({ workspaceTools: false, chatClarification: true }).features.chatClarification,
+    false,
+  );
 });
 
 test('parseTeamsDirectoryMarkdown parses 22-team tables accurately', () => {

@@ -23,7 +23,9 @@ export const HARNESS_ROOT = resolve(import.meta.dirname, '../../harness');
  * machine; authority checks keep the Desktop default. The tool loop is on only with a restricted host: the
  * single-user CLI's public web host, or a Cloud Workspace's read-only host (Skills, STeP documents, own files).
  */
-export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: boolean } = {}): Policy {
+export function serverPolicy(
+  options: { publicWeb?: boolean; workspaceTools?: boolean; chatClarification?: boolean } = {},
+): Policy {
   const policy = defaultPolicy();
   policy.source = 'managed';
   policy.checks = { ...policy.checks, privacy: true };
@@ -44,6 +46,9 @@ export function serverPolicy(options: { publicWeb?: boolean; workspaceTools?: bo
     policy.features[off] = false;
   policy.features.toolLoop = options.publicWeb === true || options.workspaceTools === true;
   policy.features.hybridSkillSelection = options.workspaceTools === true;
+  // As on Desktop: when a first chat message fits several Skills that make different work, the Skill selection may ask
+  // once which one is meant, on the same question card as ask_user. It needs the selection and someone to answer.
+  policy.features.chatClarification = options.workspaceTools === true && options.chatClarification !== false;
   // The organization's document model gets its full answer allowance; without a limit the engine asks for 8,192 tokens,
   // which cuts long drafts. The AI gateway still caps each answer at the limit in its own settings file.
   policy.modelLimits = { ...policy.modelLimits, 'step-long': { maxOutputTokens: 32_000 } };
@@ -282,6 +287,7 @@ export async function createEngine({
           }
         : {}),
     hybridSkillSelection: () => policy.features.hybridSkillSelection,
+    chatClarification: () => policy.features.chatClarification,
     visionEnabled: () => policy.features.vision,
     answerCheck: () => policy.features.answerCheck,
     autoEffort: () => policy.features.autoEffort,
