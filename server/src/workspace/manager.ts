@@ -453,7 +453,9 @@ export class RuntimeManager {
   async plan(actor: string, workspaceId: string, sessionId: string): Promise<PlanView | null> {
     const ref = parse(SessionRef, { sessionId }, 'INVALID_INPUT');
     const saved = await this.saved(actor, workspaceId, ref.sessionId, 'plan');
-    if (saved !== undefined) return saved;
+    // Older runtimes may have been killed with a running plan in their history copy.
+    // Let the engine reconcile SQLite once, without starting any model work.
+    if (saved !== undefined && saved?.run?.status !== 'running') return saved;
     return this.call(actor, workspaceId, (handle) => handle.call('plan', ref));
   }
 

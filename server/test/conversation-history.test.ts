@@ -91,6 +91,24 @@ test('a stopped Workspace answers an older chat from its saved history without s
   }
 });
 
+test('a cold running plan from an older runtime is reconciled by the engine', async () => {
+  const { root, manager, ws, dir, counts } = await setup();
+  try {
+    await writeFile(
+      conversationHistoryFile(dir, 'sess_1')!,
+      JSON.stringify({
+        ...saved,
+        plan: { ...plan, run: { status: 'running', rounds: 1, maxRounds: 3 } },
+      }),
+    );
+    assert.equal(await manager.plan('alice', ws.id, 'sess_1'), null);
+    assert.equal(counts.plan, 1);
+  } finally {
+    await manager.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a running runtime answers itself, and a missing or unreadable copy falls back to the runtime', async () => {
   const { root, manager, ws, dir, counts } = await setup();
   try {

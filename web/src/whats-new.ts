@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 29,
+    date: '2026-12-29',
+    items: [
+      'หากระบบหยุดระหว่างทำตามแผน เปิดแชตเดิมเพื่อดูขั้นล่าสุดและทำต่อได้ โดยใช้ไฟล์ข้อความที่ขั้นนั้นบันทึกไว้แล้ว',
+    ],
+  },
+  {
     n: 28,
     date: '2026-12-29',
     items: [
