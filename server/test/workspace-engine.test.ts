@@ -718,7 +718,10 @@ test('a first message that fits several Skills asks once which work is meant, th
       assert.deepEqual(asked, [
         { question: 'ต้องการให้ช่วยงานสัมมนาด้านไหน', options: ['คิดแนวคิดและธีมงาน', 'วางแผนการจัดงาน'] },
       ]);
-      const answer = provider.requests.slice(from).at(-1)!;
+      const answer = provider.requests
+        .slice(from)
+        .filter((r) => !r.system.startsWith('You check an AI answer'))
+        .at(-1)!;
       assert.ok(
         `${answer.system}\n${answer.prompt}`.includes(plannerLine),
         'the answer follows the Skill picked',

@@ -2007,7 +2007,9 @@ test('desktop parity: white top bar, looped font, official icon, STeP knowledge 
     timeout: 15000,
   });
   await expect(assistantMessage.locator('.katex').first()).toBeVisible();
-  await expect(assistantMessage.locator('figure.chat-diagram svg')).toBeVisible({ timeout: 15000 });
+  await expect(assistantMessage.locator('figure.chat-diagram .chat-diagram-stage svg')).toBeVisible({
+    timeout: 15000,
+  });
 
   // Item 1: claims ("เรื่องเบิก"), the web's own page over Desktop's packets. Its steps have their own test below.
   await page.goto(APP + '/receipt');
