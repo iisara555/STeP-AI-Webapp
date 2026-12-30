@@ -20,6 +20,7 @@ ENV_FILE="${STEP_DEPLOY_ENV_FILE:-$HOME/step-gateway-trial/gateway-host.env}"
 DATA_DIR="${STEP_DEPLOY_DATA_DIR:-$HOME/step-gateway-data}"
 BACKUPS="${STEP_DEPLOY_BACKUPS:-$HOME/step-gateway-backups-predeploy}"
 ARCHIVE="${STEP_DEPLOY_ARCHIVE:-$HOME/step-gateway-backups-predeploy-archive}"  # backups past the newest 10 move here
+WEB_DIST_KEEP="${STEP_DEPLOY_WEB_DIST_KEEP:-10}"                   # keep this many newest web-dist-* rollback builds
 HISTORY="${STEP_DEPLOY_HISTORY:-$HOME/step-gateway-trial/deploy-history.log}"
 NODE_BIN="${STEP_DEPLOY_NODE_BIN:-$HOME/.local/node-v24/bin}"
 UNIT="${STEP_DEPLOY_UNIT:-step-gateway}"
@@ -180,6 +181,25 @@ if [ "$lock_changed" = 1 ]; then
 fi
 run systemctl --user restart "$UNIT"
 
+# Keep only the newest $WEB_DIST_KEEP saved web builds under $BACKUPS; never delete the current/previous pair or data backups.
+prune_web_dist() {
+  case "$WEB_DIST_KEEP" in ''|*[!0-9]*|0) return 0 ;; esac
+  local kept=0 d base
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    base="$(basename "$d")"
+    if [ "$base" = "web-dist-${sha:0:7}" ] || [ "$base" = "web-dist-${web_current:0:7}" ]; then
+      kept=$((kept + 1))
+      continue
+    fi
+    if [ "$kept" -lt "$WEB_DIST_KEEP" ]; then
+      kept=$((kept + 1))
+    else
+      rm -rf "$d"
+    fi
+  done < <(ls -1dt "$BACKUPS"/web-dist-* 2>/dev/null || true)
+}
+
 if [ "$dry" = 1 ] || healthy; then
   # 5. Publish the new web app into the live folder. Old hashed files stay 30 days so tabs opened before keep working.
   if [ "$dry" = 0 ]; then
@@ -189,6 +209,9 @@ if [ "$dry" = 1 ] || healthy; then
     find "$WEB_TREE/web/dist/assets" -type f -mtime +30 -delete 2>/dev/null || true
     rm -rf "$next"
     [ -d "$BACKUPS/web-dist-${sha:0:7}" ] || cp -a "$WEB_TREE/web/dist" "$BACKUPS/web-dist-${sha:0:7}"
+    touch "$BACKUPS/web-dist-${sha:0:7}" 2>/dev/null || true
+    [ -d "$BACKUPS/web-dist-${web_current:0:7}" ] && touch "$BACKUPS/web-dist-${web_current:0:7}" 2>/dev/null || true
+    prune_web_dist
     echo "$stamp $current $sha ok" >> "$HISTORY"
   fi
   say "สำเร็จ: ${sha:0:7} ทำงานแล้ว (พนักงานกด Ctrl+Shift+R ถ้าเห็นหน้าขาว)"

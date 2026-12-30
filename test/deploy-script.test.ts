@@ -3,7 +3,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -123,6 +132,7 @@ exit 0
     STEP_DEPLOY_HISTORY: join(root, 'history.log'),
     STEP_DEPLOY_NODE_BIN: dirname(process.execPath),
     STEP_DEPLOY_HEALTH_TRIES: '1',
+    STEP_DEPLOY_WEB_DIST_KEEP: '3',
     STEP_WATCH_ENV: join(root, 'no-watchdog.env'),
   };
   const deploy = (...args: string[]) => spawnSync('bash', [script, ...args], { env, encoding: 'utf8' });
@@ -225,6 +235,34 @@ test('refuses a commit that is not on main, and --dry-run changes nothing', () =
     assert.equal(git(t.host, 'rev-parse', 'HEAD'), t.a);
     assert.ok(!existsSync(join(t.root, 'backup-ran')));
     assert.equal(t.calls(), '');
+  } finally {
+    rmSync(t.root, { recursive: true, force: true });
+  }
+});
+
+test('prunes old web-dist-* rollback builds past STEP_DEPLOY_WEB_DIST_KEEP without touching data backups', () => {
+  const t = setup();
+  try {
+    const backups = join(t.root, 'backups');
+    const keptOld = join(backups, 'web-dist-newer01');
+    const droppedOld1 = join(backups, 'web-dist-older01');
+    const droppedOld2 = join(backups, 'web-dist-older02');
+    const dataBackup = join(backups, '20261229T193001Z');
+    for (const dir of [keptOld, droppedOld1, droppedOld2, dataBackup]) {
+      write(join(dir, 'marker.txt'), 'ok\n');
+    }
+    utimesSync(droppedOld2, new Date('2026-12-01T00:00:00Z'), new Date('2026-12-01T00:00:00Z'));
+    utimesSync(droppedOld1, new Date('2026-12-02T00:00:00Z'), new Date('2026-12-02T00:00:00Z'));
+    utimesSync(keptOld, new Date('2026-12-03T00:00:00Z'), new Date('2026-12-03T00:00:00Z'));
+
+    const r = t.deploy(t.b);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(join(backups, `web-dist-${t.b.slice(0, 7)}`)), 'newly deployed build kept');
+    assert.ok(existsSync(join(backups, `web-dist-${t.a.slice(0, 7)}`)), 'previous rollback build kept');
+    assert.ok(existsSync(keptOld), 'newest older build within keep limit kept');
+    assert.ok(!existsSync(droppedOld1), 'older build past keep limit pruned');
+    assert.ok(!existsSync(droppedOld2), 'oldest build past keep limit pruned');
+    assert.ok(existsSync(join(dataBackup, 'marker.txt')), 'SQLite data backup folder untouched');
   } finally {
     rmSync(t.root, { recursive: true, force: true });
   }
