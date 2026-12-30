@@ -10,6 +10,7 @@ import {
 import { SYSTEM_RULES } from '../../../packages/harness-core/src/index.ts';
 import type { ProviderGrant } from '../workspace/contract.ts';
 import { GatewayError } from './runs.ts';
+import { SidecarQueue } from './sidecar-queue.ts';
 import { UserJsonFile } from './user-json.ts';
 import { publicCaptions } from './note-captions.ts';
 
@@ -19,6 +20,7 @@ type Services = {
   reserve: (owner: string) => void;
   privacy: (text: string) => { action: string; redactedText?: unknown };
   ocrUrl?: string;
+  ocrQueue?: SidecarQueue;
   fetch?: typeof fetch;
 };
 
@@ -189,18 +191,17 @@ export class AiNotes {
               : null;
       if (!ext) throw new GatewayError('FILE_UNSUPPORTED');
       if (!this.services.ocrUrl) throw new GatewayError('NOTE_OCR_UNAVAILABLE');
-      const response = await this.http(
-        this.services.ocrUrl.replace(/\/$/, '') + '/api/ocr?filename=note.' + ext,
-        {
+      const runOcr = () =>
+        this.http(this.services.ocrUrl!.replace(/\/$/, '') + '/api/ocr?filename=note.' + ext, {
           method: 'POST',
           redirect: 'error',
           body: new Uint8Array(bytes),
           headers: { 'content-type': 'application/octet-stream' },
           signal: AbortSignal.timeout(180000),
-        },
-      ).catch(() => {
-        throw new GatewayError('NOTE_OCR_UNAVAILABLE');
-      });
+        }).catch(() => {
+          throw new GatewayError('NOTE_OCR_UNAVAILABLE');
+        });
+      const response = await (this.services.ocrQueue ? this.services.ocrQueue.run(runOcr) : runOcr());
       const parsed = z
         .object({
           ok: z.literal(true),

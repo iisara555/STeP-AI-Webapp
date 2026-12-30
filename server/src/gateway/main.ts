@@ -42,6 +42,7 @@ import { OrgCalendar } from './org-calendar.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
+import { SidecarQueue } from './sidecar-queue.ts';
 import { SearchService } from './search.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
@@ -574,6 +575,12 @@ const mcpConnectors = (() => {
     process.exit(2);
   }
 })();
+const ocrQueue = new SidecarQueue({
+  maxConcurrent: Number(process.env.STEP_OCR_MAX_CONCURRENT || 1),
+  maxQueued: Number(process.env.STEP_OCR_MAX_QUEUED || 12),
+  waitMs: Number(process.env.STEP_OCR_QUEUE_WAIT_MS || 120_000),
+  busyCode: 'OCR_BUSY',
+});
 const server = createGateway({
   ...(research ? { research } : {}),
   ...(browserActions ? { browserActions } : {}),
@@ -587,6 +594,7 @@ const server = createGateway({
   receipts: new ReceiptService({
     dataRoot,
     ocrUrl,
+    ocrQueue,
     // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
     vision: process.env.STEP_RECEIPT_VISION !== 'off',
     allowVision: () => adminPolicy.readSync().tools.receiptVision,
@@ -608,6 +616,7 @@ const server = createGateway({
   receiptPackets: new ReceiptPacketService({
     dataRoot,
     ocrUrl,
+    ocrQueue,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
   }),
   knowledge,
@@ -646,6 +655,7 @@ const server = createGateway({
   aiNotes: new AiNotes({
     dataRoot,
     ocrUrl,
+    ocrQueue,
     ai: grant,
     privacy: (text) => privacy.evaluatePrivacyGate(text),
     reserve: (owner) => runs.reserveDaily(owner, emails.get(owner)),

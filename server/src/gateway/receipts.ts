@@ -19,6 +19,7 @@ import {
 } from '../../../supabase/functions/_shared/receipt.ts';
 import { parse, UserId, type ProviderGrant } from '../workspace/contract.ts';
 import { codeOf, GatewayError } from './runs.ts';
+import { SidecarQueue } from './sidecar-queue.ts';
 
 export type ReceiptResult = z.infer<typeof receiptSchema>;
 export type ReceiptStatus = 'running' | 'done' | 'failed';
@@ -76,6 +77,8 @@ export type ReceiptOptions = {
   now?: () => number;
   /** The OCR service gives up after 15 minutes on one file. */
   ocrTimeoutMs?: number;
+  /** Shared bounded queue protecting the single-machine OCR sidecar across services. */
+  ocrQueue?: SidecarQueue;
   aiTimeoutMs?: number;
   /** Called after a receipt check finishes (metadata & field labels only, never OCR text or image bytes). */
   onReceiptChecked?: (event: {
@@ -207,8 +210,8 @@ export class ReceiptService {
   private readonly running = new Set<string>();
   /** People with a check running: one at a time each, claimed before any await so two clicks cannot both start. */
   private readonly busy = new Set<string>();
-  /** One OCR at a time: it uses most of the machine's CPU for about a minute a page. */
-  private ocrQueue: Promise<unknown> = Promise.resolve();
+  /** Bounded FIFO OCR queue: OCR uses most of the machine's CPU for about a minute a page. */
+  private readonly ocrQueue: SidecarQueue;
   private readonly queues = new Map<string, Promise<unknown>>();
   /** Whether each AI address and model reads pictures, as its /models listing said, and when that was asked. */
   private readonly modalities = new Map<string, { pictures: boolean; at: number }>();
@@ -216,6 +219,9 @@ export class ReceiptService {
   constructor(private readonly options: ReceiptOptions) {
     this.http = options.fetch ?? fetch.bind(globalThis);
     this.now = options.now ?? Date.now;
+    this.ocrQueue =
+      options.ocrQueue ??
+      new SidecarQueue({ maxConcurrent: 1, maxQueued: 12, waitMs: 120_000, busyCode: 'OCR_BUSY' });
   }
 
   private get visionEnabled() {
@@ -491,9 +497,7 @@ export class ReceiptService {
   }
 
   private queueOcr<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.ocrQueue.catch(() => {}).then(task);
-    this.ocrQueue = next.catch(() => {});
-    return next;
+    return this.ocrQueue.run(task);
   }
 
   private path(userId: string) {
