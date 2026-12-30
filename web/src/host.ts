@@ -10,7 +10,13 @@ export class ApiError extends Error {
     super(code);
   }
 }
-export type HostQuestion = { id: string; sessionId: string; question: string; options: string[] };
+export type HostQuestion = {
+  id: string;
+  sessionId: string;
+  question: string;
+  options: string[];
+  kind?: 'question' | 'approval';
+};
 export type HostWorkspaceEvent = {
   type: string;
   sessionId?: string;

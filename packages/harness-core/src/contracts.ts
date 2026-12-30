@@ -127,6 +127,16 @@ export interface SourceRef {
   version?: string;
   kind: 'organization' | 'document' | 'google';
 }
+export interface SavedToolCall {
+  id: string;
+  tool: string;
+  label: string;
+  target?: string;
+  at: number;
+  endAt?: number;
+  ok?: boolean;
+  code?: string;
+}
 export interface ChatMessage {
   draftSummary?: boolean;
   documentTool?: string;
@@ -144,6 +154,8 @@ export interface ChatMessage {
   ms?: number;
   /** Cloud Workspace: Desktop's thinking record, shown folded above the answer. */
   thinking?: unknown;
+  /** Cloud Workspace: privacy-checked summary of tools used to produce this answer, preserved across reloads. */
+  tools?: SavedToolCall[];
   /** Cloud Workspace: statements about STeP the documents did not support (none listed = all were supported). */
   check?: { unsupported: { claim: string; reason: string }[] };
   /** Cloud Workspace: when the check of this answer started; gone once it has a result. */

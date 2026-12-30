@@ -135,3 +135,43 @@ test('applyToolStep adds a call on start, ends it once, and ignores an end witho
   assert.equal(toolFailure('BROWSER_BUSY'), 'คิวเต็มชั่วคราว รอสักครู่');
   assert.equal(toolFailure('SOMETHING_NEW'), 'ทำไม่สำเร็จ');
 });
+
+test('tool-approval classifies external-write confirmations and parses structured facts safely', async () => {
+  const { isApprovalQuestion, isCancelOption, parseApprovalPrompt } =
+    await import('../web/src/tool-approval.ts');
+  assert.equal(
+    isApprovalQuestion({
+      question: 'ต้องการสรุปเป็นตารางหรือข้อย่อย?',
+      options: ['แบบตารางสรุป', 'แบบข้อย่อย'],
+    }),
+    false,
+  );
+  assert.equal(
+    isApprovalQuestion({
+      kind: 'approval',
+      question: 'เปิดเว็บไซต์ภายนอก example.ac.th?',
+      options: ['อนุญาต', 'ยกเลิก'],
+    }),
+    true,
+  );
+  assert.equal(
+    isApprovalQuestion({
+      question: 'ยืนยันส่งอีเมลผ่าน Gmail\n• ถึง: staff@step.cmu.ac.th\n• เรื่อง: สรุปประชุม',
+      options: ['ยืนยันดำเนินการ', 'ยกเลิก'],
+    }),
+    true,
+  );
+
+  const parsed = parseApprovalPrompt(
+    'คำสั่งนี้เคยทำสำเร็จไปแล้วในแชตนี้ กดทำซ้ำเฉพาะเมื่อต้องการส่งอีกครั้ง\nยืนยันส่งอีเมลผ่าน Gmail\n• ถึง: staff@step.cmu.ac.th\n• เรื่อง: สรุปประชุมประจำสัปดาห์\n• รายละเอียด: ขอส่งร่างรายงาน',
+  );
+  assert.match(parsed.warning ?? '', /คำสั่งนี้เคยทำสำเร็จไปแล้ว/);
+  assert.equal(parsed.headline, 'ยืนยันส่งอีเมลผ่าน Gmail');
+  assert.deepEqual(parsed.facts, [
+    { label: 'ถึง', value: 'staff@step.cmu.ac.th' },
+    { label: 'เรื่อง', value: 'สรุปประชุมประจำสัปดาห์' },
+    { label: 'รายละเอียด', value: 'ขอส่งร่างรายงาน' },
+  ]);
+  assert.equal(isCancelOption('ยกเลิก'), true);
+  assert.equal(isCancelOption('ยืนยันดำเนินการ'), false);
+});

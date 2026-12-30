@@ -55,7 +55,7 @@ import type {
 } from '../../packages/harness-core/src/contracts.ts';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { ChatAnswer, preloadChatAnswer } from './ChatAnswer.tsx';
-import { QuestionCard } from '../../harness/desktop/src/tool-question.tsx';
+import { ToolQuestionCard } from './ToolQuestionCard.tsx';
 import { ChatNotes } from './ChatNotes.tsx';
 import { WorkPlanChecklist } from './WorkPlanChecklist.tsx';
 import { checkRunning } from './AnswerCheck.tsx';
@@ -2442,7 +2442,7 @@ export function Chat({
               questions
                 .filter((q) => q.sessionId === session.id)
                 .map((q) => (
-                  <QuestionCard
+                  <ToolQuestionCard
                     key={q.id}
                     question={q}
                     onAnswer={async (answer) => {

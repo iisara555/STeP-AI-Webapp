@@ -168,8 +168,17 @@ export const ChatTranscript = memo(function ChatTranscript({
         : null;
     const duration = m.ms ?? Date.parse(m.created_at) - asked;
     const elapsed = typeof m.ms === 'number' || duration > 0 ? formatElapsed(duration) : '';
-    // The steps belong to the newest version only.
-    const showActivity = index === latest && shownAt === index && !m.thinking && latestActivity;
+    // Live steps belong to the newest version; saved privacy-checked tool traces remain available across turns and reloads.
+    const liveActivity = index === latest && shownAt === index && !m.thinking ? latestActivity : undefined;
+    const savedActivity =
+      !liveActivity && m.role === 'assistant' && m.tools?.length
+        ? {
+            steps: [] as const,
+            tools: m.tools,
+            endedAt: Math.max(...m.tools.map((t) => t.endAt ?? t.at)),
+          }
+        : undefined;
+    const showActivity = liveActivity ?? savedActivity;
     return (
       <article
         key={slot.id}
@@ -180,6 +189,7 @@ export const ChatTranscript = memo(function ChatTranscript({
       >
         {document ? (
           <>
+            {showActivity && <ChatActivityTimeline {...showActivity} active={false} />}
             <section className="chat-draft" aria-label="ร่างเอกสาร">
               <header className="chat-draft-header">
                 <strong>

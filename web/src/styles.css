@@ -6171,3 +6171,72 @@ button.row-hit:active {
   padding: 0 var(--space-5) var(--space-2);
   color: var(--muted);
 }
+
+/* External-write Approval Card: distinct warning frame, structured facts, and deliberate click-only buttons. */
+.tool-question.tool-approval {
+  border-color: var(--warn, #d97706);
+  background: var(--paper);
+}
+.tool-approval .tool-approval-header {
+  color: var(--warn, #b45309);
+}
+.tool-approval-warning {
+  margin: var(--space-1-5) 0 0;
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warn, #d97706) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 35%, var(--line));
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.tool-approval-headline {
+  font-weight: 600;
+  margin-bottom: var(--space-2);
+}
+.tool-approval-facts {
+  margin: 0 0 var(--space-2-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+.tool-approval-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, auto) 1fr;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.tool-approval-row.plain {
+  display: block;
+}
+.tool-approval-row dt {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.tool-approval-row dd {
+  margin: 0;
+  word-break: break-word;
+}
+.tool-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.tool-approval-actions button {
+  min-height: 36px;
+  padding: var(--pad-control);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+@media (max-width: 560px) {
+  .tool-approval-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
