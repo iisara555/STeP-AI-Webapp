@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-30 · จำกัดชุดสำรอง `web-dist-*` ใน `deploy.sh` เหลือ 10 ชุดล่าสุด
+
+- เพิ่มการตัดแต่งโฟลเดอร์ `web-dist-*` ใต้ `~/step-gateway-backups-predeploy` หลัง deploy สำเร็จใน `deploy/gateway-host/deploy.sh` โดยเก็บไว้ 10 ชุดล่าสุด (`STEP_DEPLOY_WEB_DIST_KEEP`) พร้อมป้องกันไม่ลบรุ่นที่เพิ่ง deploy และรุ่นก่อนหน้าสำหรับ `--rollback` และไม่แตะโฟลเดอร์สำรองข้อมูล SQLite
+- เพิ่มเคสทดสอบใน `test/deploy-script.test.ts` (ข้อมูลสังเคราะห์เท่านั้น) และอัปเดต `docs/gateway-deploy.md`
+
 ## 2026-12-29 · ทำตามแผนต่อหลัง Workspace หรือ Gateway หยุด
 
 - งานตามแผนจำไฟล์จาก artifact_save ของแต่ละขั้นใน SQLite ก่อนเผยแพร่ ทำต่อแล้วคืนชื่อไฟล์ที่บันทึกจริง ตรวจไฟล์ที่เปลี่ยนหรือหายก่อนทำต่อ

@@ -8,8 +8,8 @@
    และ Google client id จาก `gateway-host.env` ถ้าไฟล์ที่ build ไม่มีสองค่านี้ หยุดทันที เว็บเดิมไม่ถูกแตะ (กันเหตุ 2026-12-04)
 3. รอจนไม่มีคำตอบของพนักงานกำลังทำ (`busy=0` จาก log ของ Gateway) สูงสุด 10 นาที `--force` ข้ามได้
 4. checkout `~/step-gateway-host`, `npm ci` เฉพาะเมื่อ `package-lock.json` เปลี่ยน, `systemctl --user restart step-gateway`
-5. ตรวจ `/healthz` ทั้งสองจุด ผ่าน = ย้ายเว็บใหม่เข้า `web/dist` (เปลี่ยนแค่ไฟล์ข้างใน เพราะ nginx mount โฟลเดอร์นี้ตรง ๆ) และเก็บไฟล์
-   hash เก่าไว้ 30 วันให้แท็บที่เปิดค้างใช้ต่อได้ ไม่ผ่าน = ย้อนทั้งสองที่กลับ commit เดิมและ restart เอง เว็บหน้าเดิมไม่ถูกเปลี่ยน
+5. ตรวจ `/healthz` ทั้งสองจุด ผ่าน = ย้ายเว็บใหม่เข้า `web/dist` (เปลี่ยนแค่ไฟล์ข้างใน เพราะ nginx mount โฟลเดอร์นี้ตรง ๆ), เก็บไฟล์
+   hash เก่าไว้ 30 วันให้แท็บที่เปิดค้างใช้ต่อได้ และเก็บสำเนา `web-dist-<commit>` สำหรับ rollback ไว้ 10 ชุดล่าสุด (`STEP_DEPLOY_WEB_DIST_KEEP`) ไม่แตะชุดสำรองข้อมูล SQLite ไม่ผ่าน = ย้อนทั้งสองที่กลับ commit เดิมและ restart เอง เว็บหน้าเดิมไม่ถูกเปลี่ยน
 6. บันทึก `~/step-gateway-trial/deploy-history.log` และส่งผลเข้า Telegram ถ้าตั้งตัวเฝ้าระบบไว้ ([watchdog.md](watchdog.md))
 
 ```bash
