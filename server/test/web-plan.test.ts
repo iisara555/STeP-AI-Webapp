@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +45,7 @@ async function setup(answer: string | null) {
     history: store,
     onPlan: (_sid, plan) => told.push(structuredClone(plan)),
   });
-  return { store, session, host, asked, told, signal: new AbortController().signal };
+  return { store, session, host, asked, told, files, harness, scope, signal: new AbortController().signal };
 }
 
 const PLAN = '# ทำรายงานสรุปการอบรม\n1. อ่านเอกสารการอบรม\n2. สรุปประเด็นหลัก\n3. ร่างรายงาน';
@@ -80,6 +80,47 @@ test('an approved plan is kept on the conversation and its progress is reported'
     ['done', 'todo', 'todo'],
   );
   assert.equal(openTasks(t.store.session(t.session.id)), true);
+});
+
+test('an interrupted plan reuses its own saved output across hosts without replacing other files', async () => {
+  const t = await setup(PLAN_APPROVE);
+  const tool = (body: string) => ({ tool: 'artifact_save' as const, input: 'report.md', content: body });
+  const execution = () =>
+    workspaceToolsHost({ ...t.scope, workflow: 'execute' }, t.harness, {
+      filesDir: t.files,
+      history: t.store,
+      privacy: (text) => ({ action: 'allow', redactedText: text }),
+    });
+  try {
+    await writeFile(join(t.files, 'report.md'), 'User file');
+    await t.host.execute({ tool: 'plan', input: PLAN }, t.signal);
+    const first = execution();
+    await first.execute(tool('First deliverable'), t.signal);
+    await first.execute(tool('Second deliverable'), t.signal);
+    const resumed = execution();
+    for (const [i, body] of ['First deliverable', 'Second deliverable'].entries()) {
+      const path = `report (${i + 2}).md`;
+      const result = (await resumed.execute(tool('Regenerated text'), t.signal)) as {
+        path: string;
+        bytes: number;
+        recovered?: boolean;
+      };
+      assert.deepEqual([result.path, result.bytes, result.recovered], [path, Buffer.byteLength(body), true]);
+      assert.equal(await readFile(join(t.files, path), 'utf8'), body);
+    }
+    assert.equal((await readdir(t.files)).length, 3);
+    assert.equal(await readFile(join(t.files, 'report.md'), 'utf8'), 'User file');
+    await resumed.execute({ tool: 'plan_update', input: '1', args: { status: 'done' } }, t.signal);
+    const next = (await resumed.execute(tool('Third deliverable'), t.signal)) as { path: string };
+    assert.equal(next.path, 'report (4).md');
+    await writeFile(join(t.files, next.path), 'User changed file');
+    await assert.rejects(execution().execute(tool('Retry'), t.signal), /PLAN_ARTIFACT_REVIEW_REQUIRED/);
+    await rm(join(t.files, next.path));
+    await assert.rejects(execution().execute(tool('Retry'), t.signal), /PLAN_ARTIFACT_REVIEW_REQUIRED/);
+  } finally {
+    t.store.close();
+    await rm(join(t.files, '..'), { recursive: true, force: true });
+  }
 });
 
 test('a plan the employee wants changed is not kept, and a dismissed card cancels', async () => {

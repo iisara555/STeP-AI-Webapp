@@ -44,6 +44,7 @@ import {
   type PlanView,
   type RuntimeEvent,
 } from './contract.ts';
+import { beginPlanArtifacts, clearPlanArtifactTemps, PLAN_ARTIFACTS } from './plan-artifact.ts';
 import { continuableTasks, openTasks, planView } from './plan-view.ts';
 import type { RuntimeReply, RuntimeRequest } from './process-driver.ts';
 import { CONVERSATION_INDEX, conversationHistoryFile } from './storage.ts';
@@ -74,6 +75,7 @@ const send = process.send?.bind(process);
 
 if (!send || !workspaceId || !dir || process.cwd() !== join(dir, 'files')) process.exit(2);
 await access(dir, constants.R_OK | constants.W_OK);
+await clearPlanArtifactTemps(join(dir, 'files'));
 
 let syntheticBaseUrl: string | undefined;
 if (process.env.STEP_SYNTHETIC_PROVIDER === '1') {
@@ -389,23 +391,23 @@ const writeIndex = () => {
  * open an older chat while this Workspace is stopped. Written in the same queue as the index, before the call that
  * changed it answers.
  */
-const writeHistory = (sessionId: string) => {
+const executingPlans = new Set<string>();
+const writeHistory = (sessionId: string, required = false) => {
   const file = conversationHistoryFile(dir, sessionId);
   if (!file) return indexing;
-  indexing = indexing
-    .then(async () => {
-      if (!engine.store.get('session', sessionId)) return rm(file, { force: true });
-      await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
-      const saved = {
-        messages: messagesOf(sessionId),
-        draft: draftState(sessionId),
-        plan: planView(engine.store.session(sessionId)),
-      };
-      await writeFile(file + '.tmp', JSON.stringify(saved), { mode: 0o600 });
-      await rename(file + '.tmp', file);
-    })
-    .catch(() => {});
-  return indexing;
+  const write = indexing.then(async () => {
+    if (!engine.store.get('session', sessionId)) return rm(file, { force: true });
+    await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+    const saved = {
+      messages: messagesOf(sessionId),
+      draft: draftState(sessionId),
+      plan: executingPlans.has(sessionId) ? undefined : planView(engine.store.session(sessionId)),
+    };
+    await writeFile(file + '.tmp', JSON.stringify(saved), { mode: 0o600 });
+    await rename(file + '.tmp', file);
+  });
+  indexing = write.catch(() => {});
+  return required ? write : indexing;
 };
 /** Calls that only read: they leave the saved history as it is. */
 const READ_ONLY = new Set([
@@ -729,25 +731,35 @@ const methods: Record<string, (params: unknown) => unknown> = {
       const drafting = Boolean(documentTool || engine.store.session(id).documentTool);
       // An approved plan is carried out as Desktop's "ลงมือทำตามแผน" with auto-continue: up to 3 rounds, 50,000
       // tokens and 10 minutes, each round picking up the open tasks, without a new message in the conversation.
-      const carryOutPlan = () => {
+      const carryOutPlan = async () => {
         executedPlan = true;
-        return engine.work.run(
-          id,
-          'ต่อจากแผนเดิมที่ยังไม่เสร็จ',
-          '',
-          true,
-          undefined,
-          'chat',
-          undefined,
-          [],
-          {
-            workflow: 'execute',
-            autoContinue: true,
-            internalContinuation: true,
-            // High and above may go on longer by itself: 8 rounds and 30 minutes, with the same token limit.
-            ...(sessionEffort === 'high' ? { continuationProfile: 'deep' as const } : {}),
-          },
-        );
+        // Invalidate the cold plan copy before the first effect. While executing, history
+        // writes omit the plan so that a crash always recovers the authoritative SQLite row.
+        executingPlans.add(id);
+        try {
+          beginPlanArtifacts(engine.store, engine.store.session(id));
+          await writeHistory(id, true);
+          return await engine.work.run(
+            id,
+            'ต่อจากแผนเดิมที่ยังไม่เสร็จ',
+            '',
+            true,
+            undefined,
+            'chat',
+            undefined,
+            [],
+            {
+              workflow: 'execute',
+              autoContinue: true,
+              internalContinuation: true,
+              // High and above may go on longer by itself: 8 rounds and 30 minutes, with the same token limit.
+              ...(sessionEffort === 'high' ? { continuationProfile: 'deep' as const } : {}),
+            },
+          );
+        } finally {
+          executingPlans.delete(id);
+          await writeHistory(id);
+        }
       };
       const afterAnswer = async () => {
         if (workflow === 'plan') return;
@@ -1108,6 +1120,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
       ['running', 'queued'].includes(engine.store.session(sessionId).status)
     )
       throw new Error('RUN_ALREADY_ACTIVE');
+    engine.store.remove(PLAN_ARTIFACTS, sessionId);
     engine.store.remove('session', sessionId);
     draftAssets.remove(sessionId);
     agencyForms.remove(sessionId);
