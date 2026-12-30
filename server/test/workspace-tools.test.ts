@@ -643,8 +643,45 @@ test('tool steps: each call tells its start and end with a short, privacy-checke
   );
   assert.equal(toolStepTarget({ tool: 'skill', input: 'skills/claims-helper/SKILL.md' }), 'claims-helper');
   assert.equal(toolStepTarget({ tool: 'sheet_read', input: 'files/ค่าเดินทาง.xlsx' }), 'ค่าเดินทาง.xlsx');
-  // Code and content are never shown.
+  // Code and content are never shown; safe Workspace file names and operation labels are.
   assert.equal(toolStepTarget({ tool: 'sandbox', input: 'print(1)' }), '');
+  assert.equal(
+    toolStepTarget({
+      tool: 'sandbox',
+      input: 'print(1)',
+      args: { files: ['files/ยอด.xlsx', 'files/เป้า.csv'] },
+    }),
+    'ยอด.xlsx (+1)',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'google_workspace', input: 'calendar.events' }),
+    'Calendar · อ่านนัดหมาย',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'google_workspace', input: 'forms.createForm' }),
+    'สร้างแบบฟอร์ม Google Forms',
+  );
+  assert.equal(
+    toolStepTarget({
+      tool: 'mcp_call',
+      input: 'notion',
+      args: { name: 'search_pages', arguments: { q: 'secret' } },
+    }),
+    'notion · search_pages',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'image_generate', input: 'a blue duck', args: { aspect_ratio: '16:9' } }),
+    'สัดส่วน 16:9',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'media_create', input: '', args: { kind: 'speech' } }),
+    'เสียงพูดภาษาไทย',
+  );
+  assert.equal(
+    toolStepTarget({ tool: 'schedule', input: '', args: { action: 'create', title: 'สรุปงานเช้า' } }),
+    'สร้างงานตั้งเวลา · สรุปงานเช้า',
+  );
+  assert.equal(toolStepTarget({ tool: 'tool_describe', input: 'browser_control' }), 'browser_control');
   assert.equal(toolStepTarget({ tool: 'web_search', input: 'x'.repeat(200) }).length, 80);
   assert.equal(toolActivityLabel('skill claims-helper'), 'กำลังอ่านขั้นตอนของ Skill');
   assert.equal(toolActivityLabel('files'), 'กำลังอ่านไฟล์ใน Workspace');

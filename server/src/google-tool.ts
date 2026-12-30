@@ -113,6 +113,23 @@ const WRITE_ACTION_LABELS: Record<string, string> = {
   'appscript.deployments.delete': 'ยกเลิกการติดตั้ง (Deployment) ของ Google Apps Script',
 };
 
+export function googleOperationLabel(operation: string, action?: unknown): string {
+  const op = operation.trim();
+  if (action === 'list' || !op) return 'รายการบริการ';
+  if (WRITE_ACTION_LABELS[op]) return WRITE_ACTION_LABELS[op];
+  if (op === 'calendar.list') return 'Calendar · รายการปฏิทิน';
+  if (op.startsWith('calendar.')) return 'Calendar · อ่านนัดหมาย';
+  if (op.startsWith('tasks.')) return 'Tasks · อ่านรายการงาน';
+  if (op.startsWith('gmail.')) return 'Gmail · อ่านอีเมล';
+  if (op.startsWith('docs.')) return 'Google Docs · อ่านเอกสาร';
+  if (op.startsWith('sheets.')) return 'Google Sheets · อ่านตาราง';
+  if (op.startsWith('slides.')) return 'Google Slides · อ่านสไลด์';
+  if (op.startsWith('forms.')) return 'Google Forms · อ่านแบบฟอร์ม';
+  if (op.startsWith('appscript.')) return 'Apps Script · อ่านโปรเจกต์';
+  if (op.startsWith('drive.')) return 'Google Drive · อ่านรายการไฟล์';
+  return '';
+}
+
 export function formatGoogleWriteConfirmation(
   operation: string,
   params?: Record<string, unknown>,

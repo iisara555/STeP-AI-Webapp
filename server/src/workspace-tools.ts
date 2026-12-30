@@ -79,6 +79,7 @@ import {
 import {
   formatGoogleWriteConfirmation,
   googleInstructions,
+  googleOperationLabel,
   googleOperations,
   runGoogle,
 } from './google-tool.ts';
@@ -2229,6 +2230,7 @@ export function workspaceToolsHost(
 const TOOL_LABELS: Record<string, string> = {
   skill: 'กำลังอ่านขั้นตอนของ Skill',
   reference: 'กำลังอ่านเอกสาร STeP',
+  tool_describe: 'กำลังอ่านคู่มือเครื่องมือ',
   ask_user: 'รอคำตอบจากคุณ',
   google_workspace: 'กำลังทำงานกับ Google Workspace',
   mcp_search: 'กำลังทำงานกับแอปที่เชื่อมไว้',
@@ -2316,6 +2318,68 @@ export function toolStepTarget(request: LoopRequest): string {
     case 'doc_create':
     case 'artifact_save':
       target = title || lastSegment(input);
+      break;
+    case 'google_workspace':
+      target = googleOperationLabel(input, request.args?.action);
+      break;
+    case 'sandbox': {
+      const files = Array.isArray(request.args?.files)
+        ? request.args.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        : [];
+      if (files.length) {
+        const first = lastSegment(files[0]);
+        target = files.length > 1 ? `${first} (+${files.length - 1})` : first;
+      }
+      break;
+    }
+    case 'mcp_search':
+    case 'mcp_call': {
+      const server = /^[a-z0-9][a-z0-9_-]{0,40}$/i.test(input) ? input : '';
+      const toolName =
+        request.tool === 'mcp_call' &&
+        typeof request.args?.name === 'string' &&
+        /^[a-z0-9][a-z0-9_.:/-]{0,48}$/i.test(request.args.name.trim())
+          ? request.args.name.trim()
+          : '';
+      target = server && toolName ? `${server} · ${toolName}` : server;
+      break;
+    }
+    case 'image_generate': {
+      const refs = Array.isArray(request.args?.images)
+        ? request.args.images.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        : [];
+      const ratio =
+        typeof request.args?.aspect_ratio === 'string' &&
+        /^(?:1:1|16:9|9:16|4:3|4:5|3:2)$/.test(request.args.aspect_ratio)
+          ? `สัดส่วน ${request.args.aspect_ratio}`
+          : '';
+      target = refs.length ? lastSegment(refs[0]) + (ratio ? ` · ${ratio}` : '') : ratio;
+      break;
+    }
+    case 'media_create': {
+      const kind = String(
+        request.args?.kind || (request.args?.images || request.args?.captions ? 'video' : 'speech'),
+      );
+      target = kind === 'video' ? 'วิดีโอสไลด์' : kind === 'speech' ? 'เสียงพูดภาษาไทย' : '';
+      break;
+    }
+    case 'schedule': {
+      const action = String(request.args?.action ?? 'list')
+        .trim()
+        .toLowerCase();
+      const actionLabel =
+        action === 'create'
+          ? 'สร้างงานตั้งเวลา'
+          : action === 'update'
+            ? 'แก้ไขงานตั้งเวลา'
+            : action === 'delete'
+              ? 'ลบงานตั้งเวลา'
+              : 'รายการงานตั้งเวลา';
+      target = title ? `${actionLabel} · ${title}` : actionLabel;
+      break;
+    }
+    case 'tool_describe':
+      target = /^[a-z][a-z0-9_]{1,40}$/.test(input) ? input : '';
       break;
   }
   target = target.replace(/\s+/g, ' ').trim();

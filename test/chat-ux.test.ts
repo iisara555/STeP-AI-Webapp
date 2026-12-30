@@ -131,5 +131,7 @@ test('applyToolStep adds a call on start, ends it once, and ignores an end witho
   assert.equal(doneLabel('กำลังค้นเว็บ'), 'ค้นเว็บ');
   assert.equal(doneLabel('รอคำตอบจากคุณ'), 'รอคำตอบจากคุณ');
   assert.equal(toolFailure('PRIVACY_REVIEW_REQUIRED'), 'มีข้อมูลส่วนตัว จึงไม่ส่งให้ AI');
+  assert.equal(toolFailure('OCR_BUSY'), 'คิวเต็มชั่วคราว รอสักครู่');
+  assert.equal(toolFailure('BROWSER_BUSY'), 'คิวเต็มชั่วคราว รอสักครู่');
   assert.equal(toolFailure('SOMETHING_NEW'), 'ทำไม่สำเร็จ');
 });
