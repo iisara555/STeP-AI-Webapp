@@ -789,6 +789,12 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    OCR_BUSY: {
+      title: 'เครื่องอ่านเอกสารกำลังติดคิว',
+      detail: 'มีพนักงานส่งอ่านเอกสารพร้อมกันหลายคน เอกสารของคุณยังปลอดภัย รอสักครู่แล้วลองใหม่',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
     RECEIPT_OCR_FAILED: {
       title: 'อ่านใบเสร็จไม่สำเร็จ',
       detail: 'ลองถ่ายใหม่ให้เห็นทั้งใบและตัวอักษรชัด หรือใช้ไฟล์ PDF',

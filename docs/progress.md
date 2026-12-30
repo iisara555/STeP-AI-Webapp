@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-30 · คิวกลางแบบจำกัดขนาด (Backpressure) สำหรับ OCR Sidecar
+
+- เพิ่ม `SidecarQueue` (`server/src/gateway/sidecar-queue.ts`) แบบ bounded FIFO concurrency gate (`STEP_OCR_MAX_CONCURRENT=1`, `STEP_OCR_MAX_QUEUED=12`, `STEP_OCR_QUEUE_WAIT_MS=120000`) และแชร์คิวเดียวกันข้าม `ReceiptService`, `AiNotes` และ `ReceiptPacketService` ใน `server/src/gateway/main.ts` เพื่อไม่ให้หลายบริการยิง OCR ชนกันบนเครื่องเดียว
+- เพิ่มรหัส `OCR_BUSY` (HTTP `429`) พร้อมข้อความไทยใน `packages/harness-core/src/index.ts` และ `web/src/MobileNotes.tsx` เมื่อคิวเต็มหรือรอนานเกินกำหนด และเพิ่มชุดทดสอบ `server/test/sidecar-queue.test.ts` (ข้อมูลสังเคราะห์ ไม่เรียก OCR หรือ AI จริง)
+
 ## 2026-12-30 · จำกัดชุดสำรอง `web-dist-*` ใน `deploy.sh` เหลือ 10 ชุดล่าสุด
 
 - เพิ่มการตัดแต่งโฟลเดอร์ `web-dist-*` ใต้ `~/step-gateway-backups-predeploy` หลัง deploy สำเร็จใน `deploy/gateway-host/deploy.sh` โดยเก็บไว้ 10 ชุดล่าสุด (`STEP_DEPLOY_WEB_DIST_KEEP`) พร้อมป้องกันไม่ลบรุ่นที่เพิ่ง deploy และรุ่นก่อนหน้าสำหรับ `--rollback` และไม่แตะโฟลเดอร์สำรองข้อมูล SQLite

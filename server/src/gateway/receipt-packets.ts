@@ -66,6 +66,7 @@ import { thaiDate } from '../../../harness/desktop/src/receipt-compliance.ts';
 const HARNESS_ROOT = resolve(import.meta.dirname, '../../../harness');
 import { parse, UserId } from '../workspace/contract.ts';
 import { GatewayError } from './runs.ts';
+import { SidecarQueue } from './sidecar-queue.ts';
 
 export type PacketExportFormat =
   'packet-pdf' | 'voucher-docx' | 'blank-docx' | 'disbursement-docx' | 'blank-disbursement-docx';
@@ -555,6 +556,7 @@ function userPacketRecords(storeFile: string) {
 export class ReceiptPacketService {
   private readonly dataRoot: string;
   private readonly ocrUrl?: string;
+  private readonly ocrQueue?: SidecarQueue;
   private readonly http: typeof fetch;
   private readonly privacy?: (text: string) => {
     action: string;
@@ -571,12 +573,14 @@ export class ReceiptPacketService {
   constructor(options: {
     dataRoot: string;
     ocrUrl?: string;
+    ocrQueue?: SidecarQueue;
     http?: typeof fetch;
     privacy?: (text: string) => { action: string; redactedText?: string; redactionApplied?: boolean };
     docPrivacy?: (path: string, opts: { scan?: boolean; includeRedacted?: boolean }) => Promise<any>;
   }) {
     this.dataRoot = resolve(options.dataRoot);
     this.ocrUrl = options.ocrUrl;
+    this.ocrQueue = options.ocrQueue;
     this.http = options.http ?? fetch;
     this.privacy = options.privacy;
     this.docPrivacy = options.docPrivacy;
@@ -731,12 +735,14 @@ export class ReceiptPacketService {
       }
       try {
         const base = this.ocrUrl.replace(/\/$/, '');
-        const response = await this.http(`${base}/api/ocr?filename=document.${source.extension}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: bytes as Uint8Array<ArrayBuffer>,
-          signal: AbortSignal.timeout(120_000),
-        });
+        const runOcr = () =>
+          this.http(`${base}/api/ocr?filename=document.${source.extension}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: bytes as Uint8Array<ArrayBuffer>,
+            signal: AbortSignal.timeout(120_000),
+          });
+        const response = await (this.ocrQueue ? this.ocrQueue.run(runOcr) : runOcr());
         const body = (await response.json().catch(() => null)) as {
           ok?: unknown;
           result?: { text?: unknown };
