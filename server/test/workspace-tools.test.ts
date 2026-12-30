@@ -731,3 +731,108 @@ test('tool steps: each call tells its start and end with a short, privacy-checke
   );
   assert.equal(steps[0].id, steps[1].id);
 });
+
+test('lazy tool guides shrink ordinary chat prompts by >30% while keeping full guides on cues and via tool_describe', async () => {
+  const { workspaceInstructions, workspaceToolsHost } = await import('../src/workspace-tools.ts');
+  const { withGoogle } = await import('../src/google-tool.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'step-lazy-guides-'));
+  const pass = (text: string) => ({ action: 'pass', redactedText: text });
+  try {
+    const allFlags = {
+      webEnabled: true,
+      imagesEnabled: true,
+      taskBrowser: true,
+      browserFiles: true,
+      python: true,
+      webApps: true,
+      mediaEnabled: true,
+      memory: true,
+      schedules: true,
+    };
+    const grant = {
+      account: 'staff@step.cmu.ac.th',
+      services: ['calendar-read', 'drive', 'apps-script'] as ('calendar-read' | 'drive' | 'apps-script')[],
+    };
+
+    const { eager, ordinary, withCues } = await withGoogle(
+      grant,
+      { read: async () => ({}), write: async () => ({}), gatewayConfirmed: true },
+      async () => ({
+        eager: workspaceInstructions(dir, pass, allFlags),
+        ordinary: workspaceInstructions(dir, pass, {
+          ...allFlags,
+          conversationTexts: ['วันนี้มีนัดประชุมอะไรบ้าง'],
+        }),
+        withCues: workspaceInstructions(dir, pass, {
+          ...allFlags,
+          conversationTexts: [
+            'ช่วยเปิดเว็บ https://example.com กรอกแบบฟอร์ม คำนวณยอดรวมด้วย Python สร้างเว็บแอป dashboard ทำเสียงพูด TTS สร้าง Google Forms และเขียน Apps Script',
+          ],
+        }),
+      }),
+    );
+
+    assert.equal(eager, withCues, 'matching cues expand every specialty guide identically to eager mode');
+    assert.ok(
+      ordinary.length < eager.length * 0.68,
+      `ordinary chat prompt (${ordinary.length}) should shrink >32% vs eager (${eager.length})`,
+    );
+    assert.match(ordinary, /tool_describe\(input="browser_control"\)/);
+    assert.match(ordinary, /tool_describe\(input="sandbox"\)/);
+    assert.match(ordinary, /tool_describe\(input="web_app"\)/);
+    assert.match(ordinary, /tool_describe\(input="media_create"\)/);
+    assert.match(ordinary, /tool_describe\(input="google_forms"\)/);
+    assert.match(ordinary, /tool_describe\(input="apps_script"\)/);
+
+    await writeFile(join(dir, 'งบโครงการ.xlsx'), 'synthetic');
+    const withExcelFile = workspaceInstructions(dir, pass, {
+      ...allFlags,
+      conversationTexts: ['ช่วยดูไฟล์ที่แนบให้หน่อย'],
+    });
+    assert.match(withExcelFile, /Python is LIVE as the sandbox tool/);
+
+    const signal = new AbortController().signal;
+    const host = workspaceToolsHost(
+      {
+        query: 'q',
+        request: 'q',
+        sessionId: 's-desc',
+        team: 'cc',
+        connection: {} as never,
+        contract: { mode: 'GENERAL', authority: { status: 'ALLOW' } },
+        signal,
+        cancel() {},
+        activity() {},
+        search: async () => '',
+      },
+      { root: process.cwd() } as never,
+      {
+        filesDir: dir,
+        privacy: pass,
+        browserActions: () => true,
+        browserHost: async () => ({}),
+        browserFiles: () => true,
+        python: () => true,
+        pythonHost: async () => ({}),
+        makeSpeech: async () => ({ model: 'tts', bytes: new Uint8Array([1]) }),
+      },
+    );
+    assert.equal(host.readOnly({ tool: 'tool_describe', input: 'browser_control' }), true);
+    const browserDesc = (await host.execute({ tool: 'tool_describe', input: 'browser_control' }, signal)) as {
+      available: boolean;
+      guide: string;
+    };
+    assert.equal(browserDesc.available, true);
+    assert.match(browserDesc.guide, /Task browser and the employee's own Vault are LIVE/);
+    assert.match(browserDesc.guide, /Files in the task browser are LIVE/);
+
+    const pyDesc = (await host.execute({ tool: 'tool_describe', input: 'sandbox' }, signal)) as {
+      available: boolean;
+      guide: string;
+    };
+    assert.equal(pyDesc.available, true);
+    assert.match(pyDesc.guide, /import pandas as pd/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

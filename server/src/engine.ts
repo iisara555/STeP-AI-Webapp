@@ -98,6 +98,7 @@ export type EngineOptions = {
     connectors?: import('./workspace-tools.ts').WorkspaceToolsOptions['connectors'];
     mcpHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['mcpHost'];
     scheduleHost?: import('./workspace-tools.ts').WorkspaceToolsOptions['scheduleHost'];
+    conversationTexts?: import('./workspace-tools.ts').WorkspaceToolsOptions['conversationTexts'];
     /** What administrators changed in the Skills from the web, as of the latest run. */
     orgSkills?: () => OrgSkillChanges | undefined;
   };
@@ -244,6 +245,9 @@ export async function createEngine({
                 webApps: Boolean(workspaceTools.webApps?.()),
                 connectors: workspaceTools.mcpHost ? (workspaceTools.connectors?.() ?? []) : [],
                 schedules: Boolean(workspaceTools.scheduleHost),
+                ...(workspaceTools.conversationTexts
+                  ? { conversationTexts: workspaceTools.conversationTexts() }
+                  : {}),
               }),
             tools: async (scope) =>
               workspaceToolsHost(scope, harness, {
