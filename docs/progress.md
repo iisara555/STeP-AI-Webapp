@@ -1,11 +1,11 @@
 # Progress
 
-## 2026-12-30 · ยกระดับ UI การ์ดเครื่องมือ, ประหยัด Token ด้วย Lazy Tool Guides และการ์ดยืนยัน External Write
+## 2026-12-31 · ยกระดับ UI การ์ดเครื่องมือ, ประหยัด Token ด้วย Lazy Tool Guides และการ์ดยืนยัน External Write
 
 - **รายละเอียดบนการ์ดเครื่องมือและสถานะคิว (`server/src/google-tool.ts`, `server/src/workspace-tools.ts`, `web/src/chat-activity.ts`, `web/src/ChatActivityTimeline.tsx`):** เพิ่ม `googleOperationLabel` และขยาย `toolStepTarget` ให้แสดงเป้าหมายของ `google_workspace`, `sandbox` (เฉพาะชื่อไฟล์ใน Workspace ไม่แสดงโค้ด), `mcp_search`/`mcp_call`, `image_generate`, `media_create`, `schedule` และ `tool_describe`, แปลงรหัส `*_BUSY` เป็นข้อความไทย `"คิวเต็มชั่วคราว รอสักครู่"` และจัดรูปแบบหัวข้อขั้นตอนการทำงานใน `ChatActivityTimeline`
 - **Lazy Tool Guides + `tool_describe` (`server/src/workspace-tools.ts`, `server/src/google-tool.ts`, `server/src/engine.ts`, `server/src/workspace/runtime-main.ts`):** ซ่อนคู่มือเฉพาะทางขนาดใหญ่ (`TASK_BROWSER`, `PYTHON`, `WEB_APP`, `MEDIA`, `GOOGLE_FORMS`, `APPS_SCRIPT`) เป็นบรรทัดสั้นชี้ไปยัง `tool_describe` เมื่อบทสนทนาและไฟล์ใน Workspace ไม่ได้ใช้งาน ลดขนาด prompt เครื่องมือในแชตทั่วไปลง >32–45% พร้อมขยายอัตโนมัติทันทีที่มีคำสำคัญหรือไฟล์ `.xlsx`/`.csv`
 - **เก็บรอยเท้าเครื่องมือข้ามการรีเฟรชและแยกการ์ดยืนยัน External Write (`server/src/workspace/runtime-main.ts`, `server/src/gateway/runs.ts`, `web/src/ChatTranscript.tsx`, `web/src/ToolQuestionCard.tsx`, `web/src/tool-approval.ts`, `web/src/styles.css`):** บันทึกสรุป `tools` ที่ผ่าน Privacy Gate แล้วลง `message-tools` ใน SQLite และ `conversation-history/<id>.json` เพื่อให้กางดู `"ใช้เครื่องมือ N ครั้ง"` ย้อนหลังได้ทุกคำตอบหลังรีเฟรช และแยก `ToolQuestionCard` โหมด `approval` แสดงตารางรายละเอียดชัดเจนโดยปิด `autoFocus` และคีย์ลัดเลข `1..9` ป้องกันการเผลอกดยืนยันโดยไม่ตั้งใจ
-- **มีอะไรใหม่:** ข้อ 30 วันที่ 2026-12-30
+- **มีอะไรใหม่:** ข้อ 30 วันที่ 2026-12-31
 
 ## 2026-12-30 · คิวกลางแบบจำกัดขนาด (Backpressure) สำหรับ OCR Sidecar
 

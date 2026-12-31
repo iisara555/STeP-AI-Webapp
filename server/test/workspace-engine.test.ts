@@ -52,9 +52,9 @@ async function syntheticProvider() {
         }),
       );
     }
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const parsed = JSON.parse(body);
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     // A turn with pictures has content parts; the tests read its text and count its pictures.
     const parts = (parsed.messages as { role: string; content: unknown }[]).map((m) => ({
       role: m.role,
@@ -718,10 +718,7 @@ test('a first message that fits several Skills asks once which work is meant, th
       assert.deepEqual(asked, [
         { question: 'ต้องการให้ช่วยงานสัมมนาด้านไหน', options: ['คิดแนวคิดและธีมงาน', 'วางแผนการจัดงาน'] },
       ]);
-      const answer = provider.requests
-        .slice(from)
-        .filter((r) => !r.system.startsWith('You check an AI answer'))
-        .at(-1)!;
+      const answer = provider.requests.slice(from).at(-1)!;
       assert.ok(
         `${answer.system}\n${answer.prompt}`.includes(plannerLine),
         'the answer follows the Skill picked',
