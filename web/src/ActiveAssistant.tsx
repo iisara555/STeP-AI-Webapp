@@ -4,7 +4,7 @@ import { WorkAdvice, type WorkContext } from './assistant-work-view.tsx';
 import { AssistantPlan, useBriefClock } from './assistant-plan.tsx';
 import type { HomeAssistant } from './home-intro.tsx';
 import { priorities } from './assistant-priorities.ts';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantFeedCard, type FeedCardHandlers } from './AssistantFeedCard.tsx';
 import type { MailHandlers } from './AssistantMailReply.tsx';
 import type { AnswerHandlers } from './AssistantFeedCard.tsx';
@@ -19,6 +19,7 @@ import { onForeground } from './foreground.ts';
 import type { Host } from './host.ts';
 import './assistant-mascot.css';
 import { LiveMascotStage, type MascotActivity } from './pure-mascot';
+import { GREETINGS, MascotTeam } from './team-mascot.ts';
 export type { MascotActivity } from './pure-mascot';
 import './morning-brief.css';
 import { Meta, splitDots } from './components.tsx';
@@ -340,26 +341,42 @@ function AssistantMascot({
 }) {
   // Greet on opening a quiet inbox. A tap can replay the wave even while checks are paused.
   const quiet = activity === 'idle' || activity === 'sleep' || activity === 'greeting';
+  const team = useContext(MascotTeam);
+  const blocked = !!team && (busy || !quiet);
   const [greeting, setGreeting] = useState(quiet);
   const [replay, setReplay] = useState(0);
+  const [reaction, frames] = GREETINGS[Math.max(0, replay - 1) % GREETINGS.length];
+  const duration = team ? (frames / 24) * 1000 + 100 : 2450;
   useEffect(() => {
+    if (blocked) {
+      setGreeting(false);
+      setReplay(0);
+      return;
+    }
     if (!greeting) return;
-    const timer = window.setTimeout(() => setGreeting(false), 2450);
+    const timer = window.setTimeout(() => setGreeting(false), duration);
     return () => window.clearTimeout(timer);
-  }, [greeting, replay]);
+  }, [blocked, duration, greeting, replay]);
   const resting = !active && activity === 'idle' ? 'sleep' : activity;
-  const mood = busy ? 'thinking' : greeting && (quiet || replay > 0) ? 'greeting' : resting;
+  const mood = busy ? 'thinking' : !blocked && greeting && (quiet || replay > 0) ? 'greeting' : resting;
   return (
     <button
       type="button"
       className="assistant-mascot assistant-mascot-hit"
       aria-label="ทักทายผู้ช่วย"
+      disabled={blocked}
       onClick={() => {
         setGreeting(true);
         setReplay((n) => n + 1);
       }}
     >
-      <LiveMascotStage key={replay} width={80} height={58} activity={mood} />
+      <LiveMascotStage
+        key={replay}
+        width={80}
+        height={58}
+        activity={mood}
+        reaction={greeting ? reaction : undefined}
+      />
     </button>
   );
 }

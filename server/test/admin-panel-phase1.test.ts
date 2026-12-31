@@ -210,7 +210,10 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     departments: [],
   };
 
+  // Record usage in the same month as the Gateway's December 2026 reports.
+  const now = () => Date.parse('2026-12-04T11:00:00Z');
   const aiServer = createAiProxy({
+    now,
     key: 'sk-or-test-key-1234567890',
     cloudModelFile: join(aiDir, 'cloud-model'),
     routingFile: join(aiDir, 'ai-routing.json'),
@@ -231,7 +234,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
   const aiUrl = `http://127.0.0.1:${(aiServer.address() as any).port}/v1`;
 
   const adminPolicy = new AdminPolicyStore(gwDir);
-  const audit = fileAudit(gwDir, () => Date.parse('2026-12-04T11:00:00Z'));
+  const audit = fileAudit(gwDir, now);
   const baseQuotas = { workspacesPerUser: 1, activeRunsPerUser: 1, runsPerUserPerDay: 2 };
   const emails = new Map([
     ['u-admin', 'admin@step.cmu.ac.th'],
@@ -251,13 +254,8 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     get: async (u: string, id: string) => (wsList.get(u) ?? []).find((w) => w.id === id) ?? { id, name: 'x' },
     host: undefined,
   };
-  const runs = new RunService(
-    fakeManager,
-    audit,
-    baseQuotas,
-    () => Date.parse('2026-12-04T11:00:00Z'),
-    undefined,
-    (actor) => adminPolicy.effectiveQuotas(emails.get(actor), baseQuotas),
+  const runs = new RunService(fakeManager, audit, baseQuotas, now, undefined, (actor) =>
+    adminPolicy.effectiveQuotas(emails.get(actor), baseQuotas),
   );
   const receipts = new ReceiptService({
     dataRoot: gwDir,
@@ -293,7 +291,7 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
       if (auth === 'Bearer staff') return { userId: 'u-staff', email: 'staff@step.cmu.ac.th', admin: false };
       return null;
     },
-    now: () => Date.parse('2026-12-04T11:00:00Z'),
+    now,
   };
   const gw = createGateway(gatewayOptions);
   await new Promise<void>((resolve) => gw.listen(0, '127.0.0.1', resolve));

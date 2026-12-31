@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 31,
+    date: '2027-01-01',
+    items: ['ผู้ช่วยเปลี่ยนหน้าตาตามทีมหลักในโปรไฟล์ และแตะทักทายตอนว่างเพื่อดูท่าทางต่าง ๆ ได้'],
+  },
+  {
     n: 30,
     date: '2026-12-31',
     items: [

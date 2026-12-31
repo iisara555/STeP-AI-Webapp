@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type GREETINGS, MASCOT_ROOT, MascotTeam } from './team-mascot.ts';
 import {
   duckFrame,
   duckPose,
@@ -66,16 +67,49 @@ function attributes(pose: DuckPose, compact: boolean) {
   };
 }
 
-/** One SVG, updated without a React render on every frame. */
+type StageProps = {
+  width: number;
+  height: number;
+  activity?: MascotActivity;
+};
+
 export function LiveMascotStage({
   width,
   height,
   activity = 'idle',
-}: {
-  width: number;
-  height: number;
-  activity?: MascotActivity;
-}) {
+  reaction,
+}: StageProps & { reaction?: (typeof GREETINGS)[number][0] }) {
+  const team = useContext(MascotTeam);
+  const [failed, setFailed] = useState('');
+  const pose = activity === 'greeting' && reaction ? reaction : activity;
+  const base = `${MASCOT_ROOT}/${team}/${pose}`;
+  if (!team || failed === base) {
+    return <DuckMascotStage width={width} height={height} activity={activity} />;
+  }
+  return (
+    <picture
+      key={base}
+      className="assistant-mascot-stage"
+      data-mascot={team}
+      data-mood={activity}
+      data-size={height < COMPACT_MASCOT ? 'compact' : undefined}
+      style={{ width, height }}
+      aria-hidden="true"
+    >
+      <source type="image/webp" media="(prefers-reduced-motion: no-preference)" srcSet={base + '.webp'} />
+      <img
+        className="assistant-mascot-rig"
+        src={base + '-still.webp'}
+        alt=""
+        draggable={false}
+        onError={() => setFailed(base)}
+      />
+    </picture>
+  );
+}
+
+/** One SVG, updated without a React render on every frame. Also available offline. */
+function DuckMascotStage({ width, height, activity = 'idle' }: StageProps) {
   const compact = height < COMPACT_MASCOT;
   const stageRef = useRef<HTMLSpanElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
