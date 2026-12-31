@@ -38,6 +38,8 @@ import {
   SessionRef,
   type AskResult,
   type ConversationMessage,
+  type SavedToolCall,
+  type ToolStepEvent,
   type ConversationSummary,
   type DraftState,
   type OrgSkillChanges,
@@ -121,6 +123,35 @@ const runAllowWeb = new AsyncLocalStorage<boolean>();
 /** The Gateway allowed this run to keep the person's memories (their switch is on); it decides each change again. */
 const runMemoryTool = new AsyncLocalStorage<boolean>();
 const runPlanWorkflow = new AsyncLocalStorage<boolean>();
+const runConversationContext = new AsyncLocalStorage<{ id: string; text: string }>();
+const MESSAGE_TOOLS = 'message-tools';
+const MAX_SAVED_TOOLS = 24;
+const activeRunTools = new Map<string, SavedToolCall[]>();
+
+function recordRunToolStep(sessionId: string, step: ToolStepEvent, at = Date.now()) {
+  const current = activeRunTools.get(sessionId);
+  if (!current || !step?.id || typeof step.tool !== 'string') return;
+  const idx = current.findIndex((c) => c.id === step.id);
+  if (step.phase === 'end') {
+    if (idx < 0 || current[idx].endAt !== undefined) return;
+    current[idx] = {
+      ...current[idx],
+      endAt: at,
+      ok: step.ok === true,
+      ...(step.code ? { code: String(step.code).slice(0, 60) } : {}),
+    };
+    return;
+  }
+  if (idx >= 0) return;
+  const label = String(step.label || '')
+    .trim()
+    .slice(0, 120);
+  const target = String(step.target || '')
+    .trim()
+    .slice(0, 120);
+  current.push({ id: step.id, tool: step.tool, label, ...(target ? { target } : {}), at });
+  if (current.length > MAX_SAVED_TOOLS) current.splice(0, current.length - MAX_SAVED_TOOLS);
+}
 /** Conversations whose Deep Research is still searching (before the engine's own run starts), to cancel them. */
 const researching = new Map<string, AbortController>();
 const localAdapter = new CompatibleAdapter((input, init) => fetch(input, { ...init, redirect: 'error' }));
@@ -164,9 +195,22 @@ const engine = await createEngine({
           memoryHost: (params) => hostCall('memory', params),
           // The employee's scheduled tasks: the Gateway asks them on a card and saves (gateway/schedule-host.ts).
           scheduleHost: (params) => hostCall('schedule', params),
+          conversationTexts: () => {
+            const active = runConversationContext.getStore();
+            if (!active) return undefined;
+            const session = engine.store.get<Session>('session', active.id);
+            return [
+              active.text,
+              session?.originalQuery ?? '',
+              ...(session?.messages ?? []).map((m) => m.text ?? ''),
+            ].filter(Boolean);
+          },
           onPlan: (sessionId) => sendPlan(sessionId, planView(engine.store.session(sessionId))),
           // Each tool call's start and end, for the chat's tool card; the Gateway forwards it to the owner only.
-          onStep: (sessionId, step) => reply({ type: 'event', event: { sessionId, type: 'tool', step } }),
+          onStep: (sessionId, step) => {
+            recordRunToolStep(sessionId, step);
+            reply({ type: 'event', event: { sessionId, type: 'tool', step } });
+          },
           inPlanWorkflow: () => runPlanWorkflow.getStore() === true,
           generateImage: async (req, signal) => {
             if (runSource.getStore() === 'local' || syntheticBaseUrl || !grant?.baseUrl || !grant?.token) {
@@ -493,6 +537,7 @@ const draftState = (sessionId: string): DraftState => {
 /** A conversation's messages as the web reads them (drafting runs show their proposal). */
 function messagesOf(sessionId: string): ConversationMessage[] {
   const session = engine.store.session(sessionId);
+  const savedTools = engine.store.get<Record<string, SavedToolCall[]>>(MESSAGE_TOOLS, sessionId);
   // Desktop replaces the pending proposal on each revision. Only the last summary can use it.
   const last = session.messages.filter((m) => m.role === 'assistant' && m.draftSummary).at(-1);
   return session.messages.flatMap((m: any, index: number) =>
@@ -523,6 +568,9 @@ function messagesOf(sessionId: string): ConversationMessage[] {
             // Desktop's own reader drops a malformed record; the web shows it folded above the answer.
             ...(m.role === 'assistant' && savedThinking(m.thinking)
               ? { thinking: savedThinking(m.thinking) }
+              : {}),
+            ...(m.role === 'assistant' && savedTools?.[String(index)]?.length
+              ? { tools: savedTools[String(index)] }
               : {}),
             // The check of the answer against the STeP documents runs after the answer and lands on it later.
             ...(m.role === 'assistant' && m.check
@@ -724,6 +772,8 @@ const methods: Record<string, (params: unknown) => unknown> = {
     if (personalSkill) runPersonalSkills.set(id, personalSkill);
     if (preferences) runPreferences.set(id, preferences);
     if (lessons?.length) runLessons.set(id, lessons);
+    const messagesBeforeRun = engine.store.get<Session>('session', id)?.messages.length ?? 0;
+    activeRunTools.set(id, []);
     try {
       // A document tool revises the conversation's draft, as Desktop's drafting page does. Later turns of a drafting
       // task stay in draft mode, where the engine itself answers a question about the document in chat and treats
@@ -860,30 +910,48 @@ const methods: Record<string, (params: unknown) => unknown> = {
         !aboutTheAi(text) &&
         (!google || inferIntentFromText(text) !== 'google-workspace');
       // Memory changes are kept for the whole run (and the plan it carries out), never for a scheduled task.
-      await runMemoryTool.run(memoryTool && !scheduled, () =>
-        runWithEffort(runEffort, () =>
-          runAllowWeb.run(allowWeb, async () => {
-            if (publicQuestion && workflow !== 'plan' && workflow !== 'research') await runWebFirst(run);
-            else if (google)
-              await withGoogle(
-                google,
-                {
-                  read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
-                  ...(scheduled || continuePlan || workflow === 'plan'
-                    ? {}
-                    : {
-                        gatewayConfirmed: true,
-                        write: (operation, params, body) =>
-                          hostCall('googleWrite', { sessionId: id, operation, params, body }),
-                      }),
-                },
-                () => runSource.run(aiSource, answerThenPlan),
-              );
-            else await runSource.run(aiSource, answerThenPlan);
-          }),
+      await runConversationContext.run({ id, text }, () =>
+        runMemoryTool.run(memoryTool && !scheduled, () =>
+          runWithEffort(runEffort, () =>
+            runAllowWeb.run(allowWeb, async () => {
+              if (publicQuestion && workflow !== 'plan' && workflow !== 'research') await runWebFirst(run);
+              else if (google)
+                await withGoogle(
+                  google,
+                  {
+                    read: (operation, params) => hostCall('googleRead', { sessionId: id, operation, params }),
+                    ...(scheduled || continuePlan || workflow === 'plan'
+                      ? {}
+                      : {
+                          gatewayConfirmed: true,
+                          write: (operation, params, body) =>
+                            hostCall('googleWrite', { sessionId: id, operation, params, body }),
+                        }),
+                  },
+                  () => runSource.run(aiSource, answerThenPlan),
+                );
+              else await runSource.run(aiSource, answerThenPlan);
+            }),
+          ),
         ),
       );
     } finally {
+      const finishedTools = (activeRunTools.get(id) ?? []).filter((c) => c.endAt !== undefined);
+      activeRunTools.delete(id);
+      if (finishedTools.length && engine.store.get<Session>('session', id)) {
+        const msgs = engine.store.session(id).messages;
+        let assistantIdx = -1;
+        for (let i = msgs.length - 1; i >= messagesBeforeRun; i--) {
+          if (msgs[i]?.role === 'assistant') {
+            assistantIdx = i;
+            break;
+          }
+        }
+        if (assistantIdx >= 0) {
+          const prevMap = engine.store.get<Record<string, SavedToolCall[]>>(MESSAGE_TOOLS, id) ?? {};
+          engine.store.put(MESSAGE_TOOLS, id, { ...prevMap, [String(assistantIdx)]: finishedTools });
+        }
+      }
       runMemories.delete(id);
       runPersonalSkills.delete(id);
       runPreferences.delete(id);
@@ -1121,6 +1189,7 @@ const methods: Record<string, (params: unknown) => unknown> = {
     )
       throw new Error('RUN_ALREADY_ACTIVE');
     engine.store.remove(PLAN_ARTIFACTS, sessionId);
+    engine.store.remove(MESSAGE_TOOLS, sessionId);
     engine.store.remove('session', sessionId);
     draftAssets.remove(sessionId);
     agencyForms.remove(sessionId);

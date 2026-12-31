@@ -429,6 +429,18 @@ export type MessageThinking = {
   steps: { title: string; ms: number; notes: { title?: string; text: string }[] }[];
 };
 
+/** Privacy-checked summary of one tool call persisted with an assistant reply. */
+export type SavedToolCall = {
+  id: string;
+  tool: string;
+  label: string;
+  target?: string;
+  at: number;
+  endAt?: number;
+  ok?: boolean;
+  code?: string;
+};
+
 export type ConversationMessage = {
   draftSummary?: boolean;
   documentTool?: string;
@@ -443,6 +455,8 @@ export type ConversationMessage = {
   /** How long the answer took, from the request to the finished reply. */
   ms?: number;
   thinking?: MessageThinking;
+  /** Privacy-checked tool calls used to produce this answer, preserved across reloads. */
+  tools?: SavedToolCall[];
   /** Desktop's answer check: statements about STeP the documents did not support (none listed = all supported). */
   check?: { unsupported: { claim: string; reason: string }[] };
   /** When the background check of this answer started; gone once its result is saved. */
@@ -485,6 +499,8 @@ export type QuestionPrompt = {
   sessionId: string;
   question: string;
   options: string[];
+  /** `'approval'` when the Gateway pauses an external write/action for explicit human authorization. */
+  kind?: 'question' | 'approval';
 };
 
 /**

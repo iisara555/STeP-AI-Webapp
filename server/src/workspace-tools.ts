@@ -39,7 +39,7 @@ import { currentPlanStep, planArtifact, type PlanArtifact } from './workspace/pl
 import { safeFileName } from './file-names.ts';
 import { resolveWorkspaceFile, shownWorkspaceFile, workspaceFilePaths } from './workspace-file-references.ts';
 import { EXTERNAL_ACTION_NOTES } from './gateway/external-action-journal.ts';
-import { GOOGLE_FORMS_NOTES } from './google-forms.ts';
+import { FORMS_INSTRUCTIONS, GOOGLE_FORMS_NOTES } from './google-forms.ts';
 import { APPS_SCRIPT_NOTES, scriptBackupName, scriptEditorUrl } from './apps-script.ts';
 import {
   bestSnippet,
@@ -77,8 +77,10 @@ import {
   type MemoryHost,
 } from './workspace/memory-tool.ts';
 import {
+  appsScriptInstructions,
   formatGoogleWriteConfirmation,
   googleInstructions,
+  googleOperationLabel,
   googleOperations,
   runGoogle,
 } from './google-tool.ts';
@@ -166,6 +168,8 @@ export type WorkspaceToolsOptions = {
   mcpHost?: McpHost;
   /** The employee's scheduled tasks (tool `schedule`): the Gateway confirms and saves (gateway/schedule-host.ts). */
   scheduleHost?: (params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+  /** Conversation messages in the active session, used to lazy-load heavy tool guides only when relevant. */
+  conversationTexts?: () => readonly string[] | undefined;
 };
 
 /** The tool guide when the Gateway's Python box is on; the code goes in `content` (up to 40,000 characters). */
@@ -233,6 +237,7 @@ export function smartExtractWeb(html: string, url: string) {
 export const WORKSPACE_TOOLS = [
   'skill',
   'reference',
+  'tool_describe',
   'files',
   'vision_analyze',
   'search_files',
@@ -297,9 +302,30 @@ Answers about STeP come from STeP documents: when <organization_knowledge> does 
 export const UNSURE_SEARCH_RULE =
   "\nWhen you do not know or are not sure of a public fact the answer needs (a product, AI model, software or version, company, public person, statistic, standard, law, price, date or event, above all anything that may be newer than your training) and STeP documents, this conversation and the files do not settle it, call web_search in this turn before you answer. Never answer such a fact from memory, and never reply that you have no information or no verified results, without searching first; the employee should not have to ask you to search. Prefer primary sources: the official site or documentation of whoever makes or issues the thing (results marked [maker]), government, university and standards bodies ([official]), peer-reviewed papers and established news agencies. Results marked [weak] (forums, social posts, open blogs) and pages that cite no source are leads to check, not proof. Read the best one or two pages with web_fetch before you rely on a snippet; confirm an important number or claim in a second independent source when you can, and when sources disagree say so and which is newer. Name your sources as Markdown links and say plainly what you still could not confirm. Knowing which model answers you, from your status or an earlier turn, is not knowing how good it is: its strengths, benchmarks, release notes and comparisons are public facts to search for. Only when searching fails or finds nothing reliable (after two empty or failed searches the host stops searching for this answer), say that you could not confirm it. Never put private, personal or STeP-internal details in a query, and never use the web instead of STeP documents for STeP's own rules.";
 
+const TASK_BROWSER_CUES =
+  /https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|go\.th|ac\.th|co\.th|or\.th|in\.th|edu|gov)\b|เว็บ|เวบ|ไซต์|website|web\s?page|browser|บราว|เบราว์|กรอก|แบบฟอร์มออนไลน์|ล็อกอิน|ล็อคอิน|login|log\s*in|sign\s*in|เข้าสู่ระบบ|สั่งซื้อ|สั่งอาหาร|สั่งของ|ตะกร้า|จองตั๋ว|จองห้อง|จองที่|\border\b|\bbook(?:ing)?\b|คลิก|click|หน้าเพจ|browser_control|browser_vault/i;
+const PYTHON_CUES =
+  /คำนวณ|คิดเลข|ยอดรวม|ผลรวม|ค่าเฉลี่ย|สถิติ|เปอร์เซ็นต์|ร้อยละ|ภาษี|\bvat\b|ดอกเบี้ย|งบประมาณ|กราฟ|แผนภูมิ|\bchart\b|\bplot\b|\bpython\b|\bpandas\b|\bnumpy\b|\bmatplotlib\b|\bexcel\b|\.xlsx?\b|\.csv\b|\.tsv\b|ตารางข้อมูล|วิเคราะห์ข้อมูล|\bsandbox\b/i;
+const WEB_APP_CUES =
+  /เว็บแอป|มินิแอป|แอปเล็ก|สร้างหน้าเว็บ|ทำหน้าเว็บ|เขียนเว็บ|เครื่องคิดเลข|\bcalculator\b|\bdashboard\b|แดชบอร์ด|\bquiz\b|เกม|\bgame\b|\btimer\b|\b3d\b|three\.js|chart\.js|\binteractive\b|\.html\b|เปิดลองข้างแชต|web\s*app|mini[\s-]?app/i;
+const MEDIA_CUES =
+  /เสียงพูด|เสียงอ่าน|อ่านออกเสียง|พากย์เสียง|บรรยายเสียง|\btts\b|\bspeech\b|\bmp3\b|สร้างเสียง|ทำเสียง|ทำวิดีโอ|สร้างวิดีโอ|ทำคลิป|สร้างคลิป|สไลด์โชว์|\bslideshow\b|\bmp4\b|media_create/i;
+const DATA_FILE_EXT = /\.(?:xlsx|xls|csv|tsv)$/i;
+
+export const needsTaskBrowserGuide = (texts: readonly string[]) =>
+  texts.some((t) => Boolean(t && TASK_BROWSER_CUES.test(t)));
+export const needsPythonGuide = (texts: readonly string[], fileNames: readonly string[] = []) =>
+  fileNames.some((n) => DATA_FILE_EXT.test(n)) || texts.some((t) => Boolean(t && PYTHON_CUES.test(t)));
+export const needsWebAppGuide = (texts: readonly string[]) =>
+  texts.some((t) => Boolean(t && WEB_APP_CUES.test(t)));
+export const needsMediaGuide = (texts: readonly string[]) =>
+  texts.some((t) => Boolean(t && MEDIA_CUES.test(t)));
+
 /**
  * The instructions with this Workspace's own file names, so the AI knows what it can read (a small model otherwise
  * answers "no file attached"). Names only, at most 40, top level and one folder down, each through the privacy check.
+ * When `conversationTexts` is passed (live chat turns), multi-kilobyte specialty guides stay as one-line pointers to
+ * `tool_describe` unless the conversation or Workspace files show signs of needing them.
  */
 export function workspaceInstructions(
   filesDir: string,
@@ -315,32 +341,62 @@ export function workspaceInstructions(
     connectors?: ConnectorInfo[];
     memory?: boolean;
     schedules?: boolean;
+    conversationTexts?: readonly string[];
   } = {},
 ) {
   const names = workspaceFilePaths(filesDir, 40).map((name) => shownWorkspaceFile(name, privacy));
   const google = runGoogle();
+  const texts = options.conversationTexts;
+  const lazy = texts !== undefined;
+  const showTaskBrowser = !lazy || needsTaskBrowserGuide(texts);
+  const showPython = !lazy || needsPythonGuide(texts, names);
+  const showWebApps = !lazy || needsWebAppGuide(texts);
+  const showMedia = !lazy || needsMediaGuide(texts);
+
+  const taskBrowserPart =
+    options.webEnabled && options.taskBrowser
+      ? showTaskBrowser
+        ? TASK_BROWSER_INSTRUCTIONS + (options.browserFiles ? TASK_BROWSER_FILE_INSTRUCTIONS : '')
+        : '\n- Task browser & Vault (browser_control, browser_vault) are LIVE for interactive websites, forms, sign-ins' +
+          (options.browserFiles ? ' and file uploads/downloads' : '') +
+          ': call tool_describe(input="browser_control") before your first browser_control or browser_vault request to load full snapshot and Vault rules.'
+      : '';
+
+  const pythonPart = options.python
+    ? showPython
+      ? PYTHON_INSTRUCTIONS
+      : '\n- Python sandbox (tool "sandbox") is LIVE for exact math, Excel/CSV analysis and charts: call tool_describe(input="sandbox") before running Python to load its input/content/files rules.'
+    : '';
+
+  const webAppsPart = options.webApps
+    ? showWebApps
+      ? WEB_APP_INSTRUCTIONS
+      : '\n- Interactive web pages & mini-apps (HTML via artifact_save kind="html") are LIVE: call tool_describe(input="web_app") before building an interactive HTML page, calculator, dashboard or 3D scene.'
+    : '';
+
+  const mediaPart = options.mediaEnabled
+    ? showMedia
+      ? MEDIA_INSTRUCTIONS
+      : '\n- Speech & slideshow video (media_create) are LIVE: call tool_describe(input="media_create") before creating MP3 voice-overs or MP4 slideshow videos.'
+    : '\nSpeech and video (media_create) are unavailable in this environment.';
+
   return (
     WORKSPACE_INSTRUCTIONS +
     (options.webEnabled
       ? '\nPublic web tools (web_search, browser, browser_control, web_extract, web_fetch) are LIVE: when the employee asks for live news, announcements, or a public website (such as https://www.step.cmu.ac.th), actively call web_search or browser/web_extract (and follow relevant section links like /activities or /content) rather than saying web access is unavailable.' +
         UNSURE_SEARCH_RULE
       : "\nPublic web access is unavailable in this run; for current public facts (this year's dates, news, prices) say that this Workspace cannot look them up now, and never answer them from memory as if current. A public fact you are not sure of is the same: say you cannot check it now instead of guessing.") +
-    (options.webEnabled && options.taskBrowser ? TASK_BROWSER_INSTRUCTIONS : '') +
-    (options.webEnabled && options.taskBrowser && options.browserFiles
-      ? TASK_BROWSER_FILE_INSTRUCTIONS
-      : '') +
+    taskBrowserPart +
     (options.imagesEnabled
       ? '\nImage generation (image_generate) is LIVE: when the employee asks you to draw, design, or generate a picture/poster/illustration, call image_generate with a clean non-PII prompt and embed its returned ![...](step-file://...) markdown link in your answer.'
       : '\nImage generation (image_generate) is currently disabled in this environment.') +
-    (options.python ? PYTHON_INSTRUCTIONS : '') +
-    (options.webApps ? WEB_APP_INSTRUCTIONS : '') +
-    (options.mediaEnabled
-      ? MEDIA_INSTRUCTIONS
-      : '\nSpeech and video (media_create) are unavailable in this environment.') +
+    pythonPart +
+    webAppsPart +
+    mediaPart +
     (options.memory ? MEMORY_TOOL_INSTRUCTIONS : MEMORY_TOOL_OFF_INSTRUCTIONS) +
     (options.schedules ? SCHEDULE_INSTRUCTIONS : '') +
     (google
-      ? googleInstructions(google.grant, Date.now(), !google.write)
+      ? googleInstructions(google.grant, Date.now(), !google.write, texts)
       : '\nNo personal Google data is available for this run. If the answer requires it, explain that the employee can check their connection in การตั้งค่า → Google Workspace. Never guess their schedule, mail or files.') +
     mcpInstructions(options.connectors ?? []) +
     (names.length
@@ -443,6 +499,7 @@ const MAX_DOC_FILE = 8_000_000;
 const READ_ONLY_WORKSPACE_TOOLS = new Set([
   'skill',
   'reference',
+  'tool_describe',
   'files',
   'search_files',
   'sheet_read',
@@ -958,6 +1015,99 @@ export function workspaceToolsHost(
         return result;
       }
       switch (request.tool) {
+        case 'tool_describe': {
+          const topic = rawInput.toLowerCase();
+          const allowWebNow = options.allowWeb ? options.allowWeb() : true;
+          const taskBrowserOn = Boolean(allowWebNow && options.browserActions?.() && options.browserHost);
+          if (!topic || topic === 'list') {
+            return {
+              topics: [
+                'browser_control',
+                'sandbox',
+                'web_app',
+                'media_create',
+                'google_forms',
+                'apps_script',
+                'google_workspace',
+                'office',
+                'schedule',
+              ],
+            };
+          }
+          if (topic === 'browser_control' || topic === 'browser_vault') {
+            if (!taskBrowserOn)
+              return { tool: topic, available: false, guide: 'Task browser is disabled in this run.' };
+            return {
+              tool: topic,
+              available: true,
+              guide: (
+                TASK_BROWSER_INSTRUCTIONS + (options.browserFiles?.() ? TASK_BROWSER_FILE_INSTRUCTIONS : '')
+              ).trim(),
+            };
+          }
+          if (topic === 'sandbox' || topic === 'python') {
+            const on = Boolean(options.pythonHost && options.python?.());
+            return {
+              tool: 'sandbox',
+              available: on,
+              guide: on ? PYTHON_INSTRUCTIONS.trim() : 'Python sandbox is disabled in this environment.',
+            };
+          }
+          if (topic === 'web_app' || topic === 'html' || topic === 'artifact_save') {
+            return { tool: 'web_app', available: true, guide: WEB_APP_INSTRUCTIONS.trim() };
+          }
+          if (topic === 'media_create' || topic === 'speech' || topic === 'video') {
+            const on = Boolean(options.makeSpeech || options.media);
+            return {
+              tool: 'media_create',
+              available: on,
+              guide: on ? MEDIA_INSTRUCTIONS.trim() : 'Speech and video (media_create) are unavailable.',
+            };
+          }
+          if (topic === 'google_forms' || topic === 'forms') {
+            const ok = Boolean(google && google.write && google.grant.services.includes('drive'));
+            return {
+              tool: 'google_forms',
+              available: ok,
+              guide: ok
+                ? FORMS_INSTRUCTIONS.trim()
+                : 'Google Forms creation requires a writable Google Drive connection.',
+            };
+          }
+          if (topic === 'apps_script' || topic === 'appscript') {
+            const ok = Boolean(google && google.grant.services.includes('apps-script'));
+            return {
+              tool: 'apps_script',
+              available: ok,
+              guide: ok
+                ? appsScriptInstructions(google!.grant, !google!.write).trim()
+                : 'Google Apps Script is not connected for this account.',
+            };
+          }
+          if (topic === 'google_workspace' || topic === 'google') {
+            return {
+              tool: 'google_workspace',
+              available: Boolean(google),
+              guide: google
+                ? googleInstructions(google.grant, Date.now(), !google.write).trim()
+                : 'No personal Google account is connected for this run.',
+            };
+          }
+          if (topic === 'office' || topic === 'doc_create' || topic === 'slides_create') {
+            return { tool: topic, available: true, guide: OFFICE_FILE_INSTRUCTIONS.trim() };
+          }
+          if (topic === 'schedule') {
+            const on = Boolean(options.scheduleHost);
+            return {
+              tool: 'schedule',
+              available: on,
+              guide: on
+                ? SCHEDULE_INSTRUCTIONS.trim()
+                : 'Scheduled tasks are unavailable in this environment.',
+            };
+          }
+          throw new Error('INVALID_INPUT');
+        }
         case 'skill': {
           if (a.action === 'catalog' && (a.resource !== undefined || a.resources !== undefined))
             throw new Error('INVALID_INPUT');
@@ -2229,6 +2379,7 @@ export function workspaceToolsHost(
 const TOOL_LABELS: Record<string, string> = {
   skill: 'กำลังอ่านขั้นตอนของ Skill',
   reference: 'กำลังอ่านเอกสาร STeP',
+  tool_describe: 'กำลังอ่านคู่มือเครื่องมือ',
   ask_user: 'รอคำตอบจากคุณ',
   google_workspace: 'กำลังทำงานกับ Google Workspace',
   mcp_search: 'กำลังทำงานกับแอปที่เชื่อมไว้',
@@ -2316,6 +2467,68 @@ export function toolStepTarget(request: LoopRequest): string {
     case 'doc_create':
     case 'artifact_save':
       target = title || lastSegment(input);
+      break;
+    case 'google_workspace':
+      target = googleOperationLabel(input, request.args?.action);
+      break;
+    case 'sandbox': {
+      const files = Array.isArray(request.args?.files)
+        ? request.args.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        : [];
+      if (files.length) {
+        const first = lastSegment(files[0]);
+        target = files.length > 1 ? `${first} (+${files.length - 1})` : first;
+      }
+      break;
+    }
+    case 'mcp_search':
+    case 'mcp_call': {
+      const server = /^[a-z0-9][a-z0-9_-]{0,40}$/i.test(input) ? input : '';
+      const toolName =
+        request.tool === 'mcp_call' &&
+        typeof request.args?.name === 'string' &&
+        /^[a-z0-9][a-z0-9_.:/-]{0,48}$/i.test(request.args.name.trim())
+          ? request.args.name.trim()
+          : '';
+      target = server && toolName ? `${server} · ${toolName}` : server;
+      break;
+    }
+    case 'image_generate': {
+      const refs = Array.isArray(request.args?.images)
+        ? request.args.images.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        : [];
+      const ratio =
+        typeof request.args?.aspect_ratio === 'string' &&
+        /^(?:1:1|16:9|9:16|4:3|4:5|3:2)$/.test(request.args.aspect_ratio)
+          ? `สัดส่วน ${request.args.aspect_ratio}`
+          : '';
+      target = refs.length ? lastSegment(refs[0]) + (ratio ? ` · ${ratio}` : '') : ratio;
+      break;
+    }
+    case 'media_create': {
+      const kind = String(
+        request.args?.kind || (request.args?.images || request.args?.captions ? 'video' : 'speech'),
+      );
+      target = kind === 'video' ? 'วิดีโอสไลด์' : kind === 'speech' ? 'เสียงพูดภาษาไทย' : '';
+      break;
+    }
+    case 'schedule': {
+      const action = String(request.args?.action ?? 'list')
+        .trim()
+        .toLowerCase();
+      const actionLabel =
+        action === 'create'
+          ? 'สร้างงานตั้งเวลา'
+          : action === 'update'
+            ? 'แก้ไขงานตั้งเวลา'
+            : action === 'delete'
+              ? 'ลบงานตั้งเวลา'
+              : 'รายการงานตั้งเวลา';
+      target = title ? `${actionLabel} · ${title}` : actionLabel;
+      break;
+    }
+    case 'tool_describe':
+      target = /^[a-z][a-z0-9_]{1,40}$/.test(input) ? input : '';
       break;
   }
   target = target.replace(/\s+/g, ' ').trim();

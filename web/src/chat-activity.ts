@@ -144,6 +144,7 @@ export function toolFailure(code = ''): string {
   if (code === 'TOOL_OUTPUT_LIMIT' || code === 'CONTEXT_LIMIT' || code === 'PICTURE_TOO_LARGE')
     return 'ข้อมูลยาวเกินกว่าจะอ่านได้';
   if (code === 'FILE_NOT_FOUND' || code === 'REFERENCE_UNAVAILABLE') return 'ไม่พบ';
+  if (code.endsWith('_BUSY') || code === 'RATE_LIMITED') return 'คิวเต็มชั่วคราว รอสักครู่';
   if (code.endsWith('_LIMIT')) return 'ใช้ครบจำนวนครั้งของงานนี้แล้ว';
   if (/TIMEOUT/.test(code)) return 'หมดเวลา';
   if (/^(INVALID_URL|INVALID_BROWSER_TARGET|WEB_|FETCH)/.test(code)) return 'เปิดไม่ได้';

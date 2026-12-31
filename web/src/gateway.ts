@@ -728,6 +728,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
         feedback?: 'good' | 'fix';
         ms?: number;
         thinking?: unknown;
+        tools?: ChatMessage['tools'];
         check?: ChatMessage['check'];
         checkPending?: string;
       }[]
@@ -747,6 +748,7 @@ export function gatewayHost(options: GatewayHostOptions): Host {
       ...(m.feedback ? { feedback: m.feedback } : {}),
       ...(typeof m.ms === 'number' ? { ms: m.ms } : {}),
       ...(m.thinking ? { thinking: m.thinking } : {}),
+      ...(m.tools?.length ? { tools: m.tools } : {}),
       ...(m.check ? { check: m.check } : {}),
       ...(m.checkPending ? { checkPending: m.checkPending } : {}),
     }));

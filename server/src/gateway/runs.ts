@@ -497,6 +497,7 @@ export class RunService {
       sessionId,
       question: input.question,
       options: input.options,
+      kind: 'approval',
     };
     const timeoutMs = Math.max(100, input.timeoutMs ?? DEFAULT_HOST_APPROVAL_TTL_MS);
     return await new Promise<boolean>((resolve) => {

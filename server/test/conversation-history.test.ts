@@ -51,7 +51,23 @@ function countingDriver() {
 
 const messages = [
   { role: 'user', text: 'สรุปงานประชุม (สังเคราะห์)', index: 0, at: '2026-12-12T00:00:00.000Z' },
-  { role: 'assistant', text: 'สรุปแล้ว', index: 1, ms: 1200 },
+  {
+    role: 'assistant',
+    text: 'สรุปแล้ว',
+    index: 1,
+    ms: 1200,
+    tools: [
+      {
+        id: 't1',
+        tool: 'reference',
+        label: 'กำลังอ่านเอกสาร STeP',
+        target: 'step-executive-board',
+        at: 1000,
+        endAt: 1350,
+        ok: true,
+      },
+    ],
+  },
 ];
 const draft = {
   text: '# บันทึกข้อความ (สังเคราะห์)',

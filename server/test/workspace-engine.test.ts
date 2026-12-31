@@ -52,9 +52,9 @@ async function syntheticProvider() {
         }),
       );
     }
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const parsed = JSON.parse(body);
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     // A turn with pictures has content parts; the tests read its text and count its pictures.
     const parts = (parsed.messages as { role: string; content: unknown }[]).map((m) => ({
       role: m.role,

@@ -43,6 +43,7 @@ function Timer({ since }: { since: number }) {
 type Icon = ComponentType<{ size?: number; 'aria-hidden'?: boolean | 'true' }>;
 const TOOL_ICONS: Record<string, Icon> = {
   skill: Puzzle,
+  tool_describe: Puzzle,
   reference: BookOpen,
   web_search: Search,
   web_fetch: Globe,
@@ -243,8 +244,8 @@ export function ChatActivityTimeline({
     >
       <summary>
         <ChevronRight size={14} className="activity-chevron" aria-hidden="true" />
-        <span>ขั้นตอนการทำงาน ({steps.length} ขั้น</span>
-        <span className="activity-detail">{formatStepDuration(totalMs)})</span>
+        <span>ขั้นตอนการทำงาน · {steps.length} ขั้น</span>
+        <span className="activity-detail">{formatStepDuration(totalMs)}</span>
       </summary>
       <ol className="activity-steps" aria-label="ขั้นตอนการทำงานของ AI">
         {steps.map((step, index) => (

@@ -12,8 +12,9 @@ async function provider(answer: string) {
   const prompts: { system: string; user: string }[] = [];
   let fail = false;
   const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = Buffer.concat(chunks).toString('utf8');
     const text = (role: string) =>
       JSON.parse(body)
         .messages.filter((m: any) => m.role === role)
