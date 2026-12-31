@@ -68,6 +68,93 @@ test.beforeEach(({ isMobile }, info) =>
 );
 
 test(
+  'Team mascot follows the profile, loads only the visible poses and respects reduced motion',
+  { tag: '@all-viewports' },
+  async ({ page, isMobile }, info) => {
+    await signInCloud(page, `e2e-skills-mascot-${info.project.name}`);
+    const chooseTeam = async (team: string) => {
+      const saved = await page.request.put(GATEWAY + '/api/profile', {
+        headers: { Origin: APP, 'X-Step-Request': '1' },
+        data: { display_name: 'ผู้ทดสอบ', team },
+      });
+      expect(saved.ok()).toBe(true);
+    };
+    await chooseTeam('tech-spin');
+    let alert = false;
+    await page.route(GATEWAY + '/api/assistant', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+            json: {
+              available: true,
+              enabled: alert,
+              lastCheck: alert ? { at: new Date().toISOString(), outcome: 'failed' } : null,
+              suggestions: [],
+              automations: [],
+            },
+          })
+        : route.continue(),
+    );
+    const loaded = new Set<string>();
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/assets/team-assistants/')) loaded.add(path);
+    });
+    const openSidebar = async () => {
+      if (isMobile) await page.getByRole('button', { name: 'เปิดเมนู' }).click();
+    };
+    const shortcut = page
+      .getByRole('complementary', { name: 'แถบงาน' })
+      .getByRole('button', { name: /ผู้ช่วยของฉัน/ });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(APP);
+    await openSidebar();
+    const icon = shortcut.locator('[data-mascot="tech-spin"] img');
+    await expect(icon).toHaveJSProperty('naturalWidth', 256);
+    expect([...loaded].every((path) => /\/tech-spin\/(greeting|sleep|idle)\.webp$/.test(path))).toBe(true);
+    await shortcut.click();
+    const assistant = page.getByRole('dialog', { name: 'ผู้ช่วยของฉัน' });
+    const tap = assistant.getByRole('button', { name: 'ทักทายผู้ช่วย' });
+    const portrait = tap.locator('img');
+    for (const pose of ['greeting', 'curiosity', 'shy', 'laugh', 'proud', 'doubt', 'concern', 'relief']) {
+      await tap.click();
+      await expect(portrait).toHaveJSProperty('naturalWidth', 256);
+      await expect
+        .poll(() => portrait.evaluate((el: HTMLImageElement) => el.currentSrc))
+        .toContain('/tech-spin/' + pose + '.webp');
+    }
+    await expect(tap.locator('[data-mood="sleep"]')).toBeVisible({ timeout: 7000 });
+    expect([...loaded].every((path) => path.includes('/tech-spin/'))).toBe(true);
+    if (process.env.STEP_SCREENSHOTS) {
+      await tap.click();
+      await expect(portrait).toHaveJSProperty('naturalWidth', 256);
+      await assistant.screenshot({
+        path: `${process.env.STEP_SCREENSHOTS}/assistant-${info.project.name}.png`,
+      });
+    }
+    // A media change also makes the current page request stills. Start the second visit on a clean page.
+    await page.goto('about:blank');
+    await chooseTeam('afp');
+    alert = true;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    loaded.clear();
+    await page.goto(APP);
+    await openSidebar();
+    await expect(shortcut.locator('[data-mascot="afp"] img')).toHaveJSProperty('naturalWidth', 256);
+    await shortcut.click();
+    await expect(tap).toBeDisabled();
+    await expect(tap).toHaveCSS('opacity', '1');
+    await expect(tap.locator('[data-mood="alert"] img')).toHaveJSProperty('naturalWidth', 256);
+    expect([...loaded].some((path) => path.endsWith('/afp/alert-still.webp'))).toBe(true);
+    expect([...loaded].every((path) => path.includes('/afp/') && path.endsWith('-still.webp'))).toBe(true);
+    await page.route('**/assets/team-assistants/**', (route) => route.abort());
+    await page.reload();
+    await openSidebar();
+    await expect(shortcut.locator('svg.assistant-mascot-rig')).toBeVisible();
+  },
+);
+
+test(
   'Active assistant lives in sidebar drawer without top-right header button, greets on a tap, supports Inbox/Run Now/Automations, and drafts safely',
   { tag: '@all-viewports' },
   async ({ page, isMobile }) => {
