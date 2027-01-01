@@ -1,5 +1,11 @@
 # Progress
 
+## 2027-01-01 · คำสั่งสร้างคีย์เข้ารหัสไฟล์สำรองไม่เขียนทับคีย์เดิม
+
+- **ที่มา:** คำสั่งที่ `deploy/gateway-host/deploy.sh` แนะนำตอนไม่พบคีย์ (และใน `docs/backup-restore-drill.md`, `docs/production-hardening-checklist.md`) ใช้ `openssl rand -base64 32 > …` ถ้าเผลอรันซ้ำจะเขียนทับคีย์ที่ไฟล์สำรองเก่าต้องใช้ แล้วไฟล์สำรองเหล่านั้นกู้ไม่ได้อีก
+- **แก้:** ทุกที่ใส่ `set -C;` ในวงเล็บเดียวกับ `umask 077` รันซ้ำแล้วขึ้น `cannot overwrite existing file` คีย์เดิมอยู่ครบ ไม่ได้แตะคีย์จริงบน `ik-node-01`
+- **ทดสอบ:** `test/deploy-script.test.ts` ดึงคำสั่งจากข้อความที่ deploy พิมพ์ รันครั้งแรกได้คีย์ 32 ไบต์ รันครั้งที่สองล้มเหลวและคีย์เดิมไม่เปลี่ยน
+
 ## 2027-01-01 · เปลี่ยน OpenRouter API Key และเพิ่มผู้ให้บริการ AI สำรอง (OpenCode Zen / Go) จากหน้าผู้ดูแล
 
 - **OpenRouter Credits & Write-Only Key Rotation (`server/src/ai-proxy/proxy.ts`, `server/src/ai-proxy/main.ts`):** ให้อ่านยอดเครดิตบัญชีจริงจาก `/api/v1/credits` ด้วย API Key ปกติได้ทันทีเมื่อไม่ได้ตั้ง Management Key แยก และเพิ่ม `PUT /v1/admin/openrouter/key` ตรวจรูปแบบ `sk-or-…` พร้อมยิงตรวจ `/key` กับ OpenRouter ก่อนเขียนทับไฟล์ `0600` แบบ atomic โดยไม่ส่งค่า Key เต็มกลับหน้าเว็บ (แสดงเฉพาะป้ายย่อ `••••xxxx`)

@@ -11,9 +11,11 @@
 ที่ตั้งเริ่มต้นคือ `~/.config/step-backup/backup.key` เปลี่ยนได้ด้วย `STEP_DEPLOY_BACKUP_KEY_FILE`
 
 ```bash
-(umask 077; mkdir -p ~/.config/step-backup && openssl rand -base64 32 > ~/.config/step-backup/backup.key)
+(umask 077; set -C; mkdir -p ~/.config/step-backup && openssl rand -base64 32 > ~/.config/step-backup/backup.key)
 ls -l ~/.config/step-backup/backup.key    # ต้องเป็น -rw------- ของผู้ใช้ที่รัน deploy
 ```
+
+`set -C` ทำให้ `>` ไม่เขียนทับไฟล์ที่มีอยู่แล้ว ถ้าเผลอรันซ้ำจะขึ้น `cannot overwrite existing file` และคีย์เดิมที่ไฟล์สำรองเก่าต้องใช้ยังอยู่ครบ
 
 deploy ตรวจก่อนทุกครั้งว่า
 
