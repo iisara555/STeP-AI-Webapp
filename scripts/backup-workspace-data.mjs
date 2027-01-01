@@ -114,14 +114,22 @@ async function walk(root, exclude = () => false, dir = root, found = { files: []
   return found;
 }
 
-function integrity(path) {
+/**
+ * PRAGMA integrity_check on a copy this tool has just written, never on a live database. Opening a WAL-mode copy
+ * read-only leaves an empty -wal and a -shm beside it; they hold no data and are removed, so a backup keeps only the
+ * listed files (found in the 2027-01-01 restore drill: 52 of them in an encrypted backup).
+ */
+async function copyIsSound(path) {
   const db = new DatabaseSync(path, { readOnly: true });
+  let ok;
   try {
     const row = db.prepare('PRAGMA integrity_check').get();
-    return row && Object.values(row)[0] === 'ok';
+    ok = Boolean(row) && Object.values(row)[0] === 'ok';
   } finally {
     db.close();
   }
+  for (const side of ['-wal', '-shm']) await rm(path + side, { force: true });
+  return ok;
 }
 
 async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': encryptKeyFile }) {
@@ -165,7 +173,7 @@ async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': enc
         } finally {
           db.close();
         }
-        if (!integrity(plainDest)) throw new Error('SQLITE_INTEGRITY');
+        if (!(await copyIsSound(plainDest))) throw new Error('SQLITE_INTEGRITY');
       } else {
         await copyFile(from, plainDest);
       }
@@ -273,7 +281,7 @@ async function restoreFiles(root, manifest, encKey, dest) {
       continue;
     }
     if ((await sha256(to)) !== file.sha256) problems.changed++;
-    else if (file.sqlite && !integrity(to)) problems.sqliteBroken++;
+    else if (file.sqlite && !(await copyIsSound(to))) problems.sqliteBroken++;
   }
   const listed = new Set(manifest.files.map((file) => file.path + (file.encrypted ? '.enc' : '')));
   problems.extra = (await walk(join(root, 'data'))).files.filter(
