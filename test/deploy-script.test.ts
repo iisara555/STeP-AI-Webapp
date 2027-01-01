@@ -1,5 +1,6 @@
 // deploy/gateway-host/deploy.sh against two throwaway git trees, with docker, systemctl, journalctl and curl stubbed:
-// the order of steps, the checks that stop a broken web build, and the automatic way back. Nothing real is touched.
+// the order of steps, the checks that stop a broken web build or an unencrypted backup, and the automatic way back.
+// Nothing real is touched; every key and file is synthetic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -9,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -30,7 +32,10 @@ function write(file: string, text: string, mode = 0o644) {
   chmodSync(file, mode);
 }
 
-function setup() {
+const script_backup = resolve('scripts/backup-workspace-data.mjs');
+const syntheticKey = () => Buffer.alloc(32, 0x5a).toString('base64') + '\n';
+
+function setup(options: { realBackup?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-'));
   const origin = join(root, 'origin.git');
   const seed = join(root, 'seed');
@@ -39,10 +44,18 @@ function setup() {
   git(seed, 'config', 'user.email', 'test@example.invalid');
   git(seed, 'config', 'user.name', 'test');
   write(join(seed, 'package-lock.json'), '{"v":1}\n');
-  // Stand-in for the real backup script: records that a backup ran.
+  // Stand-in for the real backup script: records how it was called and answers like it (encrypted only with a key,
+  // unless BACKUP_PLAIN says it ignores the key). realBackup puts the real script in the trees instead.
   write(
     join(seed, 'scripts/backup-workspace-data.mjs'),
-    "import fs from 'node:fs'; fs.writeFileSync(process.env.BACKUP_MARK, 'ok');\n",
+    options.realBackup
+      ? readFileSync(script_backup, 'utf8')
+      : `import fs from 'node:fs';
+const args = process.argv.slice(2);
+fs.writeFileSync(process.env.BACKUP_MARK, args.join(' '));
+const encrypted = args.includes('--encrypt-key-file') && !process.env.BACKUP_PLAIN;
+console.log(JSON.stringify({ ok: true, backup: '20270101T000000Z', encrypted, files: 1 }));
+`,
   );
   write(join(seed, 'app.txt'), 'A\n');
   git(seed, 'add', '-A');
@@ -118,7 +131,10 @@ exit 0
     'STEP_GOOGLE_CLIENT_ID=test-client-id.apps.example\nSTEP_ALLOWED_DOMAINS=example.test\nOTHER=x\n',
   );
   mkdirSync(join(root, 'data'), { recursive: true });
-  const env = {
+  // The backup key at its default place ($HOME/.config/step-backup/backup.key), owner-only.
+  const keyFile = join(root, '.config/step-backup/backup.key');
+  write(keyFile, syntheticKey(), 0o600);
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
@@ -137,7 +153,7 @@ exit 0
   };
   const deploy = (...args: string[]) => spawnSync('bash', [script, ...args], { env, encoding: 'utf8' });
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
-  return { root, host, web, a, b, side, deploy, calls };
+  return { root, host, web, a, b, side, deploy, calls, env, keyFile };
 }
 
 test('deploys both trees, publishes the new web app in place and keeps old hashed files', () => {
@@ -152,6 +168,13 @@ test('deploys both trees, publishes the new web app in place and keeps old hashe
     assert.ok(existsSync(join(t.web, 'web/dist/assets/new-222.js')));
     assert.ok(!existsSync(join(t.web, 'web/dist-next')));
     assert.ok(existsSync(join(t.root, 'backup-ran')), 'data backed up first');
+    assert.match(
+      readFileSync(join(t.root, 'backup-ran'), 'utf8'),
+      new RegExp(`--encrypt-key-file ${t.keyFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
+      'the data backup is encrypted with the default key',
+    );
+    assert.match(r.stdout, /backup ข้อมูลแล้ว \(เข้ารหัส\)/);
+    assert.ok(!r.stdout.includes(syntheticKey().trim()), 'the key is never printed');
     assert.ok(
       existsSync(join(t.root, `backups/web-dist-${t.a.slice(0, 7)}/index.html`)),
       'served build saved',
@@ -263,6 +286,107 @@ test('prunes old web-dist-* rollback builds past STEP_DEPLOY_WEB_DIST_KEEP witho
     assert.ok(!existsSync(droppedOld1), 'older build past keep limit pruned');
     assert.ok(!existsSync(droppedOld2), 'oldest build past keep limit pruned');
     assert.ok(existsSync(join(dataBackup, 'marker.txt')), 'SQLite data backup folder untouched');
+  } finally {
+    rmSync(t.root, { recursive: true, force: true });
+  }
+});
+
+/** The deploy stopped before the backup and before either tree or the Gateway was touched. */
+function assertUntouched(t: ReturnType<typeof setup>) {
+  assert.ok(!existsSync(join(t.root, 'backup-ran')), 'no backup ran');
+  assert.equal(git(t.host, 'rev-parse', 'HEAD'), t.a);
+  assert.equal(git(t.web, 'rev-parse', 'HEAD'), t.a);
+  assert.equal(readFileSync(join(t.web, 'web/dist/index.html'), 'utf8'), 'old index\n');
+  assert.equal(t.calls(), '', 'no build, restart or health check');
+}
+
+test('with no backup key the deploy stops before anything changes, with the way to make one', () => {
+  const t = setup();
+  try {
+    rmSync(t.keyFile);
+    const r = t.deploy(t.b);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ไม่พบคีย์เข้ารหัสไฟล์สำรอง/);
+    assert.ok(r.stderr.includes(t.keyFile), 'names the key path');
+    assert.match(r.stderr, /openssl rand -base64 32/);
+    assertUntouched(t);
+    const d = t.deploy('--dry-run', t.b);
+    assert.equal(d.status, 1, 'a dry run shows the same stop');
+    assert.match(d.stderr, /ไม่พบคีย์เข้ารหัสไฟล์สำรอง/);
+  } finally {
+    rmSync(t.root, { recursive: true, force: true });
+  }
+});
+
+test('refuses a backup key others can read, one that is not 32 bytes, or one kept with the backups', () => {
+  const t = setup();
+  try {
+    chmodSync(t.keyFile, 0o644);
+    let r = t.deploy(t.b);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /chmod 600/);
+    assertUntouched(t);
+
+    write(t.keyFile, Buffer.alloc(16, 1).toString('base64') + '\n', 0o600);
+    r = t.deploy(t.b);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ไม่ใช่ base64 ของ 32 ไบต์/);
+    assertUntouched(t);
+
+    const beside = join(t.root, 'backups/backup.key');
+    write(beside, syntheticKey(), 0o600);
+    t.env.STEP_DEPLOY_BACKUP_KEY_FILE = beside;
+    r = t.deploy(t.b);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ต้องไม่อยู่ใน/);
+    assertUntouched(t);
+    assert.ok(!r.stderr.includes(syntheticKey().trim()), 'the key is never printed');
+  } finally {
+    rmSync(t.root, { recursive: true, force: true });
+  }
+});
+
+test('a backup that comes back unencrypted stops the deploy before any restart', () => {
+  const t = setup();
+  try {
+    t.env.BACKUP_PLAIN = '1';
+    const r = t.deploy(t.b);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /ไม่ได้เข้ารหัส/);
+    assert.equal(git(t.host, 'rev-parse', 'HEAD'), t.a);
+    assert.equal(git(t.web, 'rev-parse', 'HEAD'), t.a);
+    assert.ok(!/systemctl/.test(t.calls()));
+  } finally {
+    rmSync(t.root, { recursive: true, force: true });
+  }
+});
+
+test('with the real backup script the pre-deploy backup is ciphertext and restores with the key only', () => {
+  const t = setup({ realBackup: true });
+  try {
+    const secret = 'ข้อความสังเคราะห์สำหรับทดสอบการเข้ารหัส';
+    write(join(t.root, 'data/data/users/gsynthetic/files/memo.md'), secret + '\n');
+    const r = t.deploy(t.b);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const backups = join(t.root, 'backups');
+    const stamp = readdirSync(backups).find((name) => /^\d{8}T\d{6}Z$/.test(name));
+    assert.ok(stamp, 'a data backup was made');
+    const folder = join(backups, stamp);
+    const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.encrypted, true);
+    const sealed = join(folder, 'data/data/users/gsynthetic/files/memo.md.enc');
+    assert.ok(!readFileSync(sealed).includes(Buffer.from(secret)), 'no plain text in the backup');
+    assert.ok(!existsSync(join(folder, 'data/data/users/gsynthetic/files/memo.md')));
+
+    const restoreTool = (...args: string[]) =>
+      spawnSync(process.execPath, ['--no-warnings', script_backup, ...args], { encoding: 'utf8' });
+    const into = join(t.root, 'restore-drill/data');
+    assert.equal(restoreTool('restore', '--backup', folder, '--to', into).status, 1, 'no key, no restore');
+    assert.ok(!existsSync(into));
+    const ok = restoreTool('restore', '--backup', folder, '--to', into, '--encrypt-key-file', t.keyFile);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).ok, true);
+    assert.equal(readFileSync(join(into, 'data/users/gsynthetic/files/memo.md'), 'utf8'), secret + '\n');
   } finally {
     rmSync(t.root, { recursive: true, force: true });
   }

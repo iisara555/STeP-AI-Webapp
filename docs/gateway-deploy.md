@@ -2,7 +2,9 @@
 
 `deploy/gateway-host/deploy.sh` ทำขั้นตอนที่เคยทำมือตาม `DEPLOY-NOTE.txt` ให้เหมือนกันทุกครั้ง:
 
-1. backup ข้อมูล (`scripts/backup-workspace-data.mjs` → `~/step-gateway-backups-predeploy`, เก็บ 10 ชุดล่าสุด ชุดที่เก่ากว่าย้ายไป `~/step-gateway-backups-predeploy-archive` ไม่ลบทิ้ง) และเก็บเว็บที่กำลังเสิร์ฟไว้ที่
+0. ตรวจคีย์เข้ารหัสไฟล์สำรอง (`~/.config/step-backup/backup.key` หรือ `STEP_DEPLOY_BACKUP_KEY_FILE`) ถ้าไม่มี สิทธิ์เปิดกว้าง ไม่ใช่ 32 ไบต์
+   หรืออยู่ในโฟลเดอร์ข้อมูล/สำรอง หยุดทันทีก่อนเปลี่ยนอะไร วิธีสร้างคีย์และซ้อมกู้: [backup-restore-drill.md](backup-restore-drill.md)
+1. backup ข้อมูลแบบเข้ารหัสเสมอ (`scripts/backup-workspace-data.mjs --encrypt-key-file` → `~/step-gateway-backups-predeploy`, ถ้าผลไม่ได้เข้ารหัส หยุด, เก็บ 10 ชุดล่าสุด ชุดที่เก่ากว่าย้ายไป `~/step-gateway-backups-predeploy-archive` ไม่ลบทิ้ง) และเก็บเว็บที่กำลังเสิร์ฟไว้ที่
    `web-dist-<commit>`
 2. checkout `~/step-gateway-tools` ไปยัง commit ใหม่ แล้ว build เว็บไว้ข้าง ๆ (`web/dist-next`) ด้วย `VITE_GATEWAY_URL=/gateway`
    และ Google client id จาก `gateway-host.env` ถ้าไฟล์ที่ build ไม่มีสองค่านี้ หยุดทันที เว็บเดิมไม่ถูกแตะ (กันเหตุ 2026-12-04)
