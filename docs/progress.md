@@ -7,6 +7,14 @@
 - **ทดสอบ (สังเคราะห์ทั้งหมด):** `server/test/runtime-network.test.ts` (runtime จริงตอบผ่าน broker ใน namespace แยก, อ่านหน้าเว็บสาธารณะจำลองผ่าน CONNECT, ต่อ loopback ของเครื่องไม่ได้, broker ปิดเมื่อ runtime หยุด, probe ผ่านบน Bubblewrap) และ `server/test/ocr-auth.test.ts` (ตัวห่อกับ `app.py` จริงจาก harness pin)
 - **ยังไม่ได้ทำบนเครื่องจริง:** สร้าง token และ rebuild OCR ตามลำดับใน [ตรวจใบเสร็จ](receipts.md), เปิด `isolated` และ acceptance/วัดเวลาบน ik-node-01 ตาม [runtime sandbox](runtime-sandbox.md) และ IT ยืนยันก่อนเชื่อม MIS Homelab/Supabase OCR (`deploy/homelab/ocr`) ไม่ได้เปลี่ยน
 
+## 2027-01-01 · ไฟล์สำรองก่อน deploy เข้ารหัสเสมอ
+
+- `deploy/gateway-host/deploy.sh` สำรองข้อมูลด้วย `--encrypt-key-file` ทุกครั้ง (คีย์ `~/.config/step-backup/backup.key` หรือ `STEP_DEPLOY_BACKUP_KEY_FILE`) ถ้าไม่มีคีย์ สิทธิ์อ่านได้เกินเจ้าของ ไม่ใช่ base64 ของ 32 ไบต์ หรือคีย์อยู่ในโฟลเดอร์ข้อมูล/สำรอง หยุดก่อน fetch พร้อมบอกวิธีสร้างคีย์ และหยุดด้วยถ้าผลสำรองไม่ได้เข้ารหัส ไม่มีตัวเลือกสำรองแบบไม่เข้ารหัส
+- `scripts/backup-workspace-data.mjs` เพิ่มคำสั่ง `restore` ถอดรหัสลงโฟลเดอร์ใหม่ที่ยังไม่มี ตรวจ SHA-256 และ SQLite integrity ครบก่อนเก็บ สิทธิ์ 0700/0600 (ก่อนหน้านี้ชุดที่เข้ารหัสมีแค่ `verify` กู้จริงไม่ได้)
+- ขั้นตอนตั้งคีย์ ซ้อมกู้ และกู้จริงอยู่ใน `docs/backup-restore-drill.md` (issue #62) สร้างคีย์บน ik-node-01 แล้ว (2027-01-01 ตามที่เจ้าของอนุมัติ สิทธิ์ 600 โฟลเดอร์ 700) ยังไม่ได้ซ้อมกู้ และไม่ได้ deploy บนเครื่องจริง ชุดสำรองเก่าก่อน PR นี้ยังไม่เข้ารหัสและไม่ถูกลบ สำรองรายวันจาก cron บนเครื่อง (`run.sh`) ยังไม่ได้เปลี่ยน
+- เทสต์ใช้คีย์และข้อมูลสังเคราะห์: `test/deploy-script.test.ts` (ไม่มีคีย์/สิทธิ์ผิด/ขนาดผิด/คีย์อยู่กับชุดสำรอง/ผลไม่เข้ารหัส และ end-to-end กับสคริปต์จริง) และ `test/backup-workspace-data.test.ts` (restore)
+- พนักงานไม่เห็นความเปลี่ยนแปลง จึงไม่เพิ่มรายการใน "มีอะไรใหม่"
+
 ## 2027-01-01 · ปิดช่องโหว่ uuid ที่ติดมากับ exceljs
 
 - **ที่มา:** `npm audit` เตือนระดับกลาง GHSA-w5hq-g745-h8pq (uuid ต่ำกว่า 11.1.1 ไม่ตรวจขอบ buffer ใน v3/v5/v6) เพราะ exceljs 4.4.0 ซึ่งเป็นรุ่นล่าสุดยังขอ `uuid ^8.3.0` ส่วน `npm audit fix --force` จะลด exceljs ลงเป็น 3.4.0 จึงไม่ใช้

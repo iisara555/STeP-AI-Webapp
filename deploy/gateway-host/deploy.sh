@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy (or roll back) the Cloud Workspace web app on the Gateway host in one command, the same steps every time:
-#   backup → checkout both trees → npm ci only if the lockfile changed → build the web app with its required settings
+#   encrypted backup → checkout both trees → npm ci only if the lockfile changed → build the web app with its required settings
 #   beside the live one → wait until no staff answer is running → restart step-gateway → check health → publish the
 #   new web app, or roll back by itself on failure.
 #
@@ -12,6 +12,8 @@
 # Run from any checkout; it works on the trees below. Never prints secrets: the Google client id is read from the
 # Gateway env file only to build the web app and to check that the build carries it (a build without it shows the
 # "ระบบยังไม่เปิดให้เข้าใช้งานจริง" page, 2026-12-04). The result goes to Telegram when the watchdog is set up.
+# The data backup is always AES-256-GCM encrypted with the key in STEP_DEPLOY_BACKUP_KEY_FILE; with no usable key the
+# deploy stops before anything changes (docs/backup-restore-drill.md). There is no switch for an unencrypted backup.
 set -Eeuo pipefail
 
 HOST_TREE="${STEP_DEPLOY_HOST_TREE:-$HOME/step-gateway-host}"     # the systemd Gateway runs from here
@@ -29,6 +31,7 @@ WATCH_ENV="${STEP_WATCH_ENV:-$HOME/.config/step-watchdog/watchdog.env}"
 BUILD_IMAGE="${STEP_DEPLOY_BUILD_IMAGE:-node:24-alpine}"
 LOCK="${STEP_DEPLOY_LOCK:-$HOME/.cache/step-deploy.lock}"
 HEALTH_TRIES="${STEP_DEPLOY_HEALTH_TRIES:-30}"                     # × 2 s per URL
+KEY_FILE="${STEP_DEPLOY_BACKUP_KEY_FILE:-$HOME/.config/step-backup/backup.key}"  # base64 of 32 bytes, 0600, off the backup disk folders
 
 dry=0 force=0 rollback=0 wait_min=10 target=""
 while [ $# -gt 0 ]; do
@@ -69,6 +72,25 @@ flock -n 9 || { echo "มี deploy อื่นกำลังทำอยู�
 [ -d "$WEB_TREE/.git" ] || [ -f "$WEB_TREE/.git" ] || die "ไม่พบ $WEB_TREE"
 [ -f "$ENV_FILE" ] || die "ไม่พบ $ENV_FILE"
 
+# The backup key: checked before anything is fetched or moved. Only its path is ever printed, never its content.
+check_backup_key() {
+  local how="สร้างคีย์: (umask 077; mkdir -p \"$(dirname "$KEY_FILE")\" && openssl rand -base64 32 > \"$KEY_FILE\") แล้วเก็บสำเนาคีย์ไว้นอกเครื่องก่อน deploy (docs/backup-restore-drill.md)"
+  [ -f "$KEY_FILE" ] || die "ไม่พบคีย์เข้ารหัสไฟล์สำรอง $KEY_FILE จึงไม่ deploy เพราะไฟล์สำรองต้องเข้ารหัสทุกครั้ง — $how"
+  [ -r "$KEY_FILE" ] || die "อ่านคีย์เข้ารหัสไฟล์สำรอง $KEY_FILE ไม่ได้"
+  local mode
+  mode="$(stat -c %a "$KEY_FILE" 2>/dev/null || stat -f %Lp "$KEY_FILE")"
+  [ $((8#$mode & 8#077)) = 0 ] || die "คีย์เข้ารหัสไฟล์สำรอง $KEY_FILE เปิดให้คนอื่นอ่านได้ (สิทธิ์ $mode) ต้องเป็นของเจ้าของคนเดียว: chmod 600 \"$KEY_FILE\""
+  local real dir
+  real="$(realpath "$KEY_FILE")"
+  for dir in "$DATA_DIR" "$BACKUPS" "$ARCHIVE"; do
+    dir="$(realpath -m "$dir")"
+    case "$real" in "$dir"/*) die "คีย์เข้ารหัสไฟล์สำรองต้องไม่อยู่ใน $dir (ถ้าอยู่ที่เดียวกับไฟล์สำรอง การเข้ารหัสไม่ช่วยอะไร)" ;; esac
+  done
+  [ "$(tr -d '[:space:]' < "$KEY_FILE" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" = 32 ] ||
+    die "คีย์เข้ารหัสไฟล์สำรอง $KEY_FILE ไม่ใช่ base64 ของ 32 ไบต์ — $how"
+}
+check_backup_key
+
 current="$(git -C "$HOST_TREE" rev-parse HEAD)"
 web_current="$(git -C "$WEB_TREE" rev-parse HEAD)"
 [ "$current" = "$web_current" ] || say "คำเตือน: สองที่อยู่คนละ commit (${current:0:7} / ${web_current:0:7})"
@@ -101,10 +123,19 @@ git -C "$HOST_TREE" diff --quiet "$current" "$sha" -- server/src/meeting-asr dep
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 say "deploy ${current:0:7} → ${sha:0:7} (npm ci: $([ $lock_changed = 1 ] && echo ต้อง || echo ไม่ต้อง))"
 
-# 1. Backups: data (SQLite online backup) and the web build now being served, so a rollback needs no rebuild.
+# 1. Backups: data (SQLite online backup, encrypted) and the web build now being served, so a rollback needs no
+#    rebuild. The web build is public code, so it stays a plain copy.
 run mkdir -p "$BACKUPS"
-run "$NODE_BIN/node" "$HOST_TREE/scripts/backup-workspace-data.mjs" backup --data "$DATA_DIR" --out "$BACKUPS" --keep 10 --archive "$ARCHIVE" ||
-  die "backup ข้อมูลไม่สำเร็จ ยังไม่ได้เปลี่ยนอะไร"
+if [ "$dry" = 1 ]; then
+  say "[dry-run] backup ข้อมูลแบบเข้ารหัสด้วยคีย์ $KEY_FILE → $BACKUPS"
+else
+  backup_out="$("$NODE_BIN/node" "$HOST_TREE/scripts/backup-workspace-data.mjs" backup --data "$DATA_DIR" --out "$BACKUPS" \
+    --keep 10 --archive "$ARCHIVE" --encrypt-key-file "$KEY_FILE")" || die "backup ข้อมูลไม่สำเร็จ ยังไม่ได้เปลี่ยนอะไร"
+  case "$backup_out" in
+    *'"encrypted":true'*) say "backup ข้อมูลแล้ว (เข้ารหัส): $backup_out" ;;
+    *) die "backup ข้อมูลไม่ได้เข้ารหัส ยังไม่ได้เปลี่ยนอะไร" ;;
+  esac
+fi
 if [ -d "$WEB_TREE/web/dist" ] && [ ! -d "$BACKUPS/web-dist-${web_current:0:7}" ]; then
   run cp -a "$WEB_TREE/web/dist" "$BACKUPS/web-dist-${web_current:0:7}"
 fi
