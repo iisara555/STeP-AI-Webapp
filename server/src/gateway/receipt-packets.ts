@@ -555,11 +555,20 @@ function userPacketRecords(storeFile: string) {
 
 /**
  * What reading a case file found. Besides the Harness reasons, `queued` means the file is still waiting for the OCR:
- * ask again and the same reading answers.
+ * ask again and the same reading answers. `busy` means the OCR queue was full, or the wait or the reading ran out of
+ * time: nothing is wrong with the file, the person can try again later.
  */
 export type PacketSourceReading = Omit<SourceReading, 'reason'> & {
-  reason?: SourceReading['reason'] | 'queued';
+  reason?: SourceReading['reason'] | 'queued' | 'busy';
 };
+
+/** The OCR could not take the file now (full queue, waited too long, read too long, or said so itself). */
+function ocrBusy(error: unknown) {
+  return (
+    (error instanceof GatewayError && error.code === 'OCR_BUSY') ||
+    (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+  );
+}
 
 type PacketReadingJob = { promise: Promise<PacketSourceReading>; done?: PacketSourceReading };
 
@@ -802,6 +811,8 @@ export class ReceiptPacketService {
           signal: AbortSignal.timeout(120_000),
         });
       const response = await (this.ocrQueue ? this.ocrQueue.run(runOcr, { background: true }) : runOcr());
+      if (response.status === 429 || response.status === 503)
+        return { kind: null, via: 'none', reason: 'busy' };
       const body = (await response.json().catch(() => null)) as {
         ok?: unknown;
         result?: { text?: unknown };
@@ -813,7 +824,9 @@ export class ReceiptPacketService {
         body.result.text.trim()
       )
         return sortedReading(body.result.text, 'ocr');
-    } catch {
+    } catch (error) {
+      // A full queue or a timeout is not a file without text, nor an OCR that is switched off.
+      if (ocrBusy(error)) return { kind: null, via: 'none', reason: 'busy' };
       return { kind: null, via: 'none', reason: extension === 'pdf' ? 'no-text' : 'ocr-off' };
     }
     return { kind: null, via: 'none', reason: 'no-text' };

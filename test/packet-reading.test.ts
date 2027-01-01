@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readPacketSource, type PacketReading } from '../web/src/packet-reading.ts';
+import { PACKET_READ_BUSY, readPacketSource, type PacketReading } from '../web/src/packet-reading.ts';
 
 const queued: PacketReading = { kind: null, via: 'none', reason: 'queued' };
 
@@ -51,4 +51,16 @@ test('asking again stops at the give-up time, when the person leaves the case, o
     via: 'none',
     reason: 'no-text',
   });
+});
+
+test('a full OCR queue is an answer: it is not asked again, and staff are told to try later in Thai', async () => {
+  let asks = 0;
+  const found = await readPacketSource(async () => {
+    asks += 1;
+    return { kind: null, via: 'none', reason: 'busy' };
+  });
+  assert.deepEqual(found, { kind: null, via: 'none', reason: 'busy' });
+  assert.equal(asks, 1);
+  assert.match(PACKET_READ_BUSY, /คิวเต็ม/);
+  assert.match(PACKET_READ_BUSY, /ลองอ่านใหม่ภายหลัง/);
 });

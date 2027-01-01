@@ -2232,6 +2232,52 @@ test('a claim goes from three answers to its papers to one PDF', async ({ page }
   expect(pageErrors).toEqual([]);
 });
 
+test('a claim file that meets a full OCR queue says to try again later', async ({ page }) => {
+  await signInCloud(page, 'e2e-claim-ocr-busy');
+  await page.goto(APP + '/receipt');
+  await page.getByRole('button', { name: 'เรื่องเบิก' }).click();
+  const claims = page.locator('.claims');
+  await claims.getByRole('button', { name: /ขอกรอกเอง/ }).click();
+  await claims.getByLabel('ร้านหรือผู้รับเงิน').fill('ร้านป้ายตัวอย่าง');
+  await claims.getByLabel('วันที่', { exact: true }).fill('1 ธค 2568');
+  await claims.getByLabel('ยอดเงิน (บาท)').fill('500');
+  await claims.getByRole('button', { name: /เลือกค่าใช้จ่าย/ }).click();
+  await page.getByLabel('ค้นค่าใช้จ่าย').fill('ป้าย');
+  await page.getByRole('button', { name: /หมวด B1 / }).click();
+  await claims.getByRole('button', { name: 'อบรม', exact: true }).click();
+  await claims.getByRole('button', { name: 'ยืมเงินมา' }).click();
+  await claims.getByRole('button', { name: 'ดูเอกสารที่ต้องใช้' }).click();
+
+  // The test Gateway's OCR answers 503 for a file that carries OCR-BUSY: a full queue, not a file without text.
+  const picture = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 });
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    claims.getByRole('button', { name: 'แนบเอกสารที่ขาด' }).click(),
+  ]);
+  await chooser.setFiles({
+    name: 'scan-busy.png',
+    mimeType: 'image/png',
+    buffer: Buffer.concat([Buffer.from(picture, 'base64'), Buffer.from('OCR-BUSY')]),
+  });
+  await expect(
+    claims.getByText('ระบบอ่านไฟล์มีคิวเต็ม ลองอ่านใหม่ภายหลัง หรือเลือกประเภทเองได้เลย'),
+  ).toBeVisible({
+    timeout: 15000,
+  });
+  const again = claims.getByRole('button', { name: 'อ่านใหม่' });
+  await again.click();
+  // Read again, the queue is still full here: it says so again, and the file can still be sorted by hand.
+  await expect(again).toBeVisible({ timeout: 15000 });
+  await expect(claims.getByLabel('scan-busy.png คือเอกสารอะไร')).toBeEnabled();
+  expect(
+    (await new AxeBuilder({ page }).include('.claims').withTags(['wcag2a', 'wcag2aa']).analyze()).violations,
+  ).toEqual([]);
+});
+
 test('a checked receipt starts a claim with its amount and date, and the AI answers about that claim', async ({
   page,
 }) => {

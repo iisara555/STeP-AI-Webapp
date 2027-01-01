@@ -1,5 +1,13 @@
 # Progress
 
+## 2027-01-01 · อ่านไฟล์ในเรื่องเบิก: คิว OCR เต็มบอกว่า "ลองใหม่ภายหลัง" ไม่บอกว่าไม่มีข้อความ
+
+- **ปัญหา:** `ReceiptPacketService.readSource` (`server/src/gateway/receipt-packets.ts`) มี `catch` ที่กลืนทุกข้อผิดพลาด คิวเต็ม (`OCR_BUSY`), รอคิวนานเกิน หรือ OCR อ่านนานเกินกลายเป็น `reason: 'no-text'` (PDF) หรือ `'ocr-off'` (รูป) ส่วน OCR ที่ตอบ 429/503 กลายเป็น `'no-text'` พนักงานจึงไม่รู้ว่าแค่ต้องลองใหม่
+- **แก้:** เพิ่ม `reason: 'busy'` ใน `PacketSourceReading` เมื่อคิวเต็ม, รอคิวเกิน `backgroundWaitMs`, การอ่านเกิน 120 วินาที (`TimeoutError`) หรือ OCR ตอบ 429/503 เหตุผลอื่นเหมือนเดิม (OCR ติดต่อไม่ได้ = `ocr-off`/`no-text`, OCR ตอบ 500 หรืออ่านแล้วไม่มีข้อความ = `no-text`) ไม่แก้ type ใน Harness
+- **หน้าเว็บ:** ไฟล์ที่ยังไม่มีแถวแสดง "ระบบอ่านไฟล์มีคิวเต็ม ลองอ่านใหม่ภายหลัง หรือเลือกประเภทเองได้เลย" พร้อมปุ่ม "อ่านใหม่" (`web/src/ClaimCases.tsx`, `PACKET_READ_BUSY` ใน `web/src/packet-reading.ts`) `busy` ไม่ถามซ้ำอัตโนมัติ ต่างจาก `queued`
+- **ทดสอบ:** `server/test/receipt-packet-reading.test.ts` แยกทุกกรณี (คิวเต็ม, รอคิวหมดเวลา, อ่านหมดเวลาทั้งรูปและ PDF สแกน, 429/503, และเหตุผลเดิม), `test/packet-reading.test.ts`, Playwright `a claim file that meets a full OCR queue says to try again later` (OCR จำลองใน `server/test/support/e2e-gateway.ts` ตอบ 503 เฉพาะไฟล์ที่มีคำว่า OCR-BUSY) ข้อมูลสังเคราะห์ ไม่เรียก OCR หรือ AI จริง
+- **ยังไม่ได้ทำ:** ยังไม่ขึ้น :10000 ไฟล์ที่อยู่ในแถวแล้วยังไม่แสดงข้อความนี้ (การอ่านใช้แค่เตือนว่าไฟล์ดูเหมือนเอกสารอื่น)
+
 ## 2027-01-01 · คิว OCR: งานเบื้องหลังรอได้นานกว่างานที่คนรออยู่ตรงหน้า
 
 - **ปัญหา:** `SidecarQueue` ให้ทุกงานรอคิวได้ 120 วินาทีเท่ากัน (`STEP_OCR_QUEUE_WAIT_MS`) เมื่อหลายคนส่งใบเสร็จพร้อมกัน ใบท้าย ๆ ถูกยกเลิก (`OCR_BUSY`) ทั้งที่ยังไม่ได้อ่าน และการอ่านไฟล์ในเรื่องเบิก (`POST /api/receipt-packets/:id/sources/:id/read`) ถูกเว็บตัดที่ 25 วินาทีก่อนถึงคิวอยู่แล้ว
