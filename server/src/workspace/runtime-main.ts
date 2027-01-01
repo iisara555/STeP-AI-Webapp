@@ -67,6 +67,7 @@ import { readPicture } from './picture-reader.ts';
 import { researchDeps, researchTurn } from './deep-research.ts';
 import { makeSpeech } from './media-client.ts';
 import { findFfmpeg, findThaiFont } from './slideshow.ts';
+import { brokerManifest, installBrokerDns, startRelays } from './runtime-network.ts';
 
 // All new runtime files, including SQLite sidecars, are private to the service account.
 process.umask(0o077);
@@ -106,6 +107,12 @@ const hostCall = (method: string, params: unknown) =>
     hostPending.set(nonce, { done, fail });
     reply({ type: 'host', nonce, method, params });
   });
+// STEP_RUNTIME_NETWORK=isolated (network-broker.ts): this process has its own network namespace. It answers on the
+// Gateway services' own loopback ports and pipes them to its broker sockets, asks the Gateway for DNS, and reads public
+// pages through the broker's public-only proxy. A broken manifest or a port it cannot take stops the runtime.
+const broker = brokerManifest(process.env.STEP_RUNTIME_BROKER);
+const brokered = broker ? await startRelays(broker) : undefined;
+if (broker) installBrokerDns((hostname) => hostCall('dns', { hostname }));
 const FORWARDED = new Set(['delta', 'discard', 'activity', 'status', 'question', 'question-close']);
 const questions = new Questions((event) => {
   if (!FORWARDED.has(event.type)) return;
@@ -162,13 +169,16 @@ const tools = process.env.STEP_WORKSPACE_TOOLS !== '0';
 const webSearchUrl = localSearchUrl(process.env.STEP_WEB_SEARCH_URL);
 const browserUrl = localSearchUrl(process.env.STEP_BROWSER_URL);
 const mediaFfmpeg = findFfmpeg();
+const policy = serverPolicy({
+  workspaceTools: tools,
+  chatClarification: process.env.STEP_CHAT_CLARIFICATION !== '0',
+});
+// Public pages go through the broker's proxy (CONNECT to the public address fetchPublic pinned); without one, none.
+if (brokered?.proxyUrl) policy.network = { ...policy.network, proxyUrl: brokered.proxyUrl };
 const engine = await createEngine({
   dataDir: dir,
   // STEP_CHAT_CLARIFICATION=0 stops the "which work do you mean" question without a deploy of new code.
-  policy: serverPolicy({
-    workspaceTools: tools,
-    chatClarification: process.env.STEP_CHAT_CLARIFICATION !== '0',
-  }),
+  policy,
   ...(tools
     ? {
         workspaceTools: {
