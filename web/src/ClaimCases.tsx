@@ -36,7 +36,6 @@ import {
 } from '../../harness/desktop/src/receipt-packet.ts';
 import { suggestPacketKind } from '../../harness/desktop/src/afp-evidence.ts';
 import { BV_TEMPLATE, bvReasonProblem } from '../../harness/desktop/src/bv-travel-reason.ts';
-import type { SourceReading } from '../../harness/desktop/src/evidence-reading.ts';
 import { explainError } from '../../harness/desktop/src/messages.ts';
 import { thaiDate } from '../../harness/desktop/src/receipt-compliance.ts';
 import {
@@ -54,6 +53,7 @@ import {
 import { Modal, Meta, Skeleton } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 import { pdfPreview } from './pdf-preview.ts';
+import { readPacketSource, type PacketReading } from './packet-reading.ts';
 import { ClaimAsk } from './ClaimAsk.tsx';
 import { ClaimDrafts, type DraftFields } from './ClaimDrafts.tsx';
 import './receipt-card.css';
@@ -301,9 +301,11 @@ export function ClaimCases({
     if (!id || !sources.length) return;
     setReadingIds((ids) => [...ids, ...sources.map((doc) => doc.id)]);
     for (const doc of sources) {
-      const found = await host
-        .call<SourceReading>('receiptPacketRead', { id, sourceId: doc.id })
-        .catch(() => null);
+      // A file behind other people's in the OCR queue is asked for again until it is read.
+      const found = await readPacketSource(
+        () => host.call<PacketReading>('receiptPacketRead', { id, sourceId: doc.id }),
+        { stillWanted: () => saved.current?.id === id },
+      );
       setReadingIds((ids) => ids.filter((item) => item !== doc.id));
       const kind = found?.kind;
       if (!kind || saved.current?.id !== id) continue;

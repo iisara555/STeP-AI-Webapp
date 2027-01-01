@@ -220,8 +220,7 @@ export class ReceiptService {
     this.http = options.fetch ?? fetch.bind(globalThis);
     this.now = options.now ?? Date.now;
     this.ocrQueue =
-      options.ocrQueue ??
-      new SidecarQueue({ maxConcurrent: 1, maxQueued: 12, waitMs: 120_000, busyCode: 'OCR_BUSY' });
+      options.ocrQueue ?? new SidecarQueue({ maxConcurrent: 1, maxQueued: 12, busyCode: 'OCR_BUSY' });
   }
 
   private get visionEnabled() {
@@ -496,8 +495,9 @@ export class ReceiptService {
     return body.result;
   }
 
+  /** A check goes on after the request that started it, so its OCR waits as background work. */
   private queueOcr<T>(task: () => Promise<T>): Promise<T> {
-    return this.ocrQueue.run(task);
+    return this.ocrQueue.run(task, { background: true });
   }
 
   private path(userId: string) {
