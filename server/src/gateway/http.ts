@@ -396,6 +396,11 @@ const STATUS: Record<string, number> = {
   VAULT_FORM_UNSUPPORTED: 409,
   VAULT_ENTRY_NOT_FOUND: 404,
   AI_GATEWAY_UNAVAILABLE: 503,
+  AI_KEY_INVALID: 400,
+  AI_PROVIDER_URL_INVALID: 400,
+  AI_PROVIDER_MODEL_INVALID: 400,
+  AI_PROVIDER_CREDIT_EXHAUSTED: 400,
+  AI_PROVIDER_UNREACHABLE: 502,
   LOCAL_AI_NOT_CONFIGURED: 503,
   INVITE_INVALID: 400,
   INVITE_PROTECTED: 409,
@@ -1195,6 +1200,31 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     return { ...result, configured: true, defaultModel: ai.model };
   };
 
+  const mapAiAdminError = async (response: Response): Promise<never> => {
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: { code?: string; message?: string };
+    };
+    if (response.status === 403) throw new GatewayError('FORBIDDEN');
+    const code = payload?.error?.code;
+    if (code === 'invalid_api_key') throw new GatewayError('AI_KEY_INVALID');
+    if (code === 'invalid_provider_url') throw new GatewayError('AI_PROVIDER_URL_INVALID');
+    if (code === 'model_not_allowed') throw new GatewayError('AI_PROVIDER_MODEL_INVALID');
+    if (code === 'credit_balance_exhausted') throw new GatewayError('AI_PROVIDER_CREDIT_EXHAUSTED');
+    if (code === 'upstream_unreachable' || code === 'upstream_failed')
+      throw new GatewayError('AI_PROVIDER_UNREACHABLE');
+    if (response.status === 400) throw new GatewayError('INVALID_INPUT');
+    throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+  };
+
+  const aiAdminAuth = (req: IncomingMessage, who: Identity) => {
+    const ai = options.organizationAi;
+    if (!ai) throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+    const authorization =
+      req.headers.authorization || (ai.adminToken ? `Bearer ${ai.adminToken(who)}` : undefined);
+    if (!authorization) throw new GatewayError('UNAUTHENTICATED');
+    return { ai, authorization, base: ai.baseUrl.replace(/\/+$/, '') };
+  };
+
   const memberBilling = async (who: Identity) => {
     const ai = options.organizationAi;
     if (!ai?.adminToken) return null;
@@ -1573,6 +1603,157 @@ export function createGateway(options: GatewayOptions): GatewayServer {
     ],
     ['GET', /^\/api\/admin\/openrouter$/, openRouterAdmin],
     ['PUT', /^\/api\/admin\/openrouter$/, openRouterAdmin],
+    [
+      'PUT',
+      /^\/api\/admin\/openrouter\/key$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const body = parseBody(
+          z.object({ apiKey: z.string().min(1).max(600) }).strict(),
+          await readJson(req, 8_192),
+        );
+        const { ai, authorization, base } = aiAdminAuth(req, who);
+        const response = await fetch(`${base}/admin/openrouter/key`, {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(12_000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) {
+          audit({
+            actor: who.userId,
+            action: 'admin.openrouter-key',
+            outcome: 'rejected',
+            code: 'AI_KEY_INVALID',
+          });
+          return await mapAiAdminError(response);
+        }
+        const result = await response.json();
+        audit({ actor: who.userId, action: 'admin.openrouter-key', outcome: 'rotated' });
+        return { ...result, configured: true, defaultModel: ai.model };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/admin\/ai-providers$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        if (!options.organizationAi) return { configured: false };
+        const { authorization, base } = aiAdminAuth(req, who);
+        const catalog = new URL(req.url ?? '/', 'http://gateway').searchParams.get('catalog')?.trim();
+        const qs = catalog ? `?catalog=${encodeURIComponent(catalog)}` : '';
+        const response = await fetch(`${base}/admin/providers${qs}`, {
+          headers: { authorization },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) return await mapAiAdminError(response);
+        return { ...(await response.json()), configured: true };
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/admin\/ai-providers$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const body = parseBody(z.record(z.string(), z.unknown()), await readJson(req, 32_768));
+        const { authorization, base } = aiAdminAuth(req, who);
+        const response = await fetch(`${base}/admin/providers`, {
+          method: 'PUT',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(12_000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) return await mapAiAdminError(response);
+        const result = await response.json();
+        const actionTag =
+          'preset' in body
+            ? `saved:${String(body.id ?? body.preset ?? '')
+                .replace(/[^a-z0-9-]/gi, '')
+                .slice(0, 40)}`
+            : `mode:${String(body.mode ?? '')
+                .replace(/[^a-z]/gi, '')
+                .slice(0, 20)}`;
+        audit({ actor: who.userId, action: 'admin.ai-provider', outcome: actionTag });
+        return { ...result, configured: true };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/admin\/ai-providers$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const id = new URL(req.url ?? '/', 'http://gateway').searchParams.get('id') ?? '';
+        if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) throw new GatewayError('INVALID_INPUT');
+        const { authorization, base } = aiAdminAuth(req, who);
+        const response = await fetch(`${base}/admin/providers?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { authorization },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (!response.ok) return await mapAiAdminError(response);
+        const result = await response.json();
+        audit({ actor: who.userId, action: 'admin.ai-provider', outcome: `deleted:${id}` });
+        return { ...result, configured: true };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/admin\/ai-providers\/test$/,
+      async ({ req, who }) => {
+        adminOnly(who);
+        const body = parseBody(z.record(z.string(), z.unknown()), await readJson(req, 16_384));
+        const { authorization, base } = aiAdminAuth(req, who);
+        const response = await fetch(`${base}/admin/providers/test`, {
+          method: 'POST',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          redirect: 'error',
+          signal: AbortSignal.timeout(18_000),
+        }).catch(() => {
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        });
+        if (response.status === 403) {
+          await response.body?.cancel();
+          throw new GatewayError('FORBIDDEN');
+        }
+        if (response.status === 503) {
+          await response.body?.cancel();
+          throw new GatewayError('AI_GATEWAY_UNAVAILABLE');
+        }
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as {
+            error?: { code?: string; message?: string };
+          };
+          const errCode = String(payload?.error?.code || 'test_failed')
+            .replace(/[^\w.-]/g, '')
+            .slice(0, 40);
+          audit({ actor: who.userId, action: 'admin.ai-provider-test', outcome: 'failed', code: errCode });
+          return {
+            ok: false,
+            code: errCode,
+            message:
+              typeof payload?.error?.message === 'string' && payload.error.message
+                ? payload.error.message
+                : 'ทดสอบการเชื่อมต่อไม่สำเร็จ',
+          };
+        }
+        const result = await response.json();
+        audit({ actor: who.userId, action: 'admin.ai-provider-test', outcome: 'ok' });
+        return result;
+      },
+    ],
     [
       'GET',
       /^\/api\/admin\/policy$/,

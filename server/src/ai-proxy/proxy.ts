@@ -44,6 +44,22 @@ import {
   type TeamsFile,
 } from './teams.ts';
 import { BudgetUpdate, readBudget, withBudget, writeBudget, type BudgetFile } from './budget.ts';
+import {
+  assertSafeProviderUrl,
+  atomicSecretWrite,
+  maskKeyHint,
+  OPENROUTER_KEY_PATTERN,
+  parseBackupCatalog,
+  presetById,
+  PROVIDER_KEY_PATTERN,
+  PROVIDER_PRESETS,
+  ProviderId,
+  ProviderModeInput,
+  ProvidersStore,
+  ProviderTestInput,
+  ProviderUpsertInput,
+  type ReadyBackupProvider,
+} from './providers.ts';
 import { chatFeature, continuesTool, featureName, ToolNames, type Feature } from './usage-kind.ts';
 
 export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
@@ -145,6 +161,8 @@ export type AiProxyOptions = {
    * gateway can be installed before the key exists and starts answering once the key file is in place.
    */
   key: string | (() => Promise<string | undefined>);
+  /** Path to the 0600 OpenRouter key file so administrators can rotate the key on the web admin page. */
+  openRouterKeyFile?: string;
   managementKey?: () => Promise<string | undefined>;
   freeTrialKey?: () => Promise<string | undefined>;
   cloudModelFile?: string;
@@ -153,6 +171,13 @@ export type AiProxyOptions = {
   teamsFile?: string;
   /** Where the monthly budget set on the web admin page is kept; without it the page cannot change the budget. */
   budgetFile?: string;
+  /** Backup/alternative OpenAI-compatible AI providers (e.g. OpenCode Zen / Go) and their 0600 key directory. */
+  providersFile?: string;
+  providerKeysDir?: string;
+  /** Unit-test seam only: permits http://127.0.0.1 fake backup providers. Never set in production. */
+  allowLoopbackProviders?: boolean;
+  /** Unit-test seam for offline synthetic DNS checks on backup provider URLs. */
+  dnsLookup?: (host: string) => Promise<readonly { address: string }[]>;
   upstream?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -182,6 +207,15 @@ const usd = (n: number) => Math.round(n * 1_000_000) / 1_000_000;
 
 /** OpenRouter answers 404 when no provider meets the request's data rules, 429/5xx when providers are busy or down. */
 const retryable = (status: number) => status === 404 || status === 408 || status === 429 || status >= 500;
+/** Upstream failures where an enabled backup provider (e.g. OpenCode Zen) should take over, including 402 no credits. */
+const failoverStatus = (status: number) =>
+  status === 401 ||
+  status === 402 ||
+  status === 403 ||
+  status === 404 ||
+  status === 408 ||
+  status === 429 ||
+  status >= 500;
 
 /** True when any message holds a picture or a file part (OpenAI image_url, input_image, or OpenRouter file/PDF). */
 function carriesAttachment(messages: unknown[]) {
@@ -242,6 +276,130 @@ export function createAiProxy(options: AiProxyOptions) {
 
   const teamsStore: TeamsFile | undefined = options.teamsFile ? readTeams(options.teamsFile) : undefined;
   const budgetStore: BudgetFile | undefined = options.budgetFile ? readBudget(options.budgetFile) : undefined;
+  const providersStore: ProvidersStore | undefined =
+    options.providersFile && options.providerKeysDir
+      ? new ProvidersStore(options.providersFile, options.providerKeysDir)
+      : undefined;
+  const urlSafety = {
+    allowLoopback: Boolean(options.allowLoopbackProviders),
+    ...(options.dnsLookup ? { lookup: options.dnsLookup } : {}),
+  };
+
+  type BackupCandidate = {
+    provider: ReadyBackupProvider;
+    modelName: string;
+    billedModel: AiModel;
+  };
+
+  async function backupCandidatesFor(asked: AiModel, hasAttachment: boolean) {
+    if (!providersStore) {
+      return {
+        mode: 'failover' as const,
+        usePrimaryFirst: false,
+        candidates: [] as BackupCandidate[],
+      };
+    }
+    const ready = await providersStore.readyProviders();
+    const slot = hasAttachment ? 'vision' : asked.id === 'step-long' ? 'document' : 'chat';
+    const mapped: BackupCandidate[] = [];
+    for (const p of ready.providers) {
+      const modelName =
+        slot === 'vision'
+          ? p.visionModel
+          : slot === 'document'
+            ? (p.documentModel ?? p.chatModel)
+            : p.chatModel;
+      if (!modelName) continue;
+      mapped.push({
+        provider: p,
+        modelName,
+        billedModel: {
+          id: asked.id,
+          label: `${p.label} (${modelName})`,
+          upstream: `${p.id}/${modelName}`,
+          endpoint: { baseUrlFile: p.id, connectTimeoutSeconds: 90 },
+          price: p.countInBudget ? p.price : { input: 0, output: 0 },
+          maxOutputTokens: Math.min(p.maxOutputTokens, asked.maxOutputTokens),
+        },
+      });
+    }
+    if (ready.mode === 'primary' && ready.primaryId) {
+      const primaryIdx = mapped.findIndex((c) => c.provider.id === ready.primaryId);
+      if (primaryIdx >= 0) {
+        const [primary] = mapped.splice(primaryIdx, 1);
+        return {
+          mode: 'primary' as const,
+          usePrimaryFirst: true,
+          candidates: [primary, ...mapped],
+        };
+      }
+    }
+    return {
+      mode: ready.mode,
+      usePrimaryFirst: false,
+      candidates: mapped,
+    };
+  }
+
+  function backupBody(input: Record<string, unknown>, candidate: BackupCandidate) {
+    const body: Record<string, unknown> = {};
+    for (const field of PASS_THROUGH) {
+      if (field === 'reasoning') continue;
+      if (input[field] !== undefined) body[field] = input[field];
+    }
+    const asked = [input.max_tokens, input.max_completion_tokens].find((n) => Number.isSafeInteger(n)) as
+      number | undefined;
+    const limit = candidate.billedModel.maxOutputTokens;
+    body.model = candidate.modelName;
+    body.max_tokens = Math.max(1, Math.min(asked ?? limit, limit));
+    if (body.stream === true) body.stream_options = { include_usage: true };
+    return body;
+  }
+
+  function backupCost(candidate: BackupCandidate, usage: unknown): Cost {
+    const computed = costOf(candidate.billedModel, usage);
+    if (!candidate.provider.countInBudget) {
+      return { ...computed, costUsd: 0, costSource: 'price' };
+    }
+    return computed;
+  }
+
+  async function callBackup(
+    candidate: BackupCandidate,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<Response | undefined> {
+    const down = (code: string) =>
+      new Response(JSON.stringify({ error: { code, message: code } }), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      });
+    let safeBase: string;
+    try {
+      safeBase = await assertSafeProviderUrl(candidate.provider.baseUrl, urlSafety);
+    } catch {
+      return down('provider_url_blocked');
+    }
+    const connect = new AbortController();
+    const timer = setTimeout(() => connect.abort(), 90_000);
+    try {
+      return await request(`${safeBase}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${candidate.provider.apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(backupBody(input, candidate)),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, connect.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      });
+    } catch {
+      if (signal.aborted) return undefined;
+      return down(connect.signal.aborted ? 'backup_timeout' : 'backup_unreachable');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function settings() {
     let config: AiGatewayConfig;
     try {
@@ -485,25 +643,34 @@ export function createAiProxy(options: AiProxyOptions) {
     }
     pictures ??= readerFor(config, asked);
     const fallback = config.models.find((m) => m.id === text.fallback && openTo(m, who.email));
+    const backup = await backupCandidatesFor(asked, false);
     const live = await openRouterCatalog(key).catch(() => null);
     const named = (m: AiModel) => ({
       name: m.endpoint ? m.upstream : (live?.get(m.upstream)?.label ?? m.upstream),
       upstream: m.upstream,
       ...(m.endpoint ? { ownServer: true } : {}),
     });
-    const levels = text.endpoint ? undefined : reasoningOf.get(text.upstream);
+    const primaryBackup = backup.usePrimaryFirst ? backup.candidates[0] : undefined;
+    const backupFallback = !backup.usePrimaryFirst ? backup.candidates[0] : undefined;
+    const levels = primaryBackup || text.endpoint ? undefined : reasoningOf.get(text.upstream);
     return {
       model: {
         id: asked.id,
         label: asked.label,
-        ...named(text),
-        maxOutputTokens: text.maxOutputTokens,
+        ...(primaryBackup
+          ? { name: primaryBackup.billedModel.label, upstream: primaryBackup.billedModel.upstream }
+          : named(text)),
+        maxOutputTokens: primaryBackup ? primaryBackup.billedModel.maxOutputTokens : text.maxOutputTokens,
         ...((text.contextWindow ?? asked.contextWindow)
           ? { contextWindow: text.contextWindow ?? asked.contextWindow }
           : {}),
       },
       pictures: pictures && pictures.upstream !== text.upstream ? named(pictures) : null,
-      fallback: fallback ? named(fallback) : null,
+      fallback: fallback
+        ? named(fallback)
+        : backupFallback
+          ? { name: backupFallback.billedModel.label, upstream: backupFallback.billedModel.upstream }
+          : null,
       thinking: levels?.efforts.length
         ? { levels: levels.efforts, ...(levels.default ? { default: levels.default } : {}) }
         : null,
@@ -519,7 +686,7 @@ export function createAiProxy(options: AiProxyOptions) {
     const [model, keyData, creditsData, live] = await Promise.all([
       selectedCloudModelId(),
       providerData('key', runtimeKey),
-      providerData('credits', management),
+      providerData('credits', management ?? runtimeKey),
       openRouterCatalog(runtimeKey),
     ]);
     const key = z
@@ -542,28 +709,33 @@ export function createAiProxy(options: AiProxyOptions) {
           }
         : null,
       managementConfigured: Boolean(management),
+      keyEditable: Boolean(options.openRouterKeyFile),
+      keyConfigured: Boolean(runtimeKey),
+      keyHint: maskKeyHint(runtimeKey),
     };
   }
 
-  /** Refuses before calling OpenRouter when the person, their department or the organization is at its cap. */
-  async function admit(config: AiGatewayConfig, who: Who) {
+  /** Refuses before calling an upstream provider when the person, their department or the organization is at its cap. */
+  async function admit(config: AiGatewayConfig, who: Who, skipCashCaps = false) {
     const totals = await options.ledger.totals(monthOf(now()));
     const department = departmentOf(config, who.email);
-    const testing = isTestUser(config, who.email) ? config.budget.testing : undefined;
-    const spent = budgetSpend(config, totals);
-    if (testing) {
-      if (spent.testUsd >= testing.monthlyUsd)
-        throw new ProxyError(429, 'quota_exceeded', 'งบทดสอบ AI เดือนนี้หมดแล้ว แจ้งผู้ดูแล');
-    } else if (spent.staffUsd >= config.budget.orgMonthlyUsd)
-      throw new ProxyError(429, 'quota_exceeded', 'งบ AI ขององค์กรเดือนนี้หมดแล้ว แจ้งผู้ดูแล');
-    if (
-      !testing &&
-      department?.monthlyUsd !== undefined &&
-      (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd
-    )
-      throw new ProxyError(429, 'quota_exceeded', `งบ AI ของ${department.name}เดือนนี้หมดแล้ว`);
-    if (!testing && (totals.users.get(who.userId)?.usd ?? 0) >= userCapUsd(config, who.email))
-      throw new ProxyError(429, 'quota_exceeded', 'โควตา AI ของคุณเดือนนี้หมดแล้ว');
+    if (!skipCashCaps) {
+      const testing = isTestUser(config, who.email) ? config.budget.testing : undefined;
+      const spent = budgetSpend(config, totals);
+      if (testing) {
+        if (spent.testUsd >= testing.monthlyUsd)
+          throw new ProxyError(429, 'quota_exceeded', 'งบทดสอบ AI เดือนนี้หมดแล้ว แจ้งผู้ดูแล');
+      } else if (spent.staffUsd >= config.budget.orgMonthlyUsd)
+        throw new ProxyError(429, 'quota_exceeded', 'งบ AI ขององค์กรเดือนนี้หมดแล้ว แจ้งผู้ดูแล');
+      if (
+        !testing &&
+        department?.monthlyUsd !== undefined &&
+        (totals.departments.get(department.id)?.usd ?? 0) >= department.monthlyUsd
+      )
+        throw new ProxyError(429, 'quota_exceeded', `งบ AI ของ${department.name}เดือนนี้หมดแล้ว`);
+      if (!testing && (totals.users.get(who.userId)?.usd ?? 0) >= userCapUsd(config, who.email))
+        throw new ProxyError(429, 'quota_exceeded', 'โควตา AI ของคุณเดือนนี้หมดแล้ว');
+    }
     if ((active.get(who.userId) ?? 0) >= config.budget.userConcurrency)
       throw new ProxyError(429, 'too_many_requests', 'มีงานที่กำลังทำอยู่หลายงาน รอสักครู่', 5);
     return department?.id ?? UNASSIGNED.id;
@@ -736,31 +908,159 @@ export function createAiProxy(options: AiProxyOptions) {
     if (!asked) throw new ProxyError(400, 'model_not_allowed', 'องค์กรไม่ได้เปิดโมเดลนี้');
     if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 1_000)
       throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
-    const key = await openRouterKey();
-    const routing = await readRouting();
     const hasAttachment = carriesAttachment(input.messages);
+    const key = await keyOf().catch(() => undefined);
+    const backup = await backupCandidatesFor(asked, hasAttachment);
+    if (!key && !backup.candidates.length) {
+      throw new ProxyError(503, 'ai_not_ready', 'ระบบ AI ขององค์กรยังไม่เปิดใช้ แจ้งผู้ดูแล');
+    }
+    const routing = await readRouting();
     let imageModel: AiModel | undefined;
     if (hasAttachment && routing.visionModel) {
-      const picked = await resolveRoutingModel(config, routing.visionModel, key);
+      const picked = await resolveRoutingModel(config, routing.visionModel, key).catch(() => undefined);
       if (picked && openTo(picked, who.email)) imageModel = standIn(config, picked, asked);
     }
     if (!imageModel && hasAttachment) imageModel = readerFor(config, asked);
-    const first = imageModel ?? (await textModel(config, asked, who, key));
+    const first = imageModel ?? (key ? await textModel(config, asked, who, key) : asked);
     // The levels each model takes are needed only when one was asked for, and one read of them is enough. A request for
-    // the organization's own server never reaches out to OpenRouter.
-    if (input.reasoning !== undefined && !first.endpoint && !reasoningOf.size) await openRouterCatalog(key);
+    // the organization's own server or a primary override backup provider never reaches out to OpenRouter first.
+    if (
+      input.reasoning !== undefined &&
+      key &&
+      !backup.usePrimaryFirst &&
+      !first.endpoint &&
+      !reasoningOf.size
+    )
+      await openRouterCatalog(key);
     const kind = { feature: chatFeature(asked.id, hasAttachment), toolStep: continuesTool(input.messages) };
-    const department = await admit(config, who);
+    const skipCashCaps = Boolean(
+      backup.usePrimaryFirst && backup.candidates[0] && !backup.candidates[0].provider.countInBudget,
+    );
+    const department = await admit(config, who, skipCashCaps);
     active.set(who.userId, (active.get(who.userId) ?? 0) + 1);
     const abort = new AbortController();
     const onClose = () => {
       if (!res.writableEnded) abort.abort();
     };
     res.on('close', onClose);
+
+    const tryBackupChain = async (
+      candidates: BackupCandidate[],
+      streamStarted: boolean,
+    ): Promise<{ handled: boolean; lastError?: ProxyError; streamTail?: string[] }> => {
+      let lastError: ProxyError | undefined;
+      let streamTail: string[] | undefined;
+      for (const candidate of candidates) {
+        if (abort.signal.aborted) return { handled: true };
+        const response = await callBackup(candidate, input, abort.signal);
+        if (!response) return { handled: true };
+        const recordBackup = (outcome: UsageEntry['outcome'], cost: Cost, extra: { tools?: string[] } = {}) =>
+          recorder(
+            who,
+            department,
+            candidate.billedModel,
+            kind,
+          )(
+            outcome,
+            candidate.provider.countInBudget ? cost : { ...cost, costUsd: 0, costSource: 'price' },
+            extra,
+          );
+        if (!response.ok) {
+          const reason = await upstreamError(response);
+          console.error('ai backup upstream', response.status, reason.code, candidate.billedModel.upstream);
+          await recordBackup('error', NO_COST);
+          lastError = mapUpstream(response, reason.contextTooLong);
+          if (!failoverStatus(response.status)) throw lastError;
+          continue;
+        }
+        const estimateTokens = Math.ceil(JSON.stringify(backupBody(input, candidate)).length / 3);
+        if (input.stream === true) {
+          const result = await stream(
+            response,
+            res,
+            abort.signal,
+            candidate.billedModel,
+            recordBackup,
+            estimateTokens,
+            settle,
+            streamStarted || res.headersSent,
+            quiet,
+          );
+          streamStarted = true;
+          if (result.empty || result.failed) {
+            streamTail = result.tail;
+            continue;
+          }
+          res.end();
+          return { handled: true };
+        }
+        const text = await readLimited(response, RESPONSE_LIMIT);
+        let data: any;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          lastError = new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการ AI ตอบกลับผิดรูปแบบ');
+          await recordBackup('error', NO_COST);
+          continue;
+        }
+        const tools = new ToolNames();
+        tools.addMessage(data?.choices?.[0]?.message);
+        await recordBackup('ok', backupCost(candidate, data?.usage), { tools: tools.names() });
+        send(res, 200, data);
+        return { handled: true };
+      }
+      return { handled: false, lastError, streamTail };
+    };
+
     try {
+      if (backup.usePrimaryFirst && backup.candidates.length > 0) {
+        const primaryAttempt = await tryBackupChain(backup.candidates, false);
+        if (primaryAttempt.handled) return;
+        if (!key) {
+          if (primaryAttempt.streamTail) {
+            for (const event of primaryAttempt.streamTail) res.write(event);
+            res.end();
+            return;
+          }
+          throw (
+            primaryAttempt.lastError ??
+            new ProxyError(502, 'upstream_failed', 'ผู้ให้บริการ AI สำรองขัดข้อง ลองใหม่อีกครั้ง')
+          );
+        }
+        // Primary override failed before streaming an answer and OpenRouter has a key: fall back to OpenRouter below.
+      }
+
+      if (!key && !first.endpoint) {
+        const onlyBackup = await tryBackupChain(backup.candidates, false);
+        if (onlyBackup.handled) return;
+        if (onlyBackup.streamTail) {
+          for (const event of onlyBackup.streamTail) res.write(event);
+          res.end();
+          return;
+        }
+        throw (
+          onlyBackup.lastError ??
+          new ProxyError(502, 'upstream_failed', 'ผู้ให้บริการ AI สำรองขัดข้อง ลองใหม่อีกครั้ง')
+        );
+      }
+
       let model = first;
       for (let attempt = 0; ; attempt++) {
-        const response = await callUpstream(input, model, config, who, abort.signal);
+        let response: Response | undefined;
+        try {
+          response = await callUpstream(input, model, config, who, abort.signal);
+        } catch (err) {
+          if (!backup.usePrimaryFirst && backup.candidates.length > 0 && !abort.signal.aborted) {
+            const failover = await tryBackupChain(backup.candidates, false);
+            if (failover.handled) return;
+            if (failover.streamTail) {
+              for (const event of failover.streamTail) res.write(event);
+              res.end();
+              return;
+            }
+          }
+          throw err;
+        }
         if (!response) return;
         const record = recorder(who, department, model, kind);
         const billed = priced(model);
@@ -773,6 +1073,21 @@ export function createAiProxy(options: AiProxyOptions) {
           if (fallback && attempt === 0 && retryable(response.status) && !abort.signal.aborted) {
             model = fallback;
             continue;
+          }
+          // OpenRouter credit exhausted (402), rate limited, or down: fail over automatically to OpenCode Zen / backups.
+          if (
+            !backup.usePrimaryFirst &&
+            backup.candidates.length > 0 &&
+            failoverStatus(response.status) &&
+            !abort.signal.aborted
+          ) {
+            const failover = await tryBackupChain(backup.candidates, false);
+            if (failover.handled) return;
+            if (failover.streamTail) {
+              for (const event of failover.streamTail) res.write(event);
+              res.end();
+              return;
+            }
           }
           throw mapUpstream(response, reason.contextTooLong);
         }
@@ -788,7 +1103,8 @@ export function createAiProxy(options: AiProxyOptions) {
             record,
             estimateTokens,
             settle,
-            false,
+            // A primary-override backup may already have opened the stream before it failed.
+            res.headersSent,
             quiet,
           );
           // A normal stream with no answer (reasoning only) is asked again behind the same response: first with
@@ -802,7 +1118,9 @@ export function createAiProxy(options: AiProxyOptions) {
               : [];
           for (const next of plan) {
             if (!(result.empty || result.failed) || abort.signal.aborted) break;
-            const again = await callUpstream(next.input, next.model, config, who, abort.signal);
+            const again = await callUpstream(next.input, next.model, config, who, abort.signal).catch(
+              () => undefined,
+            );
             if (!again) break;
             const recordAgain = recorder(who, department, next.model, kind);
             if (!again.ok) {
@@ -825,6 +1143,16 @@ export function createAiProxy(options: AiProxyOptions) {
               true,
               quiet,
             );
+          }
+          // Still no answer after OpenRouter retries: try enabled backup providers behind the same open SSE response.
+          if (
+            (result.empty || result.failed) &&
+            !backup.usePrimaryFirst &&
+            backup.candidates.length > 0 &&
+            !abort.signal.aborted
+          ) {
+            const failover = await tryBackupChain(backup.candidates, true);
+            if (failover.handled) return;
           }
           // Out of tries: the held end of the last stream goes out as it came, so the client reports it as before.
           if (result.empty || result.failed) for (const event of result.tail) res.write(event);
@@ -1419,8 +1747,18 @@ export function createAiProxy(options: AiProxyOptions) {
       const url = new URL(req.url ?? '/', 'http://localhost');
       // Served either at the root or under /ai when it shares a host name with the web app.
       const path = url.pathname.replace(/^\/ai(?=\/)/, '');
-      if (req.method === 'GET' && path === '/healthz')
-        return send(res, 200, { ok: true, ready: Boolean(await keyOf().catch(() => undefined)) });
+      if (req.method === 'GET' && path === '/healthz') {
+        const orReady = Boolean(await keyOf().catch(() => undefined));
+        const backupReady = orReady
+          ? false
+          : Boolean(
+              await providersStore
+                ?.readyProviders()
+                .then((r) => r.providers.length > 0)
+                .catch(() => false),
+            );
+        return send(res, 200, { ok: true, ready: orReady || backupReady });
+      }
       const who = await identify(req);
       if (who.adminOnly && !path.startsWith('/v1/admin/'))
         throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
@@ -1514,6 +1852,209 @@ export function createAiProxy(options: AiProxyOptions) {
         return send(res, 200, await statusOf(await settings(), who, url.searchParams.get('model')));
       if (req.method === 'POST' && path === '/v1/admin/openrouter/free-trial')
         return await freeTrial(req, res, who);
+      if (req.method === 'PUT' && path === '/v1/admin/openrouter/key') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (!options.openRouterKeyFile)
+          throw new ProxyError(
+            503,
+            'ai_not_ready',
+            'เซิร์ฟเวอร์นี้ไม่ได้เปิดให้เปลี่ยน OpenRouter Key ผ่านเว็บ',
+          );
+        const body = await readJson(req, 8_192);
+        const candidate = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+        if (!OPENROUTER_KEY_PATTERN.test(candidate))
+          throw new ProxyError(
+            400,
+            'invalid_api_key',
+            'รูปแบบ OpenRouter API Key ไม่ถูกต้อง (ต้องขึ้นต้นด้วย sk-or-)',
+          );
+        const probe = await request(`${upstream}/key`, {
+          headers: { authorization: `Bearer ${candidate}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => {
+          throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อ OpenRouter เพื่อตรวจสอบ Key ไม่ได้');
+        });
+        await probe.body?.cancel().catch(() => {});
+        if (probe.status === 401 || probe.status === 403)
+          throw new ProxyError(400, 'invalid_api_key', 'OpenRouter ปฏิเสธ API Key นี้ กรุณาตรวจสอบอีกครั้ง');
+        if (!probe.ok)
+          throw new ProxyError(502, 'upstream_failed', 'OpenRouter ตอบกลับผิดพลาดขณะตรวจสอบ Key');
+        await atomicSecretWrite(options.openRouterKeyFile, `${candidate}\n`);
+        catalog = undefined;
+        catalogRequest = undefined;
+        return send(res, 200, await cloudSettings(await settings()));
+      }
+      if (path === '/v1/admin/providers' && req.method === 'GET') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const catalogTarget = url.searchParams.get('catalog')?.trim();
+        if (catalogTarget) {
+          if (providersStore) {
+            const models = await providersStore
+              .loadCatalog(catalogTarget, request, now, urlSafety)
+              .catch(() => null);
+            return send(res, 200, { catalog: models });
+          }
+          const preset = PROVIDER_PRESETS.find((p) => p.id === catalogTarget);
+          if (!preset?.catalogUrl) return send(res, 200, { catalog: null });
+          try {
+            const safeUrl = await assertSafeProviderUrl(preset.catalogUrl, urlSafety);
+            const resp = await request(safeUrl, { redirect: 'error', signal: AbortSignal.timeout(8_000) });
+            if (!resp.ok) {
+              await resp.body?.cancel();
+              return send(res, 200, { catalog: null });
+            }
+            const models = parseBackupCatalog(JSON.parse(await readLimited(resp, 4 * 1024 * 1024)));
+            return send(res, 200, { catalog: models.length ? models : null });
+          } catch {
+            return send(res, 200, { catalog: null });
+          }
+        }
+        if (!providersStore) {
+          return send(res, 200, {
+            editable: false,
+            mode: 'failover',
+            primaryId: null,
+            updatedAt: null,
+            presets: PROVIDER_PRESETS,
+            providers: [],
+          });
+        }
+        return send(res, 200, await providersStore.publicView());
+      }
+      if (path === '/v1/admin/providers' && req.method === 'PUT') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (!providersStore)
+          throw new ProxyError(503, 'ai_not_ready', 'เซิร์ฟเวอร์นี้ยังไม่เปิดการตั้งค่าผู้ให้บริการสำรอง');
+        const raw = await readJson(req, 32_768);
+        const nowIso = new Date(now()).toISOString();
+        const mapStoreError = (err: unknown): never => {
+          const code = err instanceof Error ? err.message : '';
+          if (code === 'PROVIDER_URL_INVALID')
+            throw new ProxyError(
+              400,
+              'invalid_provider_url',
+              'URL ของผู้ให้บริการไม่ถูกต้อง (ต้องเป็น https://)',
+            );
+          if (code === 'PROVIDER_URL_PRIVATE')
+            throw new ProxyError(
+              400,
+              'invalid_provider_url',
+              'ไม่อนุญาตให้ชี้ URL ไปยังเครือข่ายภายในองค์กร',
+            );
+          if (code === 'PROVIDER_KEY_INVALID')
+            throw new ProxyError(400, 'invalid_api_key', 'รูปแบบ API Key ไม่ถูกต้อง');
+          if (code === 'PROVIDER_KEY_REQUIRED')
+            throw new ProxyError(400, 'invalid_api_key', 'กรุณากรอก API Key ก่อนเปิดใช้งานผู้ให้บริการสำรอง');
+          if (code === 'PRIMARY_NOT_READY')
+            throw new ProxyError(
+              400,
+              'invalid_request',
+              'ต้องเปิดใช้งานและตั้งค่า API Key ก่อนตั้งเป็นผู้ให้บริการหลัก',
+            );
+          if (code === 'TOO_MANY_PROVIDERS')
+            throw new ProxyError(400, 'invalid_request', 'เพิ่มผู้ให้บริการสำรองได้สูงสุด 10 รายการ');
+          throw err;
+        };
+        if ('mode' in raw && !('preset' in raw)) {
+          const parsed = ProviderModeInput.safeParse(raw);
+          if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'คำขอไม่ถูกต้อง');
+          await providersStore.setMode(parsed.data, who.email, nowIso).catch(mapStoreError);
+          return send(res, 200, await providersStore.publicView());
+        }
+        const parsed = ProviderUpsertInput.safeParse(raw);
+        if (!parsed.success)
+          throw new ProxyError(400, 'invalid_request', 'ข้อมูลผู้ให้บริการสำรองไม่ถูกต้อง');
+        await providersStore.upsert(parsed.data, who.email, nowIso, urlSafety).catch(mapStoreError);
+        return send(res, 200, await providersStore.publicView());
+      }
+      if (path === '/v1/admin/providers' && req.method === 'DELETE') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        if (!providersStore)
+          throw new ProxyError(503, 'ai_not_ready', 'เซิร์ฟเวอร์นี้ยังไม่เปิดการตั้งค่าผู้ให้บริการสำรอง');
+        const id = url.searchParams.get('id') ?? '';
+        if (!ProviderId.safeParse(id).success)
+          throw new ProxyError(400, 'invalid_request', 'รหัสผู้ให้บริการไม่ถูกต้อง');
+        await providersStore.remove(id, who.email, new Date(now()).toISOString());
+        return send(res, 200, await providersStore.publicView());
+      }
+      if (path === '/v1/admin/providers/test' && req.method === 'POST') {
+        if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
+        const parsed = ProviderTestInput.safeParse(await readJson(req, 16_384));
+        if (!parsed.success) throw new ProxyError(400, 'invalid_request', 'คำขอทดสอบไม่ถูกต้อง');
+        const state = providersStore ? await providersStore.readState() : undefined;
+        const saved = parsed.data.id ? state?.providers.find((p) => p.id === parsed.data.id) : undefined;
+        const preset = parsed.data.preset
+          ? presetById(parsed.data.preset)
+          : saved
+            ? presetById(saved.preset)
+            : undefined;
+        const rawUrl = (parsed.data.baseUrl?.trim() || saved?.baseUrl || preset?.baseUrl || '').trim();
+        let safeBase: string;
+        try {
+          safeBase = await assertSafeProviderUrl(rawUrl, urlSafety);
+        } catch (err) {
+          const msg =
+            err instanceof Error && err.message === 'PROVIDER_URL_PRIVATE'
+              ? 'ไม่อนุญาตให้ชี้ URL ไปยังเครือข่ายภายในองค์กร'
+              : 'URL ของผู้ให้บริการไม่ถูกต้อง (ต้องเป็น https://)';
+          throw new ProxyError(400, 'invalid_provider_url', msg);
+        }
+        const candidateKey =
+          parsed.data.apiKey?.trim() ||
+          (saved && providersStore ? await providersStore.readKey(saved.id) : undefined) ||
+          '';
+        if (!PROVIDER_KEY_PATTERN.test(candidateKey))
+          throw new ProxyError(400, 'invalid_api_key', 'กรุณากรอก API Key ที่ถูกต้องก่อนทดสอบ');
+        const testModel = parsed.data.model?.trim() || saved?.chatModel || preset?.defaults.chatModel || '';
+        if (!testModel) throw new ProxyError(400, 'invalid_request', 'กรุณาเลือกโมเดลสำหรับทดสอบ');
+        const startedAt = now();
+        const probe = await request(`${safeBase}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${candidateKey}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: testModel,
+            messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
+            max_tokens: 16,
+            temperature: 0,
+            stream: false,
+          }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(15_000),
+        }).catch(() => {
+          throw new ProxyError(502, 'upstream_unreachable', 'ติดต่อผู้ให้บริการสำรองไม่ได้ กรุณาตรวจ URL');
+        });
+        if (!probe.ok) {
+          await probe.body?.cancel().catch(() => {});
+          if (probe.status === 401 || probe.status === 403)
+            throw new ProxyError(400, 'invalid_api_key', 'ผู้ให้บริการปฏิเสธ API Key นี้ (401/403)');
+          if (probe.status === 402)
+            throw new ProxyError(400, 'credit_balance_exhausted', 'บัญชีผู้ให้บริการสำรองนี้เครดิตหมด (402)');
+          if (probe.status === 404)
+            throw new ProxyError(
+              400,
+              'model_not_allowed',
+              `ไม่พบโมเดล ${testModel} หรือ URL ปลายทางนี้ (404)`,
+            );
+          throw new ProxyError(502, 'upstream_failed', `ผู้ให้บริการตอบกลับสถานะ ${probe.status}`);
+        }
+        let data: any;
+        try {
+          data = JSON.parse(await readLimited(probe, 65_536));
+        } catch {
+          throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการตอบกลับผิดรูปแบบ');
+        }
+        if (!Array.isArray(data?.choices) || !data.choices.length)
+          throw new ProxyError(502, 'upstream_invalid', 'ผู้ให้บริการไม่ได้ส่งคำตอบกลับมา');
+        return send(res, 200, {
+          ok: true,
+          latencyMs: Math.max(0, now() - startedAt),
+          model: typeof data.model === 'string' && data.model ? data.model : testModel,
+        });
+      }
       if (path === '/v1/admin/openrouter' && (req.method === 'GET' || req.method === 'PUT')) {
         if (!who.admin) throw new ProxyError(403, 'forbidden', 'เฉพาะผู้ดูแล');
         const config = await settings();

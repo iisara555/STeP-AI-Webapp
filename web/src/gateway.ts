@@ -1262,6 +1262,27 @@ export function gatewayHost(options: GatewayHostOptions): Host {
             return request('GET', '/api/admin/openrouter');
           case 'cloud.openrouter.model':
             return request('PUT', '/api/admin/openrouter', { model: input.model });
+          case 'cloud.openrouter.key':
+            return request(
+              'PUT',
+              '/api/admin/openrouter/key',
+              { apiKey: String(input.apiKey ?? '') },
+              15_000,
+            );
+          case 'cloud.aiProviders': {
+            const catalog = typeof input.catalog === 'string' ? input.catalog.trim() : '';
+            const qs = catalog ? `?catalog=${encodeURIComponent(catalog)}` : '';
+            return request('GET', `/api/admin/ai-providers${qs}`, undefined, 15_000);
+          }
+          case 'cloud.aiProviders.save':
+            return request('PUT', '/api/admin/ai-providers', input.payload ?? input, 15_000);
+          case 'cloud.aiProviders.remove':
+            return request(
+              'DELETE',
+              `/api/admin/ai-providers?id=${encodeURIComponent(String(input.id ?? ''))}`,
+            );
+          case 'cloud.aiProviders.test':
+            return request('POST', '/api/admin/ai-providers/test', input.payload ?? input, 22_000);
           case 'images.models':
             return request('GET', '/api/images/models');
           case 'images.generate': {

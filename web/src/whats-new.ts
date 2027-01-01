@@ -14,6 +14,13 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 34,
+    date: '2027-01-01',
+    items: [
+      'ผู้ดูแลระบบเปลี่ยนคีย์ OpenRouter และตั้งค่า AI สำรองอย่าง OpenCode Zen ได้จากหน้าตั้งค่า เพื่อสลับตอบอัตโนมัติเมื่อเครดิตหมด',
+    ],
+  },
+  {
     n: 33,
     date: '2027-01-01',
     items: [
