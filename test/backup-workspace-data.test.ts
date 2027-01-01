@@ -35,6 +35,11 @@ async function syntheticData(root: string) {
   return db;
 }
 
+const listFiles = async (dir: string) =>
+  (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name);
+
 test('backs up live SQLite and files, skips links, keeps the newest backups and verifies a restore', async () => {
   const root = await mkdtemp(join(tmpdir(), 'step-backup-'));
   const db = await syntheticData(root);
@@ -238,6 +243,12 @@ test('restore decrypts into a new owner-only folder, refuses an existing or insi
     );
     const folder = join(out, made.backup);
     const into = join(root, 'drill', 'data');
+    // The synthetic database is in WAL mode, as the live ones are: checking a copy must leave no -wal/-shm beside it.
+    assert.deepEqual(
+      (await listFiles(join(folder, 'data'))).filter((name) => !name.endsWith('.enc')),
+      [],
+      'an encrypted backup holds ciphertext only',
+    );
 
     const restored = JSON.parse(
       (await node('restore', '--backup', folder, '--to', into, '--encrypt-key-file', keyFile)).stdout,
@@ -246,6 +257,7 @@ test('restore decrypts into a new owner-only folder, refuses an existing or insi
     assert.equal(restored.encrypted, true);
     assert.equal(restored.files, 3);
     assert.ok(!JSON.stringify(restored).includes('invites'), 'output names no files');
+    assert.equal((await listFiles(into)).length, 3, 'only the listed files are restored');
     const dbPath = join(into, 'users', 'gsynthetic', 'workspaces', 'w1', 'workspace.sqlite');
     assert.equal((await stat(into)).mode & 0o777, 0o700);
     assert.equal((await stat(dbPath)).mode & 0o777, 0o600);
