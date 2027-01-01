@@ -737,7 +737,9 @@ const authenticate: Authenticator = async (header) => {
   if (audioActor >= 0)
     return { userId: `g9000000000000000001${audioActor}`, email: 'e2e@step.example', admin: false };
   // The claims page: each test counts its own claims, so each has its own person.
-  const claimActor = ['e2e-claim-by-hand', 'e2e-claim-from-receipt'].indexOf(claims.sub);
+  const claimActor = ['e2e-claim-by-hand', 'e2e-claim-from-receipt', 'e2e-claim-ocr-busy'].indexOf(
+    claims.sub,
+  );
   if (claimActor >= 0)
     return { userId: `g9000000000000000006${claimActor}`, email: 'e2e@step.example', admin: false };
   // An agency's Word form (test/e2e/agency-form.spec.ts), one person per check and viewport.
@@ -1113,7 +1115,15 @@ createGateway({
   presence: new Presence(),
   photos: { get: async (url) => syntheticPhoto(url.includes('admin') ? 28 : 200) },
   knowledge: new KnowledgeService({ dataRoot }),
-  receiptPackets: new ReceiptPacketService({ dataRoot }),
+  // A stub OCR that finds no text, except a file marked OCR-BUSY: that one meets a full queue (the OCR says 503).
+  receiptPackets: new ReceiptPacketService({
+    dataRoot,
+    ocrUrl: 'http://127.0.0.1:9',
+    http: async (_url, init) =>
+      Buffer.from(init?.body as Uint8Array).includes('OCR-BUSY')
+        ? Response.json({ ok: false }, { status: 503 })
+        : Response.json({ ok: true, result: { text: '' } }),
+  }),
   // No OCR service here: the receipt page says it is not running instead of starting a check.
   receipts: new ReceiptService({
     dataRoot,
