@@ -2,13 +2,19 @@
 // Settings come from the environment only; the provider key never reaches a browser, a prompt or a Workspace file.
 import { mkdir } from 'node:fs/promises';
 import { freemem, totalmem } from 'node:os';
-import { browserActionToken, gatewaySidecarTokens } from '../sidecar-auth-config.ts';
+import { browserActionToken, gatewaySidecarTokens, ocrToken, withOcrAuth } from '../sidecar-auth-config.ts';
 import { BrowserActions } from './browser-actions.ts';
 import { WebVault } from './vault.ts';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { RuntimeManager } from '../workspace/manager.ts';
-import { probeRuntimeSandbox, processDriver, runtimeSandboxConfig } from '../workspace/process-driver.ts';
+import {
+  probeRuntimeNetwork,
+  probeRuntimeSandbox,
+  processDriver,
+  runtimeSandboxConfig,
+} from '../workspace/process-driver.ts';
+import { runtimeNetworkConfig } from '../workspace/network-broker.ts';
 import { LocalProviderGrant } from '../workspace/contract.ts';
 import { AdminPolicyStore } from './admin-policy.ts';
 import { fileAudit } from './audit.ts';
@@ -85,6 +91,8 @@ const number = (name: string, fallback: number) => {
 
 // Fail before creating stores or starting listeners when production credentials are missing.
 const { browserToken, webSearchToken } = gatewaySidecarTokens(process.env);
+// The Thai OCR refuses callers without this shared token (deploy/thai-ocr/step_ocr_auth.py); never sent to a runtime.
+const ocrAuthToken = ocrToken(process.env);
 // The task browser (docs/browser-actions.md): STEP_BROWSER_ACTIONS=admins (a trial) or all; unset/off = read-only.
 const browserActionsMode = (() => {
   const value = (process.env.STEP_BROWSER_ACTIONS ?? 'off').trim().toLowerCase();
@@ -229,6 +237,32 @@ if (runtimeSandbox.sandbox === 'none') {
   }
   console.log(`Runtime sandbox: ${runtimeSandbox.sandbox} (${JSON.stringify(runtimeSandbox.limits)})`);
 }
+// Each runtime's network (docs/runtime-sandbox.md): host = the machine's own (as before), isolated = a namespace of its
+// own that reaches only the registered services, public web and DNS through the Gateway. Isolated and not working =
+// refuse to start; never fall back to the host network.
+const runtimeNetwork = await (async () => {
+  let network: ReturnType<typeof runtimeNetworkConfig>;
+  try {
+    network = runtimeNetworkConfig(process.env, runtimeSandbox.sandbox);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(2);
+  }
+  if (network.mode === 'host') {
+    if (runtimeSandbox.sandbox !== 'none')
+      console.warn('Runtime network: host (runtime ยังต่อบริการบนเครื่องและ LAN ได้ ห้ามเชื่อมระบบ MIS)');
+    return network;
+  }
+  const probe = await probeRuntimeNetwork(runtimeSandbox.sandbox, runtimeSandbox.limits, network);
+  if (!probe.ok) {
+    console.error(`STEP_RUNTIME_NETWORK=isolated เปิดไม่ได้: ${probe.detail}`);
+    process.exit(2);
+  }
+  console.log(
+    `Runtime network: isolated (${network.services.map((s) => s.id).join(', ')}; public web ${network.publicWeb ? 'on' : 'off'})`,
+  );
+  return network;
+})();
 // The AI's Python in a closed box (docs/python-sandbox.md). Off unless STEP_PYTHON_SANDBOX is set. A box that cannot
 // start or leaks keeps the tool off and says why; the Gateway itself still starts.
 const pythonConfig = (() => {
@@ -263,7 +297,7 @@ const minFreeMb =
     : number('STEP_MIN_FREE_MEMORY_MB', Math.floor(totalmem() / 2 ** 20 / 10));
 const manager = new RuntimeManager({
   dataRoot,
-  driver: processDriver(runtimeSandbox),
+  driver: processDriver({ ...runtimeSandbox, network: runtimeNetwork }),
   maxRunning: number('STEP_MAX_RUNNING', 8),
   memoryRoom: () => freemem() / 2 ** 20 >= minFreeMb,
   queueTimeoutMs: number('STEP_RUNTIME_QUEUE_TIMEOUT_MS', 30_000),
@@ -594,6 +628,7 @@ const server = createGateway({
   receipts: new ReceiptService({
     dataRoot,
     ocrUrl,
+    ocrToken: ocrAuthToken,
     ocrQueue,
     // The AI reads the receipt picture when its model takes pictures; STEP_RECEIPT_VISION=off keeps it to the OCR.
     vision: process.env.STEP_RECEIPT_VISION !== 'off',
@@ -617,6 +652,16 @@ const server = createGateway({
     dataRoot,
     ocrUrl,
     ocrQueue,
+    // This service calls only the OCR with it, so the token goes on every request it makes.
+    ...(ocrAuthToken
+      ? {
+          http: (url, init) =>
+            fetch(url, {
+              ...init,
+              headers: withOcrAuth({ ...(init?.headers as Record<string, string>) }, ocrAuthToken),
+            }),
+        }
+      : {}),
     privacy: (text) => privacy.evaluatePrivacyGate(text),
   }),
   knowledge,
@@ -655,6 +700,7 @@ const server = createGateway({
   aiNotes: new AiNotes({
     dataRoot,
     ocrUrl,
+    ocrToken: ocrAuthToken,
     ocrQueue,
     ai: grant,
     privacy: (text) => privacy.evaluatePrivacyGate(text),

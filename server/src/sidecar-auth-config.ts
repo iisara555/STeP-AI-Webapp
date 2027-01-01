@@ -1,6 +1,7 @@
 // Production entrypoints must never start an unauthenticated browser/search service.
 type Env = Record<string, string | undefined>;
-type TokenName = 'STEP_BROWSER_TOKEN' | 'STEP_BROWSER_ACTION_TOKEN' | 'STEP_WEB_SEARCH_TOKEN';
+type TokenName =
+  'STEP_BROWSER_TOKEN' | 'STEP_BROWSER_ACTION_TOKEN' | 'STEP_WEB_SEARCH_TOKEN' | 'STEP_OCR_TOKEN';
 
 export function requiresSidecarAuth(env: Env): boolean {
   return env.NODE_ENV === 'production' || env.STEP_REQUIRE_SIDECAR_AUTH === '1';
@@ -30,6 +31,29 @@ export function gatewaySidecarTokens(env: Env) {
       strict && Boolean(env.STEP_WEB_SEARCH_URL?.trim()),
     ),
   };
+}
+
+/**
+ * The shared token between the Gateway and the Thai OCR sidecar (deploy/thai-ocr/step_ocr_auth.py). Required in
+ * production whenever STEP_OCR_URL is set; optional elsewhere, but a token that is set must be strong. The Gateway is
+ * the OCR's only caller: runtimes never receive this token, and with an isolated runtime network cannot reach the OCR.
+ */
+export function ocrToken(env: Env): string | undefined {
+  const token = sidecarToken(
+    env,
+    'STEP_OCR_TOKEN',
+    requiresSidecarAuth(env) && Boolean(env.STEP_OCR_URL?.trim()),
+  );
+  if (token && !/^[\x21-\x7e]{32,512}$/.test(token)) throw new Error('STEP_OCR_TOKEN_INVALID');
+  return token;
+}
+
+/** Adds the OCR bearer token to a request's headers (unchanged without one). */
+export function withOcrAuth(
+  headers: Record<string, string>,
+  token: string | undefined,
+): Record<string, string> {
+  return token ? { ...headers, Authorization: `Bearer ${token}` } : headers;
 }
 
 /**

@@ -6,6 +6,13 @@
 - การซ้อมพบไฟล์ `-wal`/`-shm` 52 ไฟล์ที่ไม่ได้เข้ารหัสในชุดสำรอง และอีก 52 ไฟล์ในผลที่กู้ เกิดจากการตรวจ integrity ของสำเนา (`-wal` ว่างเปล่า `-shm` มีแต่ส่วนหัว ไม่มีข้อมูลพนักงาน) `scripts/backup-workspace-data.mjs` ลบไฟล์ข้างเหล่านี้หลังตรวจแล้ว
 - เทสต์ใน `test/backup-workspace-data.test.ts` ใช้ฐานข้อมูล WAL สังเคราะห์ ยืนยันว่าชุดเข้ารหัสมีแต่ `.enc` และผลที่กู้มีเฉพาะไฟล์ในรายการ พนักงานไม่เห็นความเปลี่ยนแปลง
 
+## 2027-01-01 · แยกเครือข่ายของ Workspace runtime และใส่ token ให้ OCR
+
+- **เครือข่ายแยกต่อ runtime (`STEP_RUNTIME_NETWORK=isolated`, ค่าเริ่มยังเป็น `host`):** ถอด `--share-net` ให้ runtime มี network namespace ของตัวเอง ออกได้ทาง broker ต่อ runtime เท่านั้น (`server/src/workspace/network-broker.ts`, `runtime-network.ts`): Unix socket ต่อบริการที่ลงทะเบียน (AI gateway, local AI, search front, browser) ไปยังพอร์ต 127.0.0.1 ที่ Gateway กำหนด, `CONNECT` ไป IP สาธารณะพอร์ต 80/443 ที่ DNS ของ Gateway เพิ่งตอบเท่านั้น, DNS ผ่าน host call `dns` ด้วยขอบเขตเว็บเดิม (บล็อก `cmu.ac.th`) Gateway probe ตอนเริ่มและไม่ยอมเริ่มถ้าแยกไม่ได้ `STEP_REQUIRE_RUNTIME_NETWORK=1` บังคับโหมดนี้ก่อนเชื่อม MIS
+- **OCR ต้องใช้ token (`STEP_OCR_TOKEN`):** ตัวห่อ `deploy/thai-ocr/step_ocr_auth.py` (ของ Webapp ไม่แก้โค้ด Harness) ตอบ 401 ทุก route ยกเว้น `GET /api/health` ถ้าไม่มี `Authorization: Bearer` ที่ตรงกัน และไม่ยอมเริ่มถ้าไม่มี token Gateway ส่ง token ในตรวจใบเสร็จ, ชุดเอกสารเบิก และโน้ต AI เมื่อ production ตั้ง `STEP_OCR_URL` ต้องมี token ไม่อย่างนั้น Gateway ไม่เริ่ม runtime ไม่เคยได้ token นี้ image ใหม่ `step-thai-ocr:65f9288-auth`
+- **ทดสอบ (สังเคราะห์ทั้งหมด):** `server/test/runtime-network.test.ts` (runtime จริงตอบผ่าน broker ใน namespace แยก, อ่านหน้าเว็บสาธารณะจำลองผ่าน CONNECT, ต่อ loopback ของเครื่องไม่ได้, broker ปิดเมื่อ runtime หยุด, probe ผ่านบน Bubblewrap) และ `server/test/ocr-auth.test.ts` (ตัวห่อกับ `app.py` จริงจาก harness pin)
+- **ยังไม่ได้ทำบนเครื่องจริง:** สร้าง token และ rebuild OCR ตามลำดับใน [ตรวจใบเสร็จ](receipts.md), เปิด `isolated` และ acceptance/วัดเวลาบน ik-node-01 ตาม [runtime sandbox](runtime-sandbox.md) และ IT ยืนยันก่อนเชื่อม MIS Homelab/Supabase OCR (`deploy/homelab/ocr`) ไม่ได้เปลี่ยน
+
 ## 2027-01-01 · ไฟล์สำรองก่อน deploy เข้ารหัสเสมอ
 
 - `deploy/gateway-host/deploy.sh` สำรองข้อมูลด้วย `--encrypt-key-file` ทุกครั้ง (คีย์ `~/.config/step-backup/backup.key` หรือ `STEP_DEPLOY_BACKUP_KEY_FILE`) ถ้าไม่มีคีย์ สิทธิ์อ่านได้เกินเจ้าของ ไม่ใช่ base64 ของ 32 ไบต์ หรือคีย์อยู่ในโฟลเดอร์ข้อมูล/สำรอง หยุดก่อน fetch พร้อมบอกวิธีสร้างคีย์ และหยุดด้วยถ้าผลสำรองไม่ได้เข้ารหัส ไม่มีตัวเลือกสำรองแบบไม่เข้ารหัส

@@ -28,6 +28,48 @@
 ถ้าตั้งโหมดไว้แต่ sandbox เปิดไม่ได้ (หรือเปิดได้แต่ยังเห็นไฟล์นอก Workspace / process ของ host) Gateway
 ไม่ยอมเริ่ม (`exit 2`) ไม่มี fallback ไปโหมด `none`
 
+## เครือข่ายของ runtime (`STEP_RUNTIME_NETWORK`)
+
+| ค่า               | runtime ออกเครือข่ายอย่างไร                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `host` (ค่าเริ่ม) | ใช้ network ของเครื่อง (`--share-net`) เหมือนเดิม ต่อบริการ loopback อื่นและ LAN ได้ Gateway เตือนตอนเริ่ม |
+| `isolated`        | network namespace ของตัวเอง มีแค่ loopback ของตัวเอง ออกได้ทาง broker ของ Gateway เท่านั้น                 |
+
+`isolated` ต้องใช้คู่กับ `STEP_RUNTIME_SANDBOX=bwrap` หรือ `systemd` Gateway สร้าง broker หนึ่งชุดต่อ runtime
+(`server/src/workspace/network-broker.ts`) ใน tmp ของ Gateway แล้ว bind แบบอ่านอย่างเดียวที่ `/run/step-broker`
+
+- **บริการที่ลงทะเบียน:** Unix socket หนึ่งตัวต่อบริการ ต่อท่อไบต์ไปยังพอร์ต 127.0.0.1 ที่ Gateway อ่านจากค่าของตัวเอง
+  `STEP_AI_BASE_URL` (`ai`, ต้องมี), `STEP_LOCAL_AI_BASE_URL` (`local-ai`), `STEP_WEB_SEARCH_URL` (`web-search`),
+  `STEP_BROWSER_URL` (`browser`) ทุกค่าต้องเป็น `http://127.0.0.1:<port>` ไม่อย่างนั้น Gateway ไม่ยอมเริ่ม runtime รับ
+  บนพอร์ตเดิมใน namespace ของตัวเองแล้วส่งต่อเข้า socket (`runtime-network.ts`) โค้ด engine จึงเรียกที่อยู่เดิม
+  runtime เลือกปลายทางเองไม่ได้ ไม่มีการ forward ตาม URL ไม่ตาม redirect และ broker ไม่เติมหรืออ่าน credential
+  บริการปลายทางยังตรวจ token อายุสั้นที่ Gateway ออกให้ตอนเริ่ม runtime เหมือนเดิม OCR, ASR, Python และ MCP
+  ไม่ได้อยู่ในรายการ (เป็นของ Gateway หรือใช้ host call อยู่แล้ว) runtime จึงต่อไม่ได้
+- **เว็บสาธารณะ** (`STEP_RUNTIME_PUBLIC_WEB=on` ค่าเริ่ม, `off` = ปิด): socket `public-web` รับเฉพาะ `CONNECT <IP>:80|443`
+  ที่ `fetchPublic` ส่งมาหลังปักหมุด DNS IP ต้องเป็น public และเป็นที่อยู่ที่ DNS ของ Gateway เพิ่งตอบให้ runtime นี้
+  (5 นาที) หรือเป็น IP literal ที่ไม่อยู่ในช่วงขององค์กร (`STEP_WEB_BLOCK_RANGES`) loopback, LAN, link-local/metadata,
+  CGNAT, IPv6 loopback/ULA และพอร์ตอื่นได้ 403 คำขอ HTTP ธรรมดาได้ 405 จำกัด 16 tunnel พร้อมกันต่อ runtime
+- **DNS:** runtime ไม่มี resolver ของเครื่อง `lookup` ของ `node:dns` ถูกแทนด้วย host call `dns` ที่ driver ตอบเอง
+  Gateway ใช้ `webScope` เดิม (บล็อก `cmu.ac.th` ยกเว้น `STEP_WEB_ALLOW_HOSTS`) และตอบเฉพาะชื่อที่ทุกคำตอบเป็น public
+- runtime หยุดหรือล้ม = broker ปิดทุก connection และลบโฟลเดอร์ทันที
+- ตอนเริ่ม Gateway รัน probe: sandbox ทดลองต้องต่อบริการจำลองผ่าน socket ได้ ต่อพอร์ตเดียวกันบน loopback ของเครื่อง
+  (IPv4/IPv6), 1.1.1.1, 10.0.0.1, 169.254.169.254 ไม่ได้ และ `CONNECT` ไป loopback ต้องได้ 403 ไม่ผ่าน = `exit 2`
+  ไม่มี fallback ไป `host` log ที่ต้องเห็น: `Runtime network: isolated (ai, web-search, browser; public web on)`
+- `STEP_REQUIRE_RUNTIME_NETWORK=1` ทำให้ Gateway ไม่ยอมเริ่มถ้าไม่ใช่ `isolated` ตั้งค่านี้ก่อนเชื่อมระบบ MIS
+
+เปิดบน ik-node-01 (ต้องให้เจ้าของอนุมัติ ทำช่วงไม่มีงานค้าง):
+
+1. deploy Gateway รุ่นที่มี broker ตามปกติ โดยยังเป็น `host` ตรวจว่าทุกอย่างทำงาน
+2. ตรวจใน `gateway-host.env` ว่า `STEP_AI_BASE_URL`, `STEP_WEB_SEARCH_URL`, `STEP_BROWSER_URL` (และ local AI ถ้ามี) เป็น
+   `http://127.0.0.1:<port>` แล้วเพิ่ม `STEP_RUNTIME_NETWORK=isolated` แล้ว `systemctl --user restart step-gateway`
+3. `journalctl --user -u step-gateway` ต้องเห็น `Runtime network: isolated (...)` ถ้าเห็น `เปิดไม่ได้` ให้ย้อนกลับ
+4. acceptance ด้วยบัญชีทดสอบ: ถามคำถามธรรมดาหนึ่งข้อ, ค้นเว็บหนึ่งข้อ (ต้องมีลิงก์ที่มา), เปิดเว็บด้วย browser,
+   ตรวจใบเสร็จสังเคราะห์, ยกเลิกงานกลางคัน จดเวลาได้คำแรกและเวลารวมเทียบกับ `host` (ค่าเดียวกันทุกอย่าง)
+5. ตรวจว่าแยกจริงระหว่างมีงาน: `systemctl --user status 'step-runtime-*'` เลือก PID ของ `node` ตัวล่างสุดใน scope แล้ว
+   `cat /proc/<pid>/net/dev` ต้องมีแค่ `lo` (ผู้ใช้เดียวกันอ่านได้ ไม่ต้อง sudo) โฟลเดอร์ broker อยู่ใน PrivateTmp ของ
+   service จึงมองจาก shell ไม่เห็น (ตั้งใจ)
+6. ย้อนกลับ: ลบ `STEP_RUNTIME_NETWORK` (หรือตั้ง `host`) แล้ว restart ไม่ต้องย้ายข้อมูล
+
 ## ทำไมต้องรัน Gateway บน host
 
 Docker (seccomp + AppArmor `docker-default`) ไม่ยอมให้ process ใน container สร้าง user namespace
@@ -73,16 +115,20 @@ node --import tsx --import ./server/src/register.mjs server/test/support/workspa
 
 ## ช่องว่างที่ยังเหลือ
 
-- network: runtime ใช้ network ของ host (ต้องเรียก AI gateway และ search front บน 127.0.0.1) จึงยังต่อบริการ
-  loopback อื่นและ LAN ได้ บริการเหล่านั้นต้องมี auth ของตัวเอง ขั้นต่อไปคือ network namespace ของ runtime ที่
-  เปิดเฉพาะพอร์ตที่จำเป็นผ่าน Unix socket
+- network: โหมด `isolated` มีแล้วแต่ค่าเริ่มยังเป็น `host` จนกว่าจะผ่าน acceptance บน ik-node-01 ข้างบน ในโหมด
+  `host` runtime ยังต่อบริการ loopback อื่นและ LAN ได้ บริการเหล่านั้นจึงต้องมี auth ของตัวเอง (OCR ใช้
+  `STEP_OCR_TOKEN` แล้ว ดู [ตรวจใบเสร็จ](receipts.md))
+- เว็บสาธารณะในโหมด `isolated` ยังส่งข้อมูลออกอินเทอร์เน็ตสาธารณะได้ตามฟีเจอร์ค้นเว็บ/เปิดเว็บ ถ้าต้องการปิดสนิท
+  ตั้ง `STEP_RUNTIME_PUBLIC_WEB=off` (AI ยังค้นผ่าน search front และ browser ของ Gateway ได้ถ้าเปิดไว้)
 - Gateway service ยังอ่าน `gateway-host.env` ได้ทั้งไฟล์ตามปกติ runtime อ่านไม่ได้แล้ว
 - โหมด `systemd` ทดสอบอัตโนมัติไม่ได้บน CI ที่ไม่มี systemd --user (test ข้ามพร้อมเหตุผล) จึงตรวจด้วย probe ตอน
   Gateway เริ่มทุกครั้ง และ acceptance บน ik-node-01
 
 ## A1 — Migration to isolated runtime networking (draft)
 
-**Current safety boundary:** the managed service sets `STEP_REQUIRE_RUNTIME_SANDBOX=1` and refuses anything except systemd resource scopes plus Bubblewrap. This is filesystem/PID/resource isolation, NOT network isolation. The current real-runtime launcher still requires `--share-net`. Do not approve MIS integration on this basis.
+**Current safety boundary:** the managed service sets `STEP_REQUIRE_RUNTIME_SANDBOX=1` and refuses anything except systemd resource scopes plus Bubblewrap. With the default `STEP_RUNTIME_NETWORK=host` this is filesystem/PID/resource isolation, NOT network isolation. `STEP_RUNTIME_NETWORK=isolated` (section above) removes `--share-net` and routes through the per-runtime broker; it is built and tested on synthetic services (`server/test/runtime-network.test.ts`) but not yet accepted on ik-node-01. Do not approve MIS integration until steps 5–6 below are done with `STEP_REQUIRE_RUNTIME_NETWORK=1`.
+
+Status (2027-01-01): steps 1–4 are implemented as described in the Thai section above. Two deliberate choices differ from the wording below and need owner/IT agreement: (a) service channels are fixed byte pipes, so upstream services keep authenticating the runtime's own short-lived scoped token instead of the broker injecting credentials; (b) public web reading uses a CONNECT socket restricted to public addresses that the Gateway's own DNS returned (or scope-allowed public IP literals) on ports 80/443, because `fetchPublic` already pins DNS and speaks CONNECT. Steps 5–6 (staging/production measurement, IT sign-off) are open.
 
 ### Migration contract
 
@@ -93,4 +139,4 @@ node --import tsx --import ./server/src/register.mjs server/test/support/workspa
 5. On a staging Linux host with systemd user scopes and Bubblewrap, test all authorized provider streams, browser/search, local model, crash, quota and cancel paths. Run baseline and candidate with the same configuration and measure time-to-first-token, total task duration, RSS, throughput and errors. Preserve fail-closed behavior: if broker/probe fails, stop the candidate. Never fall back to host network for an isolated deployment.
 6. Before MIS integration, require IT/owner sign-off on actual packet/connection tests, network segmentation, credential boundaries, operational rollback and backup restore. Roll back only to the non-MIS pilot with external/MIS access disabled; never silently weaken isolation.
 
-This PR adds only the managed sandbox startup requirement and migration design. Broker, isolated real runtime, staging and production verification are still open.
+Staging and production verification (steps 5–6) are still open.
