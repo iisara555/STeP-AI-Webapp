@@ -2427,6 +2427,7 @@ test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on O
   });
 
   const openCodeKey = 'oc-zen-synthetic-secret-key-a7f2';
+  let openCodeStreamFails = false;
   const openCode = await fakeOpenRouter((seen, res) => {
     if (seen.authorization !== `Bearer ${openCodeKey}`) {
       res.writeHead(401, { 'content-type': 'application/json' });
@@ -2444,6 +2445,12 @@ test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on O
       );
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (openCodeStreamFails) {
+      res.write(
+        `data: ${JSON.stringify({ id: 'oc-gen-3', error: { code: 502, message: 'Provider returned error' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })}\n\n`,
+      );
+      return res.end('data: [DONE]\n\n');
+    }
     res.write(
       `data: ${JSON.stringify({
         id: 'oc-gen-2',
@@ -2644,6 +2651,15 @@ test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on O
       beforeOrCount,
       'OpenRouter was not called first in primary override',
     );
+
+    // 7. Primary override whose stream fails before any answer: OpenRouter answers behind the same open stream.
+    openCodeStreamFails = true;
+    const recovered = await call('/v1/chat/completions', 'staff', ask('step-chat', { stream: true }));
+    assert.equal(recovered.status, 200);
+    const recoveredText = await recovered.text();
+    assert.doesNotMatch(recoveredText, /"error":\{/, 'the held backup error never reaches the client');
+    assert.equal(recoveredText.match(/\[DONE\]/g)?.length, 1);
+    assert.equal(openRouter.seen.length, beforeOrCount + 1, 'OpenRouter took over after the backup failed');
   } finally {
     await new Promise((resolve) => proxy.close(resolve));
     await new Promise((resolve) => (openRouter.server as Server).close(resolve));

@@ -983,7 +983,7 @@ export function createAiProxy(options: AiProxyOptions) {
             recordBackup,
             estimateTokens,
             settle,
-            streamStarted,
+            streamStarted || res.headersSent,
             quiet,
           );
           streamStarted = true;
@@ -1103,7 +1103,8 @@ export function createAiProxy(options: AiProxyOptions) {
             record,
             estimateTokens,
             settle,
-            false,
+            // A primary-override backup may already have opened the stream before it failed.
+            res.headersSent,
             quiet,
           );
           // A normal stream with no answer (reasoning only) is asked again behind the same response: first with

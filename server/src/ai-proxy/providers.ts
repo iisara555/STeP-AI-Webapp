@@ -62,7 +62,8 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     defaultMaxOutputTokens: 32_000,
     countInBudget: true,
     keyPlaceholder: 'วาง OpenCode API Key',
-    privacyNote: 'แนะนำให้เปิดบล็อกผู้ให้บริการที่นำข้อมูลไปเทรนในหน้า opencode.ai → Settings → Privacy',
+    privacyNote:
+      'OpenCode ระบุว่าโมเดลส่วนใหญ่ไม่เก็บคำขอและไม่นำไปฝึก แต่มีข้อยกเว้น (รุ่นฟรี และบางค่ายเก็บ 30–55 วัน) ใช้บัญชีแบบชำระเงิน และตรวจเงื่อนไขของโมเดลที่เลือกที่ opencode.ai/docs/zen ก่อนเปิดใช้',
   },
   {
     id: 'opencode-go',
@@ -79,7 +80,8 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     defaultMaxOutputTokens: 32_000,
     countInBudget: true,
     keyPlaceholder: 'วาง OpenCode API Key',
-    privacyNote: 'ตั้งค่า Privacy ในหน้า opencode.ai ก่อนใช้งาน และเลือกได้ว่าจะนำมานับในงบรายเดือนหรือไม่',
+    privacyNote:
+      'ตรวจเงื่อนไขการเก็บข้อมูลของโมเดลที่เลือกที่ opencode.ai/docs/zen ก่อนใช้งาน และเลือกได้ว่าจะนำมานับในงบรายเดือนหรือไม่',
   },
   {
     id: 'gemini',
