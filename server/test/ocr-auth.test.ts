@@ -110,14 +110,21 @@ test(
     child.stderr.on('data', (c) => (output += c));
     const base = `http://127.0.0.1:${port}`;
     try {
-      let health: Response | undefined;
-      for (let i = 0; i < 100 && !health; i++) {
-        health = await fetch(`${base}/api/health`).catch(() => undefined);
-        if (!health) await new Promise((r) => setTimeout(r, 100));
+      // Ready once the front answers; `/` needs the token, so the first answer is a refusal.
+      let first: Response | undefined;
+      for (let i = 0; i < 100 && !first; i++) {
+        first = await fetch(`${base}/`).catch(() => undefined);
+        if (!first) await new Promise((r) => setTimeout(r, 100));
       }
-      assert.equal(health?.status, 200, output);
+      assert.equal(first?.status, 401, output);
+      // Health passes the front without a token. Its answer is the OCR's own (it needs Pillow, which CI may lack,
+      // and then the OCR drops the connection), so only "not refused by the front" is checked.
+      const health = await fetch(`${base}/api/health`).then(
+        (r) => r.status,
+        () => 'answered by the OCR itself',
+      );
+      assert.notEqual(health, 401);
       const auth = { authorization: `Bearer ${TOKEN}` };
-      assert.equal((await fetch(`${base}/`)).status, 401);
       assert.equal((await fetch(`${base}/`, { headers: auth })).status, 200);
       const post = (headers: Record<string, string>) =>
         fetch(`${base}/api/ocr?filename=receipt.txt`, {
