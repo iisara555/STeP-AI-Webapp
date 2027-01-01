@@ -9,6 +9,7 @@ import {
 } from '../../../packages/harness-core/src/ai-note.ts';
 import { SYSTEM_RULES } from '../../../packages/harness-core/src/index.ts';
 import type { ProviderGrant } from '../workspace/contract.ts';
+import { withOcrAuth } from '../sidecar-auth-config.ts';
 import { GatewayError } from './runs.ts';
 import { SidecarQueue } from './sidecar-queue.ts';
 import { UserJsonFile } from './user-json.ts';
@@ -20,6 +21,8 @@ type Services = {
   reserve: (owner: string) => void;
   privacy: (text: string) => { action: string; redactedText?: unknown };
   ocrUrl?: string;
+  /** STEP_OCR_TOKEN (sidecar-auth-config.ts). */
+  ocrToken?: string;
   ocrQueue?: SidecarQueue;
   fetch?: typeof fetch;
 };
@@ -196,7 +199,7 @@ export class AiNotes {
           method: 'POST',
           redirect: 'error',
           body: new Uint8Array(bytes),
-          headers: { 'content-type': 'application/octet-stream' },
+          headers: withOcrAuth({ 'content-type': 'application/octet-stream' }, this.services.ocrToken),
           signal: AbortSignal.timeout(180000),
         }).catch(() => {
           throw new GatewayError('NOTE_OCR_UNAVAILABLE');

@@ -35,9 +35,12 @@ ENV PADDLE_PDX_CACHE_HOME=/opt/paddlex PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=Tru
 # The two PaddleOCR models go into the image, so the running service downloads nothing.
 RUN python -c "from ocr_engine import LocalThaiOCR; LocalThaiOCR()._get_ocr(); print('models ready')" \
     && chmod -R a+rX /opt/paddlex /app
+# The shared-token front (Webapp-owned, not Harness code): every route but /api/health needs STEP_OCR_TOKEN.
+COPY step_ocr_auth.py /app/step_ocr_auth.py
 USER 10001:10001
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=4)" || exit 1
-# Inside its container only; compose publishes it on the host's 127.0.0.1, where only the Gateway calls it.
-CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8765", "--no-browser"]
+# Inside its container only; compose publishes it on the host's 127.0.0.1, where only the Gateway (holding
+# STEP_OCR_TOKEN) may call it. Without the token the service does not start.
+CMD ["python", "step_ocr_auth.py", "--host", "0.0.0.0", "--port", "8765", "--no-browser"]

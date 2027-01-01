@@ -1,7 +1,9 @@
 // One Workspace = one Node process. Unsandboxed by default for CLI tests. `isolated` runs the synthetic trial with no
 // network; `sandbox` runs the real runtime inside Bubblewrap (own mount, PID, IPC, user namespaces) and, with
 // 'systemd', inside its own systemd scope with memory, CPU and task limits. A sandbox that cannot start fails closed.
-import { fork, spawnSync, type ChildProcess } from 'node:child_process';
+// `network: isolated` also gives the real runtime a network namespace of its own, reached only through its broker
+// (network-broker.ts): registered loopback services, public web via CONNECT to public addresses, DNS over IPC.
+import { fork, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +19,14 @@ import {
   type RuntimeSpec,
 } from './contract.ts';
 import { localSearchUrl } from '../web-search/local-url.ts';
+import { createServer as createTcpServer } from 'node:net';
+import {
+  BROKER_MOUNT,
+  startRuntimeBroker,
+  type BrokerOptions,
+  type RuntimeBroker,
+  type RuntimeNetwork,
+} from './network-broker.ts';
 
 const ENTRY = fileURLToPath(new URL('./runtime-main.ts', import.meta.url));
 const TSX = import.meta.resolve('tsx');
@@ -116,14 +126,20 @@ export function runtimeSandboxConfig(env: Record<string, string | undefined>) {
 }
 
 const NETWORK_RO_BINDS = ['/etc/resolv.conf', '/etc/hosts', '/etc/nsswitch.conf', '/etc/ssl/certs'] as const;
+/** With its own network the runtime needs no resolver files: DNS comes from the Gateway. Certificates stay. */
+const BROKERED_RO_BINDS = ['/etc/ssl/certs'] as const;
 
 /**
  * Bubblewrap mounts for one runtime: system and app code read-only, its own Workspace folder writable, nothing else
  * of the data root, no /home. Its own PID namespace hides the Gateway, so /proc/<gateway>/environ is out of reach.
- * `shareNet` keeps the host network, which the real runtime needs for the loopback AI gateway and search front;
- * without it the runtime has no network at all (synthetic trial).
+ * `shareNet` keeps the host network (STEP_RUNTIME_NETWORK=host). Without it the runtime has only its own loopback:
+ * nothing at all for the synthetic trial, or `brokerDir` (read-only at /run/step-broker) for an isolated real runtime.
  */
-export function isolatedRuntimeArgs(spec: RuntimeSpec, { shareNet = false } = {}): string[] {
+export function isolatedRuntimeArgs(
+  spec: RuntimeSpec,
+  { shareNet = false, brokerDir }: { shareNet?: boolean; brokerDir?: string } = {},
+): string[] {
+  if (shareNet && brokerDir) throw new Error('RUNTIME_NETWORK_CONFLICT');
   const appRoot = resolve(import.meta.dirname, '../../..');
   const nodeDir = dirname(process.execPath);
   const binds = [
@@ -132,6 +148,7 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec, { shareNet = false } = {}
     ...(existsSync('/lib64') ? ['/lib64'] : []),
     '/bin',
     ...(shareNet ? NETWORK_RO_BINDS.filter((path) => existsSync(path)) : []),
+    ...(brokerDir ? BROKERED_RO_BINDS.filter((path) => existsSync(path)) : []),
     nodeDir,
     resolve(appRoot, 'node_modules'),
     resolve(appRoot, 'server/src'),
@@ -155,6 +172,7 @@ export function isolatedRuntimeArgs(spec: RuntimeSpec, { shareNet = false } = {}
     '--tmpfs',
     '/tmp',
     ...binds.flatMap((path) => ['--ro-bind', path, path]),
+    ...(brokerDir ? ['--ro-bind', brokerDir, BROKER_MOUNT] : []),
     '--bind',
     spec.dir,
     spec.dir,
@@ -187,14 +205,24 @@ export function systemdScopeArgs(spec: Pick<RuntimeSpec, 'workspaceId'>, limits:
   ];
 }
 
-/** How to launch the runtime's Node: the program to run and the arguments that come before Node's own. */
+/**
+ * How to launch the runtime's Node: the program to run and the arguments that come before Node's own. With a
+ * `brokerDir` the runtime gets its own network namespace instead of the host's.
+ */
 export function runtimeLauncher(
   spec: RuntimeSpec,
   sandbox: RuntimeSandbox,
   limits: RuntimeLimits = DEFAULT_RUNTIME_LIMITS,
+  brokerDir?: string,
 ): { execPath?: string; args: string[]; env: Record<string, string> } {
-  if (sandbox === 'none') return { args: [], env: {} };
-  const bwrap = isolatedRuntimeArgs(spec, { shareNet: true });
+  if (sandbox === 'none') {
+    // A network of its own needs a sandbox; a plain child process would silently keep the host network.
+    if (brokerDir) throw new Error('RUNTIME_NETWORK_NEEDS_SANDBOX');
+    return { args: [], env: {} };
+  }
+  const bwrap = brokerDir
+    ? isolatedRuntimeArgs(spec, { brokerDir })
+    : isolatedRuntimeArgs(spec, { shareNet: true });
   if (sandbox === 'bwrap') return { execPath: BWRAP, args: bwrap, env: {} };
   const env: Record<string, string> = {};
   for (const name of SYSTEMD_ENV) if (process.env[name]) env[name] = process.env[name]!;
@@ -238,27 +266,121 @@ export function probeRuntimeSandbox(
   }
 }
 
+/**
+ * For STEP_RUNTIME_NETWORK=isolated, once before the Gateway accepts requests: a throwaway sandbox with its own network
+ * and a broker holding one synthetic service must reach that service through its socket only. The same port on the
+ * host's loopback (IPv4 and IPv6), outside addresses, and a CONNECT to loopback through the public web socket must all
+ * fail. Anything else stops the Gateway; there is no fallback to the host network.
+ */
+export async function probeRuntimeNetwork(
+  sandbox: RuntimeSandbox,
+  limits: RuntimeLimits,
+  network: Extract<RuntimeNetwork, { mode: 'isolated' }>,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  if (sandbox === 'none') return { ok: false, detail: 'RUNTIME_NETWORK_NEEDS_SANDBOX' };
+  const listener = createTcpServer((socket) => socket.end('ok'));
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const port = (listener.address() as { port: number }).port;
+  const base = mkdtempSync(join(tmpdir(), 'step-network-probe-'));
+  const dir = join(base, 'ws');
+  mkdirSync(dir, { mode: 0o700 });
+  let broker: RuntimeBroker | undefined;
+  try {
+    broker = await startRuntimeBroker({
+      services: [{ id: 'probe', port }],
+      publicWeb: network.publicWeb,
+      ...(network.scope ? { scope: network.scope } : {}),
+    });
+    const spec: RuntimeSpec = { workspaceId: 'ws_probe', ownerId: 'probe', dir, filesDir: dir };
+    const launch = runtimeLauncher(spec, sandbox, limits, broker.dir);
+    // Exit 3 = a way out that is not the broker; 4 = the broker did not answer; 5 = the web socket let loopback through.
+    const script = `const net=require('node:net');
+const tcp=(p,h)=>new Promise(r=>{const s=net.connect(p,h);s.setTimeout(1500,()=>{s.destroy();r(false)});s.on('connect',()=>{s.destroy();r(true)});s.on('error',()=>r(false))});
+const sock=(path,send)=>new Promise(r=>{const s=net.connect(path);let d='';s.setTimeout(3000,()=>{s.destroy();r(d)});s.on('connect',()=>{if(send)s.write(send)});s.on('data',c=>{d+=c});s.on('end',()=>r(d));s.on('error',()=>r(d))});
+(async()=>{
+if(await tcp(${port},'127.0.0.1')||await tcp(${port},'::1')||await tcp(53,'1.1.1.1')||await tcp(80,'10.0.0.1')||await tcp(80,'169.254.169.254'))process.exit(3);
+if(await sock(${JSON.stringify(`${BROKER_MOUNT}/probe.sock`)})!=='ok')process.exit(4);
+${network.publicWeb ? `if(!(await sock(${JSON.stringify(`${BROKER_MOUNT}/public-web.sock`)},${JSON.stringify(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`)})).startsWith('HTTP/1.1 403'))process.exit(5);` : ''}
+process.exit(0)})();`;
+    const child = spawn(launch.execPath!, [...launch.args, '-e', script], {
+      cwd: dir,
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', ...launch.env },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr!.on('data', (chunk) => (stderr = (stderr + chunk).slice(-300)));
+    const status = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+      child.once('error', (error) => {
+        stderr = error.message;
+        resolve(null);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    if (status === 0) return { ok: true };
+    if (status === 3) return { ok: false, detail: 'NETWORK_NOT_ISOLATED' };
+    if (status === 4) return { ok: false, detail: 'NETWORK_BROKER_UNREACHABLE' };
+    if (status === 5) return { ok: false, detail: 'NETWORK_EGRESS_NOT_PUBLIC_ONLY' };
+    return { ok: false, detail: (stderr || `exit ${status}`).trim().slice(0, 300) };
+  } catch (error) {
+    return { ok: false, detail: String((error as Error).message).slice(0, 300) };
+  } finally {
+    await broker?.close();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
 export function processDriver({
   startTimeoutMs = 30_000,
   isolated = false,
   sandbox = 'none' as RuntimeSandbox,
   limits = DEFAULT_RUNTIME_LIMITS,
+  network = { mode: 'host' } as RuntimeNetwork,
+  /** Tests: broker limits, resolver and public connect. */
+  broker: brokerOptions = {} as Partial<Pick<BrokerOptions, 'limits' | 'resolve' | 'connectPublic'>>,
 } = {}): RuntimeDriver {
+  if (network.mode === 'isolated' && sandbox === 'none' && !isolated)
+    throw new Error('RUNTIME_NETWORK_NEEDS_SANDBOX');
   return {
     async start(spec) {
-      // `isolated` (synthetic trial, no network) wins over `sandbox` (real runtime, host network).
-      const launch = isolated
-        ? { execPath: BWRAP, args: isolatedRuntimeArgs(spec), env: { STEP_SYNTHETIC_PROVIDER: '1' } }
-        : runtimeLauncher(spec, sandbox, limits);
-      const child = fork(ENTRY, [], {
-        cwd: spec.filesDir,
-        env: { ...runtimeEnv(spec), ...launch.env },
-        ...(launch.execPath ? { execPath: launch.execPath } : {}),
-        execArgv: [...launch.args, '--import', TSX, '--import', REGISTER],
-        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-        serialization: 'json',
-      });
-      await ready(child, startTimeoutMs);
+      // `isolated` (synthetic trial, no network) wins over `sandbox` (real runtime, host or brokered network).
+      const broker =
+        !isolated && network.mode === 'isolated'
+          ? await startRuntimeBroker({
+              services: network.services,
+              publicWeb: network.publicWeb,
+              ...(network.scope ? { scope: network.scope } : {}),
+              ...brokerOptions,
+            })
+          : undefined;
+      let child: ChildProcess;
+      try {
+        const launch = isolated
+          ? { execPath: BWRAP, args: isolatedRuntimeArgs(spec), env: { STEP_SYNTHETIC_PROVIDER: '1' } }
+          : runtimeLauncher(spec, sandbox, limits, broker?.dir);
+        child = fork(ENTRY, [], {
+          cwd: spec.filesDir,
+          env: {
+            ...runtimeEnv(spec),
+            ...launch.env,
+            ...(broker ? { STEP_RUNTIME_BROKER: JSON.stringify(broker.manifest) } : {}),
+          },
+          ...(launch.execPath ? { execPath: launch.execPath } : {}),
+          execArgv: [...launch.args, '--import', TSX, '--import', REGISTER],
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+          serialization: 'json',
+        });
+        // The runtime's network ends with it: a stopped or crashed runtime keeps no open connection.
+        if (broker) child.once('exit', () => void broker.close());
+        await ready(child, startTimeoutMs);
+      } catch (error) {
+        await broker?.close();
+        throw error;
+      }
       let nonce = 0;
       const pending = new Map<number, (error?: Error, result?: unknown) => void>();
       const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
@@ -307,8 +429,15 @@ export function processDriver({
         if (message.type === 'event') for (const listener of eventListeners) listener(message.event);
         if (message.type !== 'host' || !Number.isSafeInteger(message.nonce)) return;
         const answer = (reply: RuntimeRequest) => child.connected && child.send(reply);
+        // DNS for a brokered runtime is the driver's own business; no other host call reaches the broker.
         void (
-          host ? host(message.method, message.params) : Promise.reject(new Error('TOOL_UNAVAILABLE'))
+          message.method === 'dns'
+            ? broker
+              ? broker.lookup(message.params)
+              : Promise.reject(new Error('TOOL_UNAVAILABLE'))
+            : host
+              ? host(message.method, message.params)
+              : Promise.reject(new Error('TOOL_UNAVAILABLE'))
         ).then(
           (result) => answer({ type: 'response', nonce: message.nonce, ok: true, result }),
           (error) => {
