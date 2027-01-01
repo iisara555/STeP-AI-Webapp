@@ -18,6 +18,7 @@ import {
   receiptSchema,
 } from '../../../supabase/functions/_shared/receipt.ts';
 import { parse, UserId, type ProviderGrant } from '../workspace/contract.ts';
+import { withOcrAuth } from '../sidecar-auth-config.ts';
 import { codeOf, GatewayError } from './runs.ts';
 import { SidecarQueue } from './sidecar-queue.ts';
 
@@ -65,6 +66,8 @@ export type ReceiptOptions = {
   dataRoot: string;
   /** The Thai OCR service: the reader when the AI cannot read pictures, and the fallback when it fails. */
   ocrUrl?: string;
+  /** STEP_OCR_TOKEN: the OCR refuses requests without it (deploy/thai-ocr/step_ocr_auth.py). */
+  ocrToken?: string;
   /** Let the AI read the receipt picture itself when its model lists image input (STEP_RECEIPT_VISION, default on). */
   vision?: boolean;
   /** Live admin override for receipt vision (evaluated per check). */
@@ -482,7 +485,7 @@ export class ReceiptService {
         `${base}/api/ocr?filename=receipt.${extension}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers: withOcrAuth({ 'Content-Type': 'application/octet-stream' }, this.options.ocrToken),
           body: bytes as Uint8Array<ArrayBuffer>,
           signal: AbortSignal.timeout(this.options.ocrTimeoutMs ?? 16 * 60_000),
         },
