@@ -184,14 +184,17 @@ Gateway ยังทำงานอยู่ได้ ไฟล์ SQLite คั
 ต้องใช้ Node 22.16 ขึ้นไป
 
 ```bash
-node --no-warnings scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups --keep 14
-node --no-warnings scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<เวลา>   # กู้ลงโฟลเดอร์ชั่วคราวแล้วตรวจทุกไฟล์
+node --no-warnings scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups --keep 14 --encrypt-key-file ~/.config/step-backup/backup.key
+node --no-warnings scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<เวลา> --encrypt-key-file ~/.config/step-backup/backup.key   # กู้ลงโฟลเดอร์ชั่วคราวแล้วตรวจทุกไฟล์
+node --no-warnings scripts/backup-workspace-data.mjs restore --backup ~/step-gateway-backups/<เวลา> --to <โฟลเดอร์ใหม่> --encrypt-key-file ~/.config/step-backup/backup.key
 ```
 
 - โฟลเดอร์สำรองเป็น 0700 ไฟล์ 0600 และ `--out` ต้องอยู่นอก `--data`
 - เก็บ `--keep` ชุดล่าสุด (ค่าเริ่ม 14) ลบเฉพาะโฟลเดอร์ที่ชื่อเป็นเวลา `YYYYMMDDTHHMMSSZ`
-- สำรองยังไม่เข้ารหัสและอยู่บนเครื่องเดียวกัน ถ้าเครื่องเสียทั้งเครื่องข้อมูลหายด้วย ต้องย้ายไปดิสก์แยกหรือที่เก็บนอกเครื่องก่อนขยายผู้ใช้
-- คืนข้อมูล: หยุด Gateway คัดลอก `<เวลา>/data/` กลับไปเป็น `STEP_DATA_ROOT` แล้วเปิด Gateway ใหม่
+- `--encrypt-key-file` เข้ารหัสทุกไฟล์ด้วย AES-256-GCM (ไฟล์ลงท้าย `.enc`) `deploy.sh` ใช้เสมอและหยุดถ้าไม่มีคีย์ ชุดที่ไม่ใส่ตัวเลือกนี้ยังไม่เข้ารหัส
+- ชุดสำรองอยู่บนเครื่องเดียวกัน ถ้าเครื่องเสียทั้งเครื่องข้อมูลหายด้วย ต้องมีสำเนานอกเครื่อง และเก็บคีย์แยกจากชุดสำรอง
+- คืนข้อมูล: `restore` ถอดรหัสลงโฟลเดอร์ใหม่ (ไม่ยอมเขียนทับโฟลเดอร์ที่มีอยู่) แล้วจึงหยุด Gateway ย้ายเข้าที่และเปิดใหม่
+  ขั้นตอนเต็มและการซ้อมกู้อยู่ใน [docs/backup-restore-drill.md](../docs/backup-restore-drill.md)
 
 ## หน้าเว็บโหมด Cloud Workspace (ระยะ 3b)
 
