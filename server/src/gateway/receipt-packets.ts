@@ -553,6 +553,34 @@ function userPacketRecords(storeFile: string) {
   };
 }
 
+/**
+ * What reading a case file found. Besides the Harness reasons, `queued` means the file is still waiting for the OCR:
+ * ask again and the same reading answers. `busy` means the OCR queue was full, or the wait or the reading ran out of
+ * time: nothing is wrong with the file, the person can try again later.
+ */
+export type PacketSourceReading = Omit<SourceReading, 'reason'> & {
+  reason?: SourceReading['reason'] | 'queued' | 'busy';
+};
+
+/** The OCR could not take the file now (full queue, waited too long, read too long, or said so itself). */
+function ocrBusy(error: unknown) {
+  return (
+    (error instanceof GatewayError && error.code === 'OCR_BUSY') ||
+    (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+  );
+}
+
+type PacketReadingJob = { promise: Promise<PacketSourceReading>; done?: PacketSourceReading };
+
+/** Under the web's 25-second request limit, with room for the file to load first. */
+export const PACKET_READ_REPLY_MS = 15_000;
+const PACKET_READING_KEEP_MS = 10 * 60_000;
+
+function sortedReading(text: string, via: 'text' | 'ocr'): PacketSourceReading {
+  const found = classifyEvidenceText(text);
+  return found ? { kind: found.kind, cue: found.cue, via } : { kind: null, via };
+}
+
 export class ReceiptPacketService {
   private readonly dataRoot: string;
   private readonly ocrUrl?: string;
@@ -568,6 +596,9 @@ export class ReceiptPacketService {
     opts: { scan?: boolean; includeRedacted?: boolean },
   ) => Promise<any>;
   private queues = new Map<string, Promise<unknown>>();
+  /** OCR readings of case files still running, or read and not yet asked for again. */
+  private readonly readings = new Map<string, PacketReadingJob>();
+  private readonly readReplyMs: number;
   private privacyLoader?: Promise<void>;
 
   constructor(options: {
@@ -577,6 +608,8 @@ export class ReceiptPacketService {
     http?: typeof fetch;
     privacy?: (text: string) => { action: string; redactedText?: string; redactionApplied?: boolean };
     docPrivacy?: (path: string, opts: { scan?: boolean; includeRedacted?: boolean }) => Promise<any>;
+    /** How long a read request waits before it answers `queued`; the web gives up on a request after 25 s. */
+    readReplyMs?: number;
   }) {
     this.dataRoot = resolve(options.dataRoot);
     this.ocrUrl = options.ocrUrl;
@@ -584,6 +617,7 @@ export class ReceiptPacketService {
     this.http = options.http ?? fetch;
     this.privacy = options.privacy;
     this.docPrivacy = options.docPrivacy;
+    this.readReplyMs = options.readReplyMs ?? PACKET_READ_REPLY_MS;
   }
 
   private storeFor(actor: string) {
@@ -706,7 +740,12 @@ export class ReceiptPacketService {
     });
   }
 
-  async readSource(actor: string, id: unknown, sourceId: unknown): Promise<SourceReading> {
+  /**
+   * Reads one file of a case to sort it. A picture or scanned PDF waits in the shared OCR queue as background work,
+   * apart from the request: when it is not read within `PACKET_READ_REPLY_MS` the answer is `queued`, the reading goes
+   * on, and asking again for the same file joins it. Only the sorted kind is kept, never the file's text.
+   */
+  async readSource(actor: string, id: unknown, sourceId: unknown): Promise<PacketSourceReading> {
     const { packet, source, path, bytes } = await this.runSerialized(actor, async (packets) => {
       const p = packets.get(id);
       const s = p.documents.find((doc) => doc.id === sourceId);
@@ -714,55 +753,83 @@ export class ReceiptPacketService {
       const raw = await packets.sourceBytes(p, s);
       return { packet: p, source: s, path: packets.path(p.id, s.id), bytes: raw };
     });
-    void packet;
 
-    let text = '';
-    let via: SourceReading['via'] = 'none';
     if (source.extension === 'pdf') {
       const extract =
         this.docPrivacy ??
         (await import(pathToFileURL(join(HARNESS_ROOT, 'src/modules/privacy/document.js')).href))
           .evaluateDocumentPrivacy;
       const report: any = await extract(path, { scan: false, includeRedacted: true }).catch(() => null);
-      if (typeof report?.redactedText === 'string' && report.redactedText.trim()) {
-        text = report.redactedText;
-        via = 'text';
-      }
+      if (typeof report?.redactedText === 'string' && report.redactedText.trim())
+        return sortedReading(report.redactedText, 'text');
     }
-    if (!text) {
-      if (!this.ocrUrl) {
-        return { kind: null, via, reason: source.extension === 'pdf' ? 'no-text' : 'ocr-off' };
-      }
-      try {
-        const base = this.ocrUrl.replace(/\/$/, '');
-        const runOcr = () =>
-          this.http(`${base}/api/ocr?filename=document.${source.extension}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: bytes as Uint8Array<ArrayBuffer>,
-            signal: AbortSignal.timeout(120_000),
-          });
-        const response = await (this.ocrQueue ? this.ocrQueue.run(runOcr) : runOcr());
-        const body = (await response.json().catch(() => null)) as {
-          ok?: unknown;
-          result?: { text?: unknown };
-        } | null;
-        if (
-          response.ok &&
-          body?.ok === true &&
-          typeof body.result?.text === 'string' &&
-          body.result.text.trim()
-        ) {
-          text = body.result.text;
-          via = 'ocr';
-        }
-      } catch {
-        return { kind: null, via, reason: source.extension === 'pdf' ? 'no-text' : 'ocr-off' };
-      }
+    if (!this.ocrUrl)
+      return { kind: null, via: 'none', reason: source.extension === 'pdf' ? 'no-text' : 'ocr-off' };
+
+    // The key holds the owner: a packet and source id found above belong to this actor.
+    const key = `${actor}\u0000${packet.id}\u0000${source.id}`;
+    let job = this.readings.get(key);
+    if (!job) {
+      const started: PacketReadingJob = {
+        promise: this.ocrReading(source.extension, bytes).then((reading) => {
+          started.done = reading;
+          // Nobody may come back for it: forget it after a while.
+          const timer = setTimeout(() => {
+            if (this.readings.get(key) === started) this.readings.delete(key);
+          }, PACKET_READING_KEEP_MS);
+          timer.unref?.();
+          return reading;
+        }),
+      };
+      job = started;
+      this.readings.set(key, job);
     }
-    if (!text) return { kind: null, via, reason: 'no-text' };
-    const found = classifyEvidenceText(text);
-    return found ? { kind: found.kind, cue: found.cue, via } : { kind: null, via };
+    const reading =
+      job.done ??
+      (await new Promise<PacketSourceReading | undefined>((settle) => {
+        const timer = setTimeout(() => settle(undefined), this.readReplyMs);
+        timer.unref?.();
+        void job.promise.then((value) => {
+          clearTimeout(timer);
+          settle(value);
+        });
+      }));
+    if (!reading) return { kind: null, via: 'none', reason: 'queued' };
+    if (this.readings.get(key) === job) this.readings.delete(key);
+    return reading;
+  }
+
+  /** OCR of one picture or scanned PDF, waiting in the shared queue as background work; never rejects. */
+  private async ocrReading(extension: string, bytes: Buffer): Promise<PacketSourceReading> {
+    try {
+      const base = this.ocrUrl!.replace(/\/$/, '');
+      const runOcr = () =>
+        this.http(`${base}/api/ocr?filename=document.${extension}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: bytes as Uint8Array<ArrayBuffer>,
+          signal: AbortSignal.timeout(120_000),
+        });
+      const response = await (this.ocrQueue ? this.ocrQueue.run(runOcr, { background: true }) : runOcr());
+      if (response.status === 429 || response.status === 503)
+        return { kind: null, via: 'none', reason: 'busy' };
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        result?: { text?: unknown };
+      } | null;
+      if (
+        response.ok &&
+        body?.ok === true &&
+        typeof body.result?.text === 'string' &&
+        body.result.text.trim()
+      )
+        return sortedReading(body.result.text, 'ocr');
+    } catch (error) {
+      // A full queue or a timeout is not a file without text, nor an OCR that is switched off.
+      if (ocrBusy(error)) return { kind: null, via: 'none', reason: 'busy' };
+      return { kind: null, via: 'none', reason: extension === 'pdf' ? 'no-text' : 'ocr-off' };
+    }
+    return { kind: null, via: 'none', reason: 'no-text' };
   }
 
   async exportPacket(

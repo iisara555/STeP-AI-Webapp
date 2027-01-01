@@ -4,6 +4,8 @@
 //   node scripts/backup-workspace-data.mjs backup --data ~/step-gateway-data --out ~/step-gateway-backups [--keep 14] [--archive <dir>] [--encrypt-key-file /etc/step-ai/backup.key]
 //     --archive: backups past --keep are moved into <dir> (same disk) instead of deleted.
 //   node scripts/backup-workspace-data.mjs verify --backup ~/step-gateway-backups/<stamp> [--encrypt-key-file /etc/step-ai/backup.key]
+//   node scripts/backup-workspace-data.mjs restore --backup ~/step-gateway-backups/<stamp> --to <new folder> [--encrypt-key-file …]
+//     restore: decrypts into a folder that does not exist yet and keeps it only when every file checks out.
 //
 // SQLite files are copied with SQLite's online backup, so a running Gateway or runtime is never caught mid-write;
 // other files are copied as they are (or AES-256-GCM encrypted when --encrypt-key-file is supplied, SEC-013).
@@ -39,7 +41,12 @@ const EXCLUDED_SENSITIVE =
 
 async function readEncryptionKey(keyFile) {
   if (!keyFile) return null;
-  const raw = (await readFile(resolve(keyFile), 'utf8')).trim();
+  let raw;
+  try {
+    raw = (await readFile(resolve(keyFile), 'utf8')).trim();
+  } catch {
+    fail('อ่าน --encrypt-key-file ไม่ได้');
+  }
   const key = Buffer.from(raw, 'base64');
   if (key.length !== 32) fail('--encrypt-key-file ต้องเป็น base64 ของ 32 ไบต์ (openssl rand -base64 32)');
   return key;
@@ -107,14 +114,22 @@ async function walk(root, exclude = () => false, dir = root, found = { files: []
   return found;
 }
 
-function integrity(path) {
+/**
+ * PRAGMA integrity_check on a copy this tool has just written, never on a live database. Opening a WAL-mode copy
+ * read-only leaves an empty -wal and a -shm beside it; they hold no data and are removed, so a backup keeps only the
+ * listed files (found in the 2027-01-01 restore drill: 52 of them in an encrypted backup).
+ */
+async function copyIsSound(path) {
   const db = new DatabaseSync(path, { readOnly: true });
+  let ok;
   try {
     const row = db.prepare('PRAGMA integrity_check').get();
-    return row && Object.values(row)[0] === 'ok';
+    ok = Boolean(row) && Object.values(row)[0] === 'ok';
   } finally {
     db.close();
   }
+  for (const side of ['-wal', '-shm']) await rm(path + side, { force: true });
+  return ok;
 }
 
 async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': encryptKeyFile }) {
@@ -158,7 +173,7 @@ async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': enc
         } finally {
           db.close();
         }
-        if (!integrity(plainDest)) throw new Error('SQLITE_INTEGRITY');
+        if (!(await copyIsSound(plainDest))) throw new Error('SQLITE_INTEGRITY');
       } else {
         await copyFile(from, plainDest);
       }
@@ -223,55 +238,59 @@ async function backup({ data, out, keep = '14', archive, 'encrypt-key-file': enc
   );
 }
 
-/** Restores the backup into a fresh temporary folder and checks every file against the manifest. */
-async function verify({ backup: folder, 'encrypt-key-file': encryptKeyFile }) {
-  if (!folder) fail('ต้องระบุ --backup');
+async function readManifest(folder) {
   const root = resolve(folder);
-  let manifest;
   try {
-    manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
+    return { root, manifest: JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8')) };
   } catch {
     fail('ไม่พบ manifest.json หรืออ่านไม่ได้');
   }
+}
+
+async function manifestKey(manifest, encryptKeyFile) {
   const encKey = manifest.encrypted ? await readEncryptionKey(encryptKeyFile) : null;
   if (manifest.encrypted && !encKey) fail('สำรองนี้เข้ารหัสไว้ ต้องระบุ --encrypt-key-file');
-  const restore = await mkdtemp(join(tmpdir(), 'step-restore-'));
+  return encKey;
+}
+
+/** Copies (or decrypts) every listed file into dest and checks each one against the manifest. */
+async function restoreFiles(root, manifest, encKey, dest) {
   const problems = { missing: 0, changed: 0, sqliteBroken: 0, extra: 0, rawAudio: 0 };
-  try {
-    for (const file of manifest.files) {
-      if (AUDIO_SPOOL.test(file.path)) {
-        problems.rawAudio++;
-        continue;
-      }
-      const from = join(root, 'data', ...file.path.split('/')) + (file.encrypted ? '.enc' : '');
-      const to = join(restore, ...file.path.split('/'));
-      await mkdir(dirname(to), { recursive: true, mode: 0o700 });
-      try {
-        if (file.encrypted) {
-          if (file.cipherSha256 && (await sha256(from)) !== file.cipherSha256) {
-            problems.changed++;
-            continue;
-          }
-          await decryptFile(from, to, encKey, file.path);
-        } else {
-          await copyFile(from, to);
-        }
-      } catch (err) {
-        if (err?.code === 'ENOENT') problems.missing++;
-        else problems.changed++;
-        continue;
-      }
-      if ((await sha256(to)) !== file.sha256) problems.changed++;
-      else if (file.sqlite && !integrity(to)) problems.sqliteBroken++;
+  for (const file of manifest.files) {
+    if (AUDIO_SPOOL.test(file.path)) {
+      problems.rawAudio++;
+      continue;
     }
-    const listed = new Set(manifest.files.map((file) => file.path + (file.encrypted ? '.enc' : '')));
-    problems.extra = (await walk(join(root, 'data'))).files.filter(
-      (p) => !listed.has(p.split(sep).join('/')),
-    ).length;
-  } finally {
-    await rm(restore, { recursive: true, force: true });
+    const from = join(root, 'data', ...file.path.split('/')) + (file.encrypted ? '.enc' : '');
+    const to = join(dest, ...file.path.split('/'));
+    await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+    try {
+      if (file.encrypted) {
+        if (file.cipherSha256 && (await sha256(from)) !== file.cipherSha256) {
+          problems.changed++;
+          continue;
+        }
+        await decryptFile(from, to, encKey, file.path);
+      } else {
+        await copyFile(from, to);
+      }
+      await chmod(to, 0o600);
+    } catch (err) {
+      if (err?.code === 'ENOENT') problems.missing++;
+      else problems.changed++;
+      continue;
+    }
+    if ((await sha256(to)) !== file.sha256) problems.changed++;
+    else if (file.sqlite && !(await copyIsSound(to))) problems.sqliteBroken++;
   }
-  const ok = Object.values(problems).every((count) => count === 0);
+  const listed = new Set(manifest.files.map((file) => file.path + (file.encrypted ? '.enc' : '')));
+  problems.extra = (await walk(join(root, 'data'))).files.filter(
+    (p) => !listed.has(p.split(sep).join('/')),
+  ).length;
+  return problems;
+}
+
+function report(ok, manifest, problems) {
   console.log(
     JSON.stringify({
       ok,
@@ -280,10 +299,60 @@ async function verify({ backup: folder, 'encrypt-key-file': encryptKeyFile }) {
       ...problems,
     }),
   );
+}
+
+/** Restores the backup into a fresh temporary folder and checks every file against the manifest. */
+async function verify({ backup: folder, 'encrypt-key-file': encryptKeyFile }) {
+  if (!folder) fail('ต้องระบุ --backup');
+  const { root, manifest } = await readManifest(folder);
+  const encKey = await manifestKey(manifest, encryptKeyFile);
+  const restore = await mkdtemp(join(tmpdir(), 'step-restore-'));
+  let problems;
+  try {
+    problems = await restoreFiles(root, manifest, encKey, restore);
+  } finally {
+    await rm(restore, { recursive: true, force: true });
+  }
+  const ok = Object.values(problems).every((count) => count === 0);
+  report(ok, manifest, problems);
+  if (!ok) process.exit(1);
+}
+
+/**
+ * Restores (decrypting when needed) into a new folder --to, which must not exist yet, and keeps it only when every
+ * file matches the manifest. Folders are 0700 and files 0600. It never writes into a live data folder: the person
+ * stops the Gateway and moves the result into place themselves (docs/backup-restore-drill.md).
+ */
+async function restoreBackup({ backup: folder, to, 'encrypt-key-file': encryptKeyFile }) {
+  if (!folder || !to) fail('ต้องระบุ --backup และ --to');
+  const { root, manifest } = await readManifest(folder);
+  const dest = resolve(to);
+  if (dest === root || dest.startsWith(root + sep)) fail('--to ต้องอยู่นอกโฟลเดอร์สำรอง');
+  const taken = await lstat(dest).then(
+    () => true,
+    (err) => (err?.code === 'ENOENT' ? false : fail('ตรวจ --to ไม่ได้')),
+  );
+  if (taken) fail('--to ต้องเป็นโฟลเดอร์ใหม่ที่ยังไม่มี (กันเขียนทับข้อมูลที่ใช้อยู่)');
+  const encKey = await manifestKey(manifest, encryptKeyFile);
+  await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+  const partial = `${dest}.${randomUUID()}.partial`;
+  await mkdir(partial, { mode: 0o700 });
+  let problems;
+  try {
+    problems = await restoreFiles(root, manifest, encKey, partial);
+  } catch (error) {
+    await rm(partial, { recursive: true, force: true });
+    fail(`กู้ไม่สำเร็จ (${error?.code ?? error?.message ?? 'unknown'})`);
+  }
+  const ok = Object.values(problems).every((count) => count === 0);
+  if (ok) await rename(partial, dest);
+  else await rm(partial, { recursive: true, force: true });
+  report(ok, manifest, problems);
   if (!ok) process.exit(1);
 }
 
 const { command, options } = args(process.argv.slice(2));
 if (command === 'backup') await backup(options);
 else if (command === 'verify') await verify(options);
-else fail('ใช้ backup หรือ verify');
+else if (command === 'restore') await restoreBackup(options);
+else fail('ใช้ backup, verify หรือ restore');

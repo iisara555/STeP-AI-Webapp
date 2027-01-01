@@ -18,6 +18,7 @@ import {
   receiptSchema,
 } from '../../../supabase/functions/_shared/receipt.ts';
 import { parse, UserId, type ProviderGrant } from '../workspace/contract.ts';
+import { withOcrAuth } from '../sidecar-auth-config.ts';
 import { codeOf, GatewayError } from './runs.ts';
 import { SidecarQueue } from './sidecar-queue.ts';
 
@@ -65,6 +66,8 @@ export type ReceiptOptions = {
   dataRoot: string;
   /** The Thai OCR service: the reader when the AI cannot read pictures, and the fallback when it fails. */
   ocrUrl?: string;
+  /** STEP_OCR_TOKEN: the OCR refuses requests without it (deploy/thai-ocr/step_ocr_auth.py). */
+  ocrToken?: string;
   /** Let the AI read the receipt picture itself when its model lists image input (STEP_RECEIPT_VISION, default on). */
   vision?: boolean;
   /** Live admin override for receipt vision (evaluated per check). */
@@ -220,8 +223,7 @@ export class ReceiptService {
     this.http = options.fetch ?? fetch.bind(globalThis);
     this.now = options.now ?? Date.now;
     this.ocrQueue =
-      options.ocrQueue ??
-      new SidecarQueue({ maxConcurrent: 1, maxQueued: 12, waitMs: 120_000, busyCode: 'OCR_BUSY' });
+      options.ocrQueue ?? new SidecarQueue({ maxConcurrent: 1, maxQueued: 12, busyCode: 'OCR_BUSY' });
   }
 
   private get visionEnabled() {
@@ -483,7 +485,7 @@ export class ReceiptService {
         `${base}/api/ocr?filename=receipt.${extension}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers: withOcrAuth({ 'Content-Type': 'application/octet-stream' }, this.options.ocrToken),
           body: bytes as Uint8Array<ArrayBuffer>,
           signal: AbortSignal.timeout(this.options.ocrTimeoutMs ?? 16 * 60_000),
         },
@@ -496,8 +498,9 @@ export class ReceiptService {
     return body.result;
   }
 
+  /** A check goes on after the request that started it, so its OCR waits as background work. */
   private queueOcr<T>(task: () => Promise<T>): Promise<T> {
-    return this.ocrQueue.run(task);
+    return this.ocrQueue.run(task, { background: true });
   }
 
   private path(userId: string) {

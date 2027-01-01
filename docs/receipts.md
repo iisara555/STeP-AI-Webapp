@@ -24,6 +24,9 @@ ik-node-01 สำรองเมื่อ AI อ่านไม่ได้ (ก
   ตรวจก่อน deploy: `node -e 'const c=require(process.argv[1]);const id=c.routes?.images;console.log(id,c.models.find(m=>m.id===id)?.maxOutputTokens??8192)' ~/step-ai-gateway/ai-gateway.json`
 - Gateway เรียก OCR ด้วย `node:http` ไม่ใช่ `fetch` ของ Node ซึ่งเลิกรอเมื่อ 5 นาทียังไม่ได้ header ตอบกลับ (OCR ส่ง header
   ตอนอ่านเสร็จ) จึงรอได้ถึงเพดานของ OCR เอง 16 นาที
+- OCR ใช้คิวเดียวกันทั้ง Gateway (`STEP_OCR_MAX_CONCURRENT` ค่าเริ่มต้น 1, `STEP_OCR_MAX_QUEUED` 12) งานที่คนรออยู่ตรงหน้า
+  (อ่านโน้ตลายมือ) รอคิวได้ `STEP_OCR_QUEUE_WAIT_MS` (120,000) ส่วนงานเบื้องหลัง คือการตรวจใบเสร็จและการอ่านไฟล์ในเรื่องเบิก
+  รอได้ `STEP_OCR_BACKGROUND_WAIT_MS` (900,000 = 15 นาที) คิวเต็มแล้วตอบ `OCR_BUSY` ทันทีทั้งสองแบบ
 - ภาพไปที่ AI แบบ ZDR (gateway บังคับ `zdr:true`, `data_collection:'deny'`) ชื่อไฟล์จริงไม่ออกจาก Gateway (ใช้
   `receipt.<นามสกุล>`) ชนิดไฟล์ดูจาก byte แรก ไม่เชื่อชื่อหรือ header ปิดทางภาพด้วย `STEP_RECEIPT_VISION=off`
 - ใบเสร็จต้องเป็นไฟล์ในเอกสารของคนนั้น (Workspace `files/`) เว็บส่งสำเนาที่ปรับภาพแล้วมากับคำขอ ต้นฉบับไม่ถูกแก้
@@ -48,13 +51,30 @@ ik-node-01 สำรองเมื่อ AI อ่านไม่ได้ (ก
 
 1. คัดลอก `deploy/thai-ocr/` ไปที่ server (เช่น `~/step-thai-ocr`)
 2. `./fetch-models.sh models` (ราว 1 GB ตรวจ SHA-256 ทุกไฟล์)
-3. `docker compose up -d --build --wait` (build ราว 11 นาที image ราว 2.4 GB ใช้ `docker compose build` ได้โดยไม่ต้องมี buildx)
-4. ตรวจ: `curl -s http://127.0.0.1:8766/api/health` ต้องได้ `"service": "STeP Local Thai OCR"` และ `"typhoon_installed": true`
-   `ss -ltnp | grep 8766` ต้องเห็น 127.0.0.1 เท่านั้น ห้ามเปิดผ่าน `tailscale serve`/Funnel
-5. ใน `gateway.env` ของ Gateway ใส่ `STEP_OCR_URL=http://127.0.0.1:8766` แล้ว recreate Gateway (รับเฉพาะ loopback)
+3. สร้าง token ร่วมครั้งเดียว: `openssl rand -hex 32` แล้วใส่ค่าเดียวกันสองที่ (chmod 600 ทั้งคู่ ห้ามลง Git ห้ามพิมพ์ใน log):
+   `STEP_OCR_TOKEN=<ค่า>` ใน `gateway-host.env` ของ Gateway และใน `~/step-thai-ocr/.env`
+4. `docker compose up -d --build --wait` (build ราว 11 นาที image ราว 2.4 GB ใช้ `docker compose build` ได้โดยไม่ต้องมี buildx)
+   ถ้าไม่มี `STEP_OCR_TOKEN` compose ไม่ยอมเริ่ม และตัวบริการเองก็ไม่ยอมเริ่ม (`STEP_OCR_TOKEN_REQUIRED`)
+5. ตรวจ: `curl -s http://127.0.0.1:8766/api/health` ต้องได้ `"service": "STeP Local Thai OCR"` และ `"typhoon_installed": true`
+   (health เปิดโดยไม่ต้องใช้ token เพื่อ health check) `curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8766/api/ocr`
+   ต้องได้ `401` และ `ss -ltnp | grep 8766` ต้องเห็น 127.0.0.1 เท่านั้น ห้ามเปิดผ่าน `tailscale serve`/Funnel
+6. ใน `gateway-host.env` ของ Gateway ใส่ `STEP_OCR_URL=http://127.0.0.1:8766` แล้ว restart Gateway (รับเฉพาะ loopback)
+   เมื่อ `NODE_ENV=production` หรือ `STEP_REQUIRE_SIDECAR_AUTH=1` Gateway ไม่ยอมเริ่มถ้าตั้ง `STEP_OCR_URL` แต่ไม่มี `STEP_OCR_TOKEN`
+
+### เปิด token บนเครื่องที่ใช้งานอยู่แล้ว (ลำดับที่ไม่ทำให้ตรวจใบเสร็จหยุด)
+
+OCR รุ่นเดิม (`step-thai-ocr:65f9288`) ไม่อ่าน header `Authorization` จึงต้องให้ Gateway ส่ง token ก่อน แล้วค่อยเปลี่ยน OCR
+
+1. ใส่ `STEP_OCR_TOKEN` ใน `gateway-host.env` แล้ว deploy Gateway รุ่นที่มีการเปลี่ยนนี้ (OCR เดิมยังรับคำขอตามปกติ)
+2. ใส่ค่าเดียวกันใน `~/step-thai-ocr/.env` คัดลอก `compose.yml`, `Dockerfile`, `step_ocr_auth.py` ชุดใหม่ แล้ว
+   `docker compose up -d --build --wait` (image ใหม่ชื่อ `step-thai-ocr:65f9288-auth` รุ่นเดิมยังอยู่ในเครื่อง)
+3. ตรวจตามข้อ 5 ข้างบน แล้วตรวจใบเสร็จสังเคราะห์หนึ่งใบจาก :10000
+
+ย้อนกลับ OCR: แก้ `image:` ใน `compose.yml` กลับเป็น `step-thai-ocr:65f9288` (image เดิมรัน `app.py` โดยตรง) แล้ว
+`docker compose up -d` Gateway ที่ส่ง token ยังใช้กับ OCR เดิมได้ ส่วน Workspace runtime ไม่เคยได้ token นี้
 
 ## ปิด
 
-ทางภาพ: `STEP_RECEIPT_VISION=off` ใน `gateway.env` แล้ว recreate Gateway (กลับไปใช้ OCR อย่างเดียว)
-OCR: ลบ `STEP_OCR_URL` ออกจาก `gateway.env` แล้ว recreate Gateway จากนั้น `docker compose down` ใน `~/step-thai-ocr`
+ทางภาพ: `STEP_RECEIPT_VISION=off` ใน `gateway-host.env` แล้ว restart Gateway (กลับไปใช้ OCR อย่างเดียว)
+OCR: ลบ `STEP_OCR_URL` ออกจาก `gateway-host.env` แล้ว restart Gateway จากนั้น `docker compose down` ใน `~/step-thai-ocr`
 (ถ้าปิดทั้งสองทาง หน้าตรวจใบเสร็จบอกว่ายังไม่เปิด) ผลตรวจเดิมยังอยู่ใน `users/<id>/receipts.json`

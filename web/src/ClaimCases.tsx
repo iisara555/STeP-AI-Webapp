@@ -36,7 +36,6 @@ import {
 } from '../../harness/desktop/src/receipt-packet.ts';
 import { suggestPacketKind } from '../../harness/desktop/src/afp-evidence.ts';
 import { BV_TEMPLATE, bvReasonProblem } from '../../harness/desktop/src/bv-travel-reason.ts';
-import type { SourceReading } from '../../harness/desktop/src/evidence-reading.ts';
 import { explainError } from '../../harness/desktop/src/messages.ts';
 import { thaiDate } from '../../harness/desktop/src/receipt-compliance.ts';
 import {
@@ -54,6 +53,7 @@ import {
 import { Modal, Meta, Skeleton } from './components.tsx';
 import { ApiError, saveBlob, type Host } from './host.ts';
 import { pdfPreview } from './pdf-preview.ts';
+import { PACKET_READ_BUSY, readPacketSource, type PacketReading } from './packet-reading.ts';
 import { ClaimAsk } from './ClaimAsk.tsx';
 import { ClaimDrafts, type DraftFields } from './ClaimDrafts.tsx';
 import './receipt-card.css';
@@ -124,7 +124,9 @@ export function ClaimCases({
     [viewing, setViewing] = useState<PacketSource | null>(null),
     /** What reading a file found when that is not what its row asks for. */
     [doubts, setDoubts] = useState<Record<string, string>>({}),
-    [readingIds, setReadingIds] = useState<string[]>([]);
+    [readingIds, setReadingIds] = useState<string[]>([]),
+    /** Files the OCR could not take now (full queue or timeout): they say so and can be read again. */
+    [busyReads, setBusyReads] = useState<string[]>([]);
   const saved = useRef<ClaimPacket | null>(null),
     chain = useRef<Promise<unknown>>(Promise.resolve()),
     waiting = useRef(0),
@@ -187,6 +189,7 @@ export function ClaimCases({
     setRowId('');
     setSheet('');
     setDoubts({});
+    setBusyReads([]);
     setNote('');
     requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'nearest' }));
   };
@@ -300,11 +303,15 @@ export function ClaimCases({
     const id = saved.current?.id;
     if (!id || !sources.length) return;
     setReadingIds((ids) => [...ids, ...sources.map((doc) => doc.id)]);
+    setBusyReads((ids) => ids.filter((item) => !sources.some((doc) => doc.id === item)));
     for (const doc of sources) {
-      const found = await host
-        .call<SourceReading>('receiptPacketRead', { id, sourceId: doc.id })
-        .catch(() => null);
+      // A file behind other people's in the OCR queue is asked for again until it is read.
+      const found = await readPacketSource(
+        () => host.call<PacketReading>('receiptPacketRead', { id, sourceId: doc.id }),
+        { stillWanted: () => saved.current?.id === id },
+      );
       setReadingIds((ids) => ids.filter((item) => item !== doc.id));
+      if (found?.reason === 'busy' && saved.current?.id === id) setBusyReads((ids) => [...ids, doc.id]);
       const kind = found?.kind;
       if (!kind || saved.current?.id !== id) continue;
       const now = ready(saved.current);
@@ -444,6 +451,11 @@ export function ClaimCases({
                 rows={rows}
                 doubts={doubts}
                 readingIds={readingIds}
+                busyReads={busyReads}
+                onReadAgain={(sourceId) => {
+                  const doc = packet.documents.find((item) => item.id === sourceId);
+                  if (doc) void read([doc]);
+                }}
                 busy={busy}
                 onAttach={pick}
                 onRow={setRowId}
@@ -1004,6 +1016,8 @@ function PapersStep({
   rows,
   doubts,
   readingIds,
+  busyReads,
+  onReadAgain,
   busy,
   onAttach,
   onRow,
@@ -1015,6 +1029,8 @@ function PapersStep({
   rows: ClaimRow[];
   doubts: Record<string, string>;
   readingIds: string[];
+  busyReads: string[];
+  onReadAgain: (sourceId: string) => void;
   busy: boolean;
   onAttach: (rowId: string) => void;
   onRow: (rowId: string) => void;
@@ -1084,8 +1100,19 @@ function PapersStep({
                 <Mark state="look" />
                 <span className="receipt-row-text">
                   <strong>{doc.name}</strong>
-                  <span>{readingIds.includes(doc.id) ? 'กำลังอ่านไฟล์' : 'ไฟล์นี้คือเอกสารอะไร'}</span>
+                  <span>
+                    {readingIds.includes(doc.id)
+                      ? 'กำลังอ่านไฟล์'
+                      : busyReads.includes(doc.id)
+                        ? PACKET_READ_BUSY
+                        : 'ไฟล์นี้คือเอกสารอะไร'}
+                  </span>
                 </span>
+                {busyReads.includes(doc.id) && !readingIds.includes(doc.id) && (
+                  <button className="text-button" disabled={busy} onClick={() => onReadAgain(doc.id)}>
+                    อ่านใหม่
+                  </button>
+                )}
                 <select
                   aria-label={`${doc.name} คือเอกสารอะไร`}
                   value=""
