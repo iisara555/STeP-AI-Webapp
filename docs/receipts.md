@@ -24,6 +24,9 @@ ik-node-01 สำรองเมื่อ AI อ่านไม่ได้ (ก
   ตรวจก่อน deploy: `node -e 'const c=require(process.argv[1]);const id=c.routes?.images;console.log(id,c.models.find(m=>m.id===id)?.maxOutputTokens??8192)' ~/step-ai-gateway/ai-gateway.json`
 - Gateway เรียก OCR ด้วย `node:http` ไม่ใช่ `fetch` ของ Node ซึ่งเลิกรอเมื่อ 5 นาทียังไม่ได้ header ตอบกลับ (OCR ส่ง header
   ตอนอ่านเสร็จ) จึงรอได้ถึงเพดานของ OCR เอง 16 นาที
+- OCR ใช้คิวเดียวกันทั้ง Gateway (`STEP_OCR_MAX_CONCURRENT` ค่าเริ่มต้น 1, `STEP_OCR_MAX_QUEUED` 12) งานที่คนรออยู่ตรงหน้า
+  (อ่านโน้ตลายมือ) รอคิวได้ `STEP_OCR_QUEUE_WAIT_MS` (120,000) ส่วนงานเบื้องหลัง คือการตรวจใบเสร็จและการอ่านไฟล์ในเรื่องเบิก
+  รอได้ `STEP_OCR_BACKGROUND_WAIT_MS` (900,000 = 15 นาที) คิวเต็มแล้วตอบ `OCR_BUSY` ทันทีทั้งสองแบบ
 - ภาพไปที่ AI แบบ ZDR (gateway บังคับ `zdr:true`, `data_collection:'deny'`) ชื่อไฟล์จริงไม่ออกจาก Gateway (ใช้
   `receipt.<นามสกุล>`) ชนิดไฟล์ดูจาก byte แรก ไม่เชื่อชื่อหรือ header ปิดทางภาพด้วย `STEP_RECEIPT_VISION=off`
 - ใบเสร็จต้องเป็นไฟล์ในเอกสารของคนนั้น (Workspace `files/`) เว็บส่งสำเนาที่ปรับภาพแล้วมากับคำขอ ต้นฉบับไม่ถูกแก้

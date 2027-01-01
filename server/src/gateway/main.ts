@@ -48,7 +48,7 @@ import { OrgCalendar } from './org-calendar.ts';
 import { ReceiptService } from './receipts.ts';
 import { DEFAULT_MINUTES_PER_DAY, MeetingAudioService } from './meeting-audio.ts';
 import { ReceiptPacketService } from './receipt-packets.ts';
-import { SidecarQueue } from './sidecar-queue.ts';
+import { SIDECAR_BACKGROUND_WAIT_MS, SIDECAR_WAIT_MS, SidecarQueue } from './sidecar-queue.ts';
 import { SearchService } from './search.ts';
 import { KnowledgeService } from './knowledge.ts';
 import { ScheduleService } from './schedules.ts';
@@ -612,7 +612,9 @@ const mcpConnectors = (() => {
 const ocrQueue = new SidecarQueue({
   maxConcurrent: Number(process.env.STEP_OCR_MAX_CONCURRENT || 1),
   maxQueued: Number(process.env.STEP_OCR_MAX_QUEUED || 12),
-  waitMs: Number(process.env.STEP_OCR_QUEUE_WAIT_MS || 120_000),
+  waitMs: Number(process.env.STEP_OCR_QUEUE_WAIT_MS || SIDECAR_WAIT_MS),
+  // Receipt checks and the reading of claim files go on without the person: they may wait longer.
+  backgroundWaitMs: Number(process.env.STEP_OCR_BACKGROUND_WAIT_MS || SIDECAR_BACKGROUND_WAIT_MS),
   busyCode: 'OCR_BUSY',
 });
 const server = createGateway({
