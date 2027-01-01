@@ -540,6 +540,11 @@ export type RuntimeCalls = {
   conversations: { params: Record<string, never>; result: ConversationSummary[] };
   /** A new, empty conversation, so a caller knows its id before the first answer arrives. */
   newConversation: { params: { claimPacketId?: string; title?: string }; result: SessionRef };
+  /** Chats moved from STeP Desktop; one already here (same id) is skipped. */
+  importConversations: {
+    params: import('./desktop-import.ts').ImportConversations;
+    result: import('./desktop-import.ts').ImportCounts;
+  };
   answerQuestion: {
     params: { sessionId: string; questionId: string; answer: string | null };
     result: { ok: true };

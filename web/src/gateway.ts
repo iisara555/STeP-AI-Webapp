@@ -1157,6 +1157,16 @@ export function gatewayHost(options: GatewayHostOptions): Host {
               ...(typeof input.ttlDays === 'number' ? { ttlDays: input.ttlDays } : {}),
               origin: input.origin === 'chat' ? 'chat' : 'manual',
             });
+          // "ย้ายงานจาก STeP Desktop" (desktop-move.ts). A Workspace may have to start first, hence the longer wait.
+          case 'desktop.chats':
+            return request(
+              'POST',
+              `/api/workspaces/${await homeWorkspace()}/conversations/import`,
+              { chats: input.chats },
+              120_000,
+            );
+          case 'desktop.memories':
+            return request('POST', '/api/memories/import', { memories: input.memories }, 120_000);
           case 'memory.delete':
             await request('DELETE', `/api/memories/${encodeURIComponent(String(input.id ?? ''))}`);
             return { ok: true };

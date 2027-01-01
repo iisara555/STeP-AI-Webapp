@@ -31,6 +31,7 @@ import {
 import { CREATE_FORM, incompleteForm } from '../google-forms.ts';
 import { cloudGoogleInvocation, GOOGLE_READS, type CloudGoogleRequest } from '../google-reads.ts';
 import { formatGoogleWriteConfirmation } from '../google-tool.ts';
+import { ImportConversations } from '../workspace/desktop-import.ts';
 import type { RuntimeManager } from '../workspace/manager.ts';
 import { ANNOUNCEMENT_IMAGE_MAX, AnnouncementInput, type AdminPolicyStore } from './admin-policy.ts';
 import { ASR_MODEL_IDS, ASR_MODELS } from '../meeting-asr/models.ts';
@@ -52,7 +53,7 @@ import type { McpConnectors } from './mcp-connectors.ts';
 import type { WebVault } from './vault.ts';
 import type { FileStore } from './files.ts';
 import { listArtifacts } from './artifacts.ts';
-import { SaveMemory, type MemoryStore } from './memories.ts';
+import { MEMORY_LIMIT, SaveMemory, type MemoryStore } from './memories.ts';
 import { MemoryToolCall, type MemoryTool } from './memory-tool.ts';
 import { NoteTaskExports, noteTaskConfirmation } from './note-tasks.ts';
 import type { AiNotes } from './ai-notes.ts';
@@ -2475,6 +2476,22 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         return conversation;
       },
     ],
+    // "ย้ายข้อมูลจาก STeP Desktop": the web reads the file Desktop saved and sends its chats in batches.
+    [
+      'POST',
+      new RegExp(`^/api/workspaces/${WS}/conversations/import$`),
+      async ({ req, who, params }) => {
+        const input = parseBody(ImportConversations, await readJson(req, DRAFT_BODY_LIMIT));
+        const counts = await manager.importConversations(who.userId, params[0], input);
+        audit({
+          actor: who.userId,
+          action: 'conversation.import',
+          workspaceId: params[0],
+          outcome: 'saved',
+        });
+        return counts;
+      },
+    ],
     // The conversation's task browser: its tabs, a picture of one, and the employee's own take-over input.
     [
       'GET',
@@ -3568,6 +3585,24 @@ export function createGateway(options: GatewayOptions): GatewayServer {
         audit({ actor: who.userId, action: input.id ? 'memory.edit' : 'memory.create', outcome: 'saved' });
         if (!input.id) res.statusCode = 201;
         return saved;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/memories\/import$/,
+      async ({ req, who }) => {
+        const { memories: rows } = parseBody(
+          z.object({
+            memories: z
+              .array(z.unknown())
+              .min(1)
+              .max(MEMORY_LIMIT * 2),
+          }),
+          await readJson(req, DRAFT_BODY_LIMIT),
+        );
+        const counts = await memoryStore().importRows(who.userId, rows);
+        audit({ actor: who.userId, action: 'memory.import', outcome: 'saved' });
+        return counts;
       },
     ],
     [

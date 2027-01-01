@@ -64,6 +64,7 @@ import { wantsInteractiveBrowser } from '../workspace-tools.ts';
 import { normalizingToolAdapter } from '../tool-format.ts';
 import { emptyAnswerRetryAdapter } from '../empty-answer-retry.ts';
 import { readPicture } from './picture-reader.ts';
+import { ImportConversations, importedSession } from './desktop-import.ts';
 import { researchDeps, researchTurn } from './deep-research.ts';
 import { makeSpeech } from './media-client.ts';
 import { findFfmpeg, findThaiFont } from './slideshow.ts';
@@ -1020,6 +1021,21 @@ const methods: Record<string, (params: unknown) => unknown> = {
     }
     await writeIndex();
     return { sessionId };
+  },
+  /** Chats moved from STeP Desktop (desktop-import.ts). One already here is left alone, so a file can be sent again. */
+  async importConversations(params) {
+    const { chats } = ImportConversations.parse(params);
+    const now = new Date().toISOString();
+    const added: string[] = [];
+    for (const chat of chats) {
+      if (engine.store.get('session', chat.id)) continue;
+      // `put`, not `save`: the chat keeps the day it was last used, and its place in the list.
+      engine.store.put('session', chat.id, importedSession(chat, engine.harness.privacy, now));
+      added.push(chat.id);
+    }
+    for (const id of added) void writeHistory(id);
+    await writeIndex();
+    return { imported: added.length, skipped: chats.length - added.length };
   },
   answerQuestion(params: unknown) {
     const { questionId, answer } = z
