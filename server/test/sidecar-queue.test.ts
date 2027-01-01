@@ -5,10 +5,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiNotes } from '../src/gateway/ai-notes.ts';
-import { ReceiptPacketService } from '../src/gateway/receipt-packets.ts';
+import { PACKET_OCR_TIMEOUT_MS, ReceiptPacketService } from '../src/gateway/receipt-packets.ts';
 import { ReceiptService } from '../src/gateway/receipts.ts';
 import { GatewayError } from '../src/gateway/runs.ts';
-import { SidecarQueue } from '../src/gateway/sidecar-queue.ts';
+import { SIDECAR_BACKGROUND_WAIT_MS, SidecarQueue } from '../src/gateway/sidecar-queue.ts';
+import { PACKET_READ_GIVE_UP_MS } from '../../web/src/packet-reading.ts';
 
 const VALID_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=',
@@ -295,4 +296,9 @@ test('A claim file queued for the OCR answers queued, keeps its place, and is re
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('the web keeps asking for a claim file at least as long as the Gateway may queue and read it', () => {
+  // A file may wait the whole background limit and then take the whole OCR read time.
+  assert.ok(PACKET_READ_GIVE_UP_MS >= SIDECAR_BACKGROUND_WAIT_MS + PACKET_OCR_TIMEOUT_MS);
 });
