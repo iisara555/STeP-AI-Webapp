@@ -575,6 +575,8 @@ type PacketReadingJob = { promise: Promise<PacketSourceReading>; done?: PacketSo
 /** Under the web's 25-second request limit, with room for the file to load first. */
 export const PACKET_READ_REPLY_MS = 15_000;
 const PACKET_READING_KEEP_MS = 10 * 60_000;
+/** One OCR read of a claim file may take this long once it leaves the queue. */
+export const PACKET_OCR_TIMEOUT_MS = 120_000;
 
 function sortedReading(text: string, via: 'text' | 'ocr'): PacketSourceReading {
   const found = classifyEvidenceText(text);
@@ -808,7 +810,7 @@ export class ReceiptPacketService {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: bytes as Uint8Array<ArrayBuffer>,
-          signal: AbortSignal.timeout(120_000),
+          signal: AbortSignal.timeout(PACKET_OCR_TIMEOUT_MS),
         });
       const response = await (this.ocrQueue ? this.ocrQueue.run(runOcr, { background: true }) : runOcr());
       if (response.status === 429 || response.status === 503)
