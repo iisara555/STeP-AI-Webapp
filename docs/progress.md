@@ -1,5 +1,11 @@
 # Progress
 
+## 2027-01-01 · อัป vite 8.3.5 → 8.3.8 ปิดช่องโหว่ระดับวิกฤตของ dev server
+
+- **ที่มา:** `npm audit` แจ้ง vite 8.3.5 ระดับวิกฤต GHSA-p4f5-76q4-ffq7 (dev server ที่เปิดออกเครือข่าย) แก้ใน 8.3.7 ขึ้นไป กระทบเฉพาะ `npm run dev` ไม่อยู่ในไฟล์เว็บที่ build แล้วบน :10000
+- **แก้:** `package.json` ปักเป็น `8.3.8` (รุ่นล่าสุดของ 8.3) vite 8.3.7 ขึ้นไปต้องใช้ `rolldown ~1.2.18` และ `postcss ^8.5.32` lockfile จึงเปลี่ยนเฉพาะ vite, rolldown และ `@rolldown/binding-*` (1.2.19), `@oxc-project/types`, postcss (8.5.35), source-map-js และเพิ่ม `@rolldown/binding-wasm32-wasi` กับแพ็กเกจ wasm ที่มันใช้ (optional ไม่ติดตั้งบน x64) แก้ lockfile ด้วยมือเฉพาะรายการเหล่านี้ เพราะ `npm install` บน main เขียนใหม่ ~2,000 บรรทัด
+- **ตรวจ:** `npm ci` + `npm ls vite postcss rolldown` ได้ vite 8.3.8 ที่เดียว (plugin-react ใช้ตัวเดียวกัน) `npm audit` ไม่เหลือช่องโหว่ `npm run check`, `npm test`, `npm run build`, `npm run test:db` ผ่าน Playwright บน dev server (auth, chat-ux, whats-new, snowfall, desktop-move) ผ่าน ไม่มีสิ่งที่พนักงานเห็นเปลี่ยน จึงไม่เพิ่ม "มีอะไรใหม่"
+
 ## 2027-01-01 · เปลี่ยน OpenRouter API Key และเพิ่มผู้ให้บริการ AI สำรอง (OpenCode Zen / Go) จากหน้าผู้ดูแล
 
 - **OpenRouter Credits & Write-Only Key Rotation (`server/src/ai-proxy/proxy.ts`, `server/src/ai-proxy/main.ts`):** ให้อ่านยอดเครดิตบัญชีจริงจาก `/api/v1/credits` ด้วย API Key ปกติได้ทันทีเมื่อไม่ได้ตั้ง Management Key แยก และเพิ่ม `PUT /v1/admin/openrouter/key` ตรวจรูปแบบ `sk-or-…` พร้อมยิงตรวจ `/key` กับ OpenRouter ก่อนเขียนทับไฟล์ `0600` แบบ atomic โดยไม่ส่งค่า Key เต็มกลับหน้าเว็บ (แสดงเฉพาะป้ายย่อ `••••xxxx`)
