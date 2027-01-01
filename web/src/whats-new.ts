@@ -14,13 +14,6 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
-    n: 33,
-    date: '2027-01-01',
-    items: [
-      'ย้ายแชต ความจำ และ Skill ของคุณจาก STeP Desktop มาที่เว็บได้ ที่ การตั้งค่า แท็บ บัญชีและองค์กร',
-    ],
-  },
-  {
     n: 32,
     date: '2027-01-01',
     items: [
