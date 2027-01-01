@@ -136,7 +136,6 @@ test('a finger dragged along the message box sweeps its snow away', async ({ pag
   await page.clock.setFixedTime(new Date('2026-12-24T10:00:00'));
   await page.goto('/?demo=1');
   await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(800);
   const box = (await page.locator('.conversation-col .composer').boundingBox())!;
   const snowAbove = () =>
     page.locator('canvas.snowfall').evaluate((el: HTMLCanvasElement, b) => {
@@ -148,8 +147,9 @@ test('a finger dragged along the message box sweeps its snow away', async ({ pag
       for (let i = 3; i < data.length; i += 4) alpha += data[i];
       return alpha;
     }, box);
+  // Wait until the pile on the message box is drawn (no fixed sleep: slow CI machines draw the first frame later).
+  await expect.poll(snowAbove, { timeout: 10_000 }).toBeGreaterThan(0);
   const before = await snowAbove();
-  expect(before).toBeGreaterThan(0);
   const cdp = await page.context().newCDPSession(page);
   const y = box.y - 4;
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
@@ -160,14 +160,20 @@ test('a finger dragged along the message box sweeps its snow away', async ({ pag
     });
     await page.waitForTimeout(30);
   }
-  await page.waitForTimeout(100);
-  const after = await snowAbove();
+  // The swept pile is gone once the strip holds less than half of the snow it had.
+  await expect.poll(snowAbove, { timeout: 5_000 }).toBeLessThan(before * 0.5);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  expect(after).toBeLessThan(before * 0.5);
-  // Wait for swept clumps to clear, then check that falling fine flakes accumulate back on the message box.
-  await page.waitForTimeout(1400);
-  const cleared = await snowAbove();
-  await page.waitForTimeout(3500);
-  const regrown = await snowAbove();
-  expect(regrown).toBeGreaterThan(cleared);
+  // Falling flakes then build the pile back up. Swept clumps and passing flakes make single readings noisy, so
+  // compare with the emptiest reading seen so far and wait (up to a limit) until the pile has clearly grown from it.
+  let lowest = Infinity;
+  await expect
+    .poll(
+      async () => {
+        const now = await snowAbove();
+        lowest = Math.min(lowest, now);
+        return now - lowest;
+      },
+      { timeout: 25_000, intervals: [500] },
+    )
+    .toBeGreaterThan(before * 0.05);
 });
