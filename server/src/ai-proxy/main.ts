@@ -8,6 +8,7 @@ import { configFile } from './config.ts';
 import { internalTokens } from './internal-token.ts';
 import { UsageLedger } from './ledger.ts';
 import { knowledgeFeed } from './knowledge-feed.ts';
+import { OPENROUTER_KEY_PATTERN } from './providers.ts';
 import { createAiProxy } from './proxy.ts';
 
 const env = (name: string) => {
@@ -27,8 +28,8 @@ const list = (value: string) =>
   );
 
 // The key may arrive after installation: it is read again (from the 0600 file) whenever the file changes, and until a
-// valid key is there every AI request gets 503 ai_not_ready instead of the gateway refusing to start.
-const KEY_PATTERN = /^sk-or-[\w-]{10,200}$/;
+// valid key (or an enabled backup provider) is there every AI request gets 503 ai_not_ready instead of refusing to start.
+const KEY_PATTERN = OPENROUTER_KEY_PATTERN;
 function keyReader(path: string | undefined, fixed: string | undefined) {
   let cached: { at: string; key?: string } | undefined;
   return async (): Promise<string | undefined> => {
@@ -52,7 +53,10 @@ if (!process.env.OPENROUTER_API_KEY_FILE && !process.env.OPENROUTER_API_KEY?.tri
   console.error('ต้องตั้ง OPENROUTER_API_KEY_FILE (หรือ OPENROUTER_API_KEY)');
   process.exit(2);
 }
-const openRouterKey = keyReader(process.env.OPENROUTER_API_KEY_FILE, process.env.OPENROUTER_API_KEY?.trim());
+const openRouterKeyFile = process.env.OPENROUTER_API_KEY_FILE
+  ? resolve(process.env.OPENROUTER_API_KEY_FILE)
+  : undefined;
+const openRouterKey = keyReader(openRouterKeyFile, process.env.OPENROUTER_API_KEY?.trim());
 delete process.env.OPENROUTER_API_KEY;
 const managementKey = keyReader(process.env.OPENROUTER_MANAGEMENT_KEY_FILE, undefined);
 const freeTrialKey = keyReader(process.env.OPENROUTER_FREE_TRIAL_KEY_FILE, undefined);
@@ -75,12 +79,15 @@ const knowledgeRoot = process.env.STEP_KNOWLEDGE_DATA_ROOT;
 
 const server = createAiProxy({
   key: openRouterKey,
+  openRouterKeyFile,
   managementKey,
   freeTrialKey,
   cloudModelFile: resolve(dataRoot, 'cloud-model'),
   routingFile: resolve(dataRoot, 'ai-routing.json'),
   teamsFile: resolve(dataRoot, 'ai-teams.json'),
   budgetFile: resolve(dataRoot, 'ai-budget.json'),
+  providersFile: resolve(dataRoot, 'ai-providers.json'),
+  providerKeysDir: resolve(dataRoot, 'ai-keys'),
   config,
   invited,
   admins,

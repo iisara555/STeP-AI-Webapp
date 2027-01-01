@@ -1,5 +1,11 @@
 # Progress
 
+## 2027-01-01 · เปลี่ยน OpenRouter API Key และเพิ่มผู้ให้บริการ AI สำรอง (OpenCode Zen / Go) จากหน้าผู้ดูแล
+
+- **OpenRouter Credits & Write-Only Key Rotation (`server/src/ai-proxy/proxy.ts`, `server/src/ai-proxy/main.ts`):** ให้อ่านยอดเครดิตบัญชีจริงจาก `/api/v1/credits` ด้วย API Key ปกติได้ทันทีเมื่อไม่ได้ตั้ง Management Key แยก และเพิ่ม `PUT /v1/admin/openrouter/key` ตรวจรูปแบบ `sk-or-…` พร้อมยิงตรวจ `/key` กับ OpenRouter ก่อนเขียนทับไฟล์ `0600` แบบ atomic โดยไม่ส่งค่า Key เต็มกลับหน้าเว็บ (แสดงเฉพาะป้ายย่อ `••••xxxx`)
+- **ผู้ให้บริการ AI สำรองและ OpenCode Zen Failover (`server/src/ai-proxy/providers.ts`, `server/src/ai-proxy/proxy.ts`, `server/src/gateway/http.ts`):** เพิ่มคลังผู้ให้บริการสำรอง (`<STEP_DATA_ROOT>/ai-providers.json` + `ai-keys/<id>.key`, โหมด `0600`) พร้อม Preset `OpenCode Zen` (ค่าเริ่มต้น `deepseek-v4.1-flash` รองรับข้อความ เครื่องมือ และอ่านรูปภาพ ดึงแคตตาล็อกสดจาก `opencode.ai/zen/v1/models` กรองเฉพาะ `chat-completions` และตัดรุ่น `-free`), `OpenCode Go` และค่าย OpenAI-compatible อื่น พร้อมตรวจบล็อก SSRF/IP ภายในทุกครั้ง สลับตอบอัตโนมัติเมื่อ OpenRouter ตอบ `402` (เครดิตหมด), `5xx` หรือติดต่อไม่ได้ และรองรับโหมดสลับเป็นตัวหลัก (`primary`) พร้อมบันทึกสมุดค่าใช้จ่ายแยก `upstream: "<providerId>/<model>"` โดยไม่แตะโค้ดใน submodule `harness/`
+- **หน้าผู้ดูแลและชุดทดสอบ (`web/src/CloudUsage.tsx`, `web/src/gateway.ts`, `server/test/ai-proxy.test.ts`, `server/test/admin-panel-phase1.test.ts`):** เพิ่มฟอร์มเปลี่ยน Key ในการ์ด `OpenRouter` และการ์ด `ผู้ให้บริการ AI สำรอง (OpenCode / ทางเลือกอื่น)` พร้อมค้นหาโมเดลสด ปุ่มยิงข้อความสังเคราะห์ทดสอบการเชื่อมต่อ และสวิตช์สลับโหมดการทำงาน (มีอะไรใหม่ข้อ 32 วันที่ 2027-01-01; ทดสอบด้วยข้อมูลและผู้ให้บริการจำลองทั้งหมด ยังต้องยืนยันด้วย API Key จริงของ OpenCode บน `ik-node-01` หลัง Deploy ทั้ง `step-gateway` และ `step-ai-gateway`)
+
 ## 2027-01-01 · ย้ายแชต ความจำ และ Skill ของฉัน จาก STeP Desktop มาที่เว็บ
 
 - **ที่มา:** เจ้าของวางแผนเลิกใช้ STeP Desktop และเลือกทำตัวย้ายข้อมูล Desktop บันทึกไฟล์ JSON ไฟล์เดียว (ปุ่ม "ย้ายไปใช้บนเว็บ" ใน STeP-AI-Harness #580) พนักงานเลือกไฟล์นั้นใน การตั้งค่า แท็บ บัญชีและองค์กร เลือกได้ว่าจะย้ายแชต ความจำ หรือ Skill

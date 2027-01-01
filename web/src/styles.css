@@ -5876,6 +5876,53 @@ button.row-hit:active {
   font-size: var(--text-xs);
 }
 
+.provider-key-bar,
+.backup-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-2, rgba(128, 128, 128, 0.06));
+  font-size: var(--text-sm);
+}
+.backup-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+.backup-provider-item {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.backup-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.backup-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.badge.is-primary {
+  background: var(--accent);
+  color: #1a1400;
+  font-weight: 600;
+}
+
 /* Hardened Static / Interactive HTML Preview Sandbox (SEC-006) */
 .html-sandbox-card {
   margin: var(--space-3) 0;

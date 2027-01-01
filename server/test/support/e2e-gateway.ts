@@ -875,24 +875,71 @@ for (const [feature, source, toolStep, tools, costUsd] of [
     ...(toolStep ? { toolStep } : {}),
     ...(tools.length ? { tools: [...tools] } : {}),
   });
+const openRouterKeyFile = join(dataRoot, 'openrouter-key');
+await writeFile(openRouterKeyFile, 'sk-or-v1-synthetic-e2e-organization-key\n', { mode: 0o600 });
 const ai = createAiProxy({
   authenticate,
   invited,
   admins,
   internal: tokens,
-  key: 'synthetic',
+  key: async () => (await readFile(openRouterKeyFile, 'utf8').catch(() => '')).trim() || undefined,
+  openRouterKeyFile,
   managementKey: async () => 'synthetic-management',
   cloudModelFile: join(dataRoot, 'cloud-model'),
+  routingFile: join(dataRoot, 'ai-routing.json'),
   teamsFile: join(dataRoot, 'ai-teams.json'),
   budgetFile: join(dataRoot, 'ai-budget.json'),
+  providersFile: join(dataRoot, 'ai-providers.json'),
+  providerKeysDir: join(dataRoot, 'ai-keys'),
+  dnsLookup: async () => [{ address: '93.184.216.34' }],
   ledger,
   config: configFile(join(import.meta.dirname, '../../../deploy/ai-gateway/ai-gateway.example.json')),
-  fetch: async (url) => {
-    if (String(url).endsWith('/key'))
+  fetch: async (url, init) => {
+    const target = String(url);
+    if (target.endsWith('/key')) {
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      if (auth.includes('invalid')) return new Response('unauthorized', { status: 401 });
       return Response.json({ data: { usage: 6, limit: 20, limit_remaining: 14 } });
-    if (String(url).endsWith('/credits'))
+    }
+    if (target.endsWith('/credits'))
       return Response.json({ data: { total_credits: 100, total_usage: 25.25 } });
-    if (String(url).endsWith('/models'))
+    if (target.includes('opencode.ai/zen/') && target.endsWith('/models'))
+      return Response.json({
+        data: [
+          {
+            id: 'deepseek-v4.1-flash',
+            name: 'DeepSeek V4.1 Flash 1214',
+            modalities: { input: ['text', 'image/png', 'image/jpeg'], output: ['text'] },
+            limit: { context: 200000, output: 32000 },
+            cost: { text: { input: { price: 0.12 }, output: { price: 0.48 } } },
+            api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+          {
+            id: 'qwen3.8-omni-flash',
+            name: 'Qwen 3.8 Omni Flash',
+            modalities: { input: ['text', 'image/png'], output: ['text'] },
+            limit: { context: 256000, output: 32000 },
+            cost: { text: { input: { price: 0.113 }, output: { price: 0.382 } } },
+            api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+          {
+            id: 'minimax-m3.1-flash',
+            name: 'MiniMax M3.1 Flash',
+            modalities: { input: ['text'], output: ['text'] },
+            limit: { context: 200000, output: 32000 },
+            cost: { text: { input: { price: 0.15 }, output: { price: 0.6 } } },
+            api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+        ],
+      });
+    if (target.endsWith('/chat/completions'))
+      return Response.json({
+        id: 'gen-synth-test',
+        model: 'deepseek-v4.1-flash',
+        choices: [{ message: { role: 'assistant', content: 'OK' } }],
+        usage: { prompt_tokens: 8, completion_tokens: 1 },
+      });
+    if (target.endsWith('/models'))
       return Response.json({
         data: [
           {

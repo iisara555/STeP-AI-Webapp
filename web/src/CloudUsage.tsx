@@ -3,7 +3,7 @@
 // or conversation names here.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnnouncementCardView, toAnnouncementPicture, useAnnouncementPicture } from './announcement-card.tsx';
-import type { Host } from './host.ts';
+import { ApiError, type Host } from './host.ts';
 import { Avatar, Segmented, number, Swap, Skeleton } from './components.tsx';
 import { errorView } from '../../packages/harness-core/src/index.ts';
 import { TEAMS } from '../../packages/harness-core/vendor/desktop/teams.ts';
@@ -419,6 +419,9 @@ type RouterSettings =
       key: { used: number; limit: number | null; remaining: number | null } | null;
       account: { used: number; remaining: number } | null;
       managementConfigured: boolean;
+      keyEditable?: boolean;
+      keyConfigured?: boolean;
+      keyHint?: string | null;
     };
 const dollars = new Intl.NumberFormat('th-TH', {
   style: 'currency',
@@ -432,6 +435,9 @@ function OpenRouterSettings({ host }: { host: Host }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [reload, setReload] = useState(0);
+  const [editingKey, setEditingKey] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
   useEffect(() => {
     let active = true;
     setBusy(true);
@@ -474,6 +480,30 @@ function OpenRouterSettings({ host }: { host: Host }) {
       setBusy(false);
     }
   }
+  async function saveKey(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = apiKeyDraft.trim();
+    if (!trimmed) return;
+    setKeyBusy(true);
+    setStatus('');
+    try {
+      const updated = await host.call<RouterSettings>('cloud.openrouter.key', { apiKey: trimmed });
+      setSettings(updated);
+      if (updated.configured) setChoice(updated.model ?? '');
+      setApiKeyDraft('');
+      setEditingKey(false);
+      setStatus('ตรวจสอบและบันทึก OpenRouter API Key ใหม่แล้ว (มีผลทันที)');
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      setStatus(
+        code === 'AI_KEY_INVALID'
+          ? 'OpenRouter ปฏิเสธ API Key นี้ หรือรูปแบบไม่ถูกต้อง (ต้องขึ้นต้นด้วย sk-or-) — Key เดิมยังไม่ถูกทับ'
+          : 'บันทึก API Key ไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง',
+      );
+    } finally {
+      setKeyBusy(false);
+    }
+  }
   const configuredModels = settings?.configured ? settings.models : [];
   const configuredIds = new Set(configuredModels.map((m) => m.upstream));
   const catalog = (settings?.configured ? (settings.catalog ?? []) : [])
@@ -503,10 +533,10 @@ function OpenRouterSettings({ host }: { host: Host }) {
               <strong>{settings.account ? dollars.format(settings.account.remaining) : 'ไม่มีข้อมูล'}</strong>
               <small>
                 {settings.account
-                  ? `ใช้ไปทั้งบัญชี ${dollars.format(settings.account.used)}`
-                  : settings.managementConfigured
-                    ? 'อ่านยอดจาก OpenRouter ไม่สำเร็จ'
-                    : 'ต้องตั้ง Management Key บน AI Gateway'}
+                  ? settings.account.remaining <= 0.01
+                    ? `ใช้ไปทั้งบัญชี ${dollars.format(settings.account.used)} · เครดิตหมดหรือใกล้หมด`
+                    : `ใช้ไปทั้งบัญชี ${dollars.format(settings.account.used)}`
+                  : 'อ่านยอดเครดิตจาก OpenRouter ไม่สำเร็จ'}
               </small>
             </div>
             <div className="metric">
@@ -527,6 +557,67 @@ function OpenRouterSettings({ host }: { host: Host }) {
               )}
             </div>
           </div>
+          {settings.keyEditable && (
+            <div className="provider-key-bar">
+              <div>
+                <strong>API Key ขององค์กร:</strong>{' '}
+                <span className="mono">
+                  {settings.keyConfigured
+                    ? `ตั้งค่าแล้ว (${settings.keyHint ?? '••••'})`
+                    : 'ยังไม่ได้ตั้งค่า'}
+                </span>
+              </div>
+              {!editingKey && (
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={busy || keyBusy}
+                  onClick={() => {
+                    setEditingKey(true);
+                    setApiKeyDraft('');
+                    setStatus('');
+                  }}
+                >
+                  เปลี่ยน API Key
+                </button>
+              )}
+            </div>
+          )}
+          {settings.keyEditable && editingKey && (
+            <form className="admin-confirm" onSubmit={saveKey}>
+              <strong>เปลี่ยน OpenRouter API Key</strong>
+              <label>
+                วาง API Key ใหม่ (ระบบจะทดสอบกับ OpenRouter ก่อนบันทึกทับ)
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="sk-or-v1-..."
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.currentTarget.value)}
+                />
+              </label>
+              <small className="muted">
+                ส่งขาเข้าอย่างเดียว (Write-Only) ไม่แสดงค่าเต็มซ้ำบนหน้าเว็บ และใช้งานได้ทันทีไม่ต้องรีสตาร์ต
+              </small>
+              <div className="admin-filter-row">
+                <button type="submit" disabled={keyBusy || !apiKeyDraft.trim()}>
+                  {keyBusy ? 'กำลังตรวจสอบ…' : 'ตรวจสอบและบันทึก Key'}
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={keyBusy}
+                  onClick={() => {
+                    setEditingKey(false);
+                    setApiKeyDraft('');
+                  }}
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </form>
+          )}
           <label>
             ค้นหาโมเดล OpenRouter
             <input
@@ -586,6 +677,722 @@ function OpenRouterSettings({ host }: { host: Host }) {
           </button>
         </>
       )}
+      <p role="status">{status}</p>
+    </section>
+  );
+}
+
+type BackupPresetId = 'opencode-zen' | 'opencode-go' | 'gemini' | 'openai' | 'deepseek' | 'custom';
+type BackupPreset = {
+  id: BackupPresetId;
+  label: string;
+  description: string;
+  baseUrl: string;
+  catalogUrl: string | null;
+  defaults: {
+    chatModel: string;
+    documentModel: string | null;
+    visionModel: string | null;
+  };
+  defaultPrice: { input: number; output: number };
+  defaultMaxOutputTokens: number;
+  countInBudget: boolean;
+  keyPlaceholder: string;
+  privacyNote: string;
+};
+type BackupProviderRecord = {
+  id: string;
+  preset: BackupPresetId;
+  label: string;
+  baseUrl: string;
+  catalogUrl: string | null;
+  enabled: boolean;
+  chatModel: string;
+  documentModel: string | null;
+  visionModel: string | null;
+  price: { input: number; output: number };
+  maxOutputTokens: number;
+  countInBudget: boolean;
+  updatedAt: string;
+  keyConfigured: boolean;
+  keyHint: string | null;
+};
+type BackupCatalogEntry = {
+  id: string;
+  label: string;
+  vision: boolean;
+  maxOutputTokens: number;
+  price: { input: number; output: number };
+};
+type BackupProvidersState =
+  | { configured: false }
+  | {
+      configured: true;
+      editable: boolean;
+      mode: 'failover' | 'primary';
+      primaryId: string | null;
+      updatedAt: string | null;
+      presets: BackupPreset[];
+      providers: BackupProviderRecord[];
+    };
+
+function BackupAiProvidersSettings({ host }: { host: Host }) {
+  const [state, setState] = useState<BackupProvidersState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [testNote, setTestNote] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [presetId, setPresetId] = useState<BackupPresetId>('opencode-zen');
+  const [label, setLabel] = useState('OpenCode Zen');
+  const [baseUrl, setBaseUrl] = useState('https://opencode.ai/inference/openai/v1');
+  const [apiKey, setApiKey] = useState('');
+  const [chatModel, setChatModel] = useState('deepseek-v4.1-flash');
+  const [docModel, setDocModel] = useState('deepseek-v4.1-flash');
+  const [visionModel, setVisionModel] = useState('deepseek-v4.1-flash');
+  const [enabled, setEnabled] = useState(true);
+  const [countInBudget, setCountInBudget] = useState(true);
+  const [makePrimary, setMakePrimary] = useState(false);
+  const [catalog, setCatalog] = useState<BackupCatalogEntry[] | null>(null);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogQuery, setCatalogQuery] = useState('');
+
+  const applyPresetDefaults = (preset: BackupPreset) => {
+    setPresetId(preset.id);
+    setLabel(preset.label.replace(/\s*\(.*\)$/, ''));
+    setBaseUrl(preset.baseUrl);
+    setChatModel(preset.defaults.chatModel);
+    setDocModel(preset.defaults.documentModel ?? '');
+    setVisionModel(preset.defaults.visionModel ?? '');
+    setCountInBudget(preset.countInBudget);
+    setCatalogQuery('');
+    setTestNote('');
+  };
+
+  const loadState = async (autoOpenIfEmpty = false) => {
+    setBusy(true);
+    try {
+      const next = await host.call<BackupProvidersState>('cloud.aiProviders');
+      setState(next);
+      if (autoOpenIfEmpty && next.configured && next.editable && next.providers.length === 0) {
+        const zen = next.presets.find((p) => p.id === 'opencode-zen') ?? next.presets[0];
+        if (zen) applyPresetDefaults(zen);
+        setEditId(null);
+        setFormOpen(true);
+      }
+    } catch {
+      setState(null);
+      setStatus('โหลดรายการผู้ให้บริการ AI สำรองไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadState(true);
+  }, [host]);
+
+  const presets = state?.configured ? state.presets : [];
+  const activePreset = presets.find((p) => p.id === presetId) ?? presets[0];
+
+  useEffect(() => {
+    if (!formOpen || !state?.configured || !activePreset?.catalogUrl) {
+      setCatalog(null);
+      return;
+    }
+    let alive = true;
+    setCatalogBusy(true);
+    void host
+      .call<{ catalog: BackupCatalogEntry[] | null }>('cloud.aiProviders', { catalog: activePreset.id })
+      .then(
+        (res) => {
+          if (alive) setCatalog(res.catalog ?? null);
+        },
+        () => {
+          if (alive) setCatalog(null);
+        },
+      )
+      .finally(() => {
+        if (alive) setCatalogBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [host, formOpen, state?.configured, activePreset?.id, activePreset?.catalogUrl]);
+
+  const startAdd = () => {
+    const zen = presets.find((p) => p.id === 'opencode-zen') ?? presets[0];
+    if (zen) applyPresetDefaults(zen);
+    setEditId(null);
+    setApiKey('');
+    setEnabled(true);
+    setMakePrimary(false);
+    setStatus('');
+    setTestNote('');
+    setFormOpen(true);
+  };
+
+  const startEdit = (provider: BackupProviderRecord) => {
+    setEditId(provider.id);
+    setPresetId(provider.preset);
+    setLabel(provider.label);
+    setBaseUrl(provider.baseUrl);
+    setApiKey('');
+    setChatModel(provider.chatModel);
+    setDocModel(provider.documentModel ?? '');
+    setVisionModel(provider.visionModel ?? '');
+    setEnabled(provider.enabled);
+    setCountInBudget(provider.countInBudget);
+    setMakePrimary(Boolean(state?.configured && state.mode === 'primary' && state.primaryId === provider.id));
+    setCatalogQuery('');
+    setStatus('');
+    setTestNote('');
+    setFormOpen(true);
+  };
+
+  const selectedCatalogPrice = () => {
+    const hit = catalog?.find((m) => m.id === chatModel);
+    if (hit && (hit.price.input > 0 || hit.price.output > 0)) return hit.price;
+    return activePreset?.defaultPrice;
+  };
+
+  const selectedMaxTokens = () => {
+    const hit = catalog?.find((m) => m.id === (docModel || chatModel));
+    return hit?.maxOutputTokens ?? activePreset?.defaultMaxOutputTokens ?? 32_000;
+  };
+
+  const runTest = async (payload: Record<string, unknown>) => {
+    setBusy(true);
+    setTestNote('กำลังส่งข้อความสังเคราะห์ทดสอบการเชื่อมต่อ…');
+    try {
+      const res = await host.call<
+        { ok: true; latencyMs: number; model: string } | { ok: false; code?: string; message?: string }
+      >('cloud.aiProviders.test', { payload });
+      if (res.ok) {
+        setTestNote(`เชื่อมต่อสำเร็จ: โมเดล ${res.model} ตอบกลับใน ${number(res.latencyMs)} ms`);
+      } else {
+        setTestNote(`ทดสอบไม่ผ่าน: ${res.message ?? 'ผู้ให้บริการปฏิเสธคำขอ'}`);
+      }
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      setTestNote(
+        code === 'AI_PROVIDER_URL_INVALID'
+          ? 'ทดสอบไม่ผ่าน: URL ต้องเป็น https:// ภายนอกองค์กร'
+          : 'ทดสอบไม่ผ่าน: ติดต่อผู้ให้บริการไม่ได้',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveProvider = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!chatModel.trim()) {
+      setStatus('กรุณาระบุโมเดลสำหรับแชตทั่วไป');
+      return;
+    }
+    setBusy(true);
+    setStatus('');
+    try {
+      const payload: Record<string, unknown> = {
+        ...(editId ? { id: editId } : {}),
+        preset: presetId,
+        label: label.trim() || activePreset?.label.replace(/\s*\(.*\)$/, '') || presetId,
+        baseUrl: presetId === 'custom' ? baseUrl.trim() : (activePreset?.baseUrl ?? baseUrl.trim()),
+        enabled,
+        chatModel: chatModel.trim(),
+        documentModel: docModel.trim() || null,
+        visionModel: visionModel.trim() || null,
+        price: selectedCatalogPrice(),
+        maxOutputTokens: selectedMaxTokens(),
+        countInBudget,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        ...(enabled && makePrimary
+          ? { mode: 'primary' }
+          : state?.configured && state.primaryId === editId && !makePrimary
+            ? { mode: 'failover' }
+            : {}),
+      };
+      const updated = await host.call<BackupProvidersState>('cloud.aiProviders.save', { payload });
+      setState(updated);
+      setApiKey('');
+      setFormOpen(false);
+      setEditId(null);
+      setTestNote('');
+      setStatus('บันทึกผู้ให้บริการ AI สำรองแล้ว (มีผลทันที)');
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      setStatus(
+        code === 'AI_KEY_INVALID'
+          ? 'กรุณากรอก API Key ที่ถูกต้องก่อนเปิดใช้งาน'
+          : code === 'AI_PROVIDER_URL_INVALID'
+            ? 'URL ไม่ถูกต้องหรือไม่อนุญาตให้ชี้เข้าเครือข่ายภายในองค์กร (ต้องเป็น https://)'
+            : 'บันทึกผู้ให้บริการไม่สำเร็จ กรุณาตรวจสอบข้อมูลแล้วลองอีกครั้ง',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchMode = async (mode: 'failover' | 'primary', primaryId: string | null) => {
+    setBusy(true);
+    setStatus('');
+    try {
+      const updated = await host.call<BackupProvidersState>('cloud.aiProviders.save', {
+        payload: { mode, primaryId },
+      });
+      setState(updated);
+      setStatus(
+        mode === 'primary'
+          ? 'สลับไปใช้ผู้ให้บริการสำรองเป็นตัวหลักแล้ว'
+          : 'ตั้งเป็นโหมดสำรองอัตโนมัติ (ใช้ OpenRouter เป็นหลัก) แล้ว',
+      );
+    } catch {
+      setStatus('เปลี่ยนโหมดผู้ให้บริการไม่สำเร็จ (ต้องเปิดใช้งานและตั้งค่า Key ก่อน)');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleEnabled = async (provider: BackupProviderRecord) => {
+    setBusy(true);
+    setStatus('');
+    try {
+      const updated = await host.call<BackupProvidersState>('cloud.aiProviders.save', {
+        payload: {
+          id: provider.id,
+          preset: provider.preset,
+          label: provider.label,
+          baseUrl: provider.baseUrl,
+          enabled: !provider.enabled,
+          chatModel: provider.chatModel,
+          documentModel: provider.documentModel,
+          visionModel: provider.visionModel,
+          price: provider.price,
+          maxOutputTokens: provider.maxOutputTokens,
+          countInBudget: provider.countInBudget,
+        },
+      });
+      setState(updated);
+      setStatus(
+        !provider.enabled ? `เปิดใช้ ${provider.label} แล้ว` : `ปิดพัก ${provider.label} ชั่วคราวแล้ว`,
+      );
+    } catch {
+      setStatus('เปลี่ยนสถานะผู้ให้บริการไม่สำเร็จ (ตรวจสอบว่าตั้งค่า API Key แล้ว)');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeProvider = async (provider: BackupProviderRecord) => {
+    setBusy(true);
+    setStatus('');
+    try {
+      const updated = await host.call<BackupProvidersState>('cloud.aiProviders.remove', { id: provider.id });
+      setState(updated);
+      if (editId === provider.id) {
+        setFormOpen(false);
+        setEditId(null);
+      }
+      setStatus(`ลบ ${provider.label} และไฟล์ Key ออกจากเซิร์ฟเวอร์แล้ว`);
+    } catch {
+      setStatus('ลบผู้ให้บริการไม่สำเร็จ');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const editingProvider =
+    state?.configured && editId ? state.providers.find((p) => p.id === editId) : undefined;
+  const q = catalogQuery.trim().toLowerCase();
+  const matchesCatalog = (m: BackupCatalogEntry) =>
+    !q || m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q);
+  const textCatalog = (catalog ?? []).filter(matchesCatalog);
+  const visionCatalog = (catalog ?? []).filter((m) => m.vision && matchesCatalog(m));
+  const readyProviders = state?.configured ? state.providers.filter((p) => p.enabled && p.keyConfigured) : [];
+
+  return (
+    <section className="settings-card">
+      <div className="section-heading">
+        <h3>ผู้ให้บริการ AI สำรอง (OpenCode / ทางเลือกอื่น)</h3>
+        <div className="admin-filter-row">
+          {state?.configured && state.editable && !formOpen && (
+            <button type="button" disabled={busy} onClick={startAdd}>
+              + เพิ่มผู้ให้บริการสำรอง
+            </button>
+          )}
+          <button type="button" className="quiet" disabled={busy} onClick={() => void loadState(false)}>
+            โหลดข้อมูลอีกครั้ง
+          </button>
+        </div>
+      </div>
+      <p className="muted small">
+        ตั้งค่าผู้ให้บริการสำรอง (เช่น <strong>OpenCode Zen</strong>) เพื่อให้ระบบสลับตอบอัตโนมัติทันทีเมื่อ
+        OpenRouter เครดิตหมด (HTTP 402) หรือขัดข้อง โดยที่พนักงานและ STeP Desktop ใช้งานต่อได้ไม่สะดุด
+      </p>
+      {busy && !state && <Skeleton />}
+      {state?.configured === false && <p>Cloud Workspace ยังไม่ได้เชื่อมกับ AI Gateway ขององค์กร</p>}
+      {state?.configured && (
+        <>
+          {readyProviders.length > 0 && (
+            <div className="backup-mode-bar">
+              <div>
+                <strong>โหมดการทำงานปัจจุบัน:</strong>{' '}
+                {state.mode === 'primary' ? (
+                  <span>
+                    ใช้{' '}
+                    <strong>
+                      {state.providers.find((p) => p.id === state.primaryId)?.label ?? 'ผู้ให้บริการสำรอง'}
+                    </strong>{' '}
+                    เป็นตัวหลักตอนนี้ (สลับกลับหา OpenRouter หากขัดข้อง)
+                  </span>
+                ) : (
+                  <span>
+                    ใช้ OpenRouter เป็นหลัก และสลับมาผู้ให้บริการสำรองอัตโนมัติเมื่อเครดิตหมดหรือล่ม
+                  </span>
+                )}
+              </div>
+              <div className="admin-filter-row">
+                {state.mode === 'primary' ? (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() => void switchMode('failover', null)}
+                  >
+                    สลับกลับไปใช้ OpenRouter เป็นหลัก
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() => void switchMode('primary', readyProviders[0].id)}
+                  >
+                    สลับมาใช้ {readyProviders[0].label} เป็นตัวหลักตอนนี้
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {state.providers.length > 0 && (
+            <div className="backup-provider-list">
+              {state.providers.map((p) => {
+                const isPrimary = state.mode === 'primary' && state.primaryId === p.id && p.enabled;
+                return (
+                  <div key={p.id} className="backup-provider-item">
+                    <div className="backup-provider-head">
+                      <div>
+                        <strong>{p.label}</strong>
+                        <span className={'badge quota-pill' + (isPrimary ? ' is-primary' : '')}>
+                          {isPrimary
+                            ? 'ใช้อยู่เป็นตัวหลัก'
+                            : p.enabled && p.keyConfigured
+                              ? 'พร้อมสำรองอัตโนมัติ'
+                              : 'ปิดพักอยู่'}
+                        </span>
+                      </div>
+                      <div className="admin-filter-row">
+                        <button
+                          type="button"
+                          className="quiet"
+                          disabled={busy || !p.keyConfigured}
+                          onClick={() => void runTest({ id: p.id })}
+                        >
+                          ทดสอบ
+                        </button>
+                        <button type="button" className="quiet" disabled={busy} onClick={() => startEdit(p)}>
+                          แก้ไข
+                        </button>
+                        <button
+                          type="button"
+                          className="quiet"
+                          disabled={busy}
+                          onClick={() => void toggleEnabled(p)}
+                        >
+                          {p.enabled ? 'ปิดพัก' : 'เปิดใช้'}
+                        </button>
+                        <button
+                          type="button"
+                          className="danger quiet"
+                          disabled={busy}
+                          onClick={() => void removeProvider(p)}
+                        >
+                          ลบ
+                        </button>
+                      </div>
+                    </div>
+                    <p className="muted small">
+                      แชต: <span className="mono">{p.chatModel}</span> · เอกสารยาว:{' '}
+                      <span className="mono">{p.documentModel ?? p.chatModel}</span> · อ่านรูป:{' '}
+                      <span className="mono">{p.visionModel ?? 'ไม่รองรับ'}</span>
+                    </p>
+                    <p className="muted small">
+                      API Key:{' '}
+                      <span className="mono">
+                        {p.keyConfigured ? `ตั้งค่าแล้ว (${p.keyHint ?? '••••'})` : 'ยังไม่ตั้งค่า'}
+                      </span>{' '}
+                      ·{' '}
+                      {p.countInBudget
+                        ? `นับรวมโควตางบ (${dollars.format(p.price.input)} / ${dollars.format(p.price.output)} ต่อ 1M token)`
+                        : 'ไม่นับหักงบเงินสด (แพ็กเกจเหมาจ่าย)'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {state.editable && formOpen && (
+            <form className="admin-confirm backup-provider-form" onSubmit={saveProvider}>
+              <strong>
+                {editId
+                  ? `แก้ไขผู้ให้บริการ: ${editingProvider?.label ?? editId}`
+                  : 'ตั้งค่าผู้ให้บริการ AI สำรอง'}
+              </strong>
+              <div className="backup-form-grid">
+                <label>
+                  ค่ายผู้ให้บริการ (Preset)
+                  <select
+                    disabled={busy || Boolean(editId)}
+                    value={presetId}
+                    onChange={(e) => {
+                      const next = presets.find((p) => p.id === (e.currentTarget.value as BackupPresetId));
+                      if (next) applyPresetDefaults(next);
+                    }}
+                  >
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  ชื่อที่แสดงในระบบ
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={label}
+                    onChange={(e) => setLabel(e.currentTarget.value)}
+                  />
+                </label>
+              </div>
+              {activePreset && <p className="muted small">{activePreset.description}</p>}
+              {presetId === 'custom' ? (
+                <label>
+                  OpenAI-Compatible Base URL (ต้องเป็น https://)
+                  <input
+                    type="url"
+                    required
+                    placeholder="https://api.example.com/v1"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.currentTarget.value)}
+                  />
+                </label>
+              ) : (
+                <p className="muted small">
+                  ปลายทาง API: <span className="mono">{activePreset?.baseUrl}</span>
+                </p>
+              )}
+              <label>
+                {editingProvider?.keyConfigured
+                  ? `API Key (ตั้งค่าแล้ว ${editingProvider.keyHint ?? '••••'} — เว้นว่างไว้เพื่อใช้ Key เดิม)`
+                  : 'API Key (ส่งขาเข้าอย่างเดียว ไม่แสดงซ้ำ)'}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    editingProvider?.keyConfigured
+                      ? 'เว้นว่างเพื่อใช้ Key เดิม หรือวาง Key ใหม่เพื่อเปลี่ยน'
+                      : (activePreset?.keyPlaceholder ?? 'วาง API Key')
+                  }
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.currentTarget.value)}
+                />
+              </label>
+
+              {activePreset?.catalogUrl && (
+                <label>
+                  ค้นหาโมเดลสดจาก {activePreset.label.replace(/\s*\(.*\)$/, '')}
+                  {catalogBusy
+                    ? ' (กำลังโหลดแคตตาล็อก…)'
+                    : catalog
+                      ? ` (${number(catalog.length)} โมเดลที่รองรับ)`
+                      : ''}
+                  <input
+                    type="search"
+                    placeholder="พิมพ์ค้นหา เช่น deepseek, qwen, glm, minimax"
+                    value={catalogQuery}
+                    onChange={(e) => setCatalogQuery(e.currentTarget.value)}
+                  />
+                </label>
+              )}
+
+              <div className="backup-form-grid">
+                <label>
+                  โมเดลแชตทั่วไป (step-chat)
+                  {catalog && catalog.length > 0 ? (
+                    <select value={chatModel} onChange={(e) => setChatModel(e.currentTarget.value)}>
+                      {chatModel && !catalog.some((m) => m.id === chatModel) && (
+                        <option value={chatModel}>{chatModel}</option>
+                      )}
+                      {textCatalog.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id}) — {dollars.format(m.price.input)}/
+                          {dollars.format(m.price.output)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      placeholder="เช่น deepseek-v4.1-flash"
+                      value={chatModel}
+                      onChange={(e) => setChatModel(e.currentTarget.value)}
+                    />
+                  )}
+                </label>
+
+                <label>
+                  โมเดลร่างเอกสารทางการ (step-long)
+                  {catalog && catalog.length > 0 ? (
+                    <select value={docModel} onChange={(e) => setDocModel(e.currentTarget.value)}>
+                      <option value="">ใช้โมเดลเดียวกับแชตทั่วไป ({chatModel || '-'})</option>
+                      {docModel && !catalog.some((m) => m.id === docModel) && (
+                        <option value={docModel}>{docModel}</option>
+                      )}
+                      {textCatalog.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="เว้นว่างเพื่อใช้โมเดลเดียวกับแชตทั่วไป"
+                      value={docModel}
+                      onChange={(e) => setDocModel(e.currentTarget.value)}
+                    />
+                  )}
+                </label>
+
+                <label>
+                  โมเดลอ่านรูปภาพและใบเสร็จ (step-read)
+                  {catalog && catalog.length > 0 ? (
+                    <select value={visionModel} onChange={(e) => setVisionModel(e.currentTarget.value)}>
+                      <option value="">ไม่ใช้ผู้ให้บริการนี้กับงานอ่านรูปภาพ</option>
+                      {visionModel && !catalog.some((m) => m.id === visionModel) && (
+                        <option value={visionModel}>{visionModel}</option>
+                      )}
+                      {visionCatalog.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id}) · รองรับรูปภาพ
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="เว้นว่างหากโมเดลไม่รองรับรูปภาพ"
+                      value={visionModel}
+                      onChange={(e) => setVisionModel(e.currentTarget.value)}
+                    />
+                  )}
+                </label>
+              </div>
+
+              <div className="admin-policy-grid">
+                <label className="admin-toggle-row">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={enabled}
+                    onChange={(e) => setEnabled(e.currentTarget.checked)}
+                  />
+                  <span>
+                    <strong>เปิดพร้อมใช้งานทันที</strong>
+                    <small>
+                      เมื่อเปิดไว้ ระบบจะสลับมาใช้ให้อัตโนมัติทันทีที่ OpenRouter เครดิตหมดหรือขัดข้อง
+                    </small>
+                  </span>
+                </label>
+                <label className="admin-toggle-row">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={makePrimary}
+                    disabled={!enabled}
+                    onChange={(e) => setMakePrimary(e.currentTarget.checked)}
+                  />
+                  <span>
+                    <strong>ใช้เป็นผู้ให้บริการหลักตอนนี้เลย (Primary Override)</strong>
+                    <small>ส่งคำขอใหม่ทั้งหมดมาที่นี่ก่อน (เหมาะสำหรับช่วงรอเติมเงิน OpenRouter)</small>
+                  </span>
+                </label>
+                <label className="admin-toggle-row">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={countInBudget}
+                    onChange={(e) => setCountInBudget(e.currentTarget.checked)}
+                  />
+                  <span>
+                    <strong>นับค่าใช้จ่ายรวมในเพดานโควตาต่อคนและงบรายเดือน</strong>
+                    <small>แนะนำให้เปิดไว้เสมอสำหรับแบบเติมเงิน (OpenCode Zen) เพื่อคุมงบประมาณรายคน</small>
+                  </span>
+                </label>
+              </div>
+
+              {activePreset?.privacyNote && (
+                <small className="muted">คำแนะนำด้านข้อมูล: {activePreset.privacyNote}</small>
+              )}
+
+              <div className="admin-filter-row">
+                <button type="submit" disabled={busy || !chatModel.trim()}>
+                  บันทึกผู้ให้บริการ
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={busy || (!apiKey.trim() && !editingProvider?.keyConfigured) || !chatModel.trim()}
+                  onClick={() =>
+                    void runTest({
+                      ...(editId ? { id: editId } : {}),
+                      preset: presetId,
+                      baseUrl: presetId === 'custom' ? baseUrl.trim() : activePreset?.baseUrl,
+                      ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+                      model: chatModel.trim(),
+                    })
+                  }
+                >
+                  ทดสอบการเชื่อมต่อ
+                </button>
+                {(state.providers.length > 0 || editId) && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={busy}
+                    onClick={() => {
+                      setFormOpen(false);
+                      setEditId(null);
+                      setApiKey('');
+                      setTestNote('');
+                    }}
+                  >
+                    ยกเลิก
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </>
+      )}
+      {testNote && <p role="status">{testNote}</p>}
       <p role="status">{status}</p>
     </section>
   );
@@ -2618,6 +3425,7 @@ export function CloudAdmin({
       {section === 'ai' && (
         <>
           <OpenRouterSettings host={host} />
+          <BackupAiProvidersSettings host={host} />
           <AdminRoutingAndPolicy host={host} onError={onError} />
           <AsrModelSettings host={host} />
         </>

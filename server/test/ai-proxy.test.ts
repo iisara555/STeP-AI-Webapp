@@ -2312,3 +2312,342 @@ test('a person sees what answers them now: real model name, picture reader, stan
     await t.close();
   }
 });
+
+test('OpenRouter credits fall back to runtime key and write-only key rotation verifies before atomic save', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ai-proxy-key-rot-'));
+  const settingsPath = join(dir, 'ai-gateway.json');
+  const keyPath = join(dir, 'openrouter-key');
+  const initialKey = 'sk-or-v1-synthetic-initial-key-1111';
+  const rotatedKey = 'sk-or-v1-synthetic-rotated-key-9999';
+  await writeFile(settingsPath, JSON.stringify(SETTINGS));
+  await writeFile(keyPath, initialKey + '\n', { mode: 0o600 });
+
+  const upstream = await fakeOpenRouter((seen, res) => {
+    if (seen.path === '/key') {
+      if (seen.authorization === `Bearer ${initialKey}` || seen.authorization === `Bearer ${rotatedKey}`) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ data: { usage: 4.99, limit: 10, limit_remaining: 5.01 } }));
+      }
+      res.writeHead(401, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { code: 401, message: 'Invalid API key' } }));
+    }
+    if (seen.path === '/credits') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: { total_credits: 5, total_usage: 5 } }));
+    }
+    if (seen.path === '/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ data: [] }));
+    }
+    return streamReply()(seen, res);
+  });
+
+  const invited = new Set(Object.values(people).map((p) => p.email));
+  const proxy = createAiProxy({
+    key: async () => (await readFile(keyPath, 'utf8').catch(() => '')).trim() || undefined,
+    openRouterKeyFile: keyPath,
+    cloudModelFile: join(dir, 'cloud-model'),
+    routingFile: join(dir, 'ai-routing.json'),
+    authenticate,
+    invited: () => invited,
+    config: configFile(settingsPath),
+    ledger: new UsageLedger(dir),
+    upstream: upstream.url,
+    now: () => NOW,
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  const call = (path: string, who: string, body?: unknown, method?: string) =>
+    fetch(base + path, {
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      headers: {
+        authorization: `Bearer ${who}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  try {
+    // Without managementKey, /credits still loads via the regular OpenRouter runtime key and never leaks sk-or-.
+    const before = (await (await call('/v1/admin/openrouter', 'admin')).json()) as any;
+    assert.deepEqual(before.account, { used: 5, remaining: 0 });
+    assert.equal(before.keyEditable, true);
+    assert.equal(before.keyConfigured, true);
+    assert.equal(before.keyHint, '••••1111');
+    assert.doesNotMatch(JSON.stringify(before), /sk-or-|initial-key/);
+
+    // Staff cannot rotate key; invalid format and 401 rejected keys leave the existing key file untouched.
+    assert.equal(
+      (await call('/v1/admin/openrouter/key', 'staff', { apiKey: rotatedKey }, 'PUT')).status,
+      403,
+    );
+    assert.equal(
+      (await call('/v1/admin/openrouter/key', 'admin', { apiKey: 'not-an-openrouter-key' }, 'PUT')).status,
+      400,
+    );
+    assert.equal(
+      (await call('/v1/admin/openrouter/key', 'admin', { apiKey: 'sk-or-v1-wrong-secret-0000' }, 'PUT'))
+        .status,
+      400,
+    );
+    assert.equal((await readFile(keyPath, 'utf8')).trim(), initialKey);
+
+    // Valid new key is verified and takes effect immediately without restarting createAiProxy.
+    const rotated = await call('/v1/admin/openrouter/key', 'admin', { apiKey: rotatedKey }, 'PUT');
+    assert.equal(rotated.status, 200);
+    const after = (await rotated.json()) as any;
+    assert.equal(after.keyHint, '••••9999');
+    assert.doesNotMatch(JSON.stringify(after), /sk-or-|rotated-key/);
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(keyPath)).mode & 0o777, 0o600);
+    }
+
+    const chatRes = await call('/v1/chat/completions', 'staff', ask('step-chat', { stream: false }));
+    assert.equal(chatRes.status, 200);
+    assert.equal(upstream.seen.at(-1)?.authorization, `Bearer ${rotatedKey}`);
+  } finally {
+    await new Promise((resolve) => proxy.close(resolve));
+    await new Promise((resolve) => (upstream.server as Server).close(resolve));
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+  }
+});
+
+test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on OpenRouter 402, and supports primary override', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ai-proxy-opencode-'));
+  const settingsPath = join(dir, 'ai-gateway.json');
+  await writeFile(settingsPath, JSON.stringify(SETTINGS));
+
+  let openRouterStatus = 402;
+  const openRouter = await fakeOpenRouter((seen, res) => {
+    if (openRouterStatus === 402) {
+      res.writeHead(402, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }));
+    }
+    return streamReply()(seen, res);
+  });
+
+  const openCodeKey = 'oc-zen-synthetic-secret-key-a7f2';
+  const openCode = await fakeOpenRouter((seen, res) => {
+    if (seen.authorization !== `Bearer ${openCodeKey}`) {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { code: 401, message: 'Bad key' } }));
+    }
+    if (!seen.body?.stream) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          id: 'oc-gen-1',
+          model: seen.body?.model ?? 'deepseek-v4.1-flash',
+          choices: [{ message: { role: 'assistant', content: 'ตอบจาก OpenCode Zen สำเร็จ' } }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500 },
+        }),
+      );
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(
+      `data: ${JSON.stringify({
+        id: 'oc-gen-2',
+        choices: [{ delta: { reasoning_content: 'กำลังคิด', content: 'สวัสดีจาก ' } }],
+      })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        id: 'oc-gen-2',
+        choices: [{ delta: { content: 'OpenCode Zen' }, finish_reason: 'stop' }],
+      })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        id: 'oc-gen-2',
+        choices: [],
+        usage: { prompt_tokens: 2000, completion_tokens: 1000 },
+      })}\n\n`,
+    );
+    res.end('data: [DONE]\n\n');
+  });
+
+  const invited = new Set(Object.values(people).map((p) => p.email));
+  const ledger = new UsageLedger(dir);
+  const customFetch: typeof fetch = async (input, init) => {
+    const target = String(input);
+    if (target === 'https://opencode.ai/zen/v1/models') {
+      return Response.json({
+        data: [
+          {
+            id: 'deepseek-v4.1-flash',
+            name: 'DeepSeek V4.1 Flash 1214',
+            modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] },
+            limit: { context: 200000, output: 32000 },
+            cost: { text: { input: { price: 0.12 }, output: { price: 0.48 } } },
+            api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+          {
+            id: 'gpt-5.4-responses-only',
+            name: 'GPT-5.4 Responses Only',
+            modalities: { input: ['text'], output: ['text'] },
+            cost: { text: { input: { price: 2.5 }, output: { price: 10 } } },
+            api: { responses: { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+          {
+            id: 'glm-5-free',
+            name: 'GLM-5 Free CLI Only',
+            modalities: { input: ['text'], output: ['text'] },
+            cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+            api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+          },
+        ],
+      });
+    }
+    if (target.startsWith('https://opencode.ai/inference/openai/v1/')) {
+      const subPath = target.slice('https://opencode.ai/inference/openai/v1'.length);
+      return fetch(openCode.url + subPath, init);
+    }
+    return fetch(input, init);
+  };
+
+  const proxy = createAiProxy({
+    key: KEY,
+    providersFile: join(dir, 'ai-providers.json'),
+    providerKeysDir: join(dir, 'ai-keys'),
+    dnsLookup: async (host) => {
+      if (host.endsWith('.internal')) return [{ address: '10.0.0.42' }];
+      if (host.endsWith('.tailnet')) return [{ address: '100.64.1.9' }];
+      return [{ address: '93.184.216.34' }];
+    },
+    fetch: customFetch,
+    authenticate,
+    invited: () => invited,
+    config: configFile(settingsPath),
+    ledger,
+    upstream: openRouter.url,
+    now: () => NOW,
+    settleDelaysMs: [10],
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+  const call = (path: string, who: string, body?: unknown, method?: string) =>
+    fetch(base + path, {
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      headers: {
+        authorization: `Bearer ${who}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  try {
+    // 1. Live OpenCode Zen catalog filters out non-chat-completions and -free models.
+    const catRes = await call('/v1/admin/providers?catalog=opencode-zen', 'admin');
+    assert.equal(catRes.status, 200);
+    const catBody = (await catRes.json()) as any;
+    assert.deepEqual(
+      catBody.catalog.map((m: any) => [m.id, m.vision, m.price.input, m.price.output]),
+      [['deepseek-v4.1-flash', true, 0.12, 0.48]],
+    );
+
+    // 2. SSRF guard rejects plain http:// and private/Tailscale DNS rebinding hosts.
+    for (const badUrl of [
+      'http://opencode.ai/v1',
+      'https://127.0.0.1/v1',
+      'https://llm.internal/v1',
+      'https://node.tailnet/v1',
+    ]) {
+      const blocked = await call(
+        '/v1/admin/providers',
+        'admin',
+        {
+          preset: 'custom',
+          baseUrl: badUrl,
+          enabled: true,
+          chatModel: 'deepseek-v4.1-flash',
+          apiKey: openCodeKey,
+        },
+        'PUT',
+      );
+      assert.equal(blocked.status, 400, badUrl);
+    }
+
+    // 3. Synthetic connection test succeeds with valid key and rejects wrong key before saving.
+    const badProbe = await call('/v1/admin/providers/test', 'admin', {
+      preset: 'opencode-zen',
+      apiKey: 'wrong-opencode-key-0000',
+      model: 'deepseek-v4.1-flash',
+    });
+    assert.equal(badProbe.status, 400);
+
+    const okProbe = await call('/v1/admin/providers/test', 'admin', {
+      preset: 'opencode-zen',
+      apiKey: openCodeKey,
+      model: 'deepseek-v4.1-flash',
+    });
+    assert.equal(okProbe.status, 200);
+    assert.equal(((await okProbe.json()) as any).ok, true);
+
+    // 4. Save OpenCode Zen in default auto-failover mode; GET masks key and never leaks secret.
+    const saved = await call(
+      '/v1/admin/providers',
+      'admin',
+      {
+        preset: 'opencode-zen',
+        enabled: true,
+        chatModel: 'deepseek-v4.1-flash',
+        documentModel: 'deepseek-v4.1-flash',
+        visionModel: 'deepseek-v4.1-flash',
+        price: { input: 0.12, output: 0.48 },
+        apiKey: openCodeKey,
+      },
+      'PUT',
+    );
+    assert.equal(saved.status, 200);
+    const view = await (await call('/v1/admin/providers', 'admin')).json();
+    assert.equal(view.mode, 'failover');
+    assert.equal(view.providers[0].id, 'opencode-zen');
+    assert.equal(view.providers[0].keyConfigured, true);
+    assert.equal(view.providers[0].keyHint, '••••a7f2');
+    assert.doesNotMatch(JSON.stringify(view), /oc-zen-synthetic-secret/);
+    assert.doesNotMatch(await readFile(join(dir, 'ai-providers.json'), 'utf8'), /oc-zen-synthetic-secret/);
+
+    // 5. OpenRouter returns 402 (credits exhausted) -> automatic failover streams answer from OpenCode Zen!
+    const streamRes = await call('/v1/chat/completions', 'staff', ask('step-chat', { stream: true }));
+    assert.equal(streamRes.status, 200);
+    const streamText = await streamRes.text();
+    assert.match(streamText, /สวัสดีจาก /);
+    assert.match(streamText, /OpenCode Zen/);
+    assert.equal(openRouter.seen.length, 1);
+    const ocReq = openCode.seen.at(-1)!;
+    assert.equal(ocReq.body.model, 'deepseek-v4.1-flash');
+    assert.equal(ocReq.body.provider, undefined, 'OpenRouter-only provider field is stripped');
+    assert.equal(ocReq.body.usage, undefined, 'OpenRouter-only usage field is stripped');
+    assert.deepEqual(ocReq.body.stream_options, { include_usage: true });
+
+    await new Promise((r) => setTimeout(r, 30));
+    const totals = await ledger.totals(monthOf(NOW));
+    // 2000 input * $0.12/1M + 1000 output * $0.48/1M = $0.00024 + $0.00048 = $0.00072
+    assert.equal(totals.users.get(STAFF.userId)?.usd, 0.00072);
+
+    // 6. Primary override mode routes new requests directly to OpenCode Zen without hitting OpenRouter first.
+    openRouterStatus = 200;
+    const beforeOrCount = openRouter.seen.length;
+    const modeRes = await call(
+      '/v1/admin/providers',
+      'admin',
+      { mode: 'primary', primaryId: 'opencode-zen' },
+      'PUT',
+    );
+    assert.equal(modeRes.status, 200);
+    const directRes = await call('/v1/chat/completions', 'staff', ask('step-long', { stream: false }));
+    assert.equal(directRes.status, 200);
+    const directJson = (await directRes.json()) as any;
+    assert.equal(directJson.choices[0].message.content, 'ตอบจาก OpenCode Zen สำเร็จ');
+    assert.equal(
+      openRouter.seen.length,
+      beforeOrCount,
+      'OpenRouter was not called first in primary override',
+    );
+  } finally {
+    await new Promise((resolve) => proxy.close(resolve));
+    await new Promise((resolve) => (openRouter.server as Server).close(resolve));
+    await new Promise((resolve) => (openCode.server as Server).close(resolve));
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+  }
+});

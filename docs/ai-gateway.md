@@ -109,23 +109,33 @@ Cloud Workspace runtime ── token ──┘        ตรวจสิทธ�
   `ai-gateway.json` หลังจากนั้นจึงไม่มีผล) ช่วงของสไลด์โตตามเครดิตและวงเงิน key ของ OpenRouter และพิมพ์ตัวเลขเองได้ จึงไม่ต้องแก้โค้ด
   เมื่อเครดิตเพิ่ม ไม่มีเพดานในตัว ถ้าต้องการให้ตั้ง `budget.orgMonthlyMaxUsd` ตัวกั้นจริงอีกชั้นคือวงเงิน key และเครดิตที่ OpenRouter
   งบทีมและงบบัญชีทดสอบยังตั้งในไฟล์ ไฟล์เสียจะถูกข้าม (กลับไปใช้ไฟล์ตั้งค่า) ย้อนกลับ: ลบหรือเปลี่ยนชื่อ `ai-budget.json`
+- **เปลี่ยน OpenRouter API Key และผู้ให้บริการ AI สำรอง (OpenCode Zen / Go และค่าย OpenAI-compatible)**:
+  - **ยอดเครดิตบัญชี OpenRouter**: `GET /v1/admin/openrouter` อ่าน `/api/v1/credits` ด้วย `OPENROUTER_MANAGEMENT_KEY_FILE` หรือ fallback ไปใช้ `OPENROUTER_API_KEY_FILE` อัตโนมัติเมื่อไม่ได้ตั้ง Management Key แยก
+  - **เปลี่ยน OpenRouter Key ผ่านเว็บ**: `PUT /v1/admin/openrouter/key` ตรวจรูปแบบ `sk-or-...` และยิงตรวจ `/key` กับ OpenRouter จริงก่อนเขียนทับไฟล์ `OPENROUTER_API_KEY_FILE` แบบ atomic (`0600`) ส่งขาเข้าอย่างเดียว (Write-Only) ไม่เคยส่งค่าเต็มกลับหน้าเว็บ (แสดงเฉพาะป้ายย่อ `••••xxxx`)
+  - **ผู้ให้บริการสำรอง (`<STEP_DATA_ROOT>/ai-providers.json` + `<STEP_DATA_ROOT>/ai-keys/<id>.key`, โหมด `0600`)**: รองรับ Preset `OpenCode Zen` (`https://opencode.ai/inference/openai/v1` + แคตตาล็อกสด `https://opencode.ai/zen/v1/models` กรองเฉพาะ `chat-completions` และตัดรุ่น `-free`), `OpenCode Go`, `Google Gemini`, `OpenAI`, `DeepSeek` และ `Custom HTTPS` (ตรวจบล็อก SSRF/IP ภายในทุกครั้ง) จับคู่โมเดลแยกสำหรับ `step-chat`, `step-long` และ `step-read` โดยที่ Desktop และ Cloud Workspace ยังเรียกชื่อโมเดลเดิม
+  - **สลับอัตโนมัติ (Failover) และสลับเป็นตัวหลัก (Primary Override)**: ในโหมด `failover` เมื่อ OpenRouter ตอบ `402` (เครดิตหมด), `401/403/404/408/429`, `5xx`, ติดต่อไม่ได้ หรือ stream พังก่อนส่งคำตอบตัวแรก gateway จะสลับไปเรียกผู้ให้บริการสำรองที่เปิดไว้ทันที และบันทึกสมุดค่าใช้จ่ายเป็น `upstream: "<providerId>/<model>"` (เลือก `countInBudget` ได้สำหรับแพ็กเกจเหมาจ่าย) ส่วนโหมด `primary` จะส่งคำขอใหม่ไปที่ผู้ให้บริการสำรองก่อนแล้วใช้ OpenRouter เป็นตัวรับช่วงเมื่อขัดข้อง
 - **ทีมที่พนักงานเลือกเอง**: หน้าผู้ดูแลบนเว็บส่งทีมหลักจากโปรไฟล์ (ตั้งค่าครั้งแรกหรือหน้าตั้งค่า) มากับคำขอรายงาน
   (`POST /v1/admin/usage`) คนที่ผู้ดูแลยังไม่ได้จัดทีมจึงนับในทีมที่ตัวเองเลือก ทีมที่ผู้ดูแลตั้งมาก่อนเสมอ ใช้กับรายงานเท่านั้น
   ไม่เก็บในเครื่องนี้และไม่เปลี่ยนงบ (งบดูจากทีมที่ผู้ดูแลตั้ง) `npm run ai-gateway:report` และคนที่ใช้แค่ Desktop จึงยังเห็นเฉพาะทีมที่ผู้ดูแลตั้ง
 
-| Method | Path                   | ทำอะไร                                                         |
-| ------ | ---------------------- | -------------------------------------------------------------- |
-| GET    | `/healthz`             | liveness                                                       |
-| GET    | `/v1/models`           | โมเดลที่องค์กรเปิด (ตัวหลักอยู่ก่อน)                           |
-| POST   | `/v1/chat/completions` | OpenAI-compatible ทั้งแบบ stream และไม่                        |
-| GET    | `/v1/images/models`    | โมเดลภาพที่องค์กรเปิด                                          |
-| POST   | `/v1/images`           | สร้างรูป 1 รูป (Images API)                                    |
-| GET    | `/v1/usage`            | ยอดใช้เดือนนี้ของตัวเอง                                        |
-| GET    | `/v1/status?model=…`   | โมเดลที่ตอบตอนนี้ ตัวอ่านรูป ตัวสำรอง ระดับคิด และยอดของตัวเอง |
-| GET    | `/v1/admin/usage`      | รายงานทีม งานที่ใช้ และรายคน (ผู้ดูแล)                         |
-| POST   | `/v1/admin/usage`      | รายงานเดียวกัน พร้อมทีมที่พนักงานเลือก                         |
-| PUT    | `/v1/admin/teams`      | ตั้งทีมและสมาชิก (ผู้ดูแล)                                     |
-| PUT    | `/v1/admin/budget`     | ตั้งงบต่อเดือนขององค์กร (ผู้ดูแล)                              |
+| Method | Path                       | ทำอะไร                                                         |
+| ------ | -------------------------- | -------------------------------------------------------------- |
+| GET    | `/healthz`                 | liveness                                                       |
+| GET    | `/v1/models`               | โมเดลที่องค์กรเปิด (ตัวหลักอยู่ก่อน)                           |
+| POST   | `/v1/chat/completions`     | OpenAI-compatible ทั้งแบบ stream และไม่                        |
+| GET    | `/v1/images/models`        | โมเดลภาพที่องค์กรเปิด                                          |
+| POST   | `/v1/images`               | สร้างรูป 1 รูป (Images API)                                    |
+| GET    | `/v1/usage`                | ยอดใช้เดือนนี้ของตัวเอง                                        |
+| GET    | `/v1/status?model=…`       | โมเดลที่ตอบตอนนี้ ตัวอ่านรูป ตัวสำรอง ระดับคิด และยอดของตัวเอง |
+| GET    | `/v1/admin/usage`          | รายงานทีม งานที่ใช้ และรายคน (ผู้ดูแล)                         |
+| POST   | `/v1/admin/usage`          | รายงานเดียวกัน พร้อมทีมที่พนักงานเลือก                         |
+| PUT    | `/v1/admin/teams`          | ตั้งทีมและสมาชิก (ผู้ดูแล)                                     |
+| PUT    | `/v1/admin/budget`         | ตั้งงบต่อเดือนขององค์กร (ผู้ดูแล)                              |
+| PUT    | `/v1/admin/openrouter/key` | ตรวจและเปลี่ยน OpenRouter API Key แบบ Write-Only (ผู้ดูแล)     |
+| GET    | `/v1/admin/providers`      | รายการผู้ให้บริการสำรอง หรือดึงแคตตาล็อกสด `?catalog=…`        |
+| PUT    | `/v1/admin/providers`      | เพิ่ม/แก้ผู้ให้บริการสำรอง หรือสลับโหมด `failover` / `primary` |
+| DELETE | `/v1/admin/providers?id=…` | ลบผู้ให้บริการสำรองและไฟล์ Key (ผู้ดูแล)                       |
+| POST   | `/v1/admin/providers/test` | ยิงข้อความสังเคราะห์ทดสอบการเชื่อมต่อผู้ให้บริการสำรอง         |
 
 ทุก path ใช้ได้ทั้งที่ราก และใต้ `/ai` (เช่น `/ai/v1/models`) คำขอที่มี header `Origin` (มาจากหน้าเว็บ) ถูกปฏิเสธ
 

@@ -240,6 +240,37 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    AI_KEY_INVALID: {
+      title: 'API Key ไม่ถูกต้องหรือผู้ให้บริการปฏิเสธ',
+      detail:
+        'กรุณาตรวจสอบรูปแบบ API Key และสิทธิ์ของบัญชีผู้ให้บริการ แล้วลองอีกครั้ง (Key เดิมยังไม่ถูกเขียนทับ)',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AI_PROVIDER_URL_INVALID: {
+      title: 'URL ของผู้ให้บริการไม่ถูกต้องหรือไม่ได้รับอนุญาต',
+      detail: 'ต้องเป็น URL แบบ https:// ภายนอกองค์กร และห้ามชี้ไปยังเครือข่ายภายใน',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AI_PROVIDER_MODEL_INVALID: {
+      title: 'ไม่พบชื่อโมเดลที่ระบุบนผู้ให้บริการ',
+      detail: 'กรุณาตรวจสอบรหัสโมเดลให้ตรงกับแคตตาล็อกของผู้ให้บริการ',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AI_PROVIDER_CREDIT_EXHAUSTED: {
+      title: 'เครดิตของบัญชีผู้ให้บริการนี้หมด',
+      detail: 'เติมเครดิตในหน้าคอนโซลของผู้ให้บริการก่อนเปิดใช้งาน',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    AI_PROVIDER_UNREACHABLE: {
+      title: 'ติดต่อผู้ให้บริการ AI เพื่อตรวจสอบไม่ได้',
+      detail: 'ตรวจสอบ URL หรือลองใหม่อีกครั้งในอีกสักครู่',
+      action: 'ลองอีกครั้ง',
+      retry: true,
+    },
     OPENROUTER_RATE_LIMIT: {
       title: 'ถึงขีดจำกัดการทดลอง OpenRouter',
       detail: 'รอให้โควตารายหนึ่งนาทีหรือรายวันคืนก่อนลองใหม่ คำขอไม่ถูกส่งซ้ำอัตโนมัติ',

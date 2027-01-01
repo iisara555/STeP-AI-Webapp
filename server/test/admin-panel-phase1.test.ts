@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AdminPolicyStore } from '../src/gateway/admin-policy.ts';
@@ -138,6 +138,17 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c);
     const url = req.url ?? '/';
+    if (url.endsWith('/key')) {
+      const auth = req.headers.authorization ?? '';
+      if (auth.includes('rejected')) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 401 } }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: { usage: 1, limit: 10, limit_remaining: 9 } }));
+      return;
+    }
     if (url.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
@@ -212,13 +223,19 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
 
   // Record usage in the same month as the Gateway's December 2026 reports.
   const now = () => Date.parse('2026-12-04T11:00:00Z');
+  const orKeyFile = join(aiDir, 'openrouter-key');
+  await writeFile(orKeyFile, 'sk-or-test-key-1234567890\n', { mode: 0o600 });
   const aiServer = createAiProxy({
     now,
-    key: 'sk-or-test-key-1234567890',
+    key: async () => (await readFile(orKeyFile, 'utf8').catch(() => '')).trim() || undefined,
+    openRouterKeyFile: orKeyFile,
     cloudModelFile: join(aiDir, 'cloud-model'),
     routingFile: join(aiDir, 'ai-routing.json'),
     teamsFile: join(aiDir, 'ai-teams.json'),
     budgetFile: join(aiDir, 'ai-budget.json'),
+    providersFile: join(aiDir, 'ai-providers.json'),
+    providerKeysDir: join(aiDir, 'ai-keys'),
+    allowLoopbackProviders: true,
     config: async () => config,
     invited: () => new Set(['admin@step.cmu.ac.th', 'staff@step.cmu.ac.th']),
     admins: new Set(['admin@step.cmu.ac.th']),
@@ -444,8 +461,65 @@ test('Admin Phase 1 HTTP routes enforce adminOnly, proxy ai-proxy routing/usage,
     assert.equal((await call('/api/admin/ai-budget', 'admin', budget(10))).status, 200);
     assert.equal((await (await call('/api/admin/usage?month=2026-12', 'admin')).json()).org.capUsd, 10);
 
+    // OpenRouter key rotation & Backup AI providers (OpenCode Zen) enforce adminOnly and never leak secrets to audit
+    const newOrKey = 'sk-or-v1-rotated-admin-test-key-8888';
+    const secretBackupKey = 'oc-zen-gateway-secret-key-5544';
+    assert.equal(
+      (
+        await call('/api/admin/openrouter/key', 'staff', {
+          method: 'PUT',
+          body: JSON.stringify({ apiKey: newOrKey }),
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await call('/api/admin/openrouter/key', 'admin', {
+          method: 'PUT',
+          body: JSON.stringify({ apiKey: 'sk-or-v1-rejected-key-0000' }),
+        })
+      ).status,
+      400,
+    );
+    const rotatedOr = await call('/api/admin/openrouter/key', 'admin', {
+      method: 'PUT',
+      body: JSON.stringify({ apiKey: newOrKey }),
+    });
+    assert.equal(rotatedOr.status, 200);
+    assert.equal((await rotatedOr.json()).keyHint, '••••8888');
+
+    assert.equal((await call('/api/admin/ai-providers', 'staff')).status, 403);
+    const putProvider = await call('/api/admin/ai-providers', 'admin', {
+      method: 'PUT',
+      body: JSON.stringify({
+        preset: 'opencode-zen',
+        baseUrl: upstreamUrl,
+        enabled: true,
+        chatModel: 'deepseek-v4.1-flash',
+        documentModel: 'deepseek-v4.1-flash',
+        visionModel: 'deepseek-v4.1-flash',
+        apiKey: secretBackupKey,
+      }),
+    });
+    assert.equal(putProvider.status, 200);
+    const providersJson = await putProvider.json();
+    assert.equal(providersJson.providers[0].keyHint, '••••5544');
+    assert.doesNotMatch(JSON.stringify(providersJson), /oc-zen-gateway-secret/);
+
+    const testProvider = await call('/api/admin/ai-providers/test', 'admin', {
+      method: 'POST',
+      body: JSON.stringify({ id: 'opencode-zen' }),
+    });
+    assert.equal(testProvider.status, 200);
+    assert.equal((await testProvider.json()).ok, true);
+
     // Audit viewer & CSV export
     await new Promise((r) => setTimeout(r, 50));
+    const fullAuditText = JSON.stringify(await (await call('/api/admin/audit', 'admin')).json());
+    assert.doesNotMatch(fullAuditText, /rotated-admin-test-key|oc-zen-gateway-secret/);
+    assert.match(fullAuditText, /admin\.openrouter-key/);
+    assert.match(fullAuditText, /admin\.ai-provider/);
     const budgetAudit = await (await call('/api/admin/audit?action=admin.ai-budget', 'admin')).json();
     assert.deepEqual(
       budgetAudit.entries.map((e: any) => e.outcome),
