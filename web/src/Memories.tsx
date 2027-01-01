@@ -7,6 +7,8 @@ const cloud = cloudMode();
 import { Empty, MEMORY_KINDS, Modal, Segmented, Visibility } from './components.tsx';
 import { LearningPanel } from './LearningPanel.tsx';
 const kindLabel = (kind: Memory['kind']) => MEMORY_KINDS.find(([k]) => k === kind)?.[1] || kind;
+/** Where a note came from, when the person did not type it. */
+const ORIGINS: Record<string, string> = { ai: 'AI จดให้', chat: 'จากแชต', import: 'ย้ายมา' };
 const daysLeft = (iso: string | null) =>
   iso ? Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000)) : 0;
 const lifetime = (m: Memory) =>
@@ -102,9 +104,7 @@ export function Memories({ host, data, tenant, workspace, refresh, fail }: ViewP
                 <footer>
                   <span className="meta">
                     <span>{kindLabel(m.kind)}</span>
-                    <span>
-                      {m.origin === 'ai' ? 'AI จดให้' : m.origin === 'chat' ? 'จากแชต' : 'พิมพ์เอง'}
-                    </span>
+                    <span>{ORIGINS[m.origin ?? ''] ?? 'พิมพ์เอง'}</span>
                     <span>{lifetime(m)}</span>
                     <Visibility shared={m.visibility === 'workspace'} />
                   </span>

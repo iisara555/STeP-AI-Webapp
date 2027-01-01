@@ -36,6 +36,7 @@ import {
   type Workspace,
   type WorkspaceRecord,
 } from './contract.ts';
+import { ImportConversations, type ImportCounts } from './desktop-import.ts';
 import {
   createWorkspaceFolders,
   listRecords,
@@ -384,6 +385,15 @@ export class RuntimeManager {
     params: { claimPacketId?: string; title?: string } = {},
   ): Promise<SessionRef> {
     return this.call(actor, workspaceId, (handle) => handle.call('newConversation', params));
+  }
+
+  async importConversations(
+    actor: string,
+    workspaceId: string,
+    input: ImportConversations,
+  ): Promise<ImportCounts> {
+    const request = parse(ImportConversations, input, 'INVALID_INPUT');
+    return this.call(actor, workspaceId, (handle) => handle.call('importConversations', request));
   }
 
   async answerQuestion(

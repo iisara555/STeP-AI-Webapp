@@ -140,6 +140,18 @@ function scriptedDriver(): RuntimeDriver {
             });
             return { sessionId };
           }
+          if (method === 'importConversations') {
+            const fresh = params.chats.filter((chat: any) => !conversations.has(chat.id));
+            for (const chat of fresh)
+              conversations.set(chat.id, {
+                title: chat.title,
+                messages: chat.messages.map(({ role, text }: any) => ({ role, text })),
+                draft: chat.draft?.text ?? '',
+                revision: chat.draft ? 1 : 0,
+                updatedAt: chat.updatedAt ?? new Date().toISOString(),
+              });
+            return { imported: fresh.length, skipped: params.chats.length - fresh.length };
+          }
           if (method === 'forkConversation') {
             const source = conversations.get(params.sessionId);
             if (!source) throw new Error('CONVERSATION_NOT_FOUND');
@@ -799,6 +811,14 @@ const authenticate: Authenticator = async (header) => {
   const whatsNewActor = /^e2e-whatsnew-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
   if (whatsNewActor) {
     const userId = `g9whatsnew-${whatsNewActor}`;
+    await onboarding.seeSetup(userId, 1000);
+    await onboarding.seeTour(userId, 1000);
+    return { userId, email: 'e2e@step.example', admin: false };
+  }
+  // A fresh person each for "ย้ายงานจาก STeP Desktop" (test/e2e/desktop-move.spec.ts), past setup and tour.
+  const moveActor = /^e2e-move-([a-z0-9-]{1,60})$/.exec(String(claims.sub))?.[1];
+  if (moveActor) {
+    const userId = `g9move-${moveActor}`;
     await onboarding.seeSetup(userId, 1000);
     await onboarding.seeTour(userId, 1000);
     return { userId, email: 'e2e@step.example', admin: false };

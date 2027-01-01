@@ -33,6 +33,7 @@ import { MorningBriefSettings } from './MorningBrief.tsx';
 import { StartHeadlineSwitch } from './start-headline.tsx';
 import { MemoryAutoSwitch } from './MemoryNotices.tsx';
 import { CloudAdmin, CloudUsage, type AdminSection } from './CloudUsage.tsx';
+import { DesktopMove } from './DesktopMove.tsx';
 import { KnowledgeSection } from './KnowledgeSection.tsx';
 import { VaultSettings } from './VaultSettings.tsx';
 import { ConnectorsSettings, type ConnectorsState } from './ConnectorsSettings.tsx';
@@ -204,7 +205,7 @@ export function SettingsView({
       title: 'บัญชีและองค์กร',
       icon: Users,
       terms:
-        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ แจ้งเตือน มือถือ push theme font account tour หิมะ snow สงกรานต์ น้ำ songkran',
+        'ธีม สี สว่าง มืด ฟอนต์ แบบอักษร มีหัว ไม่มีหัว ออกจากระบบ ทัวร์แนะนำ คู่มือ แจ้งเตือน มือถือ push theme font account tour ย้าย นำเข้า Desktop import หิมะ snow สงกรานต์ น้ำ songkran',
     },
     {
       key: 'google',
@@ -428,6 +429,7 @@ export function SettingsView({
                 </div>
               </div>
               {cloud && <PushSettings host={host} fail={fail} />}
+              {cloud && !host.demo && <DesktopMove host={host} onMoved={refresh} fail={fail} />}
             </>
           )}
           {tab === 'knowledge' && cloud && (
