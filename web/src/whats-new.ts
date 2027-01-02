@@ -14,9 +14,14 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
-    n: 42,
+    n: 43,
     date: '2027-01-02',
     items: ['บนมือถือ กด ⋯ แล้วเปิดแค่เมนู รายการ Workspace ไม่เด้งขึ้นมาเอง'],
+  },
+  {
+    n: 42,
+    date: '2027-01-02',
+    items: ['หน้าการตั้งค่า หัวข้อแอปอื่น แสดงโลโก้ของแอป เช่น Canva และ Notion'],
   },
   {
     n: 41,

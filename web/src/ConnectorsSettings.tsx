@@ -10,6 +10,8 @@ export type ConnectorApp = {
   label: string;
   description?: string;
   shared: boolean;
+  /** The app's logo (a data: URL from the administrator's file); without one, a generic app icon. */
+  icon?: string;
   status: 'org' | 'none' | 'ready' | 'reauth_required';
 };
 export type ConnectorsState = { configured: boolean; apps: ConnectorApp[] };
@@ -93,8 +95,8 @@ export function ConnectorsSettings({
       {state.apps.map((app) => (
         <div className="settings-card" key={app.id}>
           <div className="service-status">
-            <span className="service-icon" aria-hidden="true">
-              <Blocks size={20} />
+            <span className={'service-icon' + (app.icon ? ' app-logo' : '')} aria-hidden="true">
+              {app.icon ? <img src={app.icon} alt="" width={44} height={44} /> : <Blocks size={20} />}
             </span>
             <div>
               <h3>{app.label}</h3>
