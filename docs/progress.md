@@ -1,5 +1,10 @@
 # Progress
 
+## 2027-01-02 · watchdog แจ้ง "ocr ตอบ HTTP 401" ทั้งที่ OCR ปกติ
+
+- **สาเหตุ:** ตั้งแต่ OCR ใช้ `STEP_OCR_TOKEN` (2027-01-01 09:35 UTC) ทุก path ตอบ 401 ถ้าไม่มี token ยกเว้น `GET /api/health` แต่ `STEP_WATCH_HTTP` บน ik-node-01 เช็ก `ocr=http://127.0.0.1:8766/` ซึ่ง watchdog ไม่ส่ง token จึงแจ้งเตือนทุก 6 ชม. (ตรวจบนเครื่อง: `/` = 401, `/api/health` = 200)
+- **แก้:** ตัวอย่าง `deploy/watchdog/watchdog.env.example` ใส่ ocr/browser/search ด้วย path health ที่เปิดอยู่ ไม่แก้โค้ด watchdog บนเครื่องจริงต้องแก้ `~/.config/step-watchdog/watchdog.env` เป็น `ocr=http://127.0.0.1:8766/api/health` (อ่านไฟล์ใหม่ทุกรอบ ไม่ต้องรีสตาร์ต)
+
 ## 2027-01-02 · โลโก้แอปในหน้า ตั้งค่า → แอปอื่น
 
 - **ที่มา:** เจ้าของขอให้ใส่โลโก้ของแอปอย่าง Canva และ Notion (เดิมทุกแอปใช้ไอคอนเดียวกัน)
