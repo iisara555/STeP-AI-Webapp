@@ -520,6 +520,8 @@ export function Chat({
   const readingUp = useRef(false);
   const lastTop = useRef(0);
   const shownTurns = useRef({ id: session?.id, count: 0 });
+  // Whether the end was in view just before a finished answer was drawn (it grows then, so it cannot be told after).
+  const endInView = useRef(false);
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
@@ -903,6 +905,8 @@ export function Chat({
             });
           cache.sessions.set(session.id, result);
           if (!stopped) {
+            const view = conversationRef.current;
+            endInView.current = Boolean(view && view.scrollHeight - view.clientHeight - view.scrollTop < 80);
             showRun();
             setMessages(result.messages);
             drafts.receive(result.session);
@@ -981,7 +985,18 @@ export function Chat({
     const sent = messages.length > shown.count && messages.at(-1)?.role === 'user';
     shownTurns.current = { id: session?.id, count: messages.length };
     if (opened || sent) readingUp.current = false;
-    if (messages.length && !readingUp.current)
+    const atEnd = endInView.current;
+    endInView.current = false;
+    // Otherwise show the end only if the whole last turn then fits: someone part-way down a long answer, or still at
+    // its first lines, was thrown past all of it. Which way they scrolled does not tell.
+    const view = conversationRef.current;
+    const turn = [...(view?.querySelectorAll('.message') ?? [])].at(-1);
+    const fits =
+      !view ||
+      !turn ||
+      !bottom.current ||
+      bottom.current.getBoundingClientRect().top - turn.getBoundingClientRect().top <= view.clientHeight;
+    if (messages.length && (opened || sent || atEnd || (fits && !readingUp.current)))
       bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status, session?.id]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
