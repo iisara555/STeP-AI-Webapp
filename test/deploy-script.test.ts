@@ -310,6 +310,18 @@ test('with no backup key the deploy stops before anything changes, with the way 
     assert.ok(r.stderr.includes(t.keyFile), 'names the key path');
     assert.match(r.stderr, /openssl rand -base64 32/);
     assertUntouched(t);
+
+    // The suggested command makes a key the deploy accepts, and running it again never replaces that key.
+    const make = /สร้างคีย์: (\(.*?\)) แล้ว/.exec(r.stderr)?.[1];
+    assert.ok(make, 'prints a command to make the key');
+    assert.match(make, /set -C;/);
+    assert.equal(spawnSync('bash', ['-c', make], { encoding: 'utf8' }).status, 0);
+    const made = readFileSync(t.keyFile, 'utf8');
+    assert.equal(Buffer.from(made.trim(), 'base64').length, 32);
+    const again = spawnSync('bash', ['-c', make], { encoding: 'utf8' });
+    assert.notEqual(again.status, 0, 'a second run fails');
+    assert.equal(readFileSync(t.keyFile, 'utf8'), made, 'the first key is kept');
+    rmSync(t.keyFile);
     const d = t.deploy('--dry-run', t.b);
     assert.equal(d.status, 1, 'a dry run shows the same stop');
     assert.match(d.stderr, /ไม่พบคีย์เข้ารหัสไฟล์สำรอง/);
