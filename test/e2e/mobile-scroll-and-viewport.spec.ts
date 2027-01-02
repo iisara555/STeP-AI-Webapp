@@ -137,6 +137,40 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     }
   });
 
+  test('a keyboard that comes up late and without a viewport event still lifts the composer', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Phone keyboard');
+    // iPhone 2027-01-02 (iOS 26, Home Screen app): the keyboard covered the composer. The checks ran only at 0, 80 and
+    // 300 ms after focus plus on viewport events, so a keyboard that settled later with no event was never seen.
+    await page.setViewportSize({ width: 402, height: 874 });
+    await page.goto('/?demo=1');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.click();
+    await page.waitForTimeout(700);
+    await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', 'open');
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 483 },
+        offsetTop: { configurable: true, value: 0 },
+      });
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open', { timeout: 1500 });
+    const bottom = await composer.evaluate((el) =>
+      Math.round(el.closest('.composer')!.getBoundingClientRect().bottom),
+    );
+    expect(bottom).toBeLessThanOrEqual(483);
+    // Done on the keyboard: the checks stop with the focus and the page returns to full height.
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window.visualViewport!, 'height');
+      Reflect.deleteProperty(window.visualViewport!, 'offsetTop');
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', 'open');
+  });
+
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'Phone rotation');
     await page.setViewportSize({ width: 390, height: 844 });

@@ -194,6 +194,16 @@ export function App() {
     const clearFocusTimers = () => {
       while (focusTimers.length) window.clearTimeout(focusTimers.pop());
     };
+    // Keep looking while a text box has focus, not only once the keyboard is seen: on an iPhone Home Screen app
+    // (iOS 26, 2027-01-02) the keyboard can settle after the last check at 300 ms with no viewport event at all, and the
+    // composer then stayed behind it. Reading the viewport every 250 ms costs nothing; it stops with the focus.
+    const watch = () => {
+      if (openCheck === undefined) openCheck = window.setInterval(sync, 250);
+    };
+    const stopWatching = () => {
+      window.clearInterval(openCheck);
+      openCheck = undefined;
+    };
     const NON_TEXT_INPUTS = new Set([
       'checkbox',
       'radio',
@@ -237,13 +247,12 @@ export function App() {
       baselineHeight = next.baselineHeight;
       baselineWidth = next.baselineWidth;
       if (!next.open) {
-        window.clearInterval(openCheck);
-        openCheck = undefined;
+        if (!isEditableFocused()) stopWatching();
         return clear();
       }
       // iOS does not always send a last viewport event once the keyboard has gone (a swipe down, the Done key);
       // without it the page stayed squeezed to the keyboard's height. Look again while the keyboard counts as open.
-      if (openCheck === undefined) openCheck = window.setInterval(sync, 400);
+      watch();
       root.style.setProperty('--keyboard-height', next.height + 'px');
       root.style.setProperty('--keyboard-top', next.top + 'px');
       root.dataset.keyboard = 'open';
@@ -260,6 +269,7 @@ export function App() {
       clearFocusTimers();
       sync();
       focusTimers.push(window.setTimeout(sync, 80), window.setTimeout(sync, 300));
+      watch();
     };
     const onFocusOut = () => {
       clearFocusTimers();

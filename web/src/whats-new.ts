@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 35,
+    date: '2027-01-02',
+    items: ['บน iPhone ช่องพิมพ์ขยับขึ้นมาอยู่เหนือคีย์บอร์ดเสมอ แม้คีย์บอร์ดขึ้นช้า'],
+  },
+  {
     n: 34,
     date: '2027-01-01',
     items: [
