@@ -14,6 +14,14 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 39,
+    date: '2027-01-02',
+    items: [
+      'บนมือถือ เมื่อมีแอปรุ่นใหม่จะมีปุ่มอัปเดตขึ้นให้แตะได้เลย',
+      'เลื่อนขึ้นไปอ่านแชตอยู่ พอ AI ตอบจบ หน้าไม่เด้งลงล่างเอง',
+    ],
+  },
+  {
     n: 38,
     date: '2027-01-02',
     items: [

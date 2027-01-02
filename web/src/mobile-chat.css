@@ -415,3 +415,30 @@ html:root .mobile-bar.in-task {
 .mobile-chat .message-actions .message-open {
   border-color: transparent;
 }
+
+/* A new version is ready: one pill under the bar, out of the way while typing or working on a draft. */
+.mobile-update {
+  position: fixed;
+  z-index: 38;
+  top: calc(env(safe-area-inset-top, 0px) + 84px);
+  left: 50%;
+  translate: -50%;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px var(--shadow-popover);
+}
+/* The first message starts below the pill, so it can always be read. */
+.shell:has(> .in-task):has(.mobile-update) .chat-stage:not(.home) > .conversation {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 128px + var(--space-5));
+}
+:root[data-keyboard='open'] .mobile-update,
+.shell:has(.artifact-pane) .mobile-update {
+  display: none;
+}

@@ -18,7 +18,7 @@ import {
   useMascotActivityMood,
 } from './ActiveAssistant.tsx';
 import { needsYou } from './assistant-feed.ts';
-import { ShieldCheck, Brain, FolderOpen, Check, Timer } from './icons.tsx';
+import { ShieldCheck, Brain, FolderOpen, Check, RefreshCw, Timer } from './icons.tsx';
 import { useStaffGuide } from './staff-guide.tsx';
 import { useRunElapsed } from './run-clock.ts';
 import { useZoom } from './zoom.ts';
@@ -1682,6 +1682,13 @@ export function App() {
             </button>
           </footer>
         </Modal>
+      )}
+      {/* On a phone the sidebar's update card is behind ☰, and a Home Screen app can run an old version for days. */}
+      {isNarrow && update && dialog !== 'update' && (
+        <button type="button" className="mobile-update" onClick={() => setDialog('update')}>
+          <RefreshCw size={15} aria-hidden="true" />
+          มีแอปรุ่นใหม่ แตะเพื่ออัปเดต
+        </button>
       )}
       {dialog === 'update' && (
         <Modal title="อัปเดตแอป" onClose={() => setDialog(null)}>
