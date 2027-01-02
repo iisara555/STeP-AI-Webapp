@@ -45,15 +45,21 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
         });
       });
       let lastCheck = Date.now();
-      onForeground(() => {
-        ready();
-        if (Date.now() - lastCheck < 60_000) return;
+      const check = () => {
         lastCheck = Date.now();
         void registration
           .update()
           .then(ready)
           .catch(() => undefined);
+      };
+      onForeground(() => {
+        ready();
+        if (Date.now() - lastCheck >= 60_000) check();
       });
+      // An app that stays open all day never comes back to the foreground, so look for a new version now and then too.
+      window.setInterval(() => {
+        if (document.visibilityState === 'visible' && navigator.onLine) check();
+      }, 10 * 60_000);
     })
     .catch(() => {});
 }

@@ -240,6 +240,50 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     });
   });
 
+  test('reading further up is not interrupted when the answer ends', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Phone layout');
+    await page.setViewportSize({ width: 390, height: 500 });
+    await signInToWorkspace(page, `e2e-tour-reading-${Date.now()}`);
+    await page.goto(APP + '/');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    const send = page.getByRole('button', { name: 'ส่งคำขอ' });
+    const stop = page.locator('.composer .send.stop');
+    const conversation = page.locator('.conversation');
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    for (const question of ['คำถามแรก', 'คำถามที่สอง']) {
+      await composer.fill(question);
+      await send.tap();
+      await expect(stop).toBeVisible();
+      await expect(stop).toBeHidden({ timeout: 20_000 });
+    }
+    // Sending still shows the newest message.
+    await composer.fill('คำถามที่สาม');
+    await send.tap();
+    await expect(stop).toBeVisible();
+    await expect
+      .poll(() => conversation.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(80);
+    const top = await conversation.evaluate((el) => (el.scrollTop -= 200));
+    await expect(stop).toBeHidden({ timeout: 20_000 });
+    await page.waitForTimeout(700); // the old pull to the end was a smooth scroll
+    expect(Math.abs((await conversation.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+  });
+
+  test('a new version shows its update button on the phone itself', async ({ page, isMobile }) => {
+    await signInToWorkspace(page, `e2e-tour-update-${Date.now()}`);
+    await page.goto(APP + '/');
+    await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => window.dispatchEvent(new Event('step-update-ready')));
+    const pill = page.getByRole('button', { name: 'มีแอปรุ่นใหม่ แตะเพื่ออัปเดต' });
+    if (!isMobile) {
+      await expect(page.locator('.update-card')).toBeVisible();
+      await expect(pill).toHaveCount(0);
+      return;
+    }
+    await pill.tap();
+    await expect(page.getByRole('button', { name: 'อัปเดตตอนนี้' })).toBeVisible();
+  });
+
   test('an open task has one floating header row, and its menus keep what left the bar', async ({
     page,
     isMobile,

@@ -516,6 +516,10 @@ export function Chat({
   const hydratedScrollRef = useRef<string | null>(
     initialCached && session?.id && cache.scrollTop.has(session.id) ? session.id : null,
   );
+  // True once the person has scrolled up to read: an answer that ends must not pull them back down.
+  const readingUp = useRef(false);
+  const lastTop = useRef(0);
+  const shownTurns = useRef({ id: session?.id, count: 0 });
   const bottom = useRef<HTMLDivElement>(null),
     currentSession = useRef(session?.id);
   currentSession.current = session?.id;
@@ -963,7 +967,13 @@ export function Chat({
       hydratedScrollRef.current = null;
       return;
     }
-    if (messages.length) bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const shown = shownTurns.current;
+    const opened = shown.id !== session?.id || !shown.count;
+    const sent = messages.length > shown.count && messages.at(-1)?.role === 'user';
+    shownTurns.current = { id: session?.id, count: messages.length };
+    if (opened || sent) readingUp.current = false;
+    if (messages.length && !readingUp.current)
+      bottom.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [messages.length, run?.status, session?.id]);
   const active = Boolean(run && ['queued', 'running', 'waiting_approval'].includes(run.status));
   useEffect(() => {
@@ -2022,7 +2032,12 @@ export function Chat({
             className="conversation"
             aria-live="polite"
             onScroll={(e) => {
-              if (session?.id) cache.scrollTop.set(session.id, e.currentTarget.scrollTop);
+              const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+              if (session?.id) cache.scrollTop.set(session.id, scrollTop);
+              // Only a move up counts: text that grows below someone at the end is not them leaving it.
+              if (scrollHeight - clientHeight - scrollTop < 80) readingUp.current = false;
+              else if (scrollTop < lastTop.current) readingUp.current = true;
+              lastTop.current = scrollTop;
             }}
           >
             <ChatTranscript
