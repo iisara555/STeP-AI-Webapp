@@ -147,6 +147,9 @@ export function toolFailure(code = ''): string {
   if (code.endsWith('_BUSY') || code === 'RATE_LIMITED') return 'คิวเต็มชั่วคราว รอสักครู่';
   if (code.endsWith('_LIMIT')) return 'ใช้ครบจำนวนครั้งของงานนี้แล้ว';
   if (/TIMEOUT/.test(code)) return 'หมดเวลา';
+  // A search that found nothing opened no page: "เปิดไม่ได้" sent people looking for a broken site (2027-01-02).
+  if (code === 'WEB_SEARCH_NO_RESULTS') return 'ไม่พบผล';
+  if (code === 'WEB_SEARCH_UNAVAILABLE') return 'ค้นเว็บไม่ได้ตอนนี้';
   if (/^(INVALID_URL|INVALID_BROWSER_TARGET|WEB_|FETCH)/.test(code)) return 'เปิดไม่ได้';
   if (code.endsWith('_UNAVAILABLE') || code.endsWith('_DISABLED')) return 'ใช้ไม่ได้ตอนนี้';
   return 'ทำไม่สำเร็จ';
