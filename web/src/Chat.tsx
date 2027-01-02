@@ -205,6 +205,7 @@ export function Chat({
   tasks = [],
   onPrepare,
   artifactSlot,
+  taskSlot,
   drafts,
   viewCache,
 }: ViewProps & {
@@ -241,6 +242,8 @@ export function Chat({
     options?: Pick<PreparedText, 'submit' | 'documents' | 'aiSource' | 'images'>,
   ) => Promise<void>;
   artifactSlot: HTMLElement | null;
+  /** On a phone with a task open: the place in the title bar for this task's title (null until it is drawn). */
+  taskSlot?: HTMLElement | null;
   drafts: DraftBook;
   viewCache?: ChatViewCache<ChatSessionRead, PreparedText>;
 }) {
@@ -1890,6 +1893,80 @@ export function Chat({
     </div>
   );
 
+  const taskHeader = (
+    <header className="topbar">
+      <div className="topbar-title">
+        <span className="topbar-heading">
+          {/* With a conversation open the task title is the page's heading; the welcome screen has its own. */}
+          {messages.length ? (
+            <h1 className="topbar-name">
+              {session?.title || (skill ? skill.title : 'เริ่มต้นงานที่อยากทำ')}
+            </h1>
+          ) : (
+            <strong>{session?.title || (skill ? skill.title : 'เริ่มต้นงานที่อยากทำ')}</strong>
+          )}
+          {session && (
+            <button
+              className="icon-button"
+              aria-label="ตัวเลือกงานนี้"
+              title="ตัวเลือกงานนี้"
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              <ChevronDown size={16} />
+            </button>
+          )}
+        </span>
+        {menu && session && (
+          <ChatTitleMenu
+            cloud={cloud}
+            session={session}
+            messages={messages}
+            draft={draft}
+            assistant={assistant}
+            forkDisabled={active || busy || draftState?.saving}
+            onFork={() => void forkSession()}
+            onOpenPage={onOpenPage}
+            onDelete={() => setSource({ title: 'ลบงานนี้', body: 'delete-confirm' })}
+            onClose={() => setMenu(false)}
+          />
+        )}
+        {session && (
+          // As on Desktop: one plain line under the title, the same words as the task list.
+          <Meta
+            className="small"
+            items={[
+              session.visibility === 'workspace' && 'แชร์ใน workspace',
+              session.draft.trim() && 'มีร่าง',
+            ]}
+          />
+        )}
+      </div>
+      {/* Help sits here on every page, home included. Phones keep it on the mascot (the ผู้ช่วย tab, or the
+                button by the composer at home), so a task's title keeps the width beside เปิดร่าง. */}
+      {(session || (home && !compact)) && (
+        <div className="topbar-actions">
+          {!compact && (
+            <button type="button" className="quiet staff-how" onClick={() => guide.open()}>
+              ถามวิธีใช้
+            </button>
+          )}
+          {session && (
+            <button
+              data-word-step={draftOpen ? undefined : 'open'}
+              className="quiet"
+              onClick={() => setDraftOpen((v) => !v)}
+              aria-pressed={draftOpen}
+            >
+              <FileText size={compact ? 19 : 16} />
+              <span className={compact ? 'sr-only' : undefined}>{draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </header>
+  );
   return (
     <div className={compact ? 'chat-layout mobile-chat' : 'chat-layout'}>
       {guide.panel}
@@ -1936,80 +2013,8 @@ export function Chat({
           void attach(transferredFiles(event.dataTransfer));
         }}
       >
-        {(!compact || session || skill || !home) && (
-          <header className="topbar">
-            <div className="topbar-title">
-              <span className="topbar-heading">
-                {/* With a conversation open the task title is the page's heading; the welcome screen has its own. */}
-                {messages.length ? (
-                  <h1 className="topbar-name">
-                    {session?.title || (skill ? skill.title : 'เริ่มต้นงานที่อยากทำ')}
-                  </h1>
-                ) : (
-                  <strong>{session?.title || (skill ? skill.title : 'เริ่มต้นงานที่อยากทำ')}</strong>
-                )}
-                {session && (
-                  <button
-                    className="icon-button"
-                    aria-label="ตัวเลือกงานนี้"
-                    title="ตัวเลือกงานนี้"
-                    aria-haspopup="menu"
-                    aria-expanded={menu}
-                    onClick={() => setMenu(!menu)}
-                  >
-                    <ChevronDown size={16} />
-                  </button>
-                )}
-              </span>
-              {menu && session && (
-                <ChatTitleMenu
-                  cloud={cloud}
-                  session={session}
-                  messages={messages}
-                  draft={draft}
-                  assistant={assistant}
-                  forkDisabled={active || busy || draftState?.saving}
-                  onFork={() => void forkSession()}
-                  onOpenPage={onOpenPage}
-                  onDelete={() => setSource({ title: 'ลบงานนี้', body: 'delete-confirm' })}
-                  onClose={() => setMenu(false)}
-                />
-              )}
-              {session && (
-                // As on Desktop: one plain line under the title, the same words as the task list.
-                <Meta
-                  className="small"
-                  items={[
-                    session.visibility === 'workspace' && 'แชร์ใน workspace',
-                    session.draft.trim() && 'มีร่าง',
-                  ]}
-                />
-              )}
-            </div>
-            {/* Help sits here on every page, home included. Phones keep it on the mascot (the ผู้ช่วย tab, or the
-                button by the composer at home), so a task's title keeps the width beside เปิดร่าง. */}
-            {(session || (home && !compact)) && (
-              <div className="topbar-actions">
-                {!compact && (
-                  <button type="button" className="quiet staff-how" onClick={() => guide.open()}>
-                    ถามวิธีใช้
-                  </button>
-                )}
-                {session && (
-                  <button
-                    data-word-step={draftOpen ? undefined : 'open'}
-                    className="quiet"
-                    onClick={() => setDraftOpen((v) => !v)}
-                    aria-pressed={draftOpen}
-                  >
-                    <FileText size={16} />
-                    {draftOpen ? 'ซ่อนร่าง' : 'เปิดร่าง'}
-                  </button>
-                )}
-              </div>
-            )}
-          </header>
-        )}
+        {(!compact || session || skill || !home) &&
+          (taskSlot === undefined ? taskHeader : taskSlot && createPortal(taskHeader, taskSlot))}
         {/* Home: greeting, composer, then first tasks, centred as in STeP Desktop. A task: its turns above the composer. */}
         <div className={'chat-stage' + (home ? ' home' : '')}>
           <div
@@ -2695,13 +2700,15 @@ export function Chat({
                         <MessageCircle size={21} />
                       )}
                     </span>
-                    {planMode ? 'วางแผน' : researchMode ? 'ค้นลึก' : 'แชต'}
+                    <span className="mobile-tab-label">
+                      {planMode ? 'วางแผน' : researchMode ? 'ค้นลึก' : 'แชต'}
+                    </span>
                   </button>
                   <button className="quiet" type="button" aria-haspopup="dialog" onClick={onOpenNotes}>
                     <span className="mobile-tab-symbol">
                       <NotebookPen size={21} />
                     </span>
-                    AI Note
+                    <span className="mobile-tab-label">AI Note</span>
                   </button>
                   {pageAvailable('receipt') && (
                     <button
@@ -2714,7 +2721,7 @@ export function Chat({
                       <span className="mobile-tab-symbol">
                         <Receipt size={21} />
                       </span>
-                      เบิกจ่าย
+                      <span className="mobile-tab-label">เบิกจ่าย</span>
                     </button>
                   )}
                   {assistantHome}

@@ -197,7 +197,7 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     await expect(
       page
         .locator('.message.assistant')
-        .getByText(/ติดต่อฝ่ายบุคคล/)
+        .getByText(/คำตอบสังเคราะห์/)
         .first(),
     ).toBeVisible({
       timeout: 20_000,
@@ -238,6 +238,75 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
       Reflect.deleteProperty(window.visualViewport!, 'offsetTop');
       (document.activeElement as HTMLElement | null)?.blur();
     });
+  });
+
+  test('an open task has one floating header row, and its menus keep what left the bar', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Phone layout');
+    await page.setViewportSize({ width: 390, height: 844 });
+    // A snow day, to check that none falls over the floating title row.
+    await page.clock.setFixedTime(new Date('2026-12-24T10:00:00'));
+    await signInToWorkspace(page, `e2e-tour-airy-${Date.now()}`);
+    await page.goto(APP + '/');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.fill('ติดต่อฝ่ายบุคคลช่องทางไหน');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).tap();
+    const title = page.locator('.mobile-bar .topbar-name');
+    await expect(title).toHaveText(/ติดต่อฝ่ายบุคคล/, { timeout: 20_000 });
+    await expect(page.locator('.conversation-col > .topbar')).toHaveCount(0);
+    // While the AI works the chat itself shows the time: no strip under the dock.
+    await expect(page.locator('.statusbar')).toBeHidden();
+    await expect(
+      page
+        .locator('.message.assistant')
+        .getByText(/คำตอบสังเคราะห์/)
+        .first(),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    // The conversation runs under the bar, and its first message still starts below it.
+    const place = await page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      document.querySelector('.conversation')!.scrollTop = 0;
+      return {
+        conversation: box('.conversation').top,
+        bar: box('.mobile-bar').bottom,
+        first: box('.message').top,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(place.conversation).toBe(0);
+    expect(place.first).toBeGreaterThanOrEqual(place.bar);
+    expect(place.overflow).toBeLessThanOrEqual(0);
+    const snow = (fromBar: boolean) =>
+      page.evaluate((fromBar) => {
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas.snowfall')!;
+        const ratio = canvas.width / canvas.getBoundingClientRect().width;
+        // 12 px of slack: a new flake starts just above its zone.
+        const edge = Math.round(
+          (document.querySelector('.mobile-bar')!.getBoundingClientRect().bottom - 12) * ratio,
+        );
+        const [top, height] = fromBar ? [edge, canvas.height - edge] : [0, edge];
+        const data = canvas.getContext('2d')!.getImageData(0, top, canvas.width, height).data;
+        return data.some((value, i) => i % 4 === 3 && value > 0);
+      }, fromBar);
+    await expect.poll(() => snow(true)).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      expect(await snow(false)).toBe(false);
+      await page.waitForTimeout(200);
+    }
+    // The tabs are icons here, but keep their names for a screen reader.
+    await expect(page.getByRole('button', { name: 'AI Note', exact: true })).toBeVisible();
+    // Anywhere on the title opens the task's menu; search moved into ⋯.
+    await page.locator('.mobile-task-slot .topbar-heading').tap({ position: { x: 30, y: 20 } });
+    await expect(page.getByRole('menuitem', { name: 'ลบงานนี้' })).toBeVisible();
+    await page.mouse.click(20, 700);
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).tap();
+    await page.getByRole('menuitem', { name: 'ค้นหางานและคำสั่ง' }).tap();
+    await expect(page.locator('.palette')).toBeVisible();
   });
 
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {

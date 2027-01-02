@@ -139,15 +139,8 @@
 }
 
 :root[data-theme='dark'] .mobile-bar {
-  background: var(--zone-chrome);
-  border-bottom: 1px solid var(--zone-line);
-}
-
-:root[data-theme='dark'] .mobile-dock {
-  background: #13161e;
-  border: 1px solid var(--zone-line);
-  border-radius: 22px;
-  padding: 2px 10px;
+  background: var(--zone-canvas);
+  border-bottom: 0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -227,14 +220,7 @@
   }
 
   :root[data-theme='system'] .mobile-bar {
-    background: var(--zone-chrome);
-    border-bottom: 1px solid var(--zone-line);
-  }
-
-  :root[data-theme='system'] .mobile-dock {
-    background: #13161e;
-    border: 1px solid var(--zone-line);
-    border-radius: 22px;
-    padding: 2px 10px;
+    background: var(--zone-canvas);
+    border-bottom: 0;
   }
 }

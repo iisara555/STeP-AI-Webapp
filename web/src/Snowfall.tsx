@@ -110,7 +110,10 @@ function chatZone(): Zone | null {
   const col = document.querySelector<HTMLElement>('.conversation-col');
   if (!col) return null;
   const rect = col.getBoundingClientRect();
-  const bar = col.querySelector<HTMLElement>(':scope > .topbar');
+  // In a task on a phone the title row floats in the app's bar, over the column's top edge.
+  const bar =
+    col.querySelector<HTMLElement>(':scope > .topbar') ??
+    document.querySelector<HTMLElement>('.mobile-bar.in-task');
   const top = Math.max(rect.top, bar ? bar.getBoundingClientRect().bottom : rect.top);
   if (rect.width < 120 || rect.bottom - top < 120) return null;
   // On a phone the work pane lies over the whole chat: no snow on the page or file it shows.
@@ -292,7 +295,8 @@ export function Snowfall() {
       const z = next;
       const want = flakeCount(z.width, z.bottom - z.top, season ?? 'snow');
       if (moved) flakes = [];
-      flakes = flakes.slice(0, want);
+      // Opening a task on a phone puts the title row over the top of the zone: none may stay above it.
+      flakes = flakes.filter((f) => f.y >= z.top - 8).slice(0, want);
       while (flakes.length < want) flakes.push(makeFlake(z, true, water));
       // On a phone the chat zone ends under the bottom bar, so a pile there sits on the bar's labels; like the Claude
       // app, a phone keeps just the pile on the message box.

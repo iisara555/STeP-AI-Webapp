@@ -27,7 +27,8 @@ test('Antigravity deep-dark zones render with distinct surfaces and mobile back/
       composer: pick('.composer'),
     };
   });
-  expect(surfaces.titlebar).toBe('rgb(9, 10, 13)');
+  // A phone is one surface from bar to dock; a wide screen keeps its darker window bar.
+  expect(surfaces.titlebar).toBe(testInfo.project.name === 'desktop' ? 'rgb(9, 10, 13)' : 'rgb(17, 19, 24)');
   expect(surfaces.mainPane).toBe('rgb(17, 19, 24)');
   expect(surfaces.composer).toBe('rgb(23, 26, 34)');
 

@@ -432,7 +432,7 @@ export function AssistantHomeStrip({
           <LiveMascotStage width={28} height={28} activity={activity} />
           {count > 0 && <small>{count > 99 ? '99+' : count}</small>}
         </span>
-        <span>ผู้ช่วย</span>
+        <span className="mobile-tab-label">ผู้ช่วย</span>
       </button>
     </section>
   );

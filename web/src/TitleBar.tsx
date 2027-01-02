@@ -55,6 +55,7 @@ export function TitleBar({
   canForward = false,
   onBack,
   onForward,
+  onTaskSlot,
 }: {
   compact: boolean;
   groups: MenuGroup[];
@@ -81,6 +82,8 @@ export function TitleBar({
   canForward?: boolean;
   onBack?: () => void;
   onForward?: () => void;
+  /** On a phone with a task open the bar is the task's own: the chat draws the title here (see Chat's task header). */
+  onTaskSlot?: (slot: HTMLDivElement | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -163,7 +166,10 @@ export function TitleBar({
     </div>
   );
   return (
-    <header className={compact ? 'titlebar mobile-bar' : 'titlebar'} aria-label="แถบหัวหน้าต่าง">
+    <header
+      className={compact ? (onTaskSlot ? 'titlebar mobile-bar in-task' : 'titlebar mobile-bar') : 'titlebar'}
+      aria-label="แถบหัวหน้าต่าง"
+    >
       <div className="titlebar-start">
         <button
           className="titlebar-icon mobile-only"
@@ -173,7 +179,8 @@ export function TitleBar({
         >
           <Menu size={18} />
         </button>
-        {compact && onBack && onForward && (
+        {compact && onTaskSlot && <div ref={onTaskSlot} className="mobile-task-slot" />}
+        {compact && !onTaskSlot && onBack && onForward && (
           <div className="mobile-nav-history" role="group" aria-label="นำทางหน้า">
             <button
               type="button"
@@ -315,20 +322,23 @@ export function TitleBar({
           <PanelLeft size={16} />
         </button>
         {!compact && workspacePicker}
-        {compact && workspaceId && (
+        {compact && !onTaskSlot && workspaceId && (
           <span className="mobile-project">{workspaces.find((w) => w.id === workspaceId)?.name}</span>
         )}
       </div>
       {/* As on Desktop: the same quiet search field on every page; the page names itself in its own title bar. */}
-      <button
-        className="titlebar-command"
-        onClick={onPalette}
-        aria-label={compact ? 'ค้นหางานหรือเนื้อหา' : undefined}
-      >
-        <Search size={compact ? 19 : 13} aria-hidden="true" />
-        <span>ค้นหางานหรือเนื้อหา</span>
-        <kbd>{mod}K</kbd>
-      </button>
+      {/* A task on a phone keeps search in the ⋯ menu, so its title has the width. */}
+      {!(compact && onTaskSlot) && (
+        <button
+          className="titlebar-command"
+          onClick={onPalette}
+          aria-label={compact ? 'ค้นหางานหรือเนื้อหา' : undefined}
+        >
+          <Search size={compact ? 19 : 13} aria-hidden="true" />
+          <span>ค้นหางานหรือเนื้อหา</span>
+          <kbd>{mod}K</kbd>
+        </button>
+      )}
       {!compact && extraActions}
     </header>
   );
