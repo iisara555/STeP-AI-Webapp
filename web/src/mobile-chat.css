@@ -298,3 +298,120 @@
   justify-content: flex-start;
   width: 100%;
 }
+
+/*
+ * A phone is one calm surface (owner, 2027-01-02): no rules between bar, page and dock. In a task the title floats
+ * over the conversation as a pill, and the text fades out under it instead of being cut by a header.
+ */
+html:root .shell:has(> .mobile-bar) {
+  background: var(--surface);
+}
+html:root .shell:has(> .mobile-bar) .statusbar {
+  background: transparent;
+  border-top: 0;
+}
+/* The chat shows its own running time, so its strip stays only for offline and demo. */
+.shell:has(> .mobile-bar) .chat-page + .statusbar:has(.status-dot.ok):not(:has(.badge)) {
+  display: none;
+}
+html:root .mobile-bar.in-task {
+  --pill: color-mix(in srgb, var(--text) 9%, var(--surface));
+  position: absolute;
+  inset: 0 env(safe-area-inset-right) auto env(safe-area-inset-left);
+  background: none;
+  pointer-events: none;
+}
+.mobile-bar.in-task::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -20px;
+  background: linear-gradient(to bottom, var(--surface) 66%, transparent);
+}
+/* The work pane covers the conversation from the bar down: no text may show through behind the pills. */
+.shell:has(.artifact-pane) .mobile-bar.in-task::before {
+  background: var(--surface);
+  bottom: 0;
+}
+.mobile-bar.in-task button,
+.mobile-bar.in-task .topbar-heading,
+.mobile-bar.in-task .titlebar-dropdown,
+.mobile-bar.in-task .title-menu {
+  pointer-events: auto;
+}
+.mobile-bar.in-task .mobile-only,
+.mobile-bar.in-task .titlebar-app,
+.mobile-bar.in-task .topbar-heading,
+.mobile-bar.in-task .topbar-actions .quiet {
+  background: var(--pill);
+}
+.mobile-task-slot {
+  flex: 1;
+  min-width: 0;
+}
+.mobile-task-slot .topbar {
+  height: 44px;
+  min-height: 0;
+  padding: 0 0 0 8px;
+  gap: 8px;
+  border: 0;
+}
+.mobile-task-slot .topbar-title {
+  display: flex;
+  justify-content: center;
+}
+.mobile-task-slot .topbar-heading {
+  position: relative;
+  height: 44px;
+  padding-left: 18px;
+  border-radius: 22px;
+}
+.mobile-task-slot .topbar-heading .icon-button {
+  height: 44px;
+  margin: 0;
+  border: 0;
+  background: none;
+}
+/* The whole pill opens the task's menu, not only its arrow. */
+.mobile-task-slot .topbar-heading .icon-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+}
+/* Shared and draft marks are in the task list; here they would be a second line. */
+.mobile-task-slot .topbar-title > small {
+  display: none;
+}
+.mobile-task-slot .topbar-actions .quiet {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 22px 0 0 22px;
+  color: var(--text);
+}
+.mobile-task-slot .title-menu {
+  left: 50%;
+  translate: -50%;
+}
+.shell:has(> .in-task) .chat-stage:not(.home) > .conversation {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 64px + var(--space-5));
+  scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 64px);
+}
+/* The labels teach the tabs on the start page; in a task the icons are enough and the text gets the room. */
+.chat-stage:not(.home) .unified-dock .mobile-tab-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.chat-stage:not(.home) .mobile-dock.unified-dock button.quiet {
+  min-height: 44px;
+}
+.mobile-chat .message-actions .message-open {
+  border-color: transparent;
+}

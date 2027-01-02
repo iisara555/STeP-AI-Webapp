@@ -240,6 +240,56 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     });
   });
 
+  test('an open task has one floating header row, and its menus keep what left the bar', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, 'Phone layout');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signInToWorkspace(page, `e2e-tour-airy-${Date.now()}`);
+    await page.goto(APP + '/');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.fill('ติดต่อฝ่ายบุคคลช่องทางไหน');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).tap();
+    const title = page.locator('.mobile-bar .topbar-name');
+    await expect(title).toHaveText(/ติดต่อฝ่ายบุคคล/, { timeout: 20_000 });
+    await expect(page.locator('.conversation-col > .topbar')).toHaveCount(0);
+    // While the AI works the chat itself shows the time: no strip under the dock.
+    await expect(page.locator('.statusbar')).toBeHidden();
+    await expect(
+      page
+        .locator('.message.assistant')
+        .getByText(/ติดต่อฝ่ายบุคคล/)
+        .first(),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    // The conversation runs under the bar, and its first message still starts below it.
+    const place = await page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      document.querySelector('.conversation')!.scrollTop = 0;
+      return {
+        conversation: box('.conversation').top,
+        bar: box('.mobile-bar').bottom,
+        first: box('.message').top,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(place.conversation).toBe(0);
+    expect(place.first).toBeGreaterThanOrEqual(place.bar);
+    expect(place.overflow).toBeLessThanOrEqual(0);
+    // The tabs are icons here, but keep their names for a screen reader.
+    await expect(page.getByRole('button', { name: 'AI Note', exact: true })).toBeVisible();
+    // Anywhere on the title opens the task's menu; search moved into ⋯.
+    await title.tap();
+    await expect(page.getByRole('menuitem', { name: 'ลบงานนี้' })).toBeVisible();
+    await page.mouse.click(20, 700);
+    await page.getByRole('button', { name: 'เมนู STeP', exact: true }).tap();
+    await page.getByRole('menuitem', { name: 'ค้นหางานและคำสั่ง' }).tap();
+    await expect(page.locator('.palette')).toBeVisible();
+  });
+
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'Phone rotation');
     await page.setViewportSize({ width: 390, height: 844 });

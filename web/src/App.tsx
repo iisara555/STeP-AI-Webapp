@@ -317,6 +317,8 @@ export function App() {
     };
   }, [isNarrow]);
   const [artifactSlot, setArtifactSlot] = useState<HTMLDivElement | null>(null);
+  // On a phone an open task's title and draft button sit in the title bar itself: one header row, not two.
+  const [taskSlot, setTaskSlot] = useState<HTMLDivElement | null>(null);
   // AI Note stays open across pages, so a recording is not cut off by looking something up.
   const [notes, setNotes] = useState<NoteSheetView | null>(null);
   const [chatMicBusy, setChatMicBusy] = useState(false);
@@ -1129,10 +1131,14 @@ export function App() {
     (s) => (!s.tenant_id || s.tenant_id === tenant) && !s.metadata.developerOnly,
   ).length;
   const rail = !fullSidebar && !isNarrow;
+  const phoneTask = isNarrow && page === 'chat' && Boolean(session);
   const menu: MenuGroup[] = [
     {
       label: 'งาน',
       items: [
+        // The phone bar has these as arrows, except in a task, where the title takes their place.
+        ...(phoneTask && canBack ? [{ id: 'back', label: 'ย้อนกลับ', run: goBack }] : []),
+        ...(phoneTask && canForward ? [{ id: 'forward', label: 'ไปข้างหน้า', run: goForward }] : []),
         { id: 'new', label: 'เริ่มงานใหม่', hint: mod + 'Alt+N', run: newTask },
         { id: 'palette', label: 'ค้นหางานและคำสั่ง', hint: mod + 'K', run: () => setPalette(true) },
         { id: 'receipt', label: 'ผู้ช่วยเบิกจ่าย', run: () => changePage('receipt') },
@@ -1191,6 +1197,7 @@ export function App() {
         canForward={canForward}
         onBack={goBack}
         onForward={goForward}
+        onTaskSlot={phoneTask ? setTaskSlot : undefined}
         onFeedback={intake ? () => setReport({}) : undefined}
         onWhatsNew={whatsNew.open}
         whatsNewUnseen={whatsNew.unseen}
@@ -1302,6 +1309,7 @@ export function App() {
                   }
                   onPrepare={prepareWork}
                   artifactSlot={artifactSlot}
+                  taskSlot={phoneTask ? taskSlot : undefined}
                   drafts={drafts}
                   viewCache={chatCache}
                   onSkill={setSkill}
