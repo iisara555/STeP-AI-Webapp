@@ -246,6 +246,8 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
   }) => {
     test.skip(!isMobile, 'Phone layout');
     await page.setViewportSize({ width: 390, height: 844 });
+    // A snow day, to check that none falls over the floating title row.
+    await page.clock.setFixedTime(new Date('2026-12-24T10:00:00'));
     await signInToWorkspace(page, `e2e-tour-airy-${Date.now()}`);
     await page.goto(APP + '/');
     const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
@@ -279,6 +281,23 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     expect(place.conversation).toBe(0);
     expect(place.first).toBeGreaterThanOrEqual(place.bar);
     expect(place.overflow).toBeLessThanOrEqual(0);
+    const snow = (fromBar: boolean) =>
+      page.evaluate((fromBar) => {
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas.snowfall')!;
+        const ratio = canvas.width / canvas.getBoundingClientRect().width;
+        // 12 px of slack: a new flake starts just above its zone.
+        const edge = Math.round(
+          (document.querySelector('.mobile-bar')!.getBoundingClientRect().bottom - 12) * ratio,
+        );
+        const [top, height] = fromBar ? [edge, canvas.height - edge] : [0, edge];
+        const data = canvas.getContext('2d')!.getImageData(0, top, canvas.width, height).data;
+        return data.some((value, i) => i % 4 === 3 && value > 0);
+      }, fromBar);
+    await expect.poll(() => snow(true)).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      expect(await snow(false)).toBe(false);
+      await page.waitForTimeout(200);
+    }
     // The tabs are icons here, but keep their names for a screen reader.
     await expect(page.getByRole('button', { name: 'AI Note', exact: true })).toBeVisible();
     // Anywhere on the title opens the task's menu; search moved into ⋯.
