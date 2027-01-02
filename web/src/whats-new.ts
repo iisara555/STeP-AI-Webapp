@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 37,
+    date: '2027-01-02',
+    items: ['บนมือถือ เลื่อนขึ้นไปอ่านแชตได้ตอนคีย์บอร์ดเปิดอยู่ และกดส่งครั้งเดียวก็ส่ง คีย์บอร์ดไม่หุบ'],
+  },
+  {
     n: 36,
     date: '2027-01-02',
     items: [

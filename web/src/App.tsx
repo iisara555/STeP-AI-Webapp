@@ -253,13 +253,23 @@ export function App() {
       // iOS does not always send a last viewport event once the keyboard has gone (a swipe down, the Done key);
       // without it the page stayed squeezed to the keyboard's height. Look again while the keyboard counts as open.
       watch();
+      const wasOpen = root.dataset.keyboard === 'open';
+      const before = wasOpen
+        ? Number.parseFloat(root.style.getPropertyValue('--keyboard-height')) || next.height
+        : 0;
       root.style.setProperty('--keyboard-height', next.height + 'px');
       root.style.setProperty('--keyboard-top', next.top + 'px');
       root.dataset.keyboard = 'open';
+      // Show the newest message once, as the keyboard comes up; after that the person may scroll up to read. The checks
+      // run every 250 ms while typing, and scrolling to the end on each of them held the chat at the bottom
+      // (iPhone 2027-01-02). When the keyboard only changes height, keep the same lines in view.
+      if (wasOpen && before === next.height) return;
       if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.chat-stage')) {
         window.requestAnimationFrame(() => {
           const conv = document.querySelector('.chat-stage .conversation');
-          if (conv) conv.scrollTop = conv.scrollHeight;
+          if (!conv) return;
+          if (!wasOpen) conv.scrollTop = conv.scrollHeight;
+          else conv.scrollTop += before - next.height;
         });
       }
     };
