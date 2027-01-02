@@ -167,3 +167,61 @@ test('a prepared invitation is still whole after opening another page first', as
   const sent = await draft(page);
   expect(sent.documentInvitation.recipients).toHaveLength(2);
 });
+
+test(
+  'answers from the Google Form go to the matching letters once the employee agrees',
+  { tag: '@all-viewports' },
+  async ({ page }, info) => {
+    const project = info.project.name;
+    await signIn(page, `e2e-invitation-answers-${project}`);
+    const link = 'https://docs.google.com/forms/d/e/synthetic/viewform';
+    await page.route(GATEWAY + '/api/google/form-answers', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      expect(route.request().postDataJSON()).toEqual({ link });
+      const answer = (n: string, a: string) => ({ at: '2027-01-02T00:00:00Z', values: { n, a } });
+      await route.fulfill({
+        headers: { 'access-control-allow-origin': APP, 'access-control-allow-credentials': 'true' },
+        json: {
+          questions: [
+            { id: 'n', title: 'ชื่อ' },
+            { id: 'a', title: 'จะมาร่วมไหม', options: ['มาร่วม', 'ไม่สะดวก'] },
+          ],
+          answers: [answer('หนึ่ง สังเคราะห์', 'มาร่วม'), answer('ผู้ช่วยของคุณสอง', 'ไม่สะดวก')],
+          more: false,
+        },
+      });
+    });
+    await listRecipients(page, project);
+    if (phone(page)) await page.getByRole('button', { name: 'ปิดร่าง', exact: true }).click();
+    await draft(page);
+    const set = page.locator('.invitation-set');
+    await set.getByRole('button', { name: 'ผู้รับและ QR' }).click();
+    const dialog = page.getByRole('dialog');
+    const pull = dialog.getByRole('button', { name: 'ดึงคำตอบจาก Google Forms' });
+    // Another site's answers cannot be read, so nothing is offered for its link.
+    await expect(pull).toHaveCount(0);
+    await dialog.getByLabel('ลิงก์ตอบรับเข้าร่วมงาน').fill(link);
+    await pull.click();
+    const rowFor = (name: string) => dialog.getByLabel(`ใส่คำตอบของ ${name} ในหนังสือฉบับที่`);
+    await expect(rowFor('หนึ่ง สังเคราะห์')).toHaveValue('0');
+    await expect(rowFor('ผู้ช่วยของคุณสอง')).toHaveValue('-1');
+    // The matches count rows, so removing one below takes the list away instead of filling the wrong letter.
+    await dialog.getByRole('button', { name: 'ลบผู้รับลำดับที่ 1' }).click();
+    await expect(rowFor('หนึ่ง สังเคราะห์')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'เลิกทำ' }).click();
+    await pull.click();
+    await rowFor('ผู้ช่วยของคุณสอง').selectOption('1');
+    await shot(page, 'invitation-form-answers', project);
+    await dialog.getByRole('button', { name: 'ใส่ในทะเบียน 2 รายการ' }).click();
+    await expect(dialog.getByLabel('สถานะตอบรับ').nth(0)).toHaveValue('confirmed');
+    await expect(dialog.getByLabel('สถานะตอบรับ').nth(1)).toHaveValue('declined');
+    await shot(page, 'invitation-form-filled', project);
+    await dialog.getByRole('button', { name: 'บันทึก', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(set).toContainText('ตอบแล้ว 2 ฉบับ เข้าร่วม 1 คน');
+    // Pulling again finds nothing new.
+    await set.getByRole('button', { name: 'ผู้รับและ QR' }).click();
+    await pull.click();
+    await expect(dialog.getByText('คำตอบทั้ง 2 รายการอยู่ในทะเบียนแล้ว')).toBeVisible();
+  },
+);

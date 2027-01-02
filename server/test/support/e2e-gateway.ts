@@ -769,6 +769,8 @@ const authenticate: Authenticator = async (header) => {
     'e2e-invitation-mobile',
     'e2e-invitation-later-desktop',
     'e2e-invitation-later-mobile',
+    'e2e-invitation-answers-desktop',
+    'e2e-invitation-answers-mobile',
   ].indexOf(claims.sub);
   if (invitationActor >= 0)
     return { userId: `g9000000000000000007${invitationActor}`, email: 'e2e@step.example', admin: false };

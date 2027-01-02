@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 44,
+    date: '2027-01-03',
+    items: ['หนังสือเชิญที่ใช้ลิงก์ Google Forms กด "ผู้รับและ QR" แล้วดึงคำตอบเข้าทะเบียนตอบรับได้'],
+  },
+  {
     n: 43,
     date: '2027-01-02',
     items: ['บนมือถือ กด ⋯ แล้วเปิดแค่เมนู รายการ Workspace ไม่เด้งขึ้นมาเอง'],

@@ -18,7 +18,7 @@ import {
   type CloudGoogleService,
 } from '../google-reads.ts';
 import { googleMailContent } from '../../../harness/desktop/electron/google-mail.ts';
-import { CREATE_FORM, createForm, formsApiOff, type NewForm } from '../google-forms.ts';
+import { CREATE_FORM, createForm, formAnswers, formsApiOff, type NewForm } from '../google-forms.ts';
 import { googleScriptContentHash, mergeScriptContent, scriptApiOff, updateReceipt } from '../apps-script.ts';
 
 const AUTH = 'https://www.googleapis.com/auth/';
@@ -290,6 +290,23 @@ export class GoogleService {
       return typeof manifest?.source === 'string' ? manifest.source : undefined;
     } catch {
       return undefined;
+    }
+  }
+
+  /**
+   * The answers to a form this person made here, for the register of their own invitation letter. They go to the
+   * person's page only: never to the AI, a log or the Workspace.
+   */
+  async formAnswers(userId: string, link: string) {
+    try {
+      return await formAnswers(link, (url) => this.authorizedRead(userId, 'forms.responses.list', url));
+    } catch (error) {
+      if (error instanceof GatewayError) throw error;
+      throw new GatewayError(
+        error instanceof Error && ['INVALID_INPUT', 'GOOGLE_FORM_NOT_FOUND'].includes(error.message)
+          ? error.message
+          : 'GOOGLE_SERVICE_ERROR',
+      );
     }
   }
 

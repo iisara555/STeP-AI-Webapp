@@ -1,3 +1,4 @@
+import type { FormAnswers } from './form-answers.ts';
 import { lazy, Suspense, type ComponentProps, type Dispatch, type SetStateAction } from 'react';
 import type { ChatMessage, Conversation, SourceRef } from '../../packages/harness-core/src/contracts.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
@@ -351,6 +352,7 @@ export function DraftPane({
             onChoice={setExportChoice}
             presentation={letterPresentation}
             saveInvitation={saveInvitation}
+            readFormAnswers={(link) => host.call<FormAnswers>('google.formAnswers', { link })}
             onPresentation={setPresentation}
             onError={fail}
             writing={active}

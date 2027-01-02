@@ -96,3 +96,36 @@
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--line);
 }
+.form-answers {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.form-answers p {
+  margin: 0;
+}
+.form-answers ul {
+  width: 100%;
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.form-answers li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+.form-answers li > span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.form-answers select {
+  width: 100%;
+  min-width: 0;
+}

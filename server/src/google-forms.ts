@@ -161,6 +161,117 @@ export function formCardDetails(body: unknown): string[] {
   ];
 }
 
+/** What the page that fills the invitation register needs of a form (web/src/form-answers.ts). */
+export type FormAnswers = {
+  questions: { id: string; title: string; options?: string[] }[];
+  /** Oldest first. */
+  answers: { at: string; email?: string; values: Record<string, string> }[];
+  more: boolean;
+};
+const ANSWER_PAGES = 5;
+const FORM_FIELDS =
+  'responderUri,items(title,questionItem(question(questionId,choiceQuestion(options(value)))))';
+type GoogleForm = {
+  responderUri?: string;
+  items?: {
+    title?: string;
+    questionItem?: {
+      question?: { questionId?: string; choiceQuestion?: { options?: { value?: string }[] } };
+    };
+  }[];
+};
+type GoogleAnswers = {
+  nextPageToken?: string;
+  responses?: {
+    lastSubmittedTime?: string;
+    respondentEmail?: string;
+    answers?: Record<string, { textAnswers?: { answers?: { value?: string }[] } }>;
+  }[];
+};
+
+/** The link guests open holds a public id that Google does not turn into the form's own, so that one is looked up. */
+function formLink(link: string): { formId?: string; publicId?: string } {
+  const url = URL.canParse(link) ? new URL(link) : undefined;
+  if (url?.protocol !== 'https:' || !['docs.google.com', 'forms.gle'].includes(url.hostname))
+    throw new Error('INVALID_INPUT');
+  const [, open, id] = /^\/forms\/(?:u\/\d+\/)?d\/(e\/)?([\w-]{1,200})(?:\/|$)/.exec(url.pathname) ?? [];
+  return open ? { publicId: id } : { formId: url.hostname === 'docs.google.com' ? id : undefined };
+}
+
+/** Every answer to the form behind the link on a letter, for the person whose Google account made that form. */
+export async function formAnswers(
+  link: string,
+  get: (url: string) => Promise<unknown>,
+): Promise<FormAnswers> {
+  const { formId, publicId } = formLink(link);
+  const read = async (id: string) => ({
+    id,
+    form: (await get(
+      `${FORMS}/${encodeURIComponent(id)}?fields=${encodeURIComponent(FORM_FIELDS)}`,
+    )) as GoogleForm,
+  });
+  let found = formId ? await read(formId) : undefined;
+  if (publicId) {
+    const query = new URLSearchParams({
+      q: "mimeType='application/vnd.google-apps.form' and 'me' in owners and trashed=false",
+      orderBy: 'createdTime desc',
+      pageSize: '100',
+      fields: 'files(id)',
+    });
+    const { files = [] } = (await get('https://www.googleapis.com/drive/v3/files?' + query)) as {
+      files?: { id: string }[];
+    };
+    let refused: unknown;
+    for (let at = 0; at < files.length && !found; at += 10) {
+      const forms = await Promise.all(
+        files.slice(at, at + 10).map((file) =>
+          read(file.id).catch((error: unknown) => {
+            refused ??= error;
+            return undefined;
+          }),
+        ),
+      );
+      found = forms.find((made) => made?.form.responderUri?.includes(`/d/e/${publicId}/`));
+    }
+    if (!found && refused) throw refused;
+  }
+  if (!found) throw new Error('GOOGLE_FORM_NOT_FOUND');
+
+  const questions = (found.form.items ?? []).flatMap(({ title = '', questionItem }) => {
+    const { questionId, choiceQuestion } = questionItem?.question ?? {};
+    if (!questionId) return [];
+    const options = choiceQuestion?.options?.flatMap(({ value }) => (value ? [value] : []));
+    return [{ id: questionId, title, ...(options ? { options } : {}) }];
+  });
+  const answers: FormAnswers['answers'] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < ANSWER_PAGES; page++) {
+    const query = new URLSearchParams({ pageSize: '200', ...(pageToken ? { pageToken } : {}) });
+    const reply = (await get(`${FORMS}/${encodeURIComponent(found.id)}/responses?${query}`)) as GoogleAnswers;
+    for (const response of reply.responses ?? [])
+      answers.push({
+        at: response.lastSubmittedTime ?? '',
+        ...(response.respondentEmail ? { email: response.respondentEmail } : {}),
+        values: Object.fromEntries(
+          Object.entries(response.answers ?? {}).map(([id, { textAnswers }]) => [
+            id,
+            (textAnswers?.answers ?? [])
+              .map(({ value = '' }) => value)
+              .join(', ')
+              .slice(0, 500),
+          ]),
+        ),
+      });
+    pageToken = reply.nextPageToken;
+    if (!pageToken) break;
+  }
+  return {
+    questions,
+    answers: answers.sort((a, b) => a.at.localeCompare(b.at)),
+    more: Boolean(pageToken),
+  };
+}
+
 /** Google's 403 when the organization's Cloud project never enabled the Forms API. */
 export const formsApiOff = (text: string) =>
   /Forms API/i.test(text) && /(has not been used|disabled|not enabled)/i.test(text);

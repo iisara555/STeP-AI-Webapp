@@ -491,6 +491,7 @@ const STATUS: Record<string, number> = {
   GOOGLE_SCRIPT_API_OFF: 403,
   GOOGLE_FORMS_API_OFF: 403,
   GOOGLE_FORM_INCOMPLETE: 409,
+  GOOGLE_FORM_NOT_FOUND: 404,
   GOOGLE_SOURCE_CHANGED: 409,
   GOOGLE_BUSY: 503,
   GOOGLE_NOT_ALLOWED: 403,
@@ -3383,6 +3384,27 @@ export function createGateway(options: GatewayOptions): GatewayServer {
           await readJson(req),
         );
         return googleService().control(who.userId, state);
+      },
+    ],
+    [
+      // The answers to the person's own form, for their invitation register. A POST keeps the link out of the logs.
+      'POST',
+      /^\/api\/google\/form-answers$/,
+      async ({ req, who }) => {
+        const { link } = parseBody(z.object({ link: z.string().min(1).max(2048) }), await readJson(req));
+        try {
+          const answers = await googleService().formAnswers(who.userId, link);
+          audit({ actor: who.userId, action: 'google.formAnswers', outcome: 'read' });
+          return answers;
+        } catch (error) {
+          audit({
+            actor: who.userId,
+            action: 'google.formAnswers',
+            outcome: 'failed',
+            code: codeOf(error),
+          });
+          throw error;
+        }
       },
     ],
     // Apps outside Google (Settings → แอปอื่น): names and status only; no token ever leaves through these routes.

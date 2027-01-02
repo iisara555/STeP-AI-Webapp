@@ -1419,6 +1419,8 @@ export function gatewayHost(options: GatewayHostOptions): Host {
           }
           case 'google.state':
             return inFlight.dedupe('google.state', () => request('GET', '/api/google'));
+          case 'google.formAnswers':
+            return request('POST', '/api/google/form-answers', { link: input.link });
           case 'google.connect':
             return request<{ url: string }>('POST', '/api/google/connect', {
               services: Array.isArray(input.services) ? input.services : [],
