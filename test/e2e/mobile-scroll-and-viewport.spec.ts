@@ -242,31 +242,43 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
 
   test('reading further up is not interrupted when the answer ends', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'Phone layout');
-    await page.setViewportSize({ width: 390, height: 500 });
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 390, height: 700 });
     await signInToWorkspace(page, `e2e-tour-reading-${Date.now()}`);
     await page.goto(APP + '/');
     const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
-    const send = page.getByRole('button', { name: 'ส่งคำขอ' });
     const stop = page.locator('.composer .send.stop');
     const conversation = page.locator('.conversation');
     await expect(composer).toBeVisible({ timeout: 20_000 });
-    for (const question of ['คำถามแรก', 'คำถามที่สอง']) {
-      await composer.fill(question);
-      await send.tap();
-      await expect(stop).toBeVisible();
-      await expect(stop).toBeHidden({ timeout: 20_000 });
-    }
-    // Sending still shows the newest message.
-    await composer.fill('คำถามที่สาม');
-    await send.tap();
-    await expect(stop).toBeVisible();
+    await composer.fill('__E2E_LONG_STREAM__');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).tap();
+    // A long answer is still being written; the reader goes back to its second part.
+    const heading = page.getByRole('heading', { name: 'สรุปข้อ 2', exact: true });
+    await expect(page.getByRole('heading', { name: 'สรุปข้อ 5', exact: true })).toBeAttached({
+      timeout: 30_000,
+    });
+    // Sending scrolls smoothly to the end: let that finish, or its last pixels land after the reader's own move.
+    let last = -1;
     await expect
-      .poll(() => conversation.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
-      .toBeLessThan(80);
-    const top = await conversation.evaluate((el) => (el.scrollTop -= 200));
-    await expect(stop).toBeHidden({ timeout: 20_000 });
-    await page.waitForTimeout(700); // the old pull to the end was a smooth scroll
-    expect(Math.abs((await conversation.evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+      .poll(async () => {
+        const before = last;
+        last = await conversation.evaluate((el) => el.scrollTop);
+        return last === before;
+      })
+      .toBe(true);
+    await conversation.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await heading.evaluate((el) => {
+      const view = el.closest('.conversation')!;
+      view.scrollTop += el.getBoundingClientRect().top - view.getBoundingClientRect().top - 250;
+    });
+    const place = () => heading.evaluate((el) => el.getBoundingClientRect().top);
+    const reading = await place();
+    await expect(stop).toBeVisible();
+    await expect(stop).toBeHidden({ timeout: 45_000 });
+    await expect(page.getByRole('heading', { name: 'สรุปข้อ 20', exact: true })).toBeAttached();
+    await page.waitForTimeout(700); // a pull to the end is a smooth scroll
+    // What counts is the text on screen, not scrollTop: one row ("แสดงความคิด") is added above the saved answer.
+    expect(Math.abs((await place()) - reading)).toBeLessThan(60);
   });
 
   test('a new version shows its update button on the phone itself', async ({ page, isMobile }) => {

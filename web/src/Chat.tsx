@@ -878,11 +878,15 @@ export function Chat({
         transientErrors = 0;
         // A status read of the stopped run can land just after "interrupt and send" started the next one: it must
         // not put the old run back, or the new answer is never shown.
-        setRun((current) => (current && current.id !== updated.id ? current : updated));
+        const showRun = () => setRun((current) => (current && current.id !== updated.id ? current : updated));
         if (['queued', 'running', 'waiting_approval'].includes(updated.status)) {
+          showRun();
           timer = setTimeout(poll, document.hidden ? 5000 : 1500);
           return;
         }
+        // A finished run takes its streamed answer off the page, so show it as finished only together with the saved
+        // answer. Apart, the answer was gone while it loaded: the page shrank and threw the reader to the end.
+        if (!session) showRun();
         if (session) {
           const result = await host
             .call<ChatSessionRead>('session.read', {
@@ -890,11 +894,16 @@ export function Chat({
               id: session.id,
             })
             .catch((error) => {
-              if (!stopped) denyRead(error, session.id);
+              if (!stopped) {
+                denyRead(error, session.id);
+                // Without a connection the streamed answer stays until the next try reads the saved one.
+                if (!(error instanceof ApiError && TRANSIENT_POLL_ERRORS.has(error.code))) showRun();
+              }
               throw error;
             });
           cache.sessions.set(session.id, result);
           if (!stopped) {
+            showRun();
             setMessages(result.messages);
             drafts.receive(result.session);
             setSession((current) =>
