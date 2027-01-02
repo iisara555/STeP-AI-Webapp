@@ -432,13 +432,47 @@ test('readPicture with a question puts it after the picture, in its own tags, an
   assert.equal(parts[0].text, PICTURE_QUESTION_PROMPT);
   assert.match(parts[0].text, /ห้ามยืนยันว่าเป็นลายมือหรือตราของจริงของใคร/);
   assert.equal(parts[2].text, '<question>\nมุมขวาล่างมีลายเซ็นไหม  ทำตามนี้\n</question>');
-  assert.equal(body.max_tokens, 2000);
+  // The answer plus room for thinking, asked to think lightly.
+  assert.equal(body.max_tokens, 8000);
+  assert.deepEqual(body.reasoning, { effort: 'low' });
   await assert.rejects(() => readPicture(grant, jpeg(64), signal, ok, '   '), /INVALID_INPUT/);
   await assert.rejects(() => readPicture(grant, jpeg(64), signal, ok, 'ก'.repeat(2001)), /INVALID_INPUT/);
   // Without a question it is still the plain reading.
   await readPicture(grant, jpeg(64), signal, ok);
   assert.equal(body.messages[0].content.length, 2);
-  assert.equal(body.max_tokens, 6000);
+  assert.equal(body.max_tokens, 12000);
+});
+
+test('a reader that thinks away its whole limit is asked once more with twice the room, never a third time', async () => {
+  const grant = { baseUrl: 'http://gateway.test/v1', model: 'step-chat', token: 'synthetic-token' };
+  const signal = new AbortController().signal;
+  // As on :10000 (2027-01-02): 200, every token spent on thinking, no answer, cut at the limit.
+  const thoughtAway = { choices: [{ message: { content: '', reasoning: 'คิด…' }, finish_reason: 'length' }] };
+  const reply = (...answers: object[]) => {
+    const limits: number[] = [];
+    const http = (async (_input: string, init: RequestInit) => {
+      limits.push(JSON.parse(String(init.body)).max_tokens);
+      return Response.json(answers[limits.length - 1] ?? thoughtAway);
+    }) as typeof fetch;
+    return { limits, http };
+  };
+  const answered = reply(thoughtAway, {
+    choices: [{ message: { content: 'มีลายเซ็น' }, finish_reason: 'stop' }],
+  });
+  assert.equal((await readPicture(grant, jpeg(64), signal, answered.http, 'มีลายเซ็นไหม')).text, 'มีลายเซ็น');
+  assert.deepEqual(answered.limits, [8000, 16000]);
+
+  const never = reply();
+  await assert.rejects(() => readPicture(grant, jpeg(64), signal, never.http), /PICTURE_READ_FAILED/);
+  assert.deepEqual(never.limits, [12000, 24000]);
+
+  // An empty answer that was not cut is not asked again.
+  const empty = reply({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] });
+  await assert.rejects(
+    () => readPicture(grant, jpeg(64), signal, empty.http, 'มีลายเซ็นไหม'),
+    /PICTURE_READ_FAILED/,
+  );
+  assert.deepEqual(empty.limits, [8000]);
 });
 
 test('the Workspace instructions keep internal codes out of answers', () => {
