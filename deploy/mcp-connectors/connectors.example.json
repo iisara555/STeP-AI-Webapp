@@ -4,6 +4,7 @@
       "id": "notion",
       "label": "Notion",
       "description": "หน้าและฐานข้อมูลใน Notion ของทีม",
+      "icon": "icons/notion.png",
       "url": "https://mcp.notion.com/mcp",
       "auth": { "type": "oauth" },
       "readTools": ["notion-search", "notion-fetch"]

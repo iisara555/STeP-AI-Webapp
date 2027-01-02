@@ -508,6 +508,64 @@ test('the administrator file is checked before the Gateway starts', async () => 
   }
 });
 
+test('an app logo beside the file reaches Settings as a data: URL, never the runtime', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'step-mcp-icon-'));
+  const file = join(dir, 'connectors.json');
+  const app = (icon: string) => ({
+    id: 'notion',
+    label: 'Notion',
+    url: 'https://mcp.notion.com/mcp',
+    auth: { type: 'oauth' },
+    icon,
+  });
+  const write = (icon: string) => writeFile(file, JSON.stringify({ connectors: [app(icon)] }));
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  try {
+    await mkdir(join(dir, 'icons'));
+    await writeFile(join(dir, 'icons', 'notion.png'), png);
+    await write('icons/notion.png');
+    const [loaded] = loadConnectorConfig(file, {});
+    assert.equal(loaded!.iconData, `data:image/png;base64,${png.toString('base64')}`);
+    await writeFile(
+      join(dir, 'logo.svg'),
+      '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    );
+    await write(join(dir, 'logo.svg'));
+    assert.match(loadConnectorConfig(file, {})[0]!.iconData!, /^data:image\/svg\+xml;base64,/);
+
+    // A missing file, a wrong kind, a renamed file, one too big, an SVG with script: the Gateway does not start.
+    await write('icons/none.png');
+    assert.throws(() => loadConnectorConfig(file, {}), /อ่าน icon ไม่ได้/);
+    await writeFile(join(dir, 'logo.gif'), 'GIF89a');
+    await write('logo.gif');
+    assert.throws(() => loadConnectorConfig(file, {}), /\.png \.svg/);
+    await writeFile(join(dir, 'fake.png'), '<svg></svg>');
+    await write('fake.png');
+    assert.throws(() => loadConnectorConfig(file, {}), /ไม่ใช่รูป/);
+    await writeFile(join(dir, 'big.png'), Buffer.concat([png, Buffer.alloc(64 * 1024)]));
+    await write('big.png');
+    assert.throws(() => loadConnectorConfig(file, {}), /64 KB/);
+    await writeFile(join(dir, 'bad.svg'), '<svg onload="alert(1)"></svg>');
+    await write('bad.svg');
+    assert.throws(() => loadConnectorConfig(file, {}), /ไม่ใช่รูป/);
+
+    // Settings gets the logo; the runtime's list of apps (its instructions) stays names only.
+    const fake = await fakeApp();
+    const t = await setup(fake, { iconData: 'data:image/png;base64,AAAA' });
+    try {
+      const [notes] = await t.service.state('g1');
+      assert.equal(notes!.icon, 'data:image/png;base64,AAAA');
+      assert.equal((await t.service.state('g1'))[1]!.icon, undefined);
+      assert.equal(JSON.stringify(t.service.list()).includes('base64'), false);
+    } finally {
+      await t.done();
+      await fake.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('helpers: private addresses, stable digests, and the answer the AI gets', () => {
   for (const a of [
     '10.1.2.3',

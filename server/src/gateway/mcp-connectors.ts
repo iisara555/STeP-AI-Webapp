@@ -9,7 +9,7 @@ import { lookup } from 'node:dns/promises';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Audit } from './audit.ts';
 import {
@@ -34,6 +34,8 @@ const ConnectorConfig = z.strictObject({
   label: z.string().trim().min(1).max(60),
   /** One line for the AI and Settings: what this app holds (e.g. "บันทึกประชุมและฐานข้อมูลโครงการของทีม"). */
   description: z.string().trim().max(300).optional(),
+  /** The app's logo for Settings: an image file (.png .svg .webp .jpg .ico, at most 64 KB), absolute or beside this file. */
+  icon: z.string().trim().min(1).max(500).optional(),
   url: z.string().url(),
   auth: z.discriminatedUnion('type', [
     /** Everyone uses one organization token (an MCP token from the app's admin page), named by an env variable. */
@@ -57,13 +59,60 @@ const ConnectorConfig = z.strictObject({
   /** Tools the administrator knows only read: they run without a card. A server's own readOnlyHint is not trusted. */
   readTools: z.array(ToolName).max(100).optional(),
 });
-export type ConnectorConfig = z.infer<typeof ConnectorConfig>;
+export type ConnectorConfig = z.infer<typeof ConnectorConfig> & {
+  /** The logo read from `icon` at start, as a data: URL for Settings. */
+  iconData?: string;
+};
 const ConnectorsFile = z.strictObject({ connectors: z.array(ConnectorConfig).max(20) });
 
 /** What the runtime is told about an app, and what Settings lists. */
 export type ConnectorInfo = { id: string; label: string; description?: string; shared: boolean };
 export type ConnectorStatus = 'org' | 'none' | 'ready' | 'reauth_required';
-export type ConnectorState = ConnectorInfo & { status: ConnectorStatus; connectedAt?: string };
+export type ConnectorState = ConnectorInfo & { status: ConnectorStatus; connectedAt?: string; icon?: string };
+
+const ICON_MAX = 64 * 1024;
+const ICON_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+};
+/** Whether the bytes are the kind of image the name says: a renamed file of another kind is refused. */
+function iconMatches(type: string, bytes: Buffer) {
+  const starts = (...b: number[]) => b.every((v, i) => bytes[i] === v);
+  if (type === 'image/png') return starts(0x89, 0x50, 0x4e, 0x47);
+  if (type === 'image/jpeg') return starts(0xff, 0xd8, 0xff);
+  if (type === 'image/webp')
+    return (
+      bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+    );
+  if (type === 'image/x-icon') return starts(0, 0, 1, 0);
+  // Shown only through <img>, where an SVG runs no script; still, one that carries any is refused.
+  const text = bytes.toString('utf8');
+  return (
+    /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i.test(text) &&
+    !/<script|\son[a-z]+\s*=|javascript:/i.test(text)
+  );
+}
+
+/** The administrator's logo file as a data: URL; a missing or wrong file stops the Gateway with the reason. */
+function readIcon(icon: string, configPath: string, id: string) {
+  const file = isAbsolute(icon) ? icon : resolve(dirname(configPath), icon);
+  const type = ICON_TYPES[extname(file).toLowerCase()];
+  if (!type) throw new Error(`${id}: icon ต้องเป็นไฟล์ .png .svg .webp .jpg หรือ .ico`);
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(file);
+  } catch (error) {
+    throw new Error(`${id}: อ่าน icon ไม่ได้: ${(error as Error).message}`);
+  }
+  if (bytes.length === 0 || bytes.length > ICON_MAX) throw new Error(`${id}: icon ต้องไม่เกิน 64 KB`);
+  if (!iconMatches(type, bytes)) throw new Error(`${id}: icon ไม่ใช่รูป ${extname(file)} ที่ถูกต้อง`);
+  return `data:${type};base64,${bytes.toString('base64')}`;
+}
 
 /** Reads and checks the administrator's file; an unreadable or wrong file stops the Gateway with the reason. */
 export function loadConnectorConfig(path: string, env: NodeJS.ProcessEnv = process.env) {
@@ -93,7 +142,9 @@ export function loadConnectorConfig(path: string, env: NodeJS.ProcessEnv = proce
       for (const url of [connector.auth.authorizationUrl, connector.auth.tokenUrl])
         if (url) checkServerUrl(url, connector.id);
   }
-  return parsed.data.connectors;
+  return parsed.data.connectors.map((c): ConnectorConfig =>
+    c.icon ? { ...c, iconData: readIcon(c.icon, path, c.id) } : c,
+  );
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -265,9 +316,12 @@ export class McpConnectors {
     }));
   }
 
+  /** Settings' list: the runtime's names plus each app's logo, which only the page needs. */
   async state(userId: string): Promise<ConnectorState[]> {
     const stored = await this.file.read(userId);
-    return this.list().map((info) => {
+    return this.list().map((app) => {
+      const icon = this.byId.get(app.id)?.iconData;
+      const info = icon ? { ...app, icon } : app;
       if (info.shared) return { ...info, status: 'org' as const };
       const connection = stored[info.id];
       return connection
