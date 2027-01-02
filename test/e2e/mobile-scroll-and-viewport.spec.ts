@@ -197,7 +197,7 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     await expect(
       page
         .locator('.message.assistant')
-        .getByText(/ติดต่อฝ่ายบุคคล/)
+        .getByText(/คำตอบสังเคราะห์/)
         .first(),
     ).toBeVisible({
       timeout: 20_000,
@@ -260,7 +260,7 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     await expect(
       page
         .locator('.message.assistant')
-        .getByText(/ติดต่อฝ่ายบุคคล/)
+        .getByText(/คำตอบสังเคราะห์/)
         .first(),
     ).toBeVisible({
       timeout: 20_000,
@@ -282,7 +282,7 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     // The tabs are icons here, but keep their names for a screen reader.
     await expect(page.getByRole('button', { name: 'AI Note', exact: true })).toBeVisible();
     // Anywhere on the title opens the task's menu; search moved into ⋯.
-    await title.tap();
+    await page.locator('.mobile-task-slot .topbar-heading').tap({ position: { x: 30, y: 20 } });
     await expect(page.getByRole('menuitem', { name: 'ลบงานนี้' })).toBeVisible();
     await page.mouse.click(20, 700);
     await page.getByRole('button', { name: 'เมนู STeP', exact: true }).tap();
