@@ -365,6 +365,28 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     await expect(page.locator('.palette')).toBeVisible();
   });
 
+  test('tapping ⋯ opens only the menu, not the workspace list', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Phone menu');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signInToWorkspace(page, `e2e-tour-menu-${Date.now()}`);
+    await page.goto(APP + '/');
+    await expect(page.getByRole('textbox', { name: 'ข้อความถึง AI' })).toBeVisible({ timeout: 20_000 });
+    const menu = page.getByRole('button', { name: 'เมนู STeP', exact: true });
+    await menu.tap();
+    const panel = page.getByRole('dialog', { name: 'เมนู STeP' });
+    const picker = page.getByRole('combobox', { name: 'เลือก workspace' });
+    await expect(picker).toBeVisible();
+    // iOS opens a select's own list as soon as it takes focus, so the menu must not hand it focus.
+    await expect(picker).not.toBeFocused();
+    await expect(panel).toBeFocused();
+    // A keyboard still lands in the menu: Tab reaches the picker first, Escape goes back to ⋯.
+    await page.keyboard.press('Tab');
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(menu).toBeFocused();
+  });
+
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'Phone rotation');
     await page.setViewportSize({ width: 390, height: 844 });

@@ -87,12 +87,17 @@ export function TitleBar({
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => setOpen(false), [compact]);
+  // A phone's menu starts with the workspace picker, and iOS opens a select's own list the moment it takes focus.
+  // So the panel itself takes focus: a keyboard is in the menu, and Tab reaches the picker next.
+  useEffect(() => {
+    if (open && compact) panel.current?.focus({ preventScroll: true });
+  }, [open, compact]);
   const workspacePicker = (
     <div className="titlebar-workspace">
       <FolderOpen size={15} aria-hidden="true" />
       <select
-        autoFocus={compact}
         aria-label="เลือก workspace"
         value={workspaceId}
         onChange={(e) => {
@@ -241,8 +246,10 @@ export function TitleBar({
                 onClick={() => setOpen(false)}
               />
               <div
+                ref={panel}
                 className="titlebar-dropdown"
                 role={compact ? 'dialog' : undefined}
+                tabIndex={compact ? -1 : undefined}
                 aria-label="เมนู STeP"
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
