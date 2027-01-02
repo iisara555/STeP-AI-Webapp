@@ -164,6 +164,7 @@ test('with a connected account, the AI can read only the Google services granted
             },
           });
         if (step === 2) return tool('google_workspace', 'gmail.list');
+        if (step === 3) return tool('google_workspace', 'gmail.read');
         assert.match(prompt, /ประชุมทีม \(สังเคราะห์\)/);
         return 'วันนี้มีประชุมทีม 10:00';
       },
@@ -213,7 +214,12 @@ test('with a connected account, the AI can read only the Google services granted
     const used = done.runs?.at(-1)?.steps?.flatMap((step) => step.tools || []) || [];
     assert.ok(used.some((t) => t.tool === 'google_workspace' && t.ok));
     // Gmail was not allowed: the tool refuses it without asking the Gateway.
-    assert.ok(used.some((t) => t.tool === 'google_workspace' && !t.ok));
+    // A granted-but-missing service is a missing scope; an operation name that does not exist is unsupported, so the
+    // AI is told to list the real names instead of telling the employee their Google service is not connected.
+    assert.deepEqual(
+      used.filter((t) => t.tool === 'google_workspace' && !t.ok).map((t) => t.code),
+      ['GOOGLE_SCOPE_MISSING', 'GOOGLE_OPERATION_UNSUPPORTED'],
+    );
     assert.ok(
       systems.some((text) => /google_workspace: the employee has connected .*\(Calendar\)/.test(text)),
     );
