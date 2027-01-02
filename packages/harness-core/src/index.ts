@@ -717,6 +717,18 @@ export function errorView(code: string): ErrorView {
       action: 'ปิดข้อความ',
       retry: false,
     },
+    GOOGLE_FORM_NOT_FOUND: {
+      title: 'ไม่พบฟอร์มนี้',
+      detail: 'ใช้ได้เฉพาะ Google Forms ที่คุณสร้างผ่าน STeP AI และลิงก์เต็มที่ได้ตอนสร้าง',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
+    GOOGLE_FORMS_API_OFF: {
+      title: 'องค์กรยังไม่เปิด Google Forms',
+      detail: 'แจ้งผู้ดูแลระบบให้เปิด Google Forms API',
+      action: 'ปิดข้อความ',
+      retry: false,
+    },
     GOOGLE_RATE_LIMIT: {
       title: 'Google ตอบช้าลงชั่วคราว',
       detail: 'มีคำขอมากเกินไป รอสักครู่แล้วลองใหม่',

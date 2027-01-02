@@ -467,6 +467,11 @@ test('the Google routes: connect URL, Google’s redirect back to the app, state
 
     assert.equal((await (await call('GET', '/api/google')).json()).status, 'ready');
     assert.equal((await (await call('POST', '/api/brief/run', {})).json()).brief.date, '2026-11-30');
+    // Form answers need the permission that makes forms, and only a Google Forms link is looked at.
+    const answers = (link: string) => call('POST', '/api/google/form-answers', { link });
+    const form = await answers('https://docs.google.com/forms/d/e/synthetic/viewform');
+    assert.deepEqual([form.status, (await form.json()).code], [409, 'GOOGLE_SCOPE_MISSING']);
+    assert.equal((await answers('https://example.org/forms/d/e/synthetic/viewform')).status, 400);
     assert.equal((await call('PUT', '/api/brief', { time: '9am' })).status, 400);
     assert.equal((await call('PUT', '/api/google', { state: 'disconnect' })).status, 200);
     assert.equal((await call('POST', '/api/brief/run', {})).status, 409);

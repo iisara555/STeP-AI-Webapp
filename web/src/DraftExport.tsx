@@ -32,6 +32,7 @@ import {
   openLetter,
 } from './invitation-export.ts';
 import { InvitationSet } from './InvitationSet.tsx';
+import type { FormAnswers } from './form-answers.ts';
 import type { FontEmbedding } from '../../packages/harness-core/vendor/desktop/document-fonts.ts';
 import type { DocumentToolId } from '../../packages/harness-core/vendor/desktop/document-tools.ts';
 
@@ -163,6 +164,7 @@ export function DraftExport({
   presentation,
   onPresentation,
   saveInvitation,
+  readFormAnswers,
   leading,
   onError,
   writing = false,
@@ -183,6 +185,7 @@ export function DraftExport({
   onPresentation: (value: DocumentPresentation) => void;
   /** Keeps the invitation's recipients, answers and QR links with the task. */
   saveInvitation?: (value: InvitationPresentation) => Promise<void>;
+  readFormAnswers: (link: string) => Promise<FormAnswers>;
   leading: ReactNode;
   onError: (error: unknown) => void;
   /** The AI is still writing this draft: nothing is exported until it finishes or is stopped. */
@@ -491,6 +494,7 @@ export function DraftExport({
           invitation={invitation}
           disabled={busy || writing}
           onSave={saveInvitation}
+          readAnswers={readFormAnswers}
           onError={onError}
         />
       )}

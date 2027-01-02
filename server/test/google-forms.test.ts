@@ -27,7 +27,10 @@ const request = (body: Record<string, unknown> = RSVP) => ({ operation: 'forms.c
 
 type Call = { url: string; method: string; body: any };
 /** Google Forms and Drive, as far as the Gateway talks to them. `fail` answers the first call to a URL with an error. */
-async function google(fail?: { url: RegExp; status: number; message?: string }) {
+async function google(
+  fail?: { url: RegExp; status: number; message?: string },
+  get?: (url: URL) => object | undefined,
+) {
   const calls: Call[] = [];
   const fetcher = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
@@ -48,6 +51,8 @@ async function google(fail?: { url: RegExp; status: number; message?: string }) 
     });
     if (fail?.url.test(url))
       return json(fail.status, { error: { code: fail.status, message: fail.message ?? 'synthetic' } });
+    const found = (init?.method ?? 'GET') === 'GET' && get?.(new URL(url));
+    if (found) return json(200, found);
     if (url === 'https://forms.googleapis.com/v1/forms')
       return json(200, {
         formId: 'form_1',
@@ -247,6 +252,95 @@ test('an API the organization has not turned on is named, for making a form and 
     await assert.rejects(service.read('u1', { operation: 'forms.get', params: { formId: 'form_1' } }), {
       code: 'GOOGLE_FORMS_API_OFF',
     });
+  } finally {
+    await done();
+  }
+});
+
+const LINK = 'https://docs.google.com/forms/d/e/public-2/viewform';
+/** Two forms this app made; the second is the one in the letter, with its answers on two pages. */
+const madeForms = (url: URL) => {
+  if (url.pathname === '/drive/v3/files') return { files: [{ id: 'form_1' }, { id: 'form_2' }] };
+  const form = /^\/v1\/forms\/form_(\d)$/.exec(url.pathname);
+  if (form)
+    return {
+      formId: 'form_' + form[1],
+      info: { title: 'ตอบรับงานสังเคราะห์' },
+      responderUri: `https://docs.google.com/forms/d/e/public-${form[1]}/viewform`,
+      items: [
+        { title: 'ชื่อ', questionItem: { question: { questionId: 'q1', textQuestion: {} } } },
+        { title: 'หัวข้อคั่น', textItem: {} },
+        {
+          title: 'จะมาร่วมไหม',
+          questionItem: {
+            question: {
+              questionId: 'q2',
+              choiceQuestion: { type: 'RADIO', options: [{ value: 'มาร่วม' }, { isOther: true }] },
+            },
+          },
+        },
+      ],
+    };
+  if (url.pathname !== '/v1/forms/form_2/responses') return undefined;
+  const response = (name: string, at: string) => ({
+    responseId: name,
+    lastSubmittedTime: at,
+    answers: {
+      q1: { questionId: 'q1', textAnswers: { answers: [{ value: name }] } },
+      q2: { questionId: 'q2', textAnswers: { answers: [{ value: 'มาร่วม' }] } },
+    },
+  });
+  return url.searchParams.get('pageToken')
+    ? { responses: [response('คนแรก', '2027-01-01T00:00:00Z')] }
+    : { responses: [response('คนหลัง', '2027-01-02T00:00:00Z')], nextPageToken: 'p2' };
+};
+
+test('the answers to a form are found from the link on the letter, oldest first', async () => {
+  const { service, calls, done } = await google(undefined, madeForms);
+  try {
+    assert.deepEqual(await service.formAnswers('u1', LINK), {
+      questions: [
+        { id: 'q1', title: 'ชื่อ' },
+        { id: 'q2', title: 'จะมาร่วมไหม', options: ['มาร่วม'] },
+      ],
+      answers: [
+        { at: '2027-01-01T00:00:00Z', values: { q1: 'คนแรก', q2: 'มาร่วม' } },
+        { at: '2027-01-02T00:00:00Z', values: { q1: 'คนหลัง', q2: 'มาร่วม' } },
+      ],
+      more: false,
+    });
+    assert.ok(calls.every((c) => c.method === 'GET'));
+    // The link for editing names the form itself, so nothing has to be looked up.
+    calls.length = 0;
+    await service.formAnswers('u1', 'https://docs.google.com/forms/d/form_2/edit');
+    assert.ok(calls.every((c) => !c.url.includes('/drive/')));
+  } finally {
+    await done();
+  }
+});
+
+test('a link that is not one of the person’s own forms is said to be so, and no other site is asked', async () => {
+  const { service, calls, done } = await google(undefined, madeForms);
+  try {
+    for (const link of ['https://docs.google.com/forms/d/e/someone-else/viewform', 'https://forms.gle/abc'])
+      await assert.rejects(service.formAnswers('u1', link), { code: 'GOOGLE_FORM_NOT_FOUND' });
+    calls.length = 0;
+    for (const link of [
+      'https://example.org/forms/d/e/public-2/viewform',
+      'http://docs.google.com/forms/d/x',
+      'x',
+    ])
+      await assert.rejects(service.formAnswers('u1', link), { code: 'INVALID_INPUT' });
+    assert.deepEqual(calls, []);
+  } finally {
+    await done();
+  }
+});
+
+test('a refusal while looking for the form is reported as itself, not as a missing form', async () => {
+  const { service, done } = await google({ url: /forms\/form_2\?/, status: 500 }, madeForms);
+  try {
+    await assert.rejects(service.formAnswers('u1', LINK), { code: 'GOOGLE_SERVICE_ERROR' });
   } finally {
     await done();
   }

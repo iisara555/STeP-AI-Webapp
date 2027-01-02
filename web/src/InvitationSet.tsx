@@ -11,6 +11,8 @@ import {
   invalidInvitationLinks,
 } from '../../harness/desktop/src/invitation-links.tsx';
 import { registerRows } from './invitation-export.ts';
+import { FormAnswerPicker } from './FormAnswerPicker.tsx';
+import type { FormAnswers } from './form-answers.ts';
 import { Modal } from './components.tsx';
 import './invitation.css';
 
@@ -104,10 +106,12 @@ export function InvitationSet({
   invitation,
   disabled,
   onSave,
+  readAnswers,
   onError,
 }: {
   invitation: InvitationPresentation;
   disabled: boolean;
+  readAnswers: (link: string) => Promise<FormAnswers>;
   onSave: (value: InvitationPresentation) => Promise<void>;
   onError: (error: unknown) => void;
 }) {
@@ -132,6 +136,12 @@ export function InvitationSet({
       </button>
       {editing && (
         <Modal className="wide" title="ผู้รับและ QR ของหนังสือเชิญ" onClose={() => setEditing(undefined)}>
+          <FormAnswerPicker
+            invitation={editing}
+            disabled={saving}
+            readAnswers={readAnswers}
+            onChange={(recipients) => setEditing({ ...editing, recipients })}
+          />
           <InvitationLinks value={editing} disabled={saving} onChange={setEditing} />
           <footer>
             <button type="button" disabled={saving} onClick={() => setEditing(undefined)}>
