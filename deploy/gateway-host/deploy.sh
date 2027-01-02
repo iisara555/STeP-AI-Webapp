@@ -73,8 +73,9 @@ flock -n 9 || { echo "มี deploy อื่นกำลังทำอยู�
 [ -f "$ENV_FILE" ] || die "ไม่พบ $ENV_FILE"
 
 # The backup key: checked before anything is fetched or moved. Only its path is ever printed, never its content.
+# The command it suggests uses set -C, so running it again can never overwrite a key that old backups need.
 check_backup_key() {
-  local how="สร้างคีย์: (umask 077; mkdir -p \"$(dirname "$KEY_FILE")\" && openssl rand -base64 32 > \"$KEY_FILE\") แล้วเก็บสำเนาคีย์ไว้นอกเครื่องก่อน deploy (docs/backup-restore-drill.md)"
+  local how="สร้างคีย์: (umask 077; set -C; mkdir -p \"$(dirname "$KEY_FILE")\" && openssl rand -base64 32 > \"$KEY_FILE\") แล้วเก็บสำเนาคีย์ไว้นอกเครื่องก่อน deploy (docs/backup-restore-drill.md)"
   [ -f "$KEY_FILE" ] || die "ไม่พบคีย์เข้ารหัสไฟล์สำรอง $KEY_FILE จึงไม่ deploy เพราะไฟล์สำรองต้องเข้ารหัสทุกครั้ง — $how"
   [ -r "$KEY_FILE" ] || die "อ่านคีย์เข้ารหัสไฟล์สำรอง $KEY_FILE ไม่ได้"
   local mode

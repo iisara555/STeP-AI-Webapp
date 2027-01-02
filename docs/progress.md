@@ -6,6 +6,18 @@
 - **แก้:** `package.json` ปักเป็น `8.3.8` (รุ่นล่าสุดของ 8.3) vite 8.3.7 ขึ้นไปต้องใช้ `rolldown ~1.2.18` และ `postcss ^8.5.32` lockfile จึงเปลี่ยนเฉพาะ vite, rolldown และ `@rolldown/binding-*` (1.2.19), `@oxc-project/types`, postcss (8.5.35), source-map-js และเพิ่ม `@rolldown/binding-wasm32-wasi` กับแพ็กเกจ wasm ที่มันใช้ (optional ไม่ติดตั้งบน x64) แก้ lockfile ด้วยมือเฉพาะรายการเหล่านี้ เพราะ `npm install` บน main เขียนใหม่ ~2,000 บรรทัด
 - **ตรวจ:** `npm ci` + `npm ls vite postcss rolldown` ได้ vite 8.3.8 ที่เดียว (plugin-react ใช้ตัวเดียวกัน) `npm audit` ไม่เหลือช่องโหว่ `npm run check`, `npm test`, `npm run build`, `npm run test:db` ผ่าน Playwright บน dev server (auth, chat-ux, whats-new, snowfall, desktop-move) ผ่าน ไม่มีสิ่งที่พนักงานเห็นเปลี่ยน จึงไม่เพิ่ม "มีอะไรใหม่"
 
+## 2027-01-01 · คำสั่งสร้างคีย์เข้ารหัสไฟล์สำรองไม่เขียนทับคีย์เดิม
+
+- **ที่มา:** คำสั่งที่ `deploy/gateway-host/deploy.sh` แนะนำตอนไม่พบคีย์ (และใน `docs/backup-restore-drill.md`, `docs/production-hardening-checklist.md`) ใช้ `openssl rand -base64 32 > …` ถ้าเผลอรันซ้ำจะเขียนทับคีย์ที่ไฟล์สำรองเก่าต้องใช้ แล้วไฟล์สำรองเหล่านั้นกู้ไม่ได้อีก
+- **แก้:** ทุกที่ใส่ `set -C;` ในวงเล็บเดียวกับ `umask 077` รันซ้ำแล้วขึ้น `cannot overwrite existing file` คีย์เดิมอยู่ครบ ไม่ได้แตะคีย์จริงบน `ik-node-01`
+- **ทดสอบ:** `test/deploy-script.test.ts` ดึงคำสั่งจากข้อความที่ deploy พิมพ์ รันครั้งแรกได้คีย์ 32 ไบต์ รันครั้งที่สองล้มเหลวและคีย์เดิมไม่เปลี่ยน
+
+## 2027-01-01 · หน้าเว็บรอผลอ่านไฟล์เรื่องเบิกครบเวลาที่ Gateway ใช้ได้ และหมดเวลาแล้วมีปุ่ม "อ่านใหม่"
+
+- **ที่มา:** หลัง #352/#353 ไฟล์ในเรื่องเบิกรอคิว OCR ได้ 15 นาที (`SIDECAR_BACKGROUND_WAIT_MS`) แล้วอ่านได้อีกถึง 2 นาที แต่ `web/src/packet-reading.ts` เลิกถามที่ 15 นาทีพอดี ไฟล์ที่อ่านช่วงท้ายจึงหลุด และตอนเลิกถามคืนค่า `null` หน้าเว็บเลยกลับไปขึ้น "ไฟล์นี้คือเอกสารอะไร" เฉย ๆ ไม่มีปุ่ม "อ่านใหม่"
+- **แก้:** `PACKET_READ_GIVE_UP_MS` เป็น 18 นาที (15 นาทีในคิว + 2 นาทีอ่าน + เผื่อ 1 นาที) เวลาอ่าน OCR ของไฟล์เรื่องเบิกย้ายเป็นค่าคงที่ `PACKET_OCR_TIMEOUT_MS` ใน `server/src/gateway/receipt-packets.ts` ถ้ายังไม่ได้ผลเมื่อครบเวลา `readPacketSource` ตอบ `busy` หน้าเรื่องเบิกจึงขึ้นข้อความคิวเต็มพร้อมปุ่ม "อ่านใหม่" เหมือนตอน Gateway ตอบ busy เอง ส่วนตอนพนักงานออกจากเรื่องหรือคำขอล้มเหลวยังจบเงียบเหมือนเดิม
+- **ทดสอบ:** `test/packet-reading.test.ts` (ครบเวลาได้ busy) และ `server/test/sidecar-queue.test.ts` (เวลาที่หน้าเว็บรอต้องไม่น้อยกว่าเวลาคิวเบื้องหลัง + เวลาอ่าน OCR) ถ้าตั้ง `STEP_OCR_BACKGROUND_WAIT_MS` บนเครื่องจริงยาวกว่า 15 นาที หน้าเว็บยังเลิกถามที่ 18 นาที (ไม่มีค่านี้ส่งมาหน้าเว็บ) แต่พนักงานกด "อ่านใหม่" แล้วต่อคิวเดิมได้ ข้อ 32 ใน "มีอะไรใหม่" บอกเรื่องปุ่มนี้อยู่แล้ว จึงไม่เพิ่มข้อใหม่
+
 ## 2027-01-01 · เปลี่ยน OpenRouter API Key และเพิ่มผู้ให้บริการ AI สำรอง (OpenCode Zen / Go) จากหน้าผู้ดูแล
 
 - **OpenRouter Credits & Write-Only Key Rotation (`server/src/ai-proxy/proxy.ts`, `server/src/ai-proxy/main.ts`):** ให้อ่านยอดเครดิตบัญชีจริงจาก `/api/v1/credits` ด้วย API Key ปกติได้ทันทีเมื่อไม่ได้ตั้ง Management Key แยก และเพิ่ม `PUT /v1/admin/openrouter/key` ตรวจรูปแบบ `sk-or-…` พร้อมยิงตรวจ `/key` กับ OpenRouter ก่อนเขียนทับไฟล์ `0600` แบบ atomic โดยไม่ส่งค่า Key เต็มกลับหน้าเว็บ (แสดงเฉพาะป้ายย่อ `••••xxxx`)

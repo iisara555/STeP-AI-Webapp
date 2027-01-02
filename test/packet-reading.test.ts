@@ -17,7 +17,7 @@ test('a claim file queued for the OCR is asked for again until it is read', asyn
   assert.deepEqual(waits, [5, 5]);
 });
 
-test('asking again stops at the give-up time, when the person leaves the case, or on a failed request', async () => {
+test('asking again stops at the give-up time with busy, so staff can press อ่านใหม่', async () => {
   let clock = 0;
   let asks = 0;
   const late = await readPacketSource(
@@ -27,9 +27,11 @@ test('asking again stops at the give-up time, when the person leaves the case, o
     },
     { giveUpMs: 30, againMs: 10, now: () => clock, sleep: async (ms) => void (clock += ms) },
   );
-  assert.equal(late, null);
+  assert.deepEqual(late, { kind: null, via: 'none', reason: 'busy' });
   assert.equal(asks, 4);
+});
 
+test('asking again ends quietly when the person leaves the case, or on a failed request', async () => {
   let wanted = true;
   const left = await readPacketSource(async () => queued, {
     stillWanted: () => wanted,
