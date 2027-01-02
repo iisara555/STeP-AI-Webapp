@@ -171,6 +171,49 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
     await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', 'open');
   });
 
+  test('with the keyboard up the chat can still be scrolled up to read', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Phone keyboard');
+    // iPhone 2027-01-02, after #362: while a text box had focus the 250 ms checks each moved the chat to its newest
+    // message, so the person could not scroll up to read the answer while the keyboard was up.
+    await page.setViewportSize({ width: 402, height: 874 });
+    await page.goto('/?demo=1');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.fill('ช่วยวางโครงร่างเอกสารตัวอย่าง');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'เริ่มงาน', exact: true }).click();
+    await expect(page.getByText('นี่คือคำตอบตัวอย่างสำหรับตรวจหน้าจอครับ', { exact: false })).toBeVisible({
+      timeout: 15_000,
+    });
+    const conv = page.locator('.chat-stage .conversation');
+    // A long answer, so there is something above to scroll back to.
+    await conv.evaluate((el) => {
+      const filler = document.createElement('div');
+      filler.style.height = '3000px';
+      el.prepend(filler);
+    });
+    await composer.click();
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 483 },
+        offsetTop: { configurable: true, value: 0 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    // Opening the keyboard still brings the newest message into view.
+    await expect
+      .poll(() => conv.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThanOrEqual(2);
+    await conv.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await page.waitForTimeout(900);
+    expect(await conv.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(1000);
+    expect(await conv.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(composer).toBeFocused();
+  });
+
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {
     test.skip(!isMobile, 'Phone rotation');
     await page.setViewportSize({ width: 390, height: 844 });

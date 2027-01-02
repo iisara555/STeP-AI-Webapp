@@ -188,6 +188,7 @@ export function App() {
     const root = document.documentElement;
     let blurTimer: number | undefined;
     let openCheck: number | undefined;
+    let shownHeight: number | undefined;
     const focusTimers: number[] = [];
     let baselineHeight = Math.max(window.innerHeight, root.clientHeight, viewport.height);
     let baselineWidth = Math.round(viewport.width || window.innerWidth);
@@ -227,6 +228,7 @@ export function App() {
     };
     const clear = () => {
       const wasOpen = root.dataset.keyboard === 'open';
+      shownHeight = undefined;
       root.style.removeProperty('--keyboard-height');
       root.style.removeProperty('--keyboard-top');
       delete root.dataset.keyboard;
@@ -253,10 +255,19 @@ export function App() {
       // iOS does not always send a last viewport event once the keyboard has gone (a swipe down, the Done key);
       // without it the page stayed squeezed to the keyboard's height. Look again while the keyboard counts as open.
       watch();
+      // Bring the newest message into view only when the keyboard comes up or changes height, not on every look:
+      // since the 250 ms checks run the whole time a text box has focus, doing it each time pinned the chat to its
+      // bottom and the person could not scroll up to read while typing (iPhone, 2027-01-02).
+      const keyboardMoved = root.dataset.keyboard !== 'open' || shownHeight !== next.height;
+      shownHeight = next.height;
       root.style.setProperty('--keyboard-height', next.height + 'px');
       root.style.setProperty('--keyboard-top', next.top + 'px');
       root.dataset.keyboard = 'open';
-      if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.chat-stage')) {
+      if (
+        keyboardMoved &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest('.chat-stage')
+      ) {
         window.requestAnimationFrame(() => {
           const conv = document.querySelector('.chat-stage .conversation');
           if (conv) conv.scrollTop = conv.scrollHeight;

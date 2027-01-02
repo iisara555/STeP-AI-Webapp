@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 36,
+    date: '2027-01-02',
+    items: ['บน iPhone เลื่อนแชตขึ้นไปอ่านข้อความก่อนหน้าได้ ระหว่างที่คีย์บอร์ดเปิดอยู่'],
+  },
+  {
     n: 35,
     date: '2027-01-02',
     items: ['บน iPhone ช่องพิมพ์ขยับขึ้นมาอยู่เหนือคีย์บอร์ดเสมอ แม้คีย์บอร์ดขึ้นช้า'],
