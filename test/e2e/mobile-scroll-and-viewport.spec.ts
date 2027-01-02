@@ -1,6 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const CAPTURE_DIR = process.env.STEP_CAPTURE_DIR;
+
+// The workspace flow runs against the test Gateway on :5175 (see cloud-workspace.spec.ts).
+const APP = 'http://127.0.0.1:5175';
+const GATEWAY = 'http://127.0.0.1:8799';
+
+async function signInToWorkspace(page: Page, subject: string) {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const credential = `${part({ alg: 'RS256' })}.${part({ sub: subject, email: 'e2e@step.example', exp: Math.floor(Date.now() / 1000) + 3600 })}.synthetic`;
+  const headers = { Origin: APP, 'X-Step-Request': '1' };
+  const session = await page.request.post(`${GATEWAY}/api/auth/session`, { headers, data: { credential } });
+  expect(session.ok()).toBe(true);
+  await page.request.put(`${GATEWAY}/api/onboarding`, { headers, data: { tour: 1000 } });
+  await page.request.put(`${GATEWAY}/api/onboarding/setup`, { headers, data: { setup: 1000 } });
+}
 
 test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
   test('mobile sidebar scrolls smoothly to bottom profile without transform scroll-lock', async ({
@@ -169,6 +183,61 @@ test.describe('Mobile scroll & iOS keyboard viewport recovery', () => {
       (document.activeElement as HTMLElement | null)?.blur();
     });
     await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', 'open');
+  });
+
+  test('with the keyboard up the chat scrolls up to read, and one tap sends', async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'Phone keyboard');
+    await page.setViewportSize({ width: 402, height: 874 });
+    await signInToWorkspace(page, `e2e-tour-keyboard-${Date.now()}`);
+    await page.goto(APP + '/');
+    const composer = page.getByRole('textbox', { name: 'ข้อความถึง AI' });
+    await expect(composer).toBeVisible({ timeout: 20_000 });
+    await composer.fill('ติดต่อฝ่ายบุคคลช่องทางไหน');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).tap();
+    await expect(
+      page
+        .locator('.message.assistant')
+        .getByText(/ติดต่อฝ่ายบุคคล/)
+        .first(),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    const conv = page.locator('.chat-stage .conversation');
+    await conv.evaluate((el) => {
+      const filler = document.createElement('div');
+      filler.style.cssText = 'height:3000px;flex:none';
+      el.prepend(filler);
+    });
+    await composer.click();
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 483 },
+        offsetTop: { configurable: true, value: 0 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open');
+    // The newest message shows as the keyboard comes up, then scrolling up stays where the person put it. Each 250 ms
+    // check used to scroll back to the end, so earlier messages could not be read while typing (iPhone 2027-01-02).
+    await expect
+      .poll(() => conv.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2);
+    await conv.evaluate((el) => {
+      el.scrollTop = 200;
+    });
+    await page.waitForTimeout(900);
+    expect(await conv.evaluate((el) => Math.round(el.scrollTop))).toBe(200);
+    // Pressing send must not take the focus from the box: on an iPhone that closed the keyboard and moved the button
+    // away before the finger lifted, so the first tap was lost.
+    await composer.fill('ขอบคุณครับ');
+    await page.getByRole('button', { name: 'ส่งคำขอ' }).tap();
+    await expect(composer).toHaveValue('');
+    await expect(composer).toBeFocused();
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window.visualViewport!, 'height');
+      Reflect.deleteProperty(window.visualViewport!, 'offsetTop');
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
   });
 
   test('turning the phone and back keeps text at its own size', async ({ page, isMobile }) => {

@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type Dispatch,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SetStateAction,
 } from 'react';
@@ -164,6 +165,14 @@ const QUICK_STARTS = [
 import { reviseRequest } from './answer-versions.ts';
 import { AnswerFixRow, type AnswerFix } from './AnswerFixRow.tsx';
 import { BrowserPanel } from './BrowserPanel.tsx';
+
+/**
+ * Keep the message box focused when its buttons are pressed. On an iPhone the press took the focus away, the keyboard
+ * went down and the page grew back to full height before the finger lifted, so the button had moved from under the
+ * finger and the tap was lost: staff had to press send twice (2027-01-02).
+ */
+const keepComposerFocus = (e: ReactMouseEvent) => e.preventDefault();
+
 export function Chat({
   host,
   data,
@@ -2621,6 +2630,7 @@ export function Chat({
                           <button
                             type="button"
                             className="send steer"
+                            onMouseDown={keepComposerFocus}
                             title="หยุดงานเดิมแล้วส่งคำสั่งนี้ทันที (กด Enter เพื่อเข้าคิวหลังงานจบ)"
                             onClick={() => void interruptAndSend()}
                           >
@@ -2631,6 +2641,7 @@ export function Chat({
                         <button
                           type="button"
                           className="send stop"
+                          onMouseDown={keepComposerFocus}
                           title="หยุดงาน"
                           disabled={run?.actor_id !== data.user.id}
                           onClick={() =>
@@ -2647,6 +2658,7 @@ export function Chat({
                     ) : (
                       <button
                         className="send"
+                        onMouseDown={keepComposerFocus}
                         title="ส่งคำขอ (Enter), ขึ้นบรรทัดใหม่ (Shift+Enter)"
                         disabled={(!text.trim() && !hasAttachedImage) || busy || attaching || recordingBusy}
                       >
