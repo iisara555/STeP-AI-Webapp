@@ -29,6 +29,14 @@ export const PICTURE_MAX_BYTES = 3_700_000;
 const PICTURE_ANSWER_TOKENS = 6_000;
 /** An answer to one question about a picture is short; a long list (every item on a receipt) still fits. */
 const QUESTION_ANSWER_TOKENS = 2_000;
+/**
+ * Room for the reader's thinking on top of the answer. A reader that thinks spends its tokens from the same limit: on
+ * OpenCode Zen, DeepSeek V4.1 Flash thought at its default level for all 2,000 tokens of a question and left no answer
+ * (both vision_analyze calls on :10000, 2027-01-02). The reader is asked to think lightly, and gets this much more.
+ */
+const THINKING_TOKENS = 6_000;
+/** Reading a picture needs little thinking; the AI gateway passes this on as `reasoning_effort` to other services. */
+const READER_REASONING = { effort: 'low' } as const;
 /** Longest question, as Desktop's vision_analyze args.prompt (tool-registry.ts). */
 export const PICTURE_QUESTION_MAX = 2_000;
 
@@ -84,43 +92,56 @@ export async function readPicture(
         { type: 'text', text: `<question>\n${asked.replaceAll('</question>', '')}\n</question>` },
       ]
     : [{ type: 'text', text: PICTURE_PROMPT }, image];
-  let response: Response;
-  try {
-    response = await http(`${grant.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(grant.token ? { authorization: `Bearer ${grant.token}` } : {}),
-      },
-      body: JSON.stringify({
-        model: grant.model,
-        stream: false,
-        temperature: 0,
-        max_tokens: asked ? QUESTION_ANSWER_TOKENS : PICTURE_ANSWER_TOKENS,
-        messages: [{ role: 'user', content: parts }],
-      }),
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(3 * 60_000)]),
-    });
-  } catch {
-    throw new Error(signal.aborted ? 'CANCELLED' : 'PICTURE_READ_FAILED');
-  }
-  if (response.status === 429) {
-    await response.body?.cancel();
-    throw new Error('AI_QUOTA');
-  }
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error('PICTURE_READ_FAILED');
-  }
-  const data = (await response.json().catch(() => null)) as {
-    model?: unknown;
-    choices?: { message?: { content?: unknown } }[];
-  } | null;
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) throw new Error('PICTURE_READ_FAILED');
+  const ask = async (maxTokens: number) => {
+    let response: Response;
+    try {
+      response = await http(`${grant.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(grant.token ? { authorization: `Bearer ${grant.token}` } : {}),
+        },
+        body: JSON.stringify({
+          model: grant.model,
+          stream: false,
+          temperature: 0,
+          max_tokens: maxTokens,
+          reasoning: READER_REASONING,
+          messages: [{ role: 'user', content: parts }],
+        }),
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(3 * 60_000)]),
+      });
+    } catch {
+      throw new Error(signal.aborted ? 'CANCELLED' : 'PICTURE_READ_FAILED');
+    }
+    if (response.status === 429) {
+      await response.body?.cancel();
+      throw new Error('AI_QUOTA');
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('PICTURE_READ_FAILED');
+    }
+    const data = (await response.json().catch(() => null)) as {
+      model?: unknown;
+      choices?: { message?: { content?: unknown }; finish_reason?: unknown }[];
+    } | null;
+    return { data, choice: data?.choices?.[0] };
+  };
+  const limit = (asked ? QUESTION_ANSWER_TOKENS : PICTURE_ANSWER_TOKENS) + THINKING_TOKENS;
+  let { data, choice } = await ask(limit);
+  // Cut at the limit with no answer: the reader thought it all away. Once more with twice the room.
+  if (!answerOf(choice) && choice?.finish_reason === 'length') ({ data, choice } = await ask(limit * 2));
+  const content = answerOf(choice);
+  if (!content) throw new Error('PICTURE_READ_FAILED');
   return {
-    text: content.trim(),
+    text: content,
     ...(typeof data?.model === 'string' && data.model ? { model: data.model } : {}),
   };
+}
+
+function answerOf(choice: { message?: { content?: unknown } } | undefined) {
+  const content = choice?.message?.content;
+  return typeof content === 'string' ? content.trim() : '';
 }

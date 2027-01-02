@@ -14,6 +14,11 @@ export type WebReleaseNote = {
 
 export const WEB_RELEASE_NOTES: WebReleaseNote[] = [
   {
+    n: 41,
+    date: '2027-01-02',
+    items: ['AI อ่านรูปที่เก็บใน Workspace ได้อีกครั้ง ตอนที่ AI ขององค์กรสำรองเป็นตัวตอบหลัก'],
+  },
+  {
     n: 40,
     date: '2027-01-02',
     items: [

@@ -1,5 +1,13 @@
 # Progress
 
+## 2027-01-02 · อ่านรูปใน Workspace ไม่สำเร็จ (vision_analyze ได้คำตอบว่าง)
+
+- **ที่มา:** 13:54 น. แชตที่แนบรูปจากมือถือ ขั้น "อ่านไฟล์ใน Workspace" (`vision_analyze`) ล้ม 2 ครั้ง ครั้งละ ~27 วินาที (`PICTURE_READ_FAILED`) คำตอบยังออกได้
+- **สาเหตุ (ตรวจจาก run-stats และ ai-usage บน ik-node-01):** `data/ai-providers.json` เป็น mode primary, OpenCode Zen, vision slot `deepseek-v4.1-flash` คำขออ่านรูปจึงไปที่ Zen ไม่ใช่ step-read ตอบ 200 แต่ output 2,000/2,000 token พอดีกับ `max_tokens` ของคำถาม = คิดจนหมดโควตา ไม่เหลือคำตอบ (อนุมานจากตัวเลข ไม่ได้เรียก AI จริง) เช้านี้ 04:16–04:18 UTC ก็เป็นแบบเดียวกัน
+- **แก้:** `picture-reader.ts` ขอ `reasoning: { effort: 'low' }` (gateway ส่งต่อเป็น `reasoning_effort` ให้ผู้ให้บริการสำรอง), เผื่อ token สำหรับความคิดอีก 6,000 (คำถาม 8,000, ถอดข้อความ 12,000) และถ้าได้คำตอบว่างเพราะชนเพดาน (`finish_reason: length`) ถามซ้ำหนึ่งครั้งด้วยเพดานสองเท่า
+- **ไม่ได้แก้:** gateway ทางไม่ stream ของผู้ให้บริการสำรองยังไม่ถามใหม่เมื่อคำตอบว่าง (มีเฉพาะ stream)
+- **Deploy:** step-gateway เท่านั้น; มีอะไรใหม่ข้อ 41
+
 ## 2027-01-02 · Engine pin → desktop-v0.6.83
 
 - **ที่มา:** แชตที่แนบรูปจากมือถือล้มด้วย `PROMPT_TOO_LONG` เมื่อ AI เรียกเครื่องมือ (เช่น `memory`) เจ้าของเลือกแก้ใน Harness แล้วออก Desktop `0.6.83` (`6dbef6f8`) พร้อม #582 ขยับ pin จาก `desktop-v0.6.81` (`bee85193`) → `desktop-v0.6.83`
