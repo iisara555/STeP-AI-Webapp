@@ -25,7 +25,7 @@ For STeP IT and DevSecOps operators preparing the Production server before go-li
   - `STEP_AI_INTERNAL_SECRET=$(openssl rand -hex 32)`
   - `STEP_BROWSER_TOKEN=$(openssl rand -hex 32)`
   - `STEP_WEB_SEARCH_TOKEN=$(openssl rand -hex 32)`
-  - Backup encryption key `/etc/step-ai/backup.key`: `openssl rand -base64 32 > /etc/step-ai/backup.key && chmod 600 /etc/step-ai/backup.key`
+  - Backup encryption key `/etc/step-ai/backup.key`: `(umask 077; set -C; openssl rand -base64 32 > /etc/step-ai/backup.key)` (`set -C` so a second run fails instead of overwriting the key old backups need)
 - [ ] Configure dedicated Production Google OAuth Client ID(s) restricted to `https://ai.step.cmu.ac.th`.
 - [ ] Verify `STEP_ALLOWED_DOMAINS=step.cmu.ac.th` and review `STEP_ADMINS` + `invites.txt` (`0600`).
 - [ ] Confirm `STEP_SESSION_TTL_DAYS=15` (absolute max 30 days enforced automatically).
