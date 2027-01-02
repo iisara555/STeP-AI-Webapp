@@ -2428,10 +2428,17 @@ test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on O
 
   const openCodeKey = 'oc-zen-synthetic-secret-key-a7f2';
   let openCodeStreamFails = false;
+  let openCodeRefusesEffort = false;
   const openCode = await fakeOpenRouter((seen, res) => {
     if (seen.authorization !== `Bearer ${openCodeKey}`) {
       res.writeHead(401, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: { code: 401, message: 'Bad key' } }));
+    }
+    if (openCodeRefusesEffort && seen.body?.reasoning_effort !== undefined) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({ error: { code: 400, message: 'Unrecognized request argument: reasoning_effort' } }),
+      );
     }
     if (!seen.body?.stream) {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -2651,6 +2658,50 @@ test('OpenCode Zen backup provider filters catalog, blocks SSRF, fails over on O
       beforeOrCount,
       'OpenRouter was not called first in primary override',
     );
+
+    // 6b. The engine's light level (OpenRouter's reasoning field) reaches the backup as the standard reasoning_effort.
+    const light = await call(
+      '/v1/chat/completions',
+      'staff',
+      ask('step-chat', { stream: false, reasoning: { effort: 'low' } }),
+    );
+    assert.equal(light.status, 200);
+    await light.json();
+    assert.equal(openCode.seen.at(-1)!.body.reasoning_effort, 'low');
+    assert.equal(
+      openCode.seen.at(-1)!.body.reasoning,
+      undefined,
+      'OpenRouter-only reasoning field is stripped',
+    );
+    const high = await call(
+      '/v1/chat/completions',
+      'staff',
+      ask('step-chat', { stream: false, reasoning: { effort: 'xhigh' } }),
+    );
+    await high.json();
+    assert.equal(openCode.seen.at(-1)!.body.reasoning_effort, 'high');
+    const off = await call(
+      '/v1/chat/completions',
+      'staff',
+      ask('step-chat', { stream: false, reasoning: { enabled: false } }),
+    );
+    await off.json();
+    assert.equal(openCode.seen.at(-1)!.body.reasoning_effort, undefined);
+
+    // 6c. A backup that refuses reasoning_effort is asked once more without it, and the answer still comes back.
+    openCodeRefusesEffort = true;
+    const seenBefore = openCode.seen.length;
+    const refused = await call(
+      '/v1/chat/completions',
+      'staff',
+      ask('step-chat', { stream: false, reasoning: { effort: 'low' } }),
+    );
+    assert.equal(refused.status, 200);
+    assert.equal(((await refused.json()) as any).choices[0].message.content, 'ตอบจาก OpenCode Zen สำเร็จ');
+    assert.equal(openCode.seen.length, seenBefore + 2);
+    assert.equal(openCode.seen.at(-1)!.body.reasoning_effort, undefined);
+    assert.equal(openRouter.seen.length, beforeOrCount, 'OpenRouter still not called');
+    openCodeRefusesEffort = false;
 
     // 7. Primary override whose stream fails before any answer: OpenRouter answers behind the same open stream.
     openCodeStreamFails = true;

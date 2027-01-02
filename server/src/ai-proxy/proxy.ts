@@ -217,6 +217,18 @@ const failoverStatus = (status: number) =>
   status === 429 ||
   status >= 500;
 
+/**
+ * OpenRouter's `reasoning: { effort }` as the standard `reasoning_effort` for an OpenAI-compatible backup provider.
+ * Levels above high travel as high, minimal as low. `{ enabled: false }` and anything else send no level.
+ */
+export function backupEffort(reasoning: unknown): 'low' | 'medium' | 'high' | undefined {
+  const effort = (reasoning as { effort?: unknown } | null)?.effort;
+  if (effort === 'minimal' || effort === 'low') return 'low';
+  if (effort === 'medium') return 'medium';
+  if (effort === 'high' || effort === 'xhigh' || effort === 'max') return 'high';
+  return undefined;
+}
+
 /** True when any message holds a picture or a file part (OpenAI image_url, input_image, or OpenRouter file/PDF). */
 function carriesAttachment(messages: unknown[]) {
   return messages.some(
@@ -341,7 +353,7 @@ export function createAiProxy(options: AiProxyOptions) {
     };
   }
 
-  function backupBody(input: Record<string, unknown>, candidate: BackupCandidate) {
+  function backupBody(input: Record<string, unknown>, candidate: BackupCandidate, withEffort = true) {
     const body: Record<string, unknown> = {};
     for (const field of PASS_THROUGH) {
       if (field === 'reasoning') continue;
@@ -353,6 +365,11 @@ export function createAiProxy(options: AiProxyOptions) {
     body.model = candidate.modelName;
     body.max_tokens = Math.max(1, Math.min(asked ?? limit, limit));
     if (body.stream === true) body.stream_options = { include_usage: true };
+    // OpenRouter's `reasoning` field means nothing to a plain OpenAI-compatible service, so the level goes as the standard
+    // `reasoning_effort`. Without it the engine's small calls (the stray-word fix, the answer check) thought at the
+    // model's default on OpenCode Zen and the stray-word fix ran out of time (2027-01-02).
+    const effort = withEffort ? backupEffort(input.reasoning) : undefined;
+    if (effort) body.reasoning_effort = effort;
     return body;
   }
 
@@ -382,17 +399,25 @@ export function createAiProxy(options: AiProxyOptions) {
     }
     const connect = new AbortController();
     const timer = setTimeout(() => connect.abort(), 90_000);
-    try {
-      return await request(`${safeBase}/chat/completions`, {
+    const post = (withEffort: boolean) =>
+      request(`${safeBase}/chat/completions`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${candidate.provider.apiKey}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify(backupBody(input, candidate)),
+        body: JSON.stringify(backupBody(input, candidate, withEffort)),
         redirect: 'error',
         signal: AbortSignal.any([signal, connect.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
       });
+    try {
+      const first = await post(true);
+      // A service that refuses the level is asked once more without it, as the engine does with its own connections.
+      if ((first.status === 400 || first.status === 422) && backupEffort(input.reasoning)) {
+        await first.body?.cancel();
+        return await post(false);
+      }
+      return first;
     } catch {
       if (signal.aborted) return undefined;
       return down(connect.signal.aborted ? 'backup_timeout' : 'backup_unreachable');

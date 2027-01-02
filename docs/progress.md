@@ -1,5 +1,13 @@
 # Progress
 
+## 2027-01-02 · ส่งระดับการคิดไปผู้ให้บริการ AI สำรอง (คำจีนหลุดในคำตอบบน OpenCode Zen)
+
+- **ที่มา:** 2027-01-02 08:23 น. คำตอบไทยบน :10000 มีคำจีน/เกาหลี 5 คำ (性質 全天 已回答 활동 这部分) ตรวจบน ik-node-01 (อ่านอย่างเดียว): OpenRouter ตอบ `402` เครดิตหมดทั้งเดือน และ `ai-providers.json` ตั้ง `mode: primary` ที่ `opencode-zen` (`deepseek-v4.1-flash`) คำตอบนี้จึงมาจาก Zen ตัวแก้คำต่างภาษาของ engine (`harness/desktop/electron/stray-script.ts`) เจอคำครบ แต่ call ถูกยกเลิกที่ 10 วินาที (`CANCELLED`, 10006 ms) คำตอบเลยออกไปตามที่โมเดลเขียน
+- **สาเหตุฝั่งนี้:** เว็บส่งระดับเบาของงานเล็กเป็น `reasoning: { effort: "low" }` (`server/src/workspace/run-effort.ts`) แต่ `backupBody()` ตัดฟิลด์นี้ทิ้ง งานเล็กบนผู้ให้บริการสำรองจึงคิดที่ค่าเริ่มต้นของโมเดล (DeepSeek: thinking เปิด effort high)
+- **แก้:** `backupBody()` แปลงเป็น `reasoning_effort` มาตรฐาน และ `callBackup()` ถามซ้ำหนึ่งครั้งโดยไม่ส่งระดับเมื่อผู้ให้บริการตอบ `400/422` เทสต์ขั้น 6b/6c ใน `server/test/ai-proxy.test.ts` (ไม่มีแก้โค้ดใน `harness/`)
+- **ยังไม่ได้วัดกับ Zen จริง** ว่า `deepseek-v4.1-flash` บน Zen ทำตาม `reasoning_effort: low` หรือไม่ หลัง deploy `step-ai-gateway` ให้ดู `run-stats.jsonl` ว่า call ชนิด `check` ของตัวแก้คำจบ `completed` ภายใน 10 วินาที เวลา 10 วินาทีของตัวแก้คำอยู่ใน Harness (แก้แยก PR ขึ้นกับ Desktop release + pin)
+- ไม่มีสิ่งที่พนักงานเห็นเปลี่ยนโดยตรง จึงไม่เพิ่ม "มีอะไรใหม่"
+
 ## 2027-01-01 · "มีอะไรใหม่" ข้อ 32–34 ขึ้น :10000 แล้ว
 
 - ตรวจบน ik-node-01 (อ่านอย่างเดียว ไม่ deploy): ประวัติ deploy `20270101T142619Z 4b639e4 → b5e3119 ok` ทั้ง host tree และ web tree อยู่ที่ b5e3119 ตรงกับ main หน้า :10000 ตอบ 200 ไฟล์ JS หลักที่ขึ้นจริงมีข้อความของข้อ 32, 33 และ 34 ครบ `/gateway/healthz` ตอบ `{"ok":true}`
