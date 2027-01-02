@@ -3635,6 +3635,11 @@ button.row-hit:active {
   justify-content: center;
   flex-shrink: 0;
 }
+/* An app's own logo (Settings → แอปอื่น) sits on white in both themes, like an app icon. */
+.service-icon.app-logo {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
 .google-letter {
   font-size: var(--text-2xl);
   font-weight: 600;
