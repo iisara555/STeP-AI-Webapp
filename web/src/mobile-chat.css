@@ -107,6 +107,10 @@
   max-height: calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   display: block;
 }
+/* The panel takes focus only as a landing spot for a keyboard (see TitleBar); its controls keep their own rings. */
+.mobile-bar .titlebar-menu > .titlebar-dropdown:focus {
+  outline: none;
+}
 .mobile-workspace {
   border-bottom: 1px solid var(--line);
   margin-bottom: 8px;
