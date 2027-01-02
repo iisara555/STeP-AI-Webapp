@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   canonical,
+  connectorBrand,
   loadConnectorConfig,
   McpConnectors,
   privateAddress,
@@ -655,4 +656,15 @@ test('the Settings routes and the sign-in redirect back to แอปอื่น
     await t.done();
     await app.close();
   }
+});
+
+test('Settings knows a known app by its server address, for its logo', () => {
+  assert.equal(connectorBrand('https://mcp.canva.com/mcp'), 'canva');
+  assert.equal(connectorBrand('https://api.canva.com/connect/v1/mcp'), 'canva');
+  assert.equal(connectorBrand('https://mcp.notion.com/mcp'), 'notion');
+  assert.equal(connectorBrand('https://mcp.slack.com/mcp'), 'slack');
+  assert.equal(connectorBrand('https://notcanva.com/mcp'), undefined);
+  assert.equal(connectorBrand('https://canva.com.example.org/mcp'), undefined);
+  assert.equal(connectorBrand('http://127.0.0.1:8790/mcp'), undefined);
+  assert.equal(connectorBrand('not a url'), undefined);
 });

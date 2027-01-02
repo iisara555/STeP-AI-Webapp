@@ -74,6 +74,9 @@ endpoint ที่ได้จาก metadata ต้องเป็น https แ
 - **Slack:** `https://mcp.slack.com/mcp` ไม่รับการลงทะเบียนอัตโนมัติ ต้องสร้าง Slack app ขององค์กร (internal app)
   ใส่ redirect `.../gateway/api/connectors/callback` แล้วใส่ `clientId` + `clientSecretEnv` และ user scopes
   ผู้ดูแล Slack workspace อาจต้องอนุมัติแอปก่อน
+- **Canva:** `https://mcp.canva.com/mcp` ลงทะเบียนอัตโนมัติผ่าน แต่หน้าขออนุญาตขึ้น "Invalid redirect URI" (ลองบน :10000
+  2027-01-02) ต้องสร้างแอปใน Canva Developer Portal เปิด Canva MCP ใส่ redirect `.../gateway/api/connectors/callback`
+  แล้วใส่ `clientId` + `clientSecretEnv` เจ้าของบัญชีต้องเปิด MFA ก่อน
 - **ข้อมูลองค์กร STeP:** `harness/gateway/mcp` (`node gateway/mcp/run.js --serve`) ใช้แบบ `token` บน 127.0.0.1
 
 ยังไม่ได้ลองกับบัญชีจริงของแอปใด ทดสอบกับ MCP server สังเคราะห์ใน `server/test/mcp-connectors.test.ts`
@@ -90,6 +93,7 @@ endpoint ที่ได้จาก metadata ต้องเป็น https แ
    ```
 3. รีสตาร์ต `step-gateway` ดู log `Apps outside Google: notion, ...`
 4. พนักงานเห็นแท็บ ตั้งค่า → แอปอื่น (แท็บไม่ขึ้นถ้าไม่มีแอป)
+   แอปที่ `url` อยู่บนโดเมน canva.com, notion.com หรือ slack.com ขึ้นโลโก้ของแอปนั้น (`web/src/AppLogos.tsx`) แอปอื่นใช้ไอคอนเดิม
 
 ปิด: ลบ `STEP_MCP_CONNECTORS` แล้วรีสตาร์ต token ที่เก็บไว้ยังอยู่ ลบได้ที่ `users/*/mcp-connections.json`
 

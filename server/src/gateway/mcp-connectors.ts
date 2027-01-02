@@ -63,7 +63,26 @@ const ConnectorsFile = z.strictObject({ connectors: z.array(ConnectorConfig).max
 /** What the runtime is told about an app, and what Settings lists. */
 export type ConnectorInfo = { id: string; label: string; description?: string; shared: boolean };
 export type ConnectorStatus = 'org' | 'none' | 'ready' | 'reauth_required';
-export type ConnectorState = ConnectorInfo & { status: ConnectorStatus; connectedAt?: string };
+export type ConnectorBrand = 'canva' | 'notion' | 'slack';
+export type ConnectorState = ConnectorInfo & {
+  status: ConnectorStatus;
+  connectedAt?: string;
+  /** A known app, by its server's address: Settings shows that app's logo instead of a plain icon. */
+  brand?: ConnectorBrand;
+};
+
+const BRANDS: ConnectorBrand[] = ['canva', 'notion', 'slack'];
+
+/** The app behind an MCP address (mcp.canva.com, api.canva.com, mcp.notion.com …), when it is one we have a logo for. */
+export function connectorBrand(url: string): ConnectorBrand | undefined {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  return BRANDS.find((brand) => host === `${brand}.com` || host.endsWith(`.${brand}.com`));
+}
 
 /** Reads and checks the administrator's file; an unreadable or wrong file stops the Gateway with the reason. */
 export function loadConnectorConfig(path: string, env: NodeJS.ProcessEnv = process.env) {
@@ -267,7 +286,9 @@ export class McpConnectors {
 
   async state(userId: string): Promise<ConnectorState[]> {
     const stored = await this.file.read(userId);
-    return this.list().map((info) => {
+    return this.list().map((app): ConnectorState => {
+      const brand = connectorBrand(this.connector(app.id).url);
+      const info = brand ? { ...app, brand } : app;
       if (info.shared) return { ...info, status: 'org' as const };
       const connection = stored[info.id];
       return connection

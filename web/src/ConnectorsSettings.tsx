@@ -1,6 +1,7 @@
 // Settings → แอปอื่น: apps outside Google the administrator set up for the AI (docs/mcp-connectors.md). Each person
 // connects their own account; an organization app needs nothing. Names and status only: no token reaches the page.
 import { useEffect, useState } from 'react';
+import { AppLogo, type AppBrand } from './AppLogos.tsx';
 import { Busy, Modal } from './components.tsx';
 import type { Host } from './host.ts';
 import { Blocks, CheckCircle2, Link2, Unlink } from './icons.tsx';
@@ -11,6 +12,8 @@ export type ConnectorApp = {
   description?: string;
   shared: boolean;
   status: 'org' | 'none' | 'ready' | 'reauth_required';
+  /** A known app (by its server address): its logo replaces the plain icon. */
+  brand?: AppBrand;
 };
 export type ConnectorsState = { configured: boolean; apps: ConnectorApp[] };
 
@@ -93,8 +96,8 @@ export function ConnectorsSettings({
       {state.apps.map((app) => (
         <div className="settings-card" key={app.id}>
           <div className="service-status">
-            <span className="service-icon" aria-hidden="true">
-              <Blocks size={20} />
+            <span className={'service-icon' + (app.brand ? ' app-logo' : '')} aria-hidden="true">
+              {app.brand ? <AppLogo brand={app.brand} /> : <Blocks size={20} />}
             </span>
             <div>
               <h3>{app.label}</h3>
