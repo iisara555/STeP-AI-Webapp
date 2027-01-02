@@ -68,7 +68,7 @@ import { MAX_MEDIA_PER_RUN, MEDIA_INSTRUCTIONS, mediaCreate, pictureKind } from 
 import type { SpeechRequest, SpeechResult } from './workspace/media-client.ts';
 import type { MediaTools } from './workspace/slideshow.ts';
 import { MAX_SCHEDULE_CHANGES, SCHEDULE_INSTRUCTIONS, scheduleParams } from './workspace/schedule-tool.ts';
-import { cloudGoogleInvocation, GOOGLE_READS } from './google-reads.ts';
+import { cloudGoogleInvocation, GOOGLE_OPERATION_SERVICES, GOOGLE_READS } from './google-reads.ts';
 import { readCalendarEvents } from './google-calendar.ts';
 import {
   MEMORY_TOOL_INSTRUCTIONS,
@@ -1694,9 +1694,12 @@ export function workspaceToolsHost(
           )
             throw new Error('GOOGLE_OPERATION_UNSUPPORTED');
           const op = googleOperations(google.grant).find((entry) => entry.operation === target);
+          // Only a real operation outside the granted services is a missing scope. A name that does not exist
+          // ("gmail.read") is unsupported, so the AI lists the operations and asks again, instead of telling the
+          // employee their email is not connected (2027-01-02: a read of a connected Gmail was reported that way).
           if (!op)
             throw new Error(
-              /^[a-z]+\./.test(target) ? 'GOOGLE_SCOPE_MISSING' : 'GOOGLE_OPERATION_UNSUPPORTED',
+              target in GOOGLE_OPERATION_SERVICES ? 'GOOGLE_SCOPE_MISSING' : 'GOOGLE_OPERATION_UNSUPPORTED',
             );
           const params = a.params as Record<string, unknown> | undefined;
           const body = calendarBodyAlias(target, a.body as Record<string, unknown> | undefined);
